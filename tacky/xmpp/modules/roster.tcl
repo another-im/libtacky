@@ -40,8 +40,14 @@
 #   -type subscribe | subscribed | unsubscribe | unsubscribed
 #   -nick $nick      the XEP-0172 nick the stanza carried, or ""
 #   -status $text    the <status/> line, or ""
-#   -preauth 0|1     1 when a subscribe carried one of our tokens and was
-#                    approved (and reciprocated) here without asking
+#   -preauth 0|1     1 when a subscribe was approved (and reciprocated)
+#                    here without asking: it carried one of our tokens,
+#                    came from an inviter whose invitation we accepted, or
+#                    from a user of a transport we are subscribed to
+#                    (XEP-0100: its domain a bare domain JID in the roster
+#                    at to or both; not one the account blocks), answered
+#                    with subscribed and, unless we have or asked for their
+#                    presence, a subscribe back
 #   A subscribe repeated with the same nick and status inside 60 s is the
 #   same question and is said once (a transport repeats its contacts'
 #   pending requests at every login); approve, deny or any other type from
@@ -311,6 +317,24 @@ snit::type tacky_roster {
         expr {$item eq "" ? "" : [dict get $item subscription]}
     }
 
+    # Whether $bare is a user of a transport we are subscribed to
+    # (XEP-0100), as mod_block_strangers's allow_transports: it has a node,
+    # and its domain is a bare domain JID in the roster at subscription to
+    # or both, the account being registered with and subscribed to that
+    # gateway. The user itself need not be a roster item: a gateway pushing
+    # its contacts by XEP-0356 roster privilege leaves them at none. A
+    # gateway at from or none vouches for nobody. The stranger rule
+    # (message StrangerBlocked) and the subscription auto-approval
+    # (OnSubscription) both ask this.
+    method transportUser {bare} {
+        set at [string first @ $bare]
+        if {$at < 0} { return 0 }
+        set domain [string range $bare [expr {$at + 1}] end]
+        if {$domain eq "" || [string first / $domain] >= 0} { return 0 }
+        if {[catch {$self subscription -jid $domain} sub]} { return 0 }
+        expr {$sub in {to both}}
+    }
+
     # Remove a roster item
     method remove {args} {
         set jid [jid norm [dict get $args -jid]]
@@ -525,6 +549,17 @@ snit::type tacky_roster {
                 if {$nick ne ""} { lappend nameArgs -name $nick }
                 $self item -jid $bare {*}$nameArgs
                 $self subscribe -jid $bare
+            } elseif {[$self TransportAsks $bare]} {
+                # A subscribed transport's user (XEP-0100): the gateway asks
+                # on its users' behalf, so approve, and ask back unless we
+                # already have or asked for their presence, so it ends at both.
+                set preauth 1
+                $self approve -jid $bare
+                set item [[$self S] roster_item [$self A] $bare]
+                if {$item eq "" || ([dict get $item subscription] ni {to both}
+                        && [dict get $item ask] ne "subscribe")} {
+                    $self subscribe -jid $bare
+                }
             }
         }
         # A subscribe asked again the same way, as a transport repeats
@@ -545,6 +580,14 @@ snit::type tacky_roster {
         }
         $client emit roster <Subscribe> -jid $bare -type $type_ \
             -nick $nick -status $status -preauth $preauth
+    }
+
+    # Whether $bare's subscribe is approved without asking as a subscribed
+    # transport's user: one the account blocks (XEP-0191) never is.
+    method TransportAsks {bare} {
+        if {![$self transportUser $bare]} { return 0 }
+        if {[catch {$client blocking covers $bare} blocked] || $blocked} { return 0 }
+        return 1
     }
 
     # bare JID -> {{nick status} ms} of the last subscribe said for it.

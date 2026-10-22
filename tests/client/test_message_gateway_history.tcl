@@ -32,6 +32,10 @@ proc gw_online {{features {urn:xmpp:mam:2 urn:xmpp:mam:2#extended}}} {
     }
 }
 
+# A chat whose first fill (backwards from the archive's newest) is done:
+# what follows fills forwards.
+proc gw_filled {} { $::_client message gwhistory Put $::peer filled 1 }
+
 proc gw_store {msgs} { $::_client message messagestore store $msgs }
 
 proc gw_row {ts args} {
@@ -184,6 +188,7 @@ test gwhistory-dedup-against-own-archive-copies \
     {the contact's copies of messages held from our archive or sent here are not stored twice; only the new one is} \
     {*}$gw_common -body {
         gw_online
+        gw_filled
         gw_store [list \
             [gw_row [gw_ts 5] server_id s5 origin_id tg-111-5 body "theirs, ours"] \
             [gw_row [gw_ts 6] server_id s6 own_id my-6 from_jid $acc body "mine, ours"]]
@@ -203,6 +208,7 @@ test gwhistory-fill-on-open-brackets-and-runs-once \
     {opening a chat fills forwards in a CatchupStarted/CatchupDone bracket counting what it stored; once a connection, then after the newest id} \
     {*}$gw_common -body {
         gw_online
+        gw_filled
         gw_store [list [gw_row [gw_ts 10] server_id s10 origin_id tg-111-10]]
         gw_history
         set fill [lindex [gw_iqs $peer] end]
@@ -226,6 +232,7 @@ test gwhistory-fill-pages-are-bounded \
     {a fill reads at most four pages, then settles; the next one resumes after the last id} \
     {*}$gw_common -body {
         gw_online
+        gw_filled
         gw_store [list [gw_row [gw_ts 1] server_id s1 origin_id tg-111-1]]
         gw_history
         for {set p 0} {$p < 4} {incr p} {
@@ -321,6 +328,7 @@ test gwhistory-open-during-catchup-waits-for-it \
     {a chat opened while the account catch-up runs fills only once it settles, so our archive's copies land first} \
     {*}$gw_common -body {
         gw_online
+        gw_filled
         gw_store [list [gw_row [gw_ts 10] server_id s10 origin_id tg-111-10]]
         $::_client conn configure -bound-jid $acc/res
         $::_client conn fire_ready 0
@@ -332,5 +340,82 @@ test gwhistory-open-during-catchup-waits-for-it \
         set fill [lindex [gw_iqs $peer] end]
         list $during [llength [gw_iqs $peer]] [gw_field $fill start]
     } -result {0 1 2024-01-01T10:10:59Z}
+
+# The first fill of a chat reads back from the contact archive's newest.
+
+test gwhistory-first-fill-recovers-a-dropped-message \
+    {the first fill pages back from the archive's newest and stores a message missing between two stored rows; the next fill is forwards, after the newest id} \
+    {*}$gw_common -body {
+        gw_online
+        gw_store [list \
+            [gw_row [gw_ts 5] server_id s5 origin_id tg-111-5] \
+            [gw_row [gw_ts 9] server_id s9 origin_id tg-111-9]]
+        gw_history
+        set first [lindex [gw_iqs $peer] end]
+        set q1 [list [gw_field $first start] [gw_rsm $first before] [gw_rsm $first max]]
+        gw_answer $first [list \
+            [dict create id 5 mid tg-111-5 body five stamp [gw_stamp 5]] \
+            [dict create id 7 mid tg-111-7 body seven stamp [gw_stamp 7]] \
+            [dict create id 9 mid tg-111-9 body nine stamp [gw_stamp 9]] \
+            [dict create id 10 mid tg-111-10 body ten stamp [gw_stamp 10]]]
+        set rows [dict get [$::_client message messagestore get latest $peer 50] messages]
+        set st [gw_state]
+        set state [lmap k {newest_id oldest_id back_done filled} { dict getdef $st $k "" }]
+        $::_client message gwhistory reset
+        gw_history
+        set next [lindex [gw_iqs $peer] end]
+        list $q1 [lmap r $rows { dict get $r content body }] \
+            [lmap r $rows { dict get $r server_id }] $state \
+            [gw_events <CatchupStarted>] [gw_events <CatchupDone>] \
+            [llength [gw_iqs $peer]] [gw_field $next start] [gw_rsm $next after] [gw_rsm $next before]
+    } -result [list {{} {} 50} {{row 1704103500000000} seven {row 1704103740000000} ten} {s5 {} s9 {}} \
+        {10 5 1 1} [lrepeat 2 [list -acc $acc -jid $peer]] [list [list -acc $acc -jid $peer -count 2]] \
+        2 2024-01-01T10:09:59Z 10 none]
+
+test gwhistory-first-fill-stops-below-the-oldest-row \
+    {the first fill pages back with before each page's first id and stops once a page reaches the oldest stored row} \
+    {*}$gw_common -body {
+        gw_online
+        gw_store [list \
+            [gw_row [gw_ts 1] server_id s1 origin_id tg-111-1] \
+            [gw_row [gw_ts 30] server_id s30 origin_id tg-111-30]]
+        gw_history
+        gw_answer [lindex [gw_iqs $peer] end] [list \
+            [dict create id 20 mid tg-111-20 body twenty stamp [gw_stamp 20]] \
+            [dict create id 30 mid tg-111-30 body x stamp [gw_stamp 30]]] false
+        set second [lindex [gw_iqs $peer] end]
+        set q2 [gw_rsm $second before]
+        gw_answer $second [list \
+            [dict create id 1 mid tg-111-1 body x stamp [gw_stamp 1]] \
+            [dict create id 2 mid tg-111-2 body two stamp [gw_stamp 2]]] false
+        set st [gw_state]
+        list $q2 [llength [gw_iqs $peer]] [gw_rows] \
+            [lmap k {newest_id oldest_id back_done filled} { dict getdef $st $k "" }] \
+            [gw_events <CatchupDone>]
+    } -result [list 20 2 4 {30 1 {} 1} [list [list -acc $acc -jid $peer -count 2]]]
+
+test gwhistory-first-fill-is-bounded \
+    {the first fill reads at most four pages of 50 back, sets no oldest_id short of the stored rows, and the next fill is forwards} \
+    {*}$gw_common -body {
+        gw_online
+        gw_store [list [gw_row [gw_ts 0] server_id s0 origin_id tg-111-0]]
+        gw_history
+        for {set p 0} {$p < 4} {incr p} {
+            set id [expr {200 - 2 * $p}]
+            set iq [lindex [gw_iqs $peer] end]
+            lappend maxes [gw_rsm $iq max]
+            gw_answer $iq [list \
+                [dict create id [expr {$id - 1}] mid tg-111-[expr {$id - 1}] body b[expr {$id - 1}] stamp [gw_stamp [expr {$id - 1}]]] \
+                [dict create id $id mid tg-111-$id body b$id stamp [gw_stamp $id]]] false
+        }
+        set st [gw_state]
+        set n [llength [gw_iqs $peer]]
+        $::_client message gwhistory reset
+        gw_history
+        set next [lindex [gw_iqs $peer] end]
+        list $n $maxes [gw_rows] \
+            [lmap k {newest_id oldest_id back_done filled} { dict getdef $st $k "" }] \
+            [gw_events <CatchupDone>] [gw_rsm $next after]
+    } -result [list 4 {50 50 50 50} 9 {200 {} {} 1} [list [list -acc $acc -jid $peer -count 8]] 200]
 
 cleanupTests

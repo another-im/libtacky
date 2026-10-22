@@ -141,9 +141,19 @@ network. libtacky reads it with nothing for the host to do:
 - Paging back with `message history -before` past the oldest message your
   server's archive holds goes on in the contact's archive.
 - Opening a chat (a `message history` with no cursor) fills in, from the
-  contact's archive, what came after the newest message held. The fill
+  contact's archive, what came after the newest message held. The first
+  time a chat is filled it reads back from the contact archive's newest
+  instead (at most 200 messages, or down to the oldest message held), so
+  a message dropped earlier between two held ones turns up. The fill
   runs inside `message <CatchupStarted>` and `<CatchupDone>` for that
   chat, so reload the open chat on `<CatchupDone>` as after a catch-up.
 
 A message both archives hold is stored once. A contact that refuses its
 archive is left alone for a day.
+
+A gateway asks for its users' presence on their behalf. A subscription
+request from a user of a gateway the account is subscribed to (the
+gateway's domain in the roster at `to` or `both`) is approved without a
+question, and asked back so it ends at both: `roster <Subscribe>` comes
+with `preauth` 1, which a host shows as done rather than as a request.
+A JID the account blocks is never approved this way.

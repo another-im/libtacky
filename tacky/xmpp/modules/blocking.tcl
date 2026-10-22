@@ -111,6 +111,25 @@ snit::type tacky_blocking {
     tackymethod supported {args} { return $Supported }
     tackymethod list {args} { return $BlockedList }
 
+    # Whether the list blocks what $j_ sends: an entry naming it as it is,
+    # its bare JID, its domain with its resource, or its domain (XEP-0191
+    # 3.1 on XEP-0016's order). Not a JID: not blocked.
+    method covers {j_} {
+        if {![llength $BlockedList]} { return 0 }
+        if {[catch {
+            set full [Entry $j_]
+            set bare [jid bare $full]
+            set domain [jid domain $full]
+            set res [jid resource $full]
+        }]} { return 0 }
+        set cands [list $full $bare $domain]
+        if {$res ne ""} { lappend cands $domain/$res }
+        foreach c $cands {
+            if {[Has $BlockedList $c]} { return 1 }
+        }
+        return 0
+    }
+
     # Plain methods, not tackymethod: these are async (the answer arrives
     # with the IQ result, not synchronously), and tackymethod's -command
     # handling assumes the opposite -- it invokes -command itself with the

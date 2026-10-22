@@ -946,7 +946,17 @@ nothing stored and no hole goes to `back` directly. Forward: a cursorless
 `history` calls `opened`; `fill` asks `start` = newest stored - 1 s plus
 RSM `<after>newest_id`, at most 4 pages of 50, once per chat per connection
 (`reset` at OnDisconnect), inside `CatchupStart`/`CatchupSettled` for the
-chat jid (the host's `<CatchupStarted>`/`<CatchupDone> -count`); during
+chat jid (the host's `<CatchupStarted>`/`<CatchupDone> -count`). The
+first fill of a chat (no `filled` in its state, since 1.1.0-rc3) is
+`OnFirst` instead: `<before/>` from the archive's newest, then `<before>`
+each page's first id, 4 pages of 50 at most, stopping on complete or on a
+page whose oldest delay stamp is at or under the oldest stored row's
+(`minTimestamp` when the fill began); page 1's `last` is `newest_id`, the
+walk's last `first` becomes `oldest_id` only when it reached below the
+stored rows or completed (and none was held), complete sets `back_done`,
+and `filled 1` is set when it settles (an error leaves it unset, so the next
+connection tries again; an rc2 state without `filled` gets one such walk);
+during
 the account catch-up it waits, and `CatchupSettled ""` (while `Live`) runs
 `afterCatchup` for the last 8 opened chats. Pages go through
 `IngestMamBatch $chat $res 1` -> `ParseResultNode ... gateway 1`, which
@@ -959,7 +969,21 @@ registration-required set `off_until` (a day); item-not-found clears the id
 cursor; anything else falls back quietly to what is stored. State is
 module_state `gwhistory`/<chat> (a Tcl dict), dropped by `clear_history`.
 Limit: a message missing between two stored ones (above our archive's start
-and below the newest row) is not found by either walk.
+and below the newest row) is found only by a chat's first fill, and only
+within its 200 newest messages.
+
+**A transport's users ask for presence (since 1.1.0-rc3).** ejabberd stores
+a gateway's XEP-0356-pushed roster items at none and has no pre-approval, so
+the gateway sends `subscribe` from each user. roster.tcl `transportUser
+$bare` (node present, domain a bare domain JID in the roster at to/both) is
+the one test, shared with message.tcl StrangerBlocked; OnSubscription
+approves such a `subscribe` (`TransportAsks`: not when `blocking covers`
+the JID, which matches the full JID, bare JID, domain/resource or domain
+entry), sends `subscribe` back unless the item is at to/both or has
+`ask=subscribe`, and emits `<Subscribe> -preauth 1` (skipping the
+repeat-suppression), as for an invitation. Other types, gateways at
+from/none and other domains are unchanged. Tests at the end of
+`tests/client/test_roster.tcl`.
 `tests/client/test_message_gateway_history.tcl` is the suite.
 
 **Stickers (XEP-0449 0.2.0, 1.0.6).** stickers.tcl keeps the account's

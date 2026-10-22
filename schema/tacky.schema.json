@@ -8568,7 +8568,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid"},
             "nick": {"type": "string"},
-            "preauth": {"type": "bool"},
+            "preauth": {"type": "bool", "doc": "1 when a subscribe was approved (and reciprocated) without asking the host: it carried one of our XEP-0379 tokens, came from an inviter whose invitation we accepted, or (since 1.1.0-rc3) from a user of a transport we are subscribed to (XEP-0100: its domain a bare domain JID in the roster at to or both; never a JID the account blocks), answered subscribed and, unless we have or asked for their presence, subscribe back."},
             "status": {"type": "string"},
             "type": {"type": "string"}
           }

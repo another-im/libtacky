@@ -1441,8 +1441,7 @@ snit::type tacky_message {
         # stranger is as unasked-for as a chat.
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         # A server or a component (a gateway, a MUC service) has no node.
-        set at [string first @ $fromBare]
-        if {$at < 0} { return 0 }
+        if {[string first @ $fromBare] < 0} { return 0 }
         if {[catch {$client muc is_joined -jid $fromBare} joined] == 0 && $joined} { return 0 }
         # A room we are subscribed to (MUC/Sub) is as much ours as a joined one.
         if {[catch {$client muc Subscribed $fromBare} sub] == 0 && $sub} { return 0 }
@@ -1455,12 +1454,9 @@ snit::type tacky_message {
         # roster privilege leaves them at none, and a peer who is not one of
         # the gateway's contacts is not in the roster at all. A gateway that
         # is only subscribed to us (from) or not at all (none) vouches for
-        # nobody.
-        set domain [string range $fromBare [expr {$at + 1}] end]
-        if {$domain ne "" && [string first / $domain] < 0
-                && [$client roster subscription -jid $domain] in {to both}} {
-            return 0
-        }
+        # nobody (roster transportUser, which the subscription
+        # auto-approval asks too).
+        if {[$client roster transportUser $fromBare]} { return 0 }
         return 1
     }
 

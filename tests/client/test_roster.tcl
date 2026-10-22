@@ -398,3 +398,111 @@ test roster-accept-invite-approves-the-inviters-request {without pre-approval, t
         update idletasks
         list [roster_written_types] $::evs
     } -result {{{presence subscribed alice@example.com}} {{eve@example.com 0} {alice@example.com 1} {alice@example.com 0}}}
+
+# -- XEP-0100: a subscribed transport's users ---------------------------------
+#
+# A gateway asks for its users' presence (a server storing its pushed
+# contacts at none, with no pre-approval, leaves it to them): a subscribe
+# from a user of a gateway in the roster at to or both is approved here,
+# asked back when we have not asked already, and told with -preauth 1.
+
+proc roster_tr_listen {} {
+    set ::evs {}
+    tacky listen roster <Subscribe> {apply {{ev} {
+        lappend ::evs [list [dict get $ev -jid] [dict get $ev -type] [dict get $ev -preauth]]
+    }}}
+}
+
+test roster-transport-user-subscribe-is-approved-and-asked-back \
+    {a subscribe from a user of a gateway at both or to is approved and reciprocated, whether the user is a roster item at none or absent} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid tr.example.org -subscription to]
+        $::_client roster StoreItem [j item -jid 111@gw.example.org -subscription none]
+        roster_tr_listen
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from 111@gw.example.org]
+        $_client.conn feed [j presence -type subscribe -from 222@gw.example.org/bridge]
+        $_client.conn feed [j presence -type subscribe -from 333@tr.example.org]
+        update idletasks
+        list [roster_written_types] $::evs
+    } -result {{{presence subscribed 111@gw.example.org} {presence subscribe 111@gw.example.org} {presence subscribed 222@gw.example.org} {presence subscribe 222@gw.example.org} {presence subscribed 333@tr.example.org} {presence subscribe 333@tr.example.org}} {{111@gw.example.org subscribe 1} {222@gw.example.org subscribe 1} {333@tr.example.org subscribe 1}}}
+
+test roster-transport-user-already-asked-is-not-asked-again \
+    {a user we are subscribed to, or have a request out to, is only approved} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid 1@gw.example.org -subscription to]
+        $::_client roster StoreItem [j item -jid 2@gw.example.org -subscription none -ask subscribe]
+        $::_client roster StoreItem [j item -jid 3@gw.example.org -subscription from]
+        roster_tr_listen
+        $_client.conn clear
+        foreach u {1 2 3} { $_client.conn feed [j presence -type subscribe -from $u@gw.example.org] }
+        update idletasks
+        list [roster_written_types] [lmap e $::evs { lindex $e 2 }]
+    } -result {{{presence subscribed 1@gw.example.org} {presence subscribed 2@gw.example.org} {presence subscribed 3@gw.example.org} {presence subscribe 3@gw.example.org}} {1 1 1}}
+
+test roster-transport-not-subscribed-is-a-request \
+    {a gateway at from or none, a domain not in the roster, and the gateway itself leave the subscribe a question for the host} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid from.example.org -subscription from]
+        $::_client roster StoreItem [j item -jid none.example.org -subscription none]
+        roster_tr_listen
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from 1@from.example.org]
+        $_client.conn feed [j presence -type subscribe -from 2@none.example.org]
+        $_client.conn feed [j presence -type subscribe -from 3@elsewhere.example.org]
+        $_client.conn feed [j presence -type subscribe -from from.example.org]
+        update idletasks
+        list [llength [$_client.conn get_written]] $::evs
+    } -result {0 {{1@from.example.org subscribe 0} {2@none.example.org subscribe 0} {3@elsewhere.example.org subscribe 0} {from.example.org subscribe 0}}}
+
+test roster-transport-user-blocked-is-not-approved \
+    {a transport's user the account blocks -- by bare JID or the gateway's domain -- is never approved here} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid gw2.example.org -subscription both]
+        $_client.conn feed [j iq -type set -id b1 {
+            j block -ns urn:xmpp:blocking {
+                j item -jid 9@gw.example.org
+                j item -jid gw2.example.org
+            }
+        }]
+        update idletasks
+        roster_tr_listen
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from 9@gw.example.org/x]
+        $_client.conn feed [j presence -type subscribe -from 5@gw2.example.org]
+        $_client.conn feed [j presence -type subscribe -from 8@gw.example.org]
+        update idletasks
+        list [roster_written_types] $::evs
+    } -result {{{presence subscribed 8@gw.example.org} {presence subscribe 8@gw.example.org}} {{9@gw.example.org subscribe 0} {5@gw2.example.org subscribe 0} {8@gw.example.org subscribe 1}}}
+
+test roster-transport-user-other-types-unchanged \
+    {subscribed, unsubscribe and unsubscribed from a transport's user are told as before, and nothing is sent} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        roster_tr_listen
+        $_client.conn clear
+        foreach t {subscribed unsubscribe unsubscribed} {
+            $_client.conn feed [j presence -type $t -from 4@gw.example.org]
+        }
+        update idletasks
+        list [llength [$_client.conn get_written]] $::evs
+    } -result {0 {{4@gw.example.org subscribed 0} {4@gw.example.org unsubscribe 0} {4@gw.example.org unsubscribed 0}}}
+
+test roster-transport-user-helper {transportUser reads the gateway's subscription at the moment and wants a node} \
+    {*}$roster_common \
+    -body {
+        set out {}
+        foreach sub {none to both from} {
+            $::_client roster StoreItem [j item -jid gw.example.org -subscription $sub]
+            lappend out [$::_client roster transportUser 7@gw.example.org]
+        }
+        lappend out [$::_client roster transportUser gw.example.org]
+    } -result {0 1 1 0 0}

@@ -35,7 +35,14 @@ if 0 {
       again after each account catch-up for the chats opened this run: from
       the newest stored message on (`start` a second under its stamp, RSM
       `<after>` the newest id of the contact's archive we hold), at most
-      MaxFillPages pages, once per chat per connection. It runs in a
+      MaxFillPages pages, once per chat per connection. The first fill of
+      a chat (no `filled` in its state) reads backwards instead, from the
+      archive's newest (`<before/>`, then `<before>` each page's first id),
+      MaxFillPages pages of FillPageMax at most, until it says complete or
+      a page reaches the oldest stored row's stamp: an incoming message a
+      client dropped between stored rows (the stranger rule, before the
+      gateway was subscribed) is recovered there, where a forward fill
+      from the newest row would never look. It runs in a
       message <CatchupStarted>/<CatchupDone> bracket for the chat, -count
       the rows it stored, so a host reconciles exactly as it does after a
       catch-up. A chat opened while the account catch-up runs waits for it,
@@ -46,8 +53,9 @@ if 0 {
 
     Per chat, in module_state (module `gwhistory`, key the chat JID, a Tcl
     dict): oldest_id / newest_id, the contact archive's ids at the edges
-    of what the walks brought; back_done 1 once it said complete
-    backwards; floor, the stamp below which our own archive has nothing
+    of what the walks brought (the first fill sets oldest_id only once it
+    reached below what is stored); back_done 1 once it said complete
+    backwards; filled 1 once a first fill settled; floor, the stamp below which our own archive has nothing
     for the chat; has 1 once it answered; off_until (unix seconds) after
     a refusal. Forgotten with the chat's history (message clear_history).
 }
@@ -258,6 +266,15 @@ snit::type tacky_gwhistory {
         if {![$message CatchupStart $chat]} return
         dict set Filled $chat 1
         set run [$message CatchupRun $chat]
+        # The first fill of a chat reads back from the contact archive's
+        # newest instead: what a client dropped between stored rows (the
+        # stranger rule, before the gateway was subscribed) is there.
+        if {![dict getdef [$self State $chat] filled 0]} {
+            set oldest [$message messagestore minTimestamp $chat]
+            $client mam query -to $chat -max $FillPageMax -before "" \
+                -command [mymethod OnFirst $chat $run $oldest 1 0]
+            return
+        }
         set q [list -to $chat -max $FillPageMax \
             -start [FormatTimestampISO [expr {max(0, $newest - 1000000)}]]]
         set after [dict getdef [$self State $chat] newest_id ""]
@@ -289,6 +306,60 @@ snit::type tacky_gwhistory {
         }
         if {$count} { $message EmitTail $chat }
         $message CatchupSettled $chat $count
+    }
+
+    # A page of the first fill, newest first: on back with <before> the
+    # page's first id while it neither says complete nor reaches below
+    # $oldest (the oldest stored row's stamp when the fill began), at most
+    # MaxFillPages pages. The first page's last id is the archive's newest,
+    # where later fills go on forwards; the walk's oldest id becomes
+    # oldest_id (when none is held) only once it reached below what is
+    # stored, so a backward page goes on from there without a gap, and
+    # complete means the archive is read through (back_done).
+    method OnFirst {chat run oldest page count res} {
+        if {![$message CatchupCurrent $chat $run]} return
+        if {[dict exists $res error]} {
+            $self Refused $chat $res
+            $message CatchupSettled $chat $count
+            return
+        }
+        set msgs [dict get $res messages]
+        incr count [$self Ingest $chat $res]
+        set first [dict get $res first]
+        set last [dict get $res last]
+        set complete [dict get $res complete]
+        set upd [list has 1]
+        if {$page == 1 && [llength $msgs] && $last ne ""} { lappend upd newest_id $last }
+        set below [expr {$oldest ne "" && [PageOldest $msgs] ne ""
+            && [PageOldest $msgs] <= $oldest}]
+        if {!$complete && !$below && [llength $msgs] && $first ne ""
+                && $page < $MaxFillPages} {
+            $self Put $chat {*}$upd
+            $client mam query -to $chat -max $FillPageMax -before $first \
+                -command [mymethod OnFirst $chat $run $oldest [expr {$page + 1}] $count]
+            return
+        }
+        lappend upd filled 1
+        if {($complete || $below) && [llength $msgs] && $first ne ""
+                && [dict getdef [$self State $chat] oldest_id ""] eq ""} {
+            lappend upd oldest_id $first
+        }
+        if {$complete} { lappend upd back_done 1 }
+        $self Put $chat {*}$upd
+        if {$count} { $message EmitTail $chat }
+        $message CatchupSettled $chat $count
+    }
+
+    # The oldest delay stamp of a page's <result/>s (microseconds), "" when
+    # none carries one.
+    proc PageOldest {msgs} {
+        set min ""
+        foreach r $msgs {
+            set stamp [xsearch $r forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
+            if {$stamp eq "" || [catch {ParseTimestamp $stamp} ts] || $ts eq ""} continue
+            if {$min eq "" || $ts < $min} { set min $ts }
+        }
+        return $min
     }
 
     # --- shared --------------------------------------------------------------
