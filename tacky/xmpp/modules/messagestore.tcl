@@ -2304,6 +2304,13 @@ snit::type tacky_messagestore {
                 set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
                 set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
                 dict set d reply_author_jid [NormalizeAuthorJid $chatJid $targetFrom]
+                # A file is quoted by its kind and its caption, never by the
+                # URL its body carries (an aesgcm:// one holds the key).
+                lassign [ReplyMedia $target] replyKind replyWords
+                if {$replyKind ne ""} {
+                    dict set d reply_kind $replyKind
+                    set targetBody $replyWords
+                }
                 if {$targetBody ne ""} {
                     dict set d reply_body [ReplyPreview $targetBody]
                 }
@@ -2467,6 +2474,40 @@ proc NoticeBody {n} {
         }
     }
     return ""
+}
+
+# What a reply's quote says of a target that is a file: its kind and the
+# words to show beside it, or {"" ""} for a message of words. The kind is
+# `sticker` for a XEP-0449 sticker, else the first attachment's: `voice`
+# and `video_note` for a recorded note, `image`, `video` or `audio` by its
+# mime or type, `file` for anything else. The words are the caption, else
+# a file's or a recording's name for `file` and `audio`, else "".
+proc ReplyMedia {target} {
+    if {$target eq "" || [dict getdef $target retracted 0]} { return {"" ""} }
+    set atts [dict getdef $target attachments {}]
+    if {![llength $atts]} { return {"" ""} }
+    set caption [string trim [attachment_caption [dict get $target body] $atts]]
+    if {[string is true -strict [dict getdef $target sticker 0]]} {
+        return [list sticker $caption]
+    }
+    set a [lindex $atts 0]
+    set mime [dict getdef $a mime ""]
+    set type [dict getdef $a type ""]
+    set kind [dict getdef $a kind ""]
+    if {$kind in {voice video_note}} {
+    } elseif {[string match image/* $mime] || $type eq "image"} {
+        set kind image
+    } elseif {[string match video/* $mime] || $type eq "video"} {
+        set kind video
+    } elseif {[string match audio/* $mime] || $type eq "audio"} {
+        set kind audio
+    } else {
+        set kind file
+    }
+    if {$caption eq "" && $kind in {file audio}} {
+        set caption [dict getdef $a name ""]
+    }
+    return [list $kind $caption]
 }
 
 proc ReplyPreview {body} {

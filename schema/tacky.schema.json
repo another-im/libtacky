@@ -823,6 +823,7 @@
         "reply_author_jid": {"type": "jid"},
         "reply_body": {"type": "string", "doc": "The XEP-0461 target, as tacky resolved it from its own row: one line of the quoted body and who wrote it (`\"\"` for a reply to ourselves)."},
         "reply_id": {"type": "string", "doc": "What `message goto_reply` needs to find the target again."},
+        "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
         "reply_to": {"type": "jid"},
         "reply_to_ts": {"type": "timestamp_us", "required": true},
         "retracted": {"type": "bool", "required": true},

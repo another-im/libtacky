@@ -1253,6 +1253,29 @@ test messagestore-reply-body-enriched {a reply's enriched dict carries the targe
         dict get $reply reply_body
     } -result {the original}
 
+test messagestore-reply-to-a-file {a reply to a file is quoted by its kind and caption, never its URL} \
+    {*}$ms_common \
+    -body {
+        set url aesgcm://up.example/[string repeat a 60]/IMG_1.jpg#[string repeat f 88]
+        ms_batch [list \
+            [ms_msg timestamp 100 server_id pic body $url \
+                attachments [list [dict create url $url type image mime image/jpeg name IMG_1.jpg]]] \
+            [ms_msg timestamp 110 server_id cap body "the pond" \
+                attachments [list [dict create url https://up.example/c.mp4 type file mime video/mp4 name c.mp4]]] \
+            [ms_msg timestamp 120 server_id doc body https://up.example/n.pdf \
+                attachments [list [dict create url https://up.example/n.pdf type file name n.pdf]]] \
+            [ms_msg timestamp 130 server_id note body https://up.example/v.ogg \
+                attachments [list [dict create url https://up.example/v.ogg type audio mime audio/ogg kind voice name v.ogg]]] \
+            [ms_msg timestamp 200 server_id r1 body a reply_id pic reply_to alice@example.com] \
+            [ms_msg timestamp 210 server_id r2 body b reply_id cap reply_to alice@example.com] \
+            [ms_msg timestamp 220 server_id r3 body c reply_id doc reply_to alice@example.com] \
+            [ms_msg timestamp 230 server_id r4 body d reply_id note reply_to alice@example.com] \
+            [ms_msg timestamp 240 server_id r5 body e reply_id r1 reply_to alice@example.com]]
+        lmap r [lrange [ms_msgs [store get latest alice@example.com]] 4 end] {
+            list [dict getdef $r reply_kind -] [dict getdef $r reply_body -]
+        }
+    } -result {{image -} {video {the pond}} {file n.pdf} {voice -} {- a}}
+
 test messagestore-reply-body-missing-target {a reply whose target is absent has no reply_body} \
     {*}$ms_common \
     -body {
