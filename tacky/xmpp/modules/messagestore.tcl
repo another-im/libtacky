@@ -2126,6 +2126,12 @@ snit::type tacky_messagestore {
             AND chat_jid=$chatJid AND kind='message'}
     }
 
+    # The chat's oldest message's stamp, "" for none.
+    method minTimestamp {chatJid} {
+        One $db {SELECT MIN(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message'}
+    }
+
     # chat_jid -> newest server_id-bearing timestamp; one chat or every chat.
     # A message a run counts (chat_unreadable_msg) is the archive's as much
     # as a stored one: the catch-up walks on from it, not back over it.

@@ -64,6 +64,8 @@ snit::type tacky_message {
     option -client -readonly yes
 
     component messagestore -public messagestore
+    # A 1:1 chat's history from the contact's own archive (gwhistory.tcl).
+    component gwhistory -public gwhistory
 
     variable client
     variable PendingRetry
@@ -277,6 +279,8 @@ snit::type tacky_message {
             -store [$client store] -account [$client account_id] -client $client \
             -invitecmd [mymethod InviteContent] \
             -sendertrustcmd [mymethod SenderUntrusted]
+        install gwhistory using tacky_gwhistory $self.gwhistory \
+            -client $client -message $self
         array set PendingRetry {}
         array set ActiveTags {}
         array set TagCalls {}
@@ -355,6 +359,7 @@ snit::type tacky_message {
         catch {$client pubsub unhandler urn:xmpp:mds:displayed:0}
         if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
         if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
+        catch {$gwhistory destroy}
         catch {$messagestore destroy}
     }
 
@@ -473,6 +478,11 @@ snit::type tacky_message {
         return 1
     }
 
+    # The number of the sync for $jid in flight, "" for none.
+    method CatchupRun {jid} {
+        expr {[dict exists $CatchupInFlight $jid] ? [dict get $CatchupInFlight $jid] : ""}
+    }
+
     # Whether run $run of the sync for $jid is still the one in flight.
     method CatchupCurrent {jid run} {
         expr {[dict exists $CatchupInFlight $jid]
@@ -529,6 +539,9 @@ snit::type tacky_message {
             $client emit message <CatchupDone> -jid $jid -count $count
         }
         if {[string match {*\?join} $jid]} { $self FlushRoomRetry $jid }
+        # The chats opened this run fill from their contacts' archives now
+        # that ours has landed (gwhistory.tcl); not on a drop's settling.
+        if {$jid eq "" && $Live} { $gwhistory afterCatchup }
     }
 
     # Whether the forward walk may ask the page after $last, or must stop:
@@ -1305,6 +1318,8 @@ snit::type tacky_message {
             set FirstWalkTimer ""
         }
         set FirstWalkLive 0
+        # The chats opened so far fill again on the next connection.
+        $gwhistory reset
         # The query settles these itself, but not until the session is back -
         # too long to leave a sync showing as running.
         $self SettleStale
@@ -5002,6 +5017,7 @@ snit::type tacky_message {
         set chatJid $opts(-chat)
         if {$chatJid ne ""} { set chatJid [jid norm $chatJid] }
         set n [$messagestore clearChat $chatJid]
+        $gwhistory forget $chatJid
         $client emit message <Cleared> -jid $chatJid
         $client emit chatlist <Changed>
         return $n
@@ -5700,6 +5716,9 @@ snit::type tacky_message {
         set localMessages [dict get $local messages]
         set bounded [dict get $local bounded]
         set hasCursor [expr {$before ne "" || $after ne ""}]
+        # A chat opened: what its contact's archive holds past our newest
+        # row fills in (gwhistory.tcl).
+        if {!$hasCursor && [GatewayScope $scope]} { $gwhistory opened $chatJid }
 
         # Return local immediately when it satisfies the request. Trigger
         # MAM only when there's a cursor to anchor the fill - initial
@@ -5726,8 +5745,27 @@ snit::type tacky_message {
             }
         }
 
+        # Below what our own archive holds for a chat whose contact keeps
+        # an archive of its own: the page is the contact's (gwhistory.tcl).
+        if {$before ne "" && ![llength $localMessages] && !$bounded
+                && [GatewayScope $scope] && [$gwhistory beyondFloor $chatJid $before]} {
+            $gwhistory back $chatJid $before $limit $scope [mymethod TagLive $tag] $callback
+            return
+        }
+
         $self QueryServer $chatJid $before $after $limit $callback $onerror \
             $tag $bounded 0 $scope
+    }
+
+    # Whether a `history` scope takes the contact's archive: every row, or
+    # the timeline; a thread's page is our archive's alone.
+    proc GatewayScope {scope} {
+        expr {![llength $scope] || [lindex $scope 0] eq ""}
+    }
+
+    # Whether a call under $tag still waits for its answer.
+    method TagLive {tag} {
+        expr {$tag eq "" || [info exists ActiveTags($tag)]}
     }
 
     # Fire one MAM page anchored on the nearest citizen in the queried
@@ -5862,6 +5900,15 @@ snit::type tacky_message {
             # an empty page and stops paging with them still unseen.
             if {$wasBounded} {
                 set local [$self GetLocal $chatJid $before $after $limit $scope]
+            }
+            # Our archive has nothing older for the chat. When its contact
+            # keeps an archive and nothing stored is left to show, the page
+            # comes from there (gwhistory.tcl).
+            if {$direction eq "older" && !$cancelled && [GatewayScope $scope]
+                    && [$gwhistory ownFloor $chatJid $before]
+                    && ![llength [dict get $local messages]]} {
+                $gwhistory back $chatJid $before $limit $scope [mymethod TagLive $tag] $callback
+                return
             }
         } else {
             $self PlaceFarEdgeHole $chatJid $parsed $direction
@@ -6385,11 +6432,11 @@ snit::type tacky_message {
     # verdict (so callers can reason about the true archive span when
     # placing/sweeping holes) and `toStore` the new message dicts to
     # persist in one store call.
-    method IngestMamBatch {chatJid mamResult} {
+    method IngestMamBatch {chatJid mamResult {gateway 0}} {
         set parsed {}
         set toStore {}
         foreach resultNode [dict get $mamResult messages] {
-            set r [$self ParseResultNode $resultNode $chatJid]
+            set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
             lappend parsed $r
             if {[$self ApplyPatchVerdict $chatJid $r]} continue
             switch [dict get $r verdict] {
@@ -6413,8 +6460,12 @@ snit::type tacky_message {
     # CatchupPage), keyed by the room's stanza-id in it, as the room's
     # archive and its live copy are -- our archive's id is no cursor into
     # the room's -- and ours as SubscribedOwnId tells.
-    method ParseResultNode {resultNode chatJid {roomCopy 0}} {
-        set serverId [xsearch $resultNode -get @id]
+    #
+    # $gateway 1: a page of the contact's own archive (gwhistory.tcl): its
+    # result id is that archive's, no stanza-id of ours, so the message is
+    # keyed by its own ids alone and never by the id.
+    method ParseResultNode {resultNode chatJid {roomCopy 0} {gateway 0}} {
+        set serverId [expr {$gateway ? "" : [xsearch $resultNode -get @id]}]
         set fwdNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
         set ts [ParseTimestamp \
             [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]

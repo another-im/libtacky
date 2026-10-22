@@ -918,6 +918,40 @@ before 2026-10-12; `test_messagestore.tcl`'s
 `messagestore-id-lookups-take-the-indexes-not-the-chat` counts the VM's
 instructions.
 
+**History from a contact's own archive (since 1.1.0-rc2).** gwhistory.tcl
+(`tacky_gwhistory`, the message module's `gwhistory` component) reads a 1:1
+chat's history from the contact's JID when that JID answers XEP-0313: a
+gateway's user (XEP-0100), whose gateway serves the other network's history
+there. Generic: no domain or gateway is named; the signal is caps
+`peerHas $jid urn:xmpp:mam:2` (clients do not advertise MAM; bare-JID
+disco#info is not used, since servers answer it with the account's own MAM
+feature), or `has 1` kept from an earlier answer; rooms, PMs, our own JID
+and contacts the stranger rule drops are never asked. Backward: OnFetch's
+terminal `complete` page going older calls `ownFloor` (records `floor`, the
+stamp below which our archive has nothing), and when nothing stored is left
+to answer, `back` pages the contact (`end` = cursor - 1 us with
+`<before/>`, then `<before>oldest_id`; up to 3 pages through duplicates;
+`back_done` on complete); `history -before` at or under `floor` with
+nothing stored and no hole goes to `back` directly. Forward: a cursorless
+`history` calls `opened`; `fill` asks `start` = newest stored - 1 s plus
+RSM `<after>newest_id`, at most 4 pages of 50, once per chat per connection
+(`reset` at OnDisconnect), inside `CatchupStart`/`CatchupSettled` for the
+chat jid (the host's `<CatchupStarted>`/`<CatchupDone> -count`); during
+the account catch-up it waits, and `CatchupSettled ""` (while `Live`) runs
+`afterCatchup` for the last 8 opened chats. Pages go through
+`IngestMamBatch $chat $res 1` -> `ParseResultNode ... gateway 1`, which
+passes `-server_id ""`: the contact archive's result id never becomes a
+server_id, a cursor, or a hole bound, and neither walk adds or sweeps holes.
+Dedup is the store's `IsDuplicate` (origin-id/@id + from_jid + resource; our
+own id for ours), which works because the gateway gives archived messages
+their live ids. forbidden, feature-not-implemented, not-allowed,
+registration-required set `off_until` (a day); item-not-found clears the id
+cursor; anything else falls back quietly to what is stored. State is
+module_state `gwhistory`/<chat> (a Tcl dict), dropped by `clear_history`.
+Limit: a message missing between two stored ones (above our archive's start
+and below the newest row) is not found by either walk.
+`tests/client/test_message_gateway_history.tcl` is the suite.
+
 **Stickers (XEP-0449 0.2.0, 1.0.6).** stickers.tcl keeps the account's
 packs in two tables made in place (STICKER_SQL, and chat_message's
 `sticker`/`sticker_pack` in STICKER_COLUMNS), so the version stays 5 and a

@@ -131,3 +131,19 @@ Per-account events carry `acc`. To get the current state instead of waiting
 for a change, call a getter or the module's `pull`:
 
     ["conn", "pull", {"acc": "me@host", "event": "State"}]
+
+## History from a gateway's contacts
+
+Some contacts keep an archive of their own: a gateway's users (XEP-0100)
+can answer XEP-0313 at their own JID, with the history of the other
+network. libtacky reads it with nothing for the host to do:
+
+- Paging back with `message history -before` past the oldest message your
+  server's archive holds goes on in the contact's archive.
+- Opening a chat (a `message history` with no cursor) fills in, from the
+  contact's archive, what came after the newest message held. The fill
+  runs inside `message <CatchupStarted>` and `<CatchupDone>` for that
+  chat, so reload the open chat on `<CatchupDone>` as after a catch-up.
+
+A message both archives hold is stored once. A contact that refuses its
+archive is left alone for a day.
