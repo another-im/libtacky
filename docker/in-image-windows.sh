@@ -4,8 +4,9 @@
 #
 #   1. platforms/windows.mk libtacky-win: LibreSSL and the tacky-core and
 #      tacky-omemo staticlibs cross-built with MinGW-w64, then the
-#      Makefile's win-lib -> dist/libtacky-win.a (no a/v: Windows is
-#      webrtc-only since 2026-10-05)
+#      Makefile's win-lib -> dist/libtacky-win.a (Windows is webrtc-only
+#      since 2026-10-05; the archive carries the binding tacky::media::rtc,
+#      which opens the DLL of step 2 by path)
 #   2. tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc
 #      implementation of the media header, clang-cl over the MSVC CRT that
 #      xwin lays down -> dist/libtackymedia_webrtc-win.dll
@@ -48,6 +49,12 @@ if [ "$goal" != webrtc ]; then
     [ "$goal" = deps ] && exit 0
     echo "==> the archive (platforms/windows.mk libtacky-win)"
     "${winmk[@]}" libtacky-win
+    # The media binding is in the archive (anotherim-js #33: without it
+    # `-media-backend webrtc` found no tacky::media::rtc and calls were
+    # unavailable). nm's output is read whole, as objdump's below.
+    nm_out=$(x86_64-w64-mingw32-nm dist/libtacky-win.a 2>/dev/null)
+    grep -q ' T Tackymedia_Init$' <<<"$nm_out" \
+        || { echo "in-image-windows.sh: dist/libtacky-win.a has no Tackymedia_Init (tacky::media::rtc)" >&2; exit 1; }
     [ "$goal" = lib ] && { ls -l dist/libtacky-win.a; exit 0; }
 fi
 

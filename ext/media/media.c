@@ -76,7 +76,10 @@
  * with Tcl_CreateFileHandler and each readable drains the queue with
  * tacky_media_poll(b, 0), which never blocks -- so tacky_media_wakeup, for a
  * poll that waits, has nothing to wake. An implementation without a
- * descriptor is polled from a timer instead.
+ * descriptor is polled from a timer instead, and so is every one on
+ * Windows, where Tcl has no file handlers (tacky-media's poll_fd is -1
+ * there anyway); a library by path is opened with LoadLibraryW there (the
+ * dlfcn shim below).
  *
  * A refusal (a negative TACKY_MEDIA_E_*) is a Tcl error with -errorcode
  * {TACKY tacky::media::rtc <code> <NAME>}, NAME the code without its prefix
@@ -93,11 +96,90 @@
 #include "../common.h"
 #include "tacky_media.h"
 
-#include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+/* MinGW has no <dlfcn.h>: the four calls this file makes, over Win32. The
+ * path is UTF-8 (a Tcl string) and goes to LoadLibraryW as UTF-16, so an
+ * install path outside the ANSI code page still loads, its slashes made
+ * backslashes as LoadLibrary asks. RTLD_NODELETE has
+ * no flag here: a library is simply never freed, as the dlopen'd one never
+ * is on the other platforms (see FinishClose). The flags are accepted and
+ * ignored. */
+#  define WIN32_LEAN_AND_MEAN 1
+#  include <windows.h>
+#  define RTLD_NOW 0
+#  define RTLD_LOCAL 0
+#  define RTLD_NODELETE 0
+
+static char dlMessage[400];
+
+static void
+DlSetError(const char *what)
+{
+    DWORD code = GetLastError();
+    char text[300];
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code,
+                             0, text, (DWORD) sizeof text, NULL);
+    while (n > 0 && (text[n - 1] == '\r' || text[n - 1] == '\n' || text[n - 1] == ' ')) n--;
+    text[n] = '\0';
+    snprintf(dlMessage, sizeof dlMessage, "%.80s: %s (error %lu)", what,
+             n > 0 ? text : "unknown error", (unsigned long) code);
+}
+
+static void *
+dlopen(const char *path, int flags)
+{
+    int n;
+    wchar_t *wide;
+    HMODULE h;
+    (void) flags;
+    n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (n <= 0) {
+        DlSetError("the library path is not UTF-8");
+        return NULL;
+    }
+    wide = (wchar_t *) Tcl_Alloc((size_t) n * sizeof *wide);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
+    /* A Tcl path has forward slashes (file join, file normalize), and
+     * LoadLibrary asks for backslashes. */
+    for (int i = 0; i < n; i++) {
+        if (wide[i] == L'/') wide[i] = L'\\';
+    }
+    h = LoadLibraryW(wide);
+    if (h == NULL) DlSetError(path);
+    Tcl_Free((char *) wide);
+    return (void *) h;
+}
+
+static void *
+dlsym(void *lib, const char *name)
+{
+    FARPROC f = GetProcAddress((HMODULE) lib, name);
+    void *p;
+    memcpy(&p, &f, sizeof p);
+    return p;
+}
+
+/* Never FreeLibrary: what RTLD_NODELETE gives the other platforms. */
+static int
+dlclose(void *lib)
+{
+    (void) lib;
+    return 0;
+}
+
+static const char *
+dlerror(void)
+{
+    return dlMessage;
+}
+#else
+#  include <dlfcn.h>
+#endif
 
 #define PKG "tacky::media::rtc"
 #define PKG_VERSION "0.1"
@@ -621,6 +703,7 @@ static void FinishClose(Backend *be);
  * queue, and the descriptor stays readable until it does: its handler is
  * taken away until the round is over, or the nested loop would find it
  * readable on every pass and never end. */
+#ifndef _WIN32
 static void
 OnReadable(void *cd, int mask)
 {
@@ -635,6 +718,7 @@ OnReadable(void *cd, int mask)
     }
     (void) Dispatch(be);
 }
+#endif
 
 /* An implementation without a descriptor, polled every POLL_MS. A round
  * that finished a close has freed `be`: nothing touches it then. */
@@ -664,10 +748,12 @@ Dispatch(Backend *be)
         FinishClose(be);
         return 1;
     }
+#ifndef _WIN32
     if (be->muted) {
         be->muted = 0;
         Tcl_CreateFileHandler(be->fd, TCL_READABLE, OnReadable, be);
     }
+#endif
     return 0;
 }
 
@@ -679,7 +765,9 @@ static void
 FinishClose(Backend *be)
 {
     Unregister(be);
+#ifndef _WIN32
     if (be->fd >= 0 && !be->muted) Tcl_DeleteFileHandler(be->fd);
+#endif
     if (be->timer) Tcl_DeleteTimerHandler(be->timer);
     be->timer = NULL;
     be->api->tacky_media_close(be->b);
@@ -805,11 +893,18 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Tcl_IncrRefCount(be->command);
     be->fd = be->api->tacky_media_poll_fd(be->b);
     Register(be);
+#ifdef _WIN32
+    /* Tcl has no file handlers on Windows, and tacky-media gives no
+     * descriptor there (poll_fd is -1): the timer always. */
+    be->fd = -1;
+    be->timer = Tcl_CreateTimerHandler(POLL_MS, OnTimer, be);
+#else
     if (be->fd >= 0) {
         Tcl_CreateFileHandler(be->fd, TCL_READABLE, OnReadable, be);
     } else {
         be->timer = Tcl_CreateTimerHandler(POLL_MS, OnTimer, be);
     }
+#endif
     Tcl_SetObjResult(interp, atcl_handle_new(Handles(interp), be));
     return TCL_OK;
 }

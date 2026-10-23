@@ -790,10 +790,12 @@ ios-lib:
 # What Windows shares with Android: the dependency set and where it comes
 # from (platforms/windows.mk builds LibreSSL and the Rust FFI, tacky-crypto
 # and ratchet archives and calls this target with their paths, under the WIN_* names
-# below), and no a/v in the archive: Windows is webrtc-only since 2026-10-05,
-# its media libtackymedia_webrtc.dll beside the executable
-# (docker-windows), whose binding this archive does not carry yet, so the
-# shim is compiled with -DTACKY_WITHOUT_AV. Until then the
+# below), and the media binding without an implementation: Windows is
+# webrtc-only since 2026-10-05, its media libtackymedia_webrtc.dll beside the
+# executable (docker-windows), opened by path through tacky::media::rtc
+# (ext/media/media.c with -DTACKYMEDIA_NO_LINKED, in the archive since
+# anotherim-js #33, 2026-10-24; the shim no longer compiled with
+# -DTACKY_WITHOUT_AV, so it registers Tackymedia_Init). Before 2026-10-05 the
 # archive carried rtc, rtcma and rtcmv over a static libdatachannel.
 #
 # What differs:
@@ -859,7 +861,7 @@ W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -DUSE_TCL_STUBS -DSTATIC_BUILD \
                 -O2 -fvisibility=hidden -Wall -Wextra
 
 W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
-              $(W_EXT_DIR)/libtackycrypto.a
+              $(W_EXT_DIR)/libtackycrypto.a $(W_EXT_DIR)/libtackymedia_ext.a
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -893,6 +895,16 @@ $(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycrypto.o
 
+# The media binding, as Android's: no implementation linked in,
+# libtackymedia_webrtc.dll opened by the path the host passes (-webrtc-lib),
+# through media.c's LoadLibraryW shim; polled from a timer (Tcl has no file
+# handlers on Windows). Without it `-media-backend webrtc` found no
+# tacky::media::rtc (anotherim-js #33).
+$(W_EXT_DIR)/libtackymedia_ext.a: $(EXT_SRC)/media/media.c $(EXT_COMMON_H)
+	mkdir -p $(@D)
+	$(W_CC) $(W_EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackymedia.o
+
 .PHONY: win-ext-libs
 win-ext-libs: $(W_EXT_LIBS)
 
@@ -911,7 +923,7 @@ WINDOWS_TCL_ARGS := \
     APP_EXCLUDE="$(APP_EXCLUDE)" \
     LIB_NAME=tacky \
     LIB_SHIM_SRC=$(abspath embed/tacky.c) \
-    EMBED_CFLAGS="-DTACKY_WITHOUT_AV" \
+    EMBED_CFLAGS="" \
     HOST_TCLSH=$(W_TCLSH) \
     BASEDIR=$(W_BASEDIR) \
     $(if $(WIN_DEPS_DIR),DEPSDIR=$(abspath $(WIN_DEPS_DIR)))

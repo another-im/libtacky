@@ -26,8 +26,11 @@
 # the MSVC CRT), beside the executable under the `webrtc` backend. The static
 # libdatachannel and the opus/libvpx sources this file built for the
 # archive's rtc, rtcma and rtcmv bindings went with that stack to the
-# tacky-media, and the archive carries no a/v (the Makefile's win-lib
-# compiles the shim with -DTACKY_WITHOUT_AV).
+# tacky-media. Since 2026-10-24 (anotherim-js #33) the archive carries the
+# DLL's binding, tacky::media::rtc (ext/media compiled with
+# -DTACKYMEDIA_NO_LINKED, the Makefile's win-lib, as Android's is), and the
+# shim calls its Init; until then it carried no a/v and `-media-backend
+# webrtc` found no binding. Nothing of the media stack is cross-built here.
 #
 # WHY A FILE OF ITS OWN, rather than targets in build.mk -- the reason
 # android.mk gives. build.mk `export`s OPENSSL_ROOT_DIR, OPENSSL_LIB_DIR,
