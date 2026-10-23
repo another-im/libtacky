@@ -1348,11 +1348,13 @@ snit::type tacky_message {
         if {[xsearch $stanza -get @type] eq "error" && !$isOwn} {
             set id [xsearch $stanza -get @id]
             if {$id ne ""} {
-                set condition [dict get [stanza_error $stanza] condition]
+                set serr [stanza_error $stanza]
+                set condition [dict get $serr condition]
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
-                $self MarkOutgoingFailed $chatJid $id $condition 1
+                # The server's own words, when it gave any, are kept with it.
+                $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
             return
         }
@@ -3341,6 +3343,7 @@ snit::type tacky_message {
         set stanza ""
         set status "pending"
         set failReason ""
+        set failText ""
         try {
             set stanza [$self BuildMessageStanza wire \
                 $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
@@ -3352,6 +3355,7 @@ snit::type tacky_message {
             jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
             set status "failed"
             set failReason "encrypt"
+            set failText $emsg
         }
 
         set msg [dict create \
@@ -3376,6 +3380,7 @@ snit::type tacky_message {
             encryption $encMode \
             omemo_profiles [StanzaProfiles $stanza] \
             fail_reason $failReason \
+            fail_text $failText \
             location $location \
             attachments $stickerAtts \
             sticker [expr {$sticker ne ""}] \
@@ -3625,7 +3630,8 @@ snit::type tacky_message {
             if {[dict getdef $att url ""] eq ""} {
                 $client file upload -id $ts -path [dict getdef $att path ""] -encrypt 0 \
                     -personal [$self IsSelfChat $chatJid] \
-                    -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i]
+                    -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
+                    -onerror [mymethod OnAlbumUploadError $chatJid $oid $ts $i]
                 return
             }
             incr i
@@ -3636,11 +3642,13 @@ snit::type tacky_message {
     # One file of an album is up: its url goes on its attachment, and the
     # next one follows. A file that failed fails the row; retry_upload
     # takes it up again from the first file still without a url.
-    method OnAlbumUploaded {chatJid oid ts i url} {
+    method OnAlbumUploadError {chatJid oid ts i err} {
+        $self OnAlbumUploaded $chatJid $oid $ts $i "" $err
+    }
+
+    method OnAlbumUploaded {chatJid oid ts i url {text ""}} {
         if {$url eq ""} {
-            $messagestore markUploadFailed $chatJid $oid
-            $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status failed -fail_reason upload
+            $self FailUpload $chatJid $oid $ts $text
             return
         }
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -4125,14 +4133,31 @@ snit::type tacky_message {
         $client file upload -id $ts -path $path \
             -encrypt [expr {$encMode eq "omemo"}] \
             -personal [$self IsSelfChat $chatJid] \
-            -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct]
+            -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
+            -onerror [mymethod OnUploadError $chatJid $oid $ts $path $att $encMode $direct]
+    }
+
+    # The file module's words for a failed upload (-onerror): the same end
+    # as OnUploadDone's with no url, the words kept on the row.
+    method OnUploadError {chatJid oid ts path att encMode direct err} {
+        $self OnUploadDone $chatJid $oid $ts $path $att $encMode $direct "" $err
+    }
+
+    # A row whose upload failed: failed, fail_reason `upload`, and the
+    # words it failed with kept as its `error` (Message) and told in the
+    # <Status>, so a host can say why rather than only that.
+    method FailUpload {chatJid oid ts {text ""}} {
+        $messagestore markUploadFailed $chatJid $oid $text
+        set extra [expr {$text ne "" ? [list -error $text] : {}}]
+        $client emit message <Status> -jid $chatJid \
+            -timestamp $ts -server_status failed -fail_reason upload {*}$extra
     }
 
     # An upload's end. One that failed because the server takes no upload
     # of this file (no service, or over its limit: UploadImpossible, known
     # now the probe has answered) goes direct where the chat allows, once
     # -- never again after a direct send that fell back to it ($direct 0).
-    method OnUploadDone {chatJid oid ts path att encMode direct url} {
+    method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
         if {$url eq "" && $direct && $path ne "" && [file isfile $path]
                 && [$self UploadImpossible [file size $path]]} {
             set target [$self DirectTarget $chatJid [file size $path] 1]
@@ -4143,14 +4168,12 @@ snit::type tacky_message {
                 return
             }
         }
-        $self OnUploaded $chatJid $oid $ts $att $encMode $url
+        $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
     }
 
-    method OnUploaded {chatJid oid ts att encMode url} {
+    method OnUploaded {chatJid oid ts att encMode url {text ""}} {
         if {$url eq ""} {
-            $messagestore markUploadFailed $chatJid $oid
-            $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status failed -fail_reason upload
+            $self FailUpload $chatJid $oid $ts $text
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -4390,7 +4413,8 @@ snit::type tacky_message {
         jlog warn "message to [dict get $msg chat_jid] oid=$oid: still waiting for\
             OMEMO keys after $passes connects; marking it not sent"
         dict unset ParkedPasses $oid
-        $self MarkOutgoingFailed [dict get $msg chat_jid] $oid encrypt
+        $self MarkOutgoingFailed [dict get $msg chat_jid] $oid encrypt 0 \
+            "no OMEMO keys for the recipient after $passes connections"
         return 1
     }
 
@@ -4407,7 +4431,8 @@ snit::type tacky_message {
             if {[$self IsWired [dict get $msg own_id]] || ![NeverLeft $msg]} continue
             jlog debug "OMEMO switched off for $jid: oid=[dict get $msg own_id] marked not sent"
             dict unset ParkedPasses [dict get $msg own_id]
-            $self MarkOutgoingFailed $chatJid [dict get $msg own_id] encrypt
+            $self MarkOutgoingFailed $chatJid [dict get $msg own_id] encrypt 0 \
+                "encryption was turned off before it could be sent"
         }
     }
 
@@ -4618,9 +4643,9 @@ snit::type tacky_message {
             # attempt counter here.
             jlog debug "RetrySend $chatJid oid=$oid: still NOT_READY, staying pending"
             return
-        } trap TACKY_OMEMO_TERMINAL {} {
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "RetrySend $chatJid oid=$oid: TERMINAL, marking failed"
-            $self MarkOutgoingFailed $chatJid $oid encrypt
+            $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
             return
         }
 
@@ -4729,7 +4754,7 @@ snit::type tacky_message {
             $client write $stanza
         } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
             jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
-            $self MarkOutgoingFailed $chatJid $oid too-large
+            $self MarkOutgoingFailed $chatJid $oid too-large 0 $emsg
         }
     }
 
@@ -4740,7 +4765,7 @@ snit::type tacky_message {
     # on the row and carried in the <Status> so the GUI picks the right
     # affordance (e.g. resend-as-plaintext). With `acked` a row our server
     # already acked fails too (a bounce, OnMessage).
-    method MarkOutgoingFailed {chatJid oid reason {acked 0}} {
+    method MarkOutgoingFailed {chatJid oid reason {acked 0} {text ""}} {
         if {$acked} {
             set row [$messagestore rowByOwnId $chatJid $oid]
             if {$row ne "" && [dict get $row server_status] eq ""
@@ -4749,11 +4774,12 @@ snit::type tacky_message {
                 return
             }
         }
-        set ts [$messagestore markFailed $chatJid $oid $reason $acked]
+        set ts [$messagestore markFailed $chatJid $oid $reason $acked $text]
         if {$ts eq ""} return
         $self ClearWired $oid
+        set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
-            -timestamp $ts -server_status failed -fail_reason $reason
+            -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
     }
 
     # revisions -chat $chatJid -timestamp $ts
@@ -5290,19 +5316,22 @@ snit::type tacky_message {
     # the row fails as it does for no copy, rather than stay `uploading`.
     method OnForwardCopyFailed {target oid ts err} {
         jlog warn "forward to $target: no plaintext copy of the share: $err"
-        $self OnForwardCopy $target $oid $ts {} {} {} ""
+        $self FailUpload $target $oid $ts "no plain copy of the file to send: $err"
     }
 
     method OnForwardCopy {target oid ts att header origBody path} {
         if {$path eq "" || ![file isfile $path]} {
-            $messagestore markUploadFailed $target $oid
-            $client emit message <Status> -jid $target \
-                -timestamp $ts -server_status failed -fail_reason upload
+            $self FailUpload $target $oid $ts "no plain copy of the file to send"
             return
         }
         $client file upload -id $ts -path $path -encrypt 0 \
             -personal [$self IsSelfChat $target] \
-            -command [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
+            -command [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody] \
+            -onerror [mymethod OnForwardUploadError $target $oid $ts]
+    }
+
+    method OnForwardUploadError {target oid ts err} {
+        $self FailUpload $target $oid $ts $err
     }
 
     # The second half of a forward whose media had to go up again (see
@@ -5311,9 +5340,7 @@ snit::type tacky_message {
     # the url been reusable. Mirrors OnUploaded's plaintext branch.
     method OnForwardUploaded {target oid ts att header origBody url} {
         if {$url eq ""} {
-            $messagestore markUploadFailed $target $oid
-            $client emit message <Status> -jid $target \
-                -timestamp $ts -server_status failed -fail_reason upload
+            $self FailUpload $target $oid $ts
             return
         }
         set share [dict replace $att url $url]

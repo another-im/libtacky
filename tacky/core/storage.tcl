@@ -310,6 +310,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         sticker        INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1)),
         sticker_pack   TEXT   NOT NULL DEFAULT '',
         sticker_pack_uri TEXT NOT NULL DEFAULT '',
+        -- Why a send failed, in the words of whatever refused it (FAIL_COLUMNS,
+        -- since 1.1): the upload's, the server's error <text/>, the
+        -- encryption's; '' when nothing said, and on every row not failed.
+        fail_text      TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -516,6 +520,12 @@ set ::tacky::core::storage::STICKER_COLUMNS {
     sticker      {INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1))}
     sticker_pack {TEXT NOT NULL DEFAULT ''}
     sticker_pack_uri {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's fail_text (HISTORY_SQL), added in place the same way
+# (1.1): the words a failed send was refused with (messagestore markFailed,
+# markUploadFailed), served as the row's `error`.
+set ::tacky::core::storage::FAIL_COLUMNS {
+    fail_text {TEXT NOT NULL DEFAULT ''}
 }
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
@@ -807,16 +817,18 @@ proc ::tacky::core::storage::Migrate {db path} {
         }
         # The invite columns (INVITE_COLUMNS), omemo_profiles
         # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS), location
-        # (LOCATION_COLUMNS) and the sticker's (STICKER_COLUMNS), NOT NULL
+        # (LOCATION_COLUMNS), the sticker's (STICKER_COLUMNS) and fail_text
+        # (FAIL_COLUMNS), NOT NULL
         # with a default; and the sticker packs' tables (STICKER_SQL).
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
+        variable FAIL_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
-                                   $STICKER_COLUMNS] {
+                                   $STICKER_COLUMNS $FAIL_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

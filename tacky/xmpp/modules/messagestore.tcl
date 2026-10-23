@@ -129,7 +129,7 @@ snit::type tacky_messagestore {
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
-                sticker_pack_uri}
+                sticker_pack_uri fail_text}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -343,7 +343,7 @@ snit::type tacky_messagestore {
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
-                            sticker_pack_uri)
+                            sticker_pack_uri, fail_text)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -351,7 +351,7 @@ snit::type tacky_messagestore {
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
                             $omemo_profiles, $unreadable, $notice, $location,
-                            $sticker, $sticker_pack, $sticker_pack_uri)}
+                            $sticker, $sticker_pack, $sticker_pack_uri, $fail_text)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -378,7 +378,7 @@ snit::type tacky_messagestore {
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles unreadable notice location
-                   sticker_pack sticker_pack_uri} {
+                   sticker_pack sticker_pack_uri fail_text} {
             dict set row $k [dict getdef $m $k ""]
         }
         # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
@@ -781,10 +781,13 @@ snit::type tacky_messagestore {
         return [::media_kinds $attachments $body]
     }
 
-    # A failed upload names itself (fail_reason `upload`); a direct
-    # transfer's caller then sets its own reason over it (setP2pRow).
-    method markUploadFailed {jid ownId} {
-        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload'
+    # A failed upload names itself (fail_reason `upload`), and keeps the
+    # words the transfer failed with ($text: the file module's, "file
+    # exceeds server limit (N > M)", an HTTP status); a direct transfer's
+    # caller then sets its own reason over it (setP2pRow).
+    method markUploadFailed {jid ownId {text ""}} {
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload',
+                fail_text=$text
             WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
         return
     }
@@ -820,7 +823,7 @@ snit::type tacky_messagestore {
     # setP2pRow cannot do: an empty value there means "unchanged".
     method clearFailReason {chatJid ts} {
         set timestamp [Int $ts]
-        $db eval {UPDATE chat_message SET fail_reason=''
+        $db eval {UPDATE chat_message SET fail_reason='', fail_text=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$timestamp}
         return
     }
@@ -843,15 +846,16 @@ snit::type tacky_messagestore {
 
     # Retry: a failed upload back to uploading, its reason gone with it.
     method markUploading {jid ownId} {
-        $db eval {UPDATE chat_message SET server_status='uploading', fail_reason=''
+        $db eval {UPDATE chat_message SET server_status='uploading', fail_reason='', fail_text=''
             WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='failed'}
         return
     }
 
     # An upload a restart cut off was never sent (an HTTP PUT does not
-    # resume): failed, and named so.
+    # resume): failed, and named so, in words too.
     method failStaleUploads {} {
-        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload'
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload',
+                fail_text='interrupted by a restart'
             WHERE account_id=$account AND kind='message' AND server_status='uploading'}
         return
     }
@@ -1785,7 +1789,7 @@ snit::type tacky_messagestore {
         set d $row
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
-                   sticker_pack sticker_pack_uri} { dict unset d $k }
+                   sticker_pack sticker_pack_uri fail_text} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2226,7 +2230,7 @@ snit::type tacky_messagestore {
     # Back to pending with the failure cleared, for a retry.
     method retryPending {chatJid ts} {
         set ts [Int $ts]
-        $db eval {UPDATE chat_message SET server_status='pending', fail_reason=''
+        $db eval {UPDATE chat_message SET server_status='pending', fail_reason='', fail_text=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
         return
     }
@@ -2235,8 +2239,9 @@ snit::type tacky_messagestore {
     # no row changed (none pending, so nothing to tell). With $acked a row our
     # server already took (server_status '') fails too: a bounce from the
     # peer's side comes after our server's ack.
-    method markFailed {chatJid ownId reason {acked 0}} {
-        $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason
+    method markFailed {chatJid ownId reason {acked 0} {text ""}} {
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason,
+                fail_text=$text
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId
               AND kind='message'
               AND (server_status='pending' OR ($acked AND server_status=''))}
@@ -2286,6 +2291,13 @@ snit::type tacky_messagestore {
         # Direction is a protocol fact: a message is ours iff it carries an
         # own_id, which ingest sets when it resolves the sender as us.
         dict set d is_outgoing [expr {[dict get $d own_id] ne ""}]
+        # Why a send failed, in words (fail_text): the row's `error`, absent
+        # when nothing said.
+        set failText [dict getdef $d fail_text ""]
+        dict unset d fail_text
+        if {$failText ne "" && [dict getdef $d server_status ""] eq "failed"} {
+            dict set d error $failText
+        }
         dict set d edited [expr {[dict get $d edited_ts] != 0}]
         dict set d retracted [expr {[dict get $d retracted] != 0}]
         if {([dict get $d edited] || [dict get $d retracted])

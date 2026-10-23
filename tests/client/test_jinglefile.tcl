@@ -419,6 +419,21 @@ test jinglefile-upload-fails-for-want-of-a-service-goes-direct {with the switch 
     list $before [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
 } -result {0 1 uploading}
 
+test jinglefile-upload-failure-keeps-its-words {an upload that fails keeps the file module's words: the row's error and the <Status>'s} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    tacky setting set -key file_transfer_p2p -value 0
+    set path [::ftt::write_file big.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    c file Abort $ts failed "file exceeds server limit (11534336 > 10485760)"
+    update
+    # As a host reads it: the row served, its fail_text as `error`.
+    set row [lindex [c message messagestore get ids $::ftt::RBARE [list $ts]] 0]
+    set status [lindex [::ftt::events c message <Status>] end]
+    list [dict get $row server_status] [dict get $row fail_reason] [dict getdef $row error -] \
+        [dict get $status -fail_reason] [dict getdef $status -error -]
+} -result {failed upload {file exceeds server limit (11534336 > 10485760)} upload {file exceeds server limit (11534336 > 10485760)}}
+
 test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} \
     {*}$::ftt::common -body {
     ::ftt::contacts

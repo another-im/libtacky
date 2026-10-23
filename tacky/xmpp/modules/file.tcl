@@ -105,7 +105,7 @@ catch {package require tacky::crypto}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
 #   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] \
-#       -command {cb $getUrl}                                  ;# "" on failure
+#       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
 #   $client file keep     -url U -command {cb $newUrl} [-onerror {cb $why}]
@@ -1662,14 +1662,16 @@ snit::type tacky_file {
     # --- Upload (XEP-0363) ----------------------------------------------
 
     method upload {args} {
-        array set opts {-id "" -path "" -command "" -encrypt 0 -personal 0}
+        array set opts {-id "" -path "" -command "" -onerror "" -encrypt 0 -personal 0}
         array set opts $args
         set id $opts(-id)
         set path $opts(-path)
         set cmd $opts(-command)
 
         set id [$self NewTransfer upload "" $id]
-        $self AddWaiter $id $cmd ""
+        # -onerror hears why a failed upload failed (Terminal's words);
+        # without it -command hears "" as before.
+        $self AddWaiter $id $cmd $opts(-onerror)
 
         if {![file isfile $path] || ![file readable $path]} {
             $self Terminal $id failed "file not readable"

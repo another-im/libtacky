@@ -7050,11 +7050,11 @@ test message-retrysend-omemo-without-extension \
 # =============================================================================
 
 test message-bounce-marks-failed-with-condition \
-    {an error echo of our message flips the row to failed with the stanza's condition} \
+    {an error echo of our message flips the row to failed with the stanza's condition and keeps its text} \
     {*}$msg_common \
     -body {
         set ::st {}
-        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] }}}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] [dict getdef $ev -error -] }}}
         # A bound, ready session, or the send waits for one instead of going out.
         $::_client conn configure -bound-jid user@example.com/res
         $::_client conn fire_ready 0
@@ -7076,8 +7076,10 @@ test message-bounce-marks-failed-with-condition \
         }]
         update idletasks
         set row [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end]
-        list [expr {$id ne ""}] [dict get $row server_status] [dict get $row fail_reason] [lrange $::st end-1 end]
-    } -result {1 failed policy-violation {failed policy-violation}}
+        # The server's own words are kept with the condition (since 1.1).
+        list [expr {$id ne ""}] [dict get $row server_status] [dict get $row fail_reason] \
+            [dict getdef $row error -] [lrange $::st end-2 end]
+    } -result {1 failed policy-violation {Messages from strangers are rejected} {failed policy-violation {Messages from strangers are rejected}}}
 
 test message-bounce-after-the-server-ack-still-fails-the-send \
     {a bounce from the peer's side fails a message our server already acked, and stores nothing of its own} \
