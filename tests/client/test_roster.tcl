@@ -406,6 +406,44 @@ test roster-accept-invite-approves-the-inviters-request {without pre-approval, t
 # from a user of a gateway in the roster at to or both is approved here,
 # asked back when we have not asked already, and told with -preauth 1.
 
+# The disco#info questions a transport user's subscribe asks of its
+# domain (roster IfGateway), answered: a domain in $gateways says it is a
+# gateway (XEP-0100), any other a plain server. Answered until none is
+# left, since an answer can lead to the next.
+proc roster_answer_disco {gateways} {
+    set answered {}
+    while 1 {
+        set more 0
+        foreach st [$::_client.conn get_written] {
+            if {[dict get $st tag] ne "iq" || [xsearch $st query -ns http://jabber.org/protocol/disco#info -get tag] eq ""} continue
+            set id [xsearch $st -get @id]
+            if {$id in $answered} continue
+            lappend answered $id
+            set to [xsearch $st -get @to]
+            set cat [expr {$to in $gateways ? "gateway" : "server"}]
+            set typ [expr {$to in $gateways ? "telegram" : "im"}]
+            $::_client.conn feed [j iq -type result -id $id -from $to {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category $cat -type $typ
+                }
+            }]
+            update idletasks
+            set more 1
+        }
+        if {!$more} break
+    }
+}
+
+# What went out but the disco questions: the presences.
+proc roster_written_presences {} {
+    lmap st [lsearch -all -inline -index 1 [lmap st [$::_client.conn get_written] {
+        list $st [dict get $st tag]
+    }] presence] {
+        set st [lindex $st 0]
+        list [dict get $st tag] [xsearch $st -get @type] [xsearch $st -get @to]
+    }
+}
+
 proc roster_tr_listen {} {
     set ::evs {}
     tacky listen roster <Subscribe> {apply {{ev} {
@@ -426,7 +464,8 @@ test roster-transport-user-subscribe-is-approved-and-asked-back \
         $_client.conn feed [j presence -type subscribe -from 222@gw.example.org/bridge]
         $_client.conn feed [j presence -type subscribe -from 333@tr.example.org]
         update idletasks
-        list [roster_written_types] $::evs
+        roster_answer_disco {gw.example.org tr.example.org}
+        list [roster_written_presences] $::evs
     } -result {{{presence subscribed 111@gw.example.org} {presence subscribe 111@gw.example.org} {presence subscribed 222@gw.example.org} {presence subscribe 222@gw.example.org} {presence subscribed 333@tr.example.org} {presence subscribe 333@tr.example.org}} {{111@gw.example.org subscribe 1} {222@gw.example.org subscribe 1} {333@tr.example.org subscribe 1}}}
 
 test roster-transport-user-already-asked-is-not-asked-again \
@@ -441,7 +480,8 @@ test roster-transport-user-already-asked-is-not-asked-again \
         $_client.conn clear
         foreach u {1 2 3} { $_client.conn feed [j presence -type subscribe -from $u@gw.example.org] }
         update idletasks
-        list [roster_written_types] [lmap e $::evs { lindex $e 2 }]
+        roster_answer_disco {gw.example.org}
+        list [roster_written_presences] [lmap e $::evs { lindex $e 2 }]
     } -result {{{presence subscribed 1@gw.example.org} {presence subscribed 2@gw.example.org} {presence subscribed 3@gw.example.org} {presence subscribe 3@gw.example.org}} {1 1 1}}
 
 test roster-transport-not-subscribed-is-a-request \
@@ -479,8 +519,35 @@ test roster-transport-user-blocked-is-not-approved \
         $_client.conn feed [j presence -type subscribe -from 5@gw2.example.org]
         $_client.conn feed [j presence -type subscribe -from 8@gw.example.org]
         update idletasks
-        list [roster_written_types] $::evs
+        roster_answer_disco {gw.example.org gw2.example.org}
+        list [roster_written_presences] $::evs
     } -result {{{presence subscribed 8@gw.example.org} {presence subscribe 8@gw.example.org}} {{9@gw.example.org subscribe 0} {5@gw2.example.org subscribe 0} {8@gw.example.org subscribe 1}}}
+
+test roster-transport-user-of-a-plain-server-is-a-request \
+    {a subscribed domain that is no gateway (no disco identity of category gateway), or that does not answer, vouches for nobody: its users' subscribes are questions} \
+    {*}$roster_common \
+    -body {
+        $::_client roster StoreItem [j item -jid plain.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid silent.example.org -subscription both]
+        roster_tr_listen
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from 1@plain.example.org]
+        update idletasks
+        roster_answer_disco {}
+        $_client.conn feed [j presence -type subscribe -from 2@silent.example.org]
+        update idletasks
+        set iq [lindex [lsearch -all -inline -index 0 [roster_written_types] iq] end]
+        # silent.example.org answers with an error.
+        foreach st [$::_client.conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq "silent.example.org"} {
+                $::_client.conn feed [j iq -type error -id [xsearch $st -get @id] -from silent.example.org {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+        }
+        update idletasks
+        list [roster_written_presences] $::evs
+    } -result {{} {{1@plain.example.org subscribe 0} {2@silent.example.org subscribe 0}}}
 
 test roster-transport-user-other-types-unchanged \
     {subscribed, unsubscribe and unsubscribed from a transport's user are told as before, and nothing is sent} \

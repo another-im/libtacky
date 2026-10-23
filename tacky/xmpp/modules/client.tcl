@@ -195,6 +195,13 @@ snit::type tacky_client {
     variable DurableAfter ""
     variable DurableTimer ""
     variable DurableCount 0
+    # A burst's commit failed on this stream (Durable, write): its stanzas
+    # were rolled back, and the session's count of what it handled still
+    # includes them, so no <a/> goes out again on this stream -- the next
+    # one would ack them too, and the server would drop them (the audit of
+    # 2026-10-23). The stream's resume offers the count made durable before
+    # it, and the server sends them again. Cleared on the next ready stream.
+    variable AckHeld 0
     typevariable DURABLE_EVERY 50
     typevariable DURABLE_MS 200
 
@@ -448,9 +455,16 @@ snit::type tacky_client {
         # OMEMO send's ratchet step, which a crash must not roll back under
         # a message the peer already has (the same key twice). A receipt, a
         # marker or a chat state stays in the burst.
+        # A commit that failed sends nothing: the row and the ratchet step
+        # it was to keep are rolled back, and the peer must not hold a
+        # message this store does not (the audit of 2026-10-23). The caller
+        # hears the error; nothing more is acked on this stream (AckHeld).
         if {[$store holding] && [CarriesContent $stanza]} {
             if {[catch {$store settle} err]} {
-                jlog error "write: the burst's commit failed: $err"
+                jlog error "write: the burst's commit failed, not sent: $err"
+                set AckHeld 1
+                return -code error -errorcode {TACKY store COMMIT} \
+                    "the store could not save the message: $err"
             }
         }
         $conn write $stanza
@@ -481,6 +495,7 @@ snit::type tacky_client {
 
     method OnReady {resumed} {
         set options(-jid) [$conn cget -bound-jid]
+        set AckHeld 0
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
         # renewed again (account.tcl OAuthTokenRejected). A backend without
         # the account module (a test's) has nothing to tell.
@@ -909,9 +924,11 @@ snit::type tacky_client {
             jlog error "durable: <Settling>: $err"
         }
         if {[catch {$store settle} err]} {
-            jlog error "durable: the burst's commit failed, nothing acked: $err"
+            jlog error "durable: the burst's commit failed, nothing acked on this stream: $err"
+            set AckHeld 1
             return
         }
+        if {$AckHeld} return
         if {[catch {$conn durable} err]} {
             jlog warn "durable: $err"
         }

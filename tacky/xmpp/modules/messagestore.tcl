@@ -784,12 +784,13 @@ snit::type tacky_messagestore {
     # A failed upload names itself (fail_reason `upload`), and keeps the
     # words the transfer failed with ($text: the file module's, "file
     # exceeds server limit (N > M)", an HTTP status); a direct transfer's
-    # caller then sets its own reason over it (setP2pRow).
+    # caller then sets its own reason over it (setP2pRow). Returns how many
+    # rows changed (0 or 1).
     method markUploadFailed {jid ownId {text ""}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload',
                 fail_text=$text
             WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
-        return
+        return [$db changes]
     }
 
     # A direct transfer's row (JINGLE-FT.md §3.3, §3.7): the fields given

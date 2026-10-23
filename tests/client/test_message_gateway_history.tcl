@@ -85,6 +85,8 @@ proc gw_answer {iq specs {complete true}} {
     foreach spec $specs {
         set own [dict getdef $spec own 0]
         set attrs [expr {$own ? [list -from $::acc -to $::peer] : [list -from $::peer -to $::acc]}]
+        # A spec may put other addresses on the message (from, to).
+        if {[dict exists $spec from]} { set attrs [list -from [dict get $spec from] -to [dict getdef $spec to $::acc]] }
         lappend ids [dict get $spec id]
         $::_client mam onResultMessage [j message -from $archive {
             j result -ns urn:xmpp:mam:2 -id [dict get $spec id] -queryid $qid {
@@ -253,6 +255,35 @@ test gwhistory-contact-without-mam-is-untouched \
         gw_answer [lindex [gw_iqs ""] end] {}
         list $::_hist [llength [gw_iqs $peer]] [gw_state]
     } -result {{} 0 {}}
+
+test gwhistory-contact-not-of-a-gateway-is-untouched \
+    {a contact advertising MAM who is no subscribed transport's user is never asked: its archive does not write our history} \
+    {*}$gw_common -body {
+        gw_online
+        # The contact on its own roster item, the gateway gone.
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription none]
+        $::_client roster StoreItem [j item -jid $peer -subscription both]
+        gw_store [list [gw_row [gw_ts 10] server_id s10]]
+        gw_history
+        gw_history -before [gw_ts 10]
+        gw_answer [lindex [gw_iqs ""] end] {}
+        list $::_hist [llength [gw_iqs $peer]] [gw_state]
+    } -result {{} 0 {}}
+
+test gwhistory-only-messages-between-the-contact-and-us-are-filed \
+    {the contact's archive speaks for this chat alone: a result from or to a third JID is dropped, ours to the contact and theirs to us are kept} \
+    {*}$gw_common -body {
+        gw_online
+        gw_store [list [gw_row [gw_ts 10] server_id s10 origin_id tg-111-10]]
+        gw_history -before [gw_ts 10]
+        gw_answer [lindex [gw_iqs ""] end] {}
+        gw_answer [lindex [gw_iqs $peer] end] [list \
+            [dict create id 3 mid tg-111-3 body forged stamp [gw_stamp 3] from mallory@evil.example to $acc] \
+            [dict create id 4 mid tg-111-4 body elsewhere stamp [gw_stamp 4] from $peer to bob@other.example] \
+            [dict create id 5 mid tg-111-5 body ours stamp [gw_stamp 5] own 1] \
+            [dict create id 6 mid tg-111-6 body theirs stamp [gw_stamp 6]]]
+        gw_bodies [dict get [$::_client message messagestore get latest $peer 50] messages]
+    } -result {ours theirs {row 1704103800000000}}
 
 test gwhistory-stranger-is-untouched \
     {a contact the stranger rule drops is not asked, whatever its caps say} \

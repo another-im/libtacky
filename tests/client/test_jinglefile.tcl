@@ -412,12 +412,25 @@ test jinglefile-upload-fails-for-want-of-a-service-goes-direct {with the switch 
     set path [::ftt::write_file f.bin 1000]
     set ts [c message send_file -chat $::ftt::RBARE -path $path]
     set before [llength [::ftt::sids c]]
-    # The probe has answered: no upload service. The upload ends unfinished.
+    # The probe has answered: no upload service. The upload fails so.
     set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
-    c file cancel -id $ts
+    c file Abort $ts failed "no upload service advertised by server"
     update
     list $before [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
 } -result {0 1 uploading}
+
+test jinglefile-cancelled-upload-is-not-sent-direct {an upload the user cancelled stays cancelled, whatever the server takes} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set path [::ftt::write_file g.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+    c file cancel -id $ts
+    update
+    list [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+} -result {0 failed}
 
 test jinglefile-upload-failure-keeps-its-words {an upload that fails keeps the file module's words: the row's error and the <Status>'s} \
     {*}$::ftt::common -body {

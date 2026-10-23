@@ -550,18 +550,70 @@ snit::type tacky_roster {
                 $self item -jid $bare {*}$nameArgs
                 $self subscribe -jid $bare
             } elseif {[$self TransportAsks $bare]} {
-                # A subscribed transport's user (XEP-0100): the gateway asks
-                # on its users' behalf, so approve, and ask back unless we
-                # already have or asked for their presence, so it ends at both.
-                set preauth 1
-                $self approve -jid $bare
-                set item [[$self S] roster_item [$self A] $bare]
-                if {$item eq "" || ([dict get $item subscription] ni {to both}
-                        && [dict get $item ask] ne "subscribe")} {
-                    $self subscribe -jid $bare
-                }
+                # A subscribed transport's user (XEP-0100): approved without a
+                # question only once the domain says it is a gateway (disco
+                # identity category gateway), which a plain server we happen
+                # to be subscribed to does not (the audit of 2026-10-23:
+                # otherwise anyone on that server became a contact, and a
+                # contact's file offer is fetched unasked). Asked as usual
+                # when it is not, or does not answer.
+                set domain [string range $bare [expr {[string first @ $bare] + 1}] end]
+                $self IfGateway $domain \
+                    [mymethod TransportApprove $bare $nick $status] \
+                    [mymethod Asked $bare $type_ $nick $status 0]
+                return
             }
         }
+        $self Asked $bare $type_ $nick $status $preauth
+    }
+
+    # A subscribed gateway's user asks (OnSubscription, IfGateway said
+    # yes): the gateway asks on its users' behalf, so approve, and ask back
+    # unless we already have or asked for their presence, so it ends at both.
+    method TransportApprove {bare nick status} {
+        $self approve -jid $bare
+        set item [[$self S] roster_item [$self A] $bare]
+        if {$item eq "" || ([dict get $item subscription] ni {to both}
+                && [dict get $item ask] ne "subscribe")} {
+            $self subscribe -jid $bare
+        }
+        $self Asked $bare subscribe $nick $status 1
+    }
+
+    # Whether $domain is a gateway (XEP-0100: a disco identity of category
+    # gateway), asked of it once a session and remembered: {*}$yes or
+    # {*}$no. No answer, or an error, is no.
+    variable Gateway -array {}
+    method IfGateway {domain yes no} {
+        if {[info exists Gateway($domain)]} {
+            {*}[expr {$Gateway($domain) ? $yes : $no}]
+            return
+        }
+        if {[catch {$client disco describe -jid $domain \
+                -command [mymethod OnGatewayInfo $domain $yes $no] \
+                -onerror [mymethod OnGatewayError $domain $no]}]} {
+            {*}$no
+        }
+    }
+
+    method OnGatewayInfo {domain yes no info} {
+        set gw 0
+        foreach id [dict getdef $info identities {}] {
+            if {[dict getdef $id category ""] eq "gateway"} { set gw 1; break }
+        }
+        set Gateway($domain) $gw
+        {*}[expr {$gw ? $yes : $no}]
+    }
+
+    method OnGatewayError {domain no args} {
+        set Gateway($domain) 0
+        {*}$no
+    }
+
+    # The rest of a subscription's handling once it is decided: a question
+    # asked again the same way within SubscribeRepeatMs is not said twice,
+    # then roster <Subscribe>.
+    method Asked {bare type_ nick status preauth} {
         # A subscribe asked again the same way, as a transport repeats
         # its contacts' pending requests on every login, is the same
         # question: said once per SubscribeRepeatMs.

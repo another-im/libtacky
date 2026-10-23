@@ -3530,7 +3530,7 @@ snit::type tacky_message {
         if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                 -to $target -path $opts(-path) -att $att \
                 -encrypt [expr {$encMode eq "omemo"}] \
-                -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $opts(-path)]]} {
+                -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $opts(-path) ""]]} {
             return $ts
         }
         $self StartUpload $chatJid $oid $ts $opts(-path) $att $encMode
@@ -3811,7 +3811,11 @@ snit::type tacky_message {
     # this build uploads, else the host is asked (<UploadNeeded>, and
     # `uploaded` finishes the row); `cancelled` or a refusal marks the row
     # failed, with `declined` as its reason when the peer said no.
-    method OnP2pOutcome {chatJid oid ts att encMode path outcome args} {
+    # $why: the words of the upload this direct send stands in for (an
+    # upload the server took no part of, OnUploadDone), "" for a send that
+    # went direct first. That upload is not tried again, and its words stay
+    # on the row should the direct send fail too.
+    method OnP2pOutcome {chatJid oid ts att encMode path why outcome args} {
         switch -- $outcome {
             ok {
                 lassign $args url sid peer
@@ -3819,7 +3823,7 @@ snit::type tacky_message {
             }
             failed {
                 lassign $args reason fallback
-                if {$fallback} {
+                if {$fallback && $why eq ""} {
                     if {[$self HostUploads]} {
                         $self StartUpload $chatJid $oid $ts $path $att $encMode 0
                     } else {
@@ -3830,17 +3834,23 @@ snit::type tacky_message {
                     }
                     return
                 }
-                $self MarkP2pSendFailed $chatJid $oid $ts $reason
+                if {$fallback} {
+                    # The upload it stood in for could not go: that is why.
+                    $self FailUpload $chatJid $oid $ts $why
+                    return
+                }
+                $self MarkP2pSendFailed $chatJid $oid $ts $reason $why
             }
-            cancelled { $self MarkP2pSendFailed $chatJid $oid $ts cancelled }
+            cancelled { $self MarkP2pSendFailed $chatJid $oid $ts cancelled $why }
         }
     }
 
-    method MarkP2pSendFailed {chatJid oid ts reason} {
-        $messagestore markUploadFailed $chatJid $oid
+    method MarkP2pSendFailed {chatJid oid ts reason {text ""}} {
+        $messagestore markUploadFailed $chatJid $oid $text
         $messagestore setP2pRow $chatJid $ts -fail_reason $reason
+        set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
-            -timestamp $ts -server_status failed -fail_reason $reason
+            -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
     }
 
     # uploaded -chat CHAT -timestamp TS -url URL: a host that PUT the bytes
@@ -4147,7 +4157,9 @@ snit::type tacky_message {
     # words it failed with kept as its `error` (Message) and told in the
     # <Status>, so a host can say why rather than only that.
     method FailUpload {chatJid oid ts {text ""}} {
-        $messagestore markUploadFailed $chatJid $oid $text
+        # Told only when a row changed: one retracted or moved on meanwhile
+        # is not failed now.
+        if {![$messagestore markUploadFailed $chatJid $oid $text]} return
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason upload {*}$extra
@@ -4157,15 +4169,22 @@ snit::type tacky_message {
     # of this file (no service, or over its limit: UploadImpossible, known
     # now the probe has answered) goes direct where the chat allows, once
     # -- never again after a direct send that fell back to it ($direct 0).
+    # A cancel (the user's) is never sent another way. The size is the
+    # upload's: under OMEMO the ciphertext's, the GCM tag's 16 bytes more,
+    # as file.tcl checks it against the server's limit.
     method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
-        if {$url eq "" && $direct && $path ne "" && [file isfile $path]
-                && [$self UploadImpossible [file size $path]]} {
-            set target [$self DirectTarget $chatJid [file size $path] 1]
-            if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
-                    -to $target -path $path -att $att \
-                    -encrypt [expr {$encMode eq "omemo"}] \
-                    -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path]]} {
-                return
+        if {$url eq "" && $direct && $text ne "cancelled" && $path ne "" && [file isfile $path]} {
+            set size [file size $path]
+            set wire [expr {$encMode eq "omemo" ? $size + 16 : $size}]
+            if {[$self UploadImpossible $wire]} {
+                set target [$self DirectTarget $chatJid $size 1]
+                if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
+                        -to $target -path $path -att $att \
+                        -encrypt [expr {$encMode eq "omemo"}] \
+                        -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path \
+                            [expr {$text ne "" ? $text : "the server takes no upload of this file"}]]]} {
+                    return
+                }
             }
         }
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
@@ -6562,6 +6581,24 @@ snit::type tacky_message {
             set from [xsearch $msgNode -get @from]
             if {![jid valid $from] || [jid norm [jid bare $from]] ne $room} {
                 jlog warn "MAM: $room's archive holds a message from '$from'; dropped"
+                return [dict create verdict drop timestamp $ts]
+            }
+        }
+        # A contact's own archive (gwhistory) speaks for this chat alone: a
+        # message between the contact and us, either way, and nothing else
+        # (the audit of 2026-10-23: a result "from" a third JID, or to
+        # someone else, is never filed here).
+        if {$gateway} {
+            set me [jid norm [jid bare [$client cget -jid]]]
+            set peer [jid norm [jid bare $chatJid]]
+            set from [xsearch $msgNode -get @from]
+            set to [xsearch $msgNode -get @to]
+            set fromBare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : ""}]
+            set toBare [expr {$to ne "" && [jid valid $to] ? [jid norm [jid bare $to]] : ""}]
+            set ok [expr {($fromBare eq $peer && $toBare in [list $me ""])
+                || ($fromBare eq $me && $toBare in [list $peer ""])}]
+            if {!$ok} {
+                jlog warn "MAM: $peer's archive holds a message from '$from' to '$to'; dropped"
                 return [dict create verdict drop timestamp $ts]
             }
         }

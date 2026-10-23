@@ -2797,7 +2797,11 @@ snit::type tacky_jinglefile {
     # the proxy resolves the host: a name it takes to its own loopback
     # reaches the proxy's host, which is that host's business. With
     # `file_transfer_p2p` "0" the address is still learnt (for that rule)
-    # but no listener is opened and no direct candidate offered.
+    # but no listener is opened and no direct candidate offered. "0" no
+    # longer keeps a file from going direct at all: since 1.1.0-rc3 it and
+    # unset both send direct only where the server takes no upload of the
+    # file (message.tcl DirectTarget), and then without our listener --
+    # the data channel and the peer's or the server's proxy candidates.
 
     # A peer's <transport/> of XEP-0260 that we can take: a sid, TCP.
     method S5bUsable {node} {

@@ -119,7 +119,8 @@ pair of participants; calls.tcl carries the legs, groupcall decides who
 calls whom. A file goes by HTTP upload unless `file_transfer_p2p` is "1"
 (message.tcl DirectTarget, since 1.1.0-rc3), or the server takes no upload
 of it (no XEP-0363 service, or over its limit), in a one-to-one chat with
-a contact. A direct file (jinglefile.tcl) tries the data channel, then
+a contact; "0" and unset alike leave only that fallback, "0" besides
+opening no SOCKS5 listener of ours. A direct file (jinglefile.tcl) tries the data channel, then
 SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
 on the address of the route to the server and only while a session wants
 it, none with `file_transfer_p2p` "0"), then IBB, each failure a

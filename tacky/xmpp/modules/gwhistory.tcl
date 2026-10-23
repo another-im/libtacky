@@ -140,6 +140,12 @@ snit::type tacky_gwhistory {
         set st [$self State $chat]
         if {[dict getdef $st off_until 0] > [clock seconds]} { return 0 }
         if {[$message StrangerBlocked $chat [j message -type chat -from $chat]]} { return 0 }
+        # Only a user of a transport we are subscribed to (XEP-0100): its
+        # archive is the gateway's, which relays the chat anyway. Any other
+        # contact advertising MAM would be writing our history -- our own
+        # messages at its dates, edits and retractions of ours (the audit
+        # of 2026-10-23).
+        if {[catch {$client roster transportUser [jid bare $chat]} tu] || !$tu} { return 0 }
         if {[dict getdef $st has 0]} { return 1 }
         if {[catch {$client caps peerHas $chat [list $NS]} has]} { return 0 }
         return $has

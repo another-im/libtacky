@@ -465,6 +465,42 @@ test client-burst-settles-before-a-send {a message of ours with a body settles t
         list $afterReceipt $afterBody [c.conn get_durables]
     } -result {1 0 1}
 
+# A burst's commit that fails rolls its writes back; the session's count
+# of what it handled still holds them, so no <a/> goes out again on that
+# stream -- the server sends them again on the next one, which the resume's
+# durable count asks for -- and a message of ours is not written past it
+# (the audit of 2026-10-23).
+test client-failed-commit-holds-the-acks-until-the-next-stream {after a burst's commit fails nothing is acked on the stream, even when a later commit succeeds; a ready stream lifts it} \
+    -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \
+    -body {
+        set db [[c store] db]
+        c.conn feed [j message -from a@example.org/x -type chat -id m1 {j body -body one}]
+        $db commit_hook {expr 1}
+        update idletasks
+        $db commit_hook {}
+        set failed [c.conn get_durables]
+        c.conn feed [j message -from b@example.org/x -type chat -id m2 {j body -body two}]
+        update idletasks
+        set held [c.conn get_durables]
+        c.conn configure -bound-jid [jid bare [c cget -jid]]/res
+        c.conn fire_ready 1
+        c.conn feed [j message -from b@example.org/x -type chat -id m3 {j body -body three}]
+        update idletasks
+        list $failed $held [c.conn get_durables]
+    } -result {0 0 1}
+
+test client-failed-commit-sends-no-message {a message of ours whose commit before it fails is not written, and the caller hears why} \
+    -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \
+    -body {
+        set db [[c store] db]
+        c.conn feed [j message -from a@example.org/x -type chat -id m1 {j body -body one}]
+        c.conn clear
+        $db commit_hook {expr 1}
+        set rc [catch {c write [j message -to a@example.org/x -type chat {j body -body reply}]} err opts]
+        $db commit_hook {}
+        list $rc [dict get $opts -errorcode] [llength [c.conn get_written]]
+    } -result {1 {TACKY store COMMIT} 0}
+
 test client-durable-stands-down-for-the-host {with ::tacky::durable_by_host set the client says nothing: the host's sync loop owns the receipt} \
     -setup [dict get $common -setup] -cleanup [concat [dict get $common -cleanup] {; unset -nocomplain ::tacky::durable_by_host}] \
     -body {
