@@ -1316,9 +1316,12 @@ test omemo-client-chat-state-is-told-again-when-the-versions-change {a device li
         }
     } -result {{{v2 legacy} romeo@montague.lit} {v2 romeo@montague.lit} {v2 {}}}
 
-# Notices (message.tcl): an OMEMO 0.3 session that comes into being with a
-# device of the chat under mode auto is told once in its history, so the
-# user sees a device written in 0.3 where OMEMO 2 was possible.
+# Notices (message.tcl): a device of the chat that writes to us in a new
+# OMEMO 0.3 session under mode auto is told in its history, so the user sees
+# a device writing 0.3 where OMEMO 2 was possible -- only the device a
+# message came from, and only the first of the chat in a connection (the
+# user's ruling of 2026-10-23); a session a send of ours starts is told
+# nothing.
 proc ::test::omemoclient::notices {} {
     set out {}
     foreach m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
@@ -1330,23 +1333,27 @@ proc ::test::omemoclient::notices {} {
     return $out
 }
 
-test omemo-client-legacy-session-we-start-is-a-notice-once {a send under mode auto to a device on the 0.3 list alone starts an OMEMO 0.3 session, told once in the chat as an omemo_session notice that is neither unread, notified nor the chat's preview} \
+test omemo-client-legacy-session-we-start-is-no-notice {a send under mode auto to a device on the 0.3 list alone starts an OMEMO 0.3 session and writes no notice} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
-        set ::_emitted {}
-        ::test::omemoclient::sendRomeo "first"
+        set s [::test::omemoclient::sendRomeo "first"]
         ::test::omemoclient::sendRomeo "second"
-        set n [lindex [lmap m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
-            if {[dict get $m content type] ne "omemo_session"} continue; set m }] 0]
-        list [::test::omemoclient::notices] [dict get $n content body] [dict get $n from_jid] \
-            [dict get $n is_outgoing] \
-            [c message messagestore unreadCount $::test::omemoclient::ROMEO] \
-            [dict get [c message messagestore lastMessage $::test::omemoclient::ROMEO] content body] \
-            [llength [lmap e $::_emitted { if {[lindex $e 1] ne "<Notify>"} continue; set e }]]
-    } -result [list [list [list out $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
-        "OMEMO 0.3 session started with $::test::omemoclient::ROMEO's device $::test::omemoclient::RDEV" \
-        {} 0 0 second 0]
+        list [lmap e [::test::omemoclient::shape $s] {lindex $e 0}] [::test::omemoclient::notices]
+    } -result {legacy {}}
+
+test omemo-client-send-to-several-legacy-devices-is-no-notice {a send under mode auto to a peer with several devices on the 0.3 list alone starts a session with each and writes no notice for any} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoDevice 4444
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343 4444] {}
+        set s [::test::omemoclient::sendRomeo "to all three"]
+        set e [lindex [::test::omemoclient::shape $s] 0]
+        list [llength [::test::omemoclient::shape $s]] [lindex $e 0] \
+            [lmap d [list $::test::omemoclient::RDEV 4343 4444] { expr {$d in [lindex $e 1]} }] \
+            [::test::omemoclient::notices]
+    } -result {1 legacy {1 1 1} {}}
 
 test omemo-client-omemo-2-session-is-no-notice {a send to a device on the OMEMO 2 list, alone or on both lists, starts no notice} \
     {*}$::test::omemoclient::common -body {
@@ -1374,13 +1381,73 @@ foreach ::mode {legacy modern} {
 }
 unset ::mode
 
-test omemo-client-legacy-key-exchange-is-a-notice-once {a peer's OMEMO 0.3 key exchange under mode auto starts a session told once as an omemo_session notice, direction in} \
+test omemo-client-legacy-key-exchange-is-a-notice-once {a peer's OMEMO 0.3 key exchange under mode auto starts a session told once as an omemo_session notice, direction in, that is neither unread, notified nor the chat's preview} \
     {*}$::test::omemoclient::common -body {
+        set ::_emitted {}
         ::test::omemoclient::romeoUpAndSends legacy "hello"
         c conn feed [::test::omemoclient::romeoSends "again"]
         ::test::omemoclient::settleClient
+        set n [lindex [lmap m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
+            if {[dict get $m content type] ne "omemo_session"} continue; set m }] 0]
+        list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
+            [dict get $n content body] [dict get $n from_jid] [dict get $n is_outgoing] \
+            [c message messagestore unreadCount $::test::omemoclient::ROMEO] \
+            [dict get [c message messagestore lastMessage $::test::omemoclient::ROMEO] content body] \
+            [llength [lmap e $::_emitted {
+                if {[lindex $e 1] ne "<Notify>"} continue
+                if {[dict getdef [dict get [lrange $e 2 end] -message] content type ""] ne "omemo_session"} continue
+                set e }]]
+    } -result [list [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] {hello again} \
+        "$::test::omemoclient::ROMEO's device $::test::omemoclient::RDEV started an OMEMO 0.3 session" \
+        {} 0 2 again 0]
+
+# A 0.3 message from romeo's device handle $h (device $dev), which has
+# learnt juliet's keys, fed to the client.
+proc ::test::omemoclient::legacyFrom {h text} {
+    variable JFULL; variable JBARE; variable ROMEO
+    set r [$h encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
+    if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
+    c conn feed [j message -from $ROMEO/garden -to $JFULL -type chat \
+            -id m[incr ::test::omemoclient::seq] {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 \
+            -namespace [::xmpp::client::omemo::ns legacy] -name OMEMO
+        j body -body "I sent you an OMEMO encrypted message but your client\
+            doesn't support OMEMO."
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemoclient::seq -by $JBARE
+    }]
+    settleClient
+}
+
+test omemo-client-legacy-devices-of-one-peer-are-one-notice {two devices of a peer that write to us in new OMEMO 0.3 sessions in one connection give one notice, for the first} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set h [::test::omemoclient::romeoDevice 4343]
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] {}
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        ::test::omemoclient::learnJuliet $h legacy
+        ::test::omemoclient::legacyFrom $::R "from the garden"
+        ::test::omemoclient::legacyFrom $h "from the orchard"
         list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
-    } -result [list [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] {hello again}]
+    } -result [list [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
+        {{from the garden} {from the orchard}}]
+
+test omemo-client-legacy-notice-again-after-a-reconnect {after a reconnect the next device of the chat writing in a new OMEMO 0.3 session is told again, a session from before the reconnect is not} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set h [::test::omemoclient::romeoDevice 4343]
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] {}
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        ::test::omemoclient::learnJuliet $h legacy
+        ::test::omemoclient::legacyFrom $::R "before"
+        c conn fire_disconnect "link lost"
+        ::test::omemoclient::up
+        ::test::omemoclient::legacyFrom $::R "after, same session"
+        ::test::omemoclient::legacyFrom $h "after, new device"
+        list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result [list [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy] \
+        [list in $::test::omemoclient::ROMEO 4343 legacy]] \
+        {before {after, same session} {after, new device}}]
 
 test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
     {*}$::test::omemoclient::common -body {

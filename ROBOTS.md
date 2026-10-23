@@ -407,9 +407,15 @@ re-emitted through `RefreshChatState` against `ChatShown`, the state the
 host was last told, from EmitTrustList, EmitRoomStatus and set_mode.
 A row's `notice` column (2026-10-12, added in place like
 `omemo_profiles`, NOTICE_COLUMNS) is a notice tacky writes into a chat,
-content type `omemo_session` so far: an OMEMO 0.3 session that came into
-being with a recipient's device under mode auto (omemo.tcl `LegacyStarted`,
-bus `omemo:<LegacySession>`, message.tcl `OnOmemoLegacySession`); never
+content type `omemo_session` so far: a recipient's device wrote to us in an
+OMEMO 0.3 session its key exchange started, under mode auto (omemo.tcl
+`LegacyStarted`, bus `omemo:<LegacySession>`, message.tcl
+`OnOmemoLegacySession`). Since 2026-10-23 (the user: "should be only one
+that we received message from, and only single message in session") only
+the `in` direction is told, and once per chat per connection (omemo.tcl
+`LegacyTold`, chat -> {jid device}, emptied in OnDisconnect); a session
+Plan starts from a 0.3 bundle for a send is told nothing, and `direction`
+stays on the wire, always `in`. Never
 unread, notified, a preview, a chat's recency or backed up. Suites that read
 a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 `::t::rows`, the integration listeners).

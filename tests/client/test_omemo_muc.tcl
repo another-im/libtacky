@@ -943,7 +943,7 @@ test omemo-muc-untrusted-member-device-is-read-and-flagged {a room message from 
         list [dict get $m content body] [dict getdef $m untrusted_sender 0] [::t::events <DecryptFailed>]
     } -result {{still read} 1 {}}
 
-test omemo-muc-legacy-sessions-are-notices-in-the-room {a room message under mode auto to members whose devices speak 0.3 alone starts a session with each, told once in the room as an omemo_session notice per device} \
+test omemo-muc-legacy-sessions-we-start-are-no-notices {a room message under mode auto to members whose devices speak 0.3 alone starts a session with each and writes no notice in the room} \
     {*}$::t::common -body {
         ::t::privateRoom legacy
         ::t::say "first"
@@ -954,7 +954,24 @@ test omemo-muc-legacy-sessions-are-notices-in-the-room {a room message under mod
             lappend out [list [dict get $r notice direction] [dict get $r notice jid] [dict get $r notice device]]
         }
         list [lsort $out] [::t::bodies]
-    } -result [list [lsort [list [list out $::t::MERC 21] [list out $::t::ROMEO 11] [list out $::t::ROMEO 12]]] {first second}]
+    } -result {{} {first second}}
+
+test omemo-muc-legacy-devices-writing-are-one-notice-in-the-room {two devices of a member writing to the room in new OMEMO 0.3 sessions under mode auto give one notice in the room, for the first, direction in} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::settle
+        foreach dev {11 12} {
+            ::t::learnJuliet $::t::H($::t::ROMEO,$dev) legacy
+            c conn feed [::t::groupchat $::t::H($::t::ROMEO,$dev) $::t::ROMEO romeo occ-romeo "from $dev" legacy]
+            ::t::settle
+        }
+        set out {}
+        foreach r [c message messagestore rows $::t::ROOM?join] {
+            if {[dict get $r notice] eq ""} continue
+            lappend out [list [dict get $r notice direction] [dict get $r notice jid] [dict get $r notice device]]
+        }
+        list $out [::t::bodies]
+    } -result [list [list [list in $::t::ROMEO 11]] {{from 11} {from 12}}]
 
 test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelope names no <to/> is refused: a group message must say the room (XEP-0384)} \
     {*}$::t::common -body {

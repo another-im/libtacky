@@ -60,9 +60,11 @@
 #   omemo:<SwitchedOff>         -jid J    the user turned OMEMO off for a
 #                     chat (a room by its bare JID): set_enabled 0
 #   omemo:<Devicelist>          -jid J -devices L   a peer's list changed
-#   omemo:<LegacySession>       -chat C -jid J -device D -direction out|in
-#                     an OMEMO 0.3 session started with a device of chat C
-#                     under mode auto (LegacyStarted)
+#   omemo:<LegacySession>       -chat C -jid J -device D -direction in
+#                     a device of chat C wrote to us in a new OMEMO 0.3
+#                     session under mode auto, the first of C to in this
+#                     connection (LegacyStarted); -direction is always `in`
+#                     since 1.1.1, kept for the notice's wire shape
 #
 # Storage: rows of module `omemo`, written as each change happens, since a
 # ratchet that moved in memory and not on disk is what a crash must not find;
@@ -1056,9 +1058,10 @@ snit::type tacky_omemo {
     variable Wiped {}
     variable Inventories {}
     variable InventorySerial 0
-    # The chat a plan is made for while encrypt_message makes it: where a 0.3
-    # session it starts is told (LegacyStarted).
-    variable NoticeChat ""
+    # The chats told of an OMEMO 0.3 session this connection (LegacyStarted):
+    # chat -> {jid device} of the device the notice named. Emptied on
+    # <Disconnect> (and so on a <Ready> that is no resume).
+    variable LegacyTold {}
     # Rooms we are in or joining, by room JID, as this connection knows them:
     #   members      bare JID -> affiliation, everyone who reads the room
     #   list         the member list: none, pending, complete, partial (some of
@@ -1511,7 +1514,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles} {
+                PostponedHeals PostponedBeats Rooms Bundles LegacyTold} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -2858,7 +2861,6 @@ snit::type tacky_omemo {
                         dict set Bundles $slot failed 1
                         continue
                     }
-                    if {$p eq "legacy"} { $self LegacyStarted $jid $dev out $NoticeChat }
                 }
                 lappend targets [list $jid $dev $p $sess]
             }
@@ -2887,17 +2889,26 @@ snit::type tacky_omemo {
         return [dict create status ok targets $targets left $left]
     }
 
-    # An OMEMO 0.3 session started with $jid's device $dev where there was
-    # none, by a send's plan (out) or by the device's key exchange (in): told
-    # to $chat as a notice (omemo:<LegacySession>, message.tcl) under mode
-    # auto, so the user sees a device written in 0.3 where :2 was possible.
-    # Not under a mode the user chose, not for our own devices, not for a send
-    # that is no message (a call's seal, a JET key: $chat "").
-    method LegacyStarted {jid dev direction chat} {
+    # An OMEMO 0.3 session came into being with $jid's device $dev by the
+    # device's key exchange reaching us, in a message to $chat: told to $chat
+    # as a notice (omemo:<LegacySession>, message.tcl) under mode auto, so the
+    # user sees a device writing in 0.3 where :2 was possible. Only the device
+    # a message came from, and only the first of a chat in this connection
+    # (LegacyTold; the user's ruling of 2026-10-23: "should be only one that
+    # we received message from, and only single message in session"); a
+    # session a send of ours starts from a 0.3 bundle is told nothing. Not
+    # under a mode the user chose, not for our own devices.
+    method LegacyStarted {jid dev chat} {
         if {$chat eq "" || $jid eq $accountJid} return
         if {[$self ModeOf $chat] ne "auto"} return
+        if {[dict exists $LegacyTold $chat]} {
+            jlog debug "OMEMO 0.3 session with $jid/$dev in $chat: not told,\
+                [join [dict get $LegacyTold $chat] /] was this connection"
+            return
+        }
+        dict set LegacyTold $chat [list $jid $dev]
         $client bus publish omemo:<LegacySession> -chat $chat -jid $jid \
-            -device $dev -direction $direction
+            -device $dev -direction in
     }
 
     # Whether a device of $jid proven to speak :2 cannot be written in it now:
@@ -3354,18 +3365,12 @@ snit::type tacky_omemo {
     # body and `extra` (SceSeal). A room's chat (room@service?join) is planned
     # by PlanRoom, and its envelope addressed to the room.
     method encrypt_message {chatJid plaintext {extra {}}} {
-        try {
-            if {[string match {*\?join} $chatJid]} {
-                set to [roomOf $chatJid]
-                set NoticeChat "$to?join"
-                set r [$self PlanRoom $to [$self ModeProfiles $to]]
-            } else {
-                set to [jid bare $chatJid]
-                set NoticeChat $to
-                set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
-            }
-        } finally {
-            set NoticeChat ""
+        if {[string match {*\?join} $chatJid]} {
+            set to [roomOf $chatJid]
+            set r [$self PlanRoom $to [$self ModeProfiles $to]]
+        } else {
+            set to [jid bare $chatJid]
+            set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
         }
         set out {}
         set ps [lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]]
@@ -4093,7 +4098,7 @@ snit::type tacky_omemo {
         if {$isMam} { set mamHadOmemo 1 }
         jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}]"
         if {$p eq "legacy" && [dict get $d session_new] && $status in {ok payload}} {
-            $self LegacyStarted $peerJid $dev in [expr {$sceGroup ? "$sceTo?join" : $peerJid}]
+            $self LegacyStarted $peerJid $dev [expr {$sceGroup ? "$sceTo?join" : $peerJid}]
         }
         # One empty message answers both XEP-0384's heartbeat (53 read with
         # none sent back) and a key exchange, which the sender repeats until

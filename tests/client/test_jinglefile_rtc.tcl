@@ -217,8 +217,9 @@ proc frt_last_update {who} { return [lindex [frt_updates $who] end] }
 
 proc frt_sids {who} { return [dict keys [$who jinglefile sessions]] }
 
-# The chat's message rows, without the OMEMO 0.3 session notices a warm-up
-# under mode auto leaves (omemo_session rows carry a notice and no message).
+# The chat's message rows, without the OMEMO 0.3 session notices a peer's
+# first 0.3 message under mode auto leaves (omemo_session rows carry a
+# notice and no message).
 proc frt_rows {who chat} {
     lmap row [$who message messagestore rows $chat] {
         if {[dict exists $row notice] && [dict get $row notice] ne ""} continue

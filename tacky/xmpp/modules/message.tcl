@@ -2553,14 +2553,16 @@ snit::type tacky_message {
     # wire its content (messagestore RowToDict, with an English `body`).
     # Never unread, notified, a chat's preview or its recency, nor backed
     # up; no ids and no sender (from_jid ''). One kind since 1.0.0-beta4:
-    #   omemo_session {jid J device D profile legacy direction out|in}
-    #     an OMEMO 0.3 session came into being with device D of J, a
-    #     recipient of the chat, where it had none, while the chat's mode is
-    #     auto (omemo.tcl LegacyStarted): `out` we started it from the
-    #     device's 0.3 bundle for a send, `in` its 0.3 key exchange did. So
-    #     the user sees a device written in 0.3: one that could speak OMEMO 2
-    #     but is reached in 0.3, or a new 0.3-only device. Once per session
-    #     start, not per message.
+    #   omemo_session {jid J device D profile legacy direction in}
+    #     device D of J, a recipient of the chat, wrote to us in an OMEMO
+    #     0.3 session its key exchange started where there was none, while
+    #     the chat's mode is auto (omemo.tcl LegacyStarted). So the user sees
+    #     a device writing in 0.3: one that could speak OMEMO 2 but writes
+    #     0.3, or a new 0.3-only device. Once per session start, not per
+    #     message, and since 1.1.1 once per chat per connection (the first
+    #     such device of the chat; the others are not told) and never for a
+    #     session a send of ours starts from a device's 0.3 bundle (before
+    #     that, `out`). `direction` is always `in`, kept for the wire.
     method OnOmemoLegacySession {args} {
         set chatJid [dict get $args -chat]
         set notice [dict create type omemo_session jid [dict get $args -jid] \
