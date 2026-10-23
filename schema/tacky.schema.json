@@ -8906,7 +8906,7 @@
         },
         "create_pack": {
           "kind": "request",
-          "doc": "Make a new sticker pack of image files on the host: each file read and checked as add reads one (a file that is not an image, empty or past 4 MiB is the error before anything is uploaded; the same image twice is one sticker), uploaded in turn by XEP-0363 as message send_file uploads, its <desc/> its name or else the file's name without the extension; the pack hashed (XEP-0449 §4.3.2, sha-256), kept, published to the account's own node as import_pack publishes, and <PacksChanged> follows. Answers the pack's id (StickerPack.id). A failed upload is the error and nothing is kept.",
+          "doc": "Make a new sticker pack of image files on the host: each file read and checked as add reads one (a file that is not an image, empty or past 4 MiB is the error before anything is uploaded; the same image twice is one sticker), uploaded in turn by XEP-0363 as message send_file uploads, its <desc/> its name or else the file's name without the extension; the pack hashed (XEP-0449 §4.3.2, sha-256), kept, published to the account's own node as import_pack publishes, and <PacksChanged> follows. Answers the pack's id (StickerPack.id). A failed upload is the error and nothing is kept. Since 1.1.2 <CreateProgress> tells how many files are uploaded, once before the first and after each.",
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8973,6 +8973,16 @@
         }
       },
       "events": {
+        "CreateProgress": {
+          "doc": "How far a create_pack has got, so a host can show \"Uploading n of m\": once when its files have been read and checked (done 0), then after each file is uploaded (done 1 to total); the answer follows the last. A failed upload is create_pack's error and no further event comes.",
+          "since": "1.1.2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "done": {"type": "int", "required": true, "doc": "The files uploaded so far."},
+            "name": {"type": "string", "required": true, "doc": "The pack's name, as create_pack was given it (trimmed)."},
+            "total": {"type": "int", "required": true, "doc": "The files to upload: the distinct images (the same image twice is one)."}
+          }
+        },
         "PacksChanged": {
           "doc": "The account's sticker packs changed: one imported, added to, removed, or taken from or dropped by its own node (another device's change); stickers packs has the new list.",
           "since": "1.0.0-beta2",

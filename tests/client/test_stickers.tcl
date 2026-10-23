@@ -939,6 +939,43 @@ test stickers-create-pack-refuses-before-uploading {no files, more than 120, a f
         list $out [lindex $r 0] [string match "*upload one.webp*" [lindex $r 1]] [tacky stickers packs -acc $acc]
     } -result {{1 1 1 1 1 0} error 1 {}}
 
+# The <CreateProgress> events emitted so far, as {done total name}.
+proc st_progress {} {
+    lmap e [lsearch -all -inline -index 1 $::_emitted <CreateProgress>] {
+        set d [lrange $e 2 end]
+        list [dict get $d -done] [dict get $d -total] [dict get $d -name]
+    }
+}
+
+test stickers-create-pack-tells-its-progress {create_pack emits CreateProgress once with done 0 before the first upload, then once after each upload with the count so far, total the distinct images; the answer follows the last (anotherim-js #39)} \
+    {*}$common -body {
+        set a [st_image p1.webp 4000 11]
+        set b [st_image p2.webp 4100 12]
+        set c [st_image p3.webp 4200 13]
+        st_stub_uploads
+        try {
+            st_call $::_client stickers create_pack -acc $acc -name " Many " \
+                -files [list [dict create path $a] [dict create path $b] [dict create path $a] [dict create path $c]]
+            set early [st_progress]
+            set r [st_wait]
+        } finally { st_unstub_uploads }
+        list $early [st_progress] [lindex $r 0] [llength $::st_uploads]
+    } -result {{{0 3 Many}} {{0 3 Many} {1 3 Many} {2 3 Many} {3 3 Many}} ok 3}
+
+test stickers-create-pack-progress-stops-at-a-failed-upload {a failed upload is create_pack's error and no CreateProgress follows the last file that went up} \
+    {*}$common -body {
+        set a [st_image q1.webp 4000 21]
+        set b [st_image q2.webp 4100 22]
+        st_stub_uploads
+        try {
+            lappend ::st_upload_fails $b
+            st_call $::_client stickers create_pack -acc $acc -name Broken \
+                -files [list [dict create path $a] [dict create path $b]]
+            set r [st_wait]
+        } finally { st_unstub_uploads }
+        list [st_progress] [lindex $r 0]
+    } -result {{{0 2 Broken} {1 2 Broken}} error}
+
 test stickers-create-pack-to-a-catalogue {create_pack -catalogue makes the node there with an open, persistent, publishers-only configuration, publishes the pack as item <id> and keeps nothing; a node already there (conflict) is taken, a refused configuration is asked again without max_items} \
     {*}$common -body {
         set a [st_image cat.webp]

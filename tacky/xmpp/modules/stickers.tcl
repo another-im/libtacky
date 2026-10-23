@@ -510,6 +510,9 @@ snit::type tacky_stickers {
             dict set img path $path
             lappend imgs $img
         }
+        # Progress, so a host can show "Uploading n of m" over a long make
+        # (anotherim-js #39): once now with done 0, then after each upload.
+        $client emit stickers <CreateProgress> -done 0 -total [llength $imgs] -name $name
         $self CreateNext $name $summary $catalogue $imgs {} $command $onerror
     }
 
@@ -531,6 +534,9 @@ snit::type tacky_stickers {
         lassign [ImageInfo [dict get $img bytes]] mime width height
         lappend items [NewItem $mime [dict get $img desc] [string length [dict get $img bytes]] \
             $width $height [dict get $img hash] $url]
+        set done [llength $items]
+        $client emit stickers <CreateProgress> -done $done \
+            -total [expr {$done + [llength $imgs] - 1}] -name $name
         $self CreateNext $name $summary $catalogue [lrange $imgs 1 end] $items $command $onerror
     }
 
