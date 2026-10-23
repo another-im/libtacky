@@ -61,9 +61,10 @@
 #                     chat (a room by its bare JID): set_enabled 0
 #   omemo:<Devicelist>          -jid J -devices L   a peer's list changed
 #   omemo:<LegacySession>       -chat C -jid J -device D -direction in
-#                     device D of J wrote a message to chat C in an OMEMO
-#                     0.3 session started this connection, under mode auto,
-#                     the first of J's devices to in C this connection
+#                     device D of J wrote its first message to chat C in an
+#                     OMEMO 0.3 session started since the client did, under
+#                     mode auto, the first of J's devices to in C this
+#                     connection
 #                     (LegacyStarted); -direction is always `in` since
 #                     1.1.1, kept for the notice's wire shape
 #
@@ -1059,11 +1060,14 @@ snit::type tacky_omemo {
     variable Wiped {}
     variable Inventories {}
     variable InventorySerial 0
-    # The OMEMO 0.3 sessions started this connection whose device has not
-    # written a message to us since, by our send's plan or its key exchange:
-    # {jid device} -> 1 (LegacyStarted). And who was told of one: {chat jid}
-    # -> the device the notice named, one notice per chat and sender. Both
-    # emptied on <Disconnect> (and so on a <Ready> that is no resume).
+    # The OMEMO 0.3 sessions started whose device has not written a message
+    # to us since, by our send's plan or its key exchange: {jid device} -> 1
+    # (LegacyStarted), kept across reconnects (a reply may come on the next
+    # connection) while the client lives, until the device is told or
+    # forgotten (ForgetDevice). And who was told of one: {chat jid} -> the
+    # device the notice named, one notice per chat and sender per
+    # connection, emptied on <Disconnect> (and so on a <Ready> that is no
+    # resume).
     variable LegacyPending {}
     variable LegacyTold {}
     # Rooms we are in or joining, by room JID, as this connection knows them:
@@ -1518,7 +1522,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyPending LegacyTold} {
+                PostponedHeals PostponedBeats Rooms Bundles LegacyTold} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -2897,9 +2901,10 @@ snit::type tacky_omemo {
         return [dict create status ok targets $targets left $left]
     }
 
-    # $jid's device $dev wrote a message to $chat in an OMEMO 0.3 session
-    # started this connection (LegacyPending: by our send's plan from its
-    # bundle, or by its key exchange): told to $chat as a notice
+    # $jid's device $dev wrote its first message to $chat in an OMEMO 0.3
+    # session started since the client did, on this connection or an
+    # earlier one (LegacyPending: by our send's plan from its bundle, or by
+    # its key exchange): told to $chat as a notice
     # (omemo:<LegacySession>, message.tcl) under mode auto, so the user sees
     # a device writing 0.3 where :2 was possible. Only a device a message
     # came from, and once per chat and sender per connection (LegacyTold; the
@@ -3276,6 +3281,7 @@ snit::type tacky_omemo {
             $self SetSession $jid $dev "" $q
             $self Save [list session $jid $dev $q]
         }
+        if {$p in {"" legacy}} { dict unset LegacyPending [list $jid $dev] }
         if {$p eq ""} { $self PutRow $jid $dev "" }
     }
 

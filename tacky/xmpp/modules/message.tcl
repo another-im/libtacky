@@ -2554,9 +2554,10 @@ snit::type tacky_message {
     # Never unread, notified, a chat's preview or its recency, nor backed
     # up; no ids and no sender (from_jid ''). One kind since 1.0.0-beta4:
     #   omemo_session {jid J device D profile legacy direction in}
-    #     device D of J, a recipient of the chat, wrote a message to us in
-    #     an OMEMO 0.3 session started this connection (by its key exchange,
-    #     or by our send from its 0.3 bundle), while the chat's mode is auto
+    #     device D of J, a recipient of the chat, wrote its first message to
+    #     us in an OMEMO 0.3 session started since the client did (by its key
+    #     exchange, or by our send from its 0.3 bundle, perhaps on an earlier
+    #     connection), while the chat's mode is auto
     #     (omemo.tcl LegacyStarted). So the user sees a device writing in
     #     0.3: one that could speak OMEMO 2 but writes 0.3, or a new 0.3-only
     #     device. Once per session start, not per message, and since 1.1.1

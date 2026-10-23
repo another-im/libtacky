@@ -1452,6 +1452,21 @@ test omemo-client-legacy-session-we-start-is-told-at-the-reply {a 0.3 session ou
         [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
         {first reply {second reply}}]
 
+test omemo-client-legacy-session-we-start-is-told-at-a-reply-after-a-reconnect {a 0.3 session our send started is still told when the device's first reply comes on the next connection} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
+        set s [::test::omemoclient::sendRomeo "first"]
+        set read [::test::omemoclient::readsAs $::R $s legacy]
+        $::R set_device_list $::test::omemoclient::JBARE legacy [list [c omemo device_id]]
+        c conn fire_disconnect "link lost"
+        ::test::omemoclient::up
+        set atReconnect [::test::omemoclient::notices]
+        ::test::omemoclient::legacyFrom $::R "reply"
+        ::test::omemoclient::legacyFrom $::R "second reply"
+        list $read $atReconnect [::test::omemoclient::notices]
+    } -result [list first {} [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]]]
+
 test omemo-client-legacy-key-transport-is-no-notice {a key transport from a new 0.3 device (a JET key, no message) writes no notice; the device's first message after it does} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
