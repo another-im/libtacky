@@ -2012,7 +2012,9 @@ snit::type tacky_messagestore {
     # The media browser's page (MEDIA.md §3): rows of $chatJid ("" for the
     # account) carrying media, newest first, $limit at a time; $kind "" for
     # any, `media` for image or video, else one kind; $before "" for the
-    # newest page, else the stamp to page back from.
+    # newest page, else the stamp to page back from. A sticker (sticker 1,
+    # whose media is `image` from its mime) is no media the chat shared:
+    # neither here nor in mediaCounts (anotherim-js #37).
     method mediaRows {chatJid kind limit {before ""}} {
         set limit [expr {max([Int $limit], 0)}]
         if {$chatJid eq ""} { unset chatJid }
@@ -2020,7 +2022,7 @@ snit::type tacky_messagestore {
         if {$before ne ""} { set beforeTs [Int $before] }
         lmap row [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND kind='message' AND retracted=0 AND media != ''
-              AND ($chatJid IS NULL OR chat_jid=$chatJid)
+              AND sticker=0 AND ($chatJid IS NULL OR chat_jid=$chatJid)
               AND ($kind IS NULL
                    OR ($kind='media' AND (instr(' '||media||' ', ' image ') > 0
                                        OR instr(' '||media||' ', ' video ') > 0))
@@ -2039,7 +2041,7 @@ snit::type tacky_messagestore {
         set media 0
         foreach kindSet [$db eval {SELECT media FROM chat_message
                 WHERE account_id=$account AND kind='message' AND retracted=0 AND media != ''
-                  AND ($chatJid IS NULL OR chat_jid=$chatJid)}] {
+                  AND sticker=0 AND ($chatJid IS NULL OR chat_jid=$chatJid)}] {
             set visual 0
             foreach word [split $kindSet " "] {
                 if {$word in $kinds} {

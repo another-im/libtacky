@@ -5671,7 +5671,7 @@
         },
         "media": {
           "kind": "request",
-          "doc": "A chat's messages with media of one kind, newest first.",
+          "doc": "A chat's messages with media of one kind, newest first. A sticker (a Message with sticker 1) is not listed, though its media is image (since 1.1.2).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5684,7 +5684,7 @@
         },
         "media_counts": {
           "kind": "request",
-          "doc": "How many rows of each media kind a chat has.",
+          "doc": "How many rows of each media kind a chat has, over the rows media lists: stickers are not counted (since 1.1.2).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

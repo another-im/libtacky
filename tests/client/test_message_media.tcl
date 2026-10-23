@@ -202,6 +202,31 @@ test media-counts \
              [dict get [tacky message media_counts -acc $acc -chat ""] image]
     } -result {2 1 1 1 2 3 3}
 
+test media-page-leaves-a-sticker-out \
+    {a sticker row (sticker 1, its media image from the mime) is in no page of message media, of any kind or of the account (anotherim-js #37)} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_store [list [mm_msg 8000000 sticker 1 sticker_pack pk1 \
+            attachments [list [mm_att https://x/s.webp image/webp]]]]
+        set row [$::_client message messagestore rowAt alice@example.com 8000000]
+        list [dict get $row media] [dict get $row sticker] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind image]] \
+             [mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind media]] \
+             [mm_stamps [tacky message media -acc $acc -chat "" -kind image]]
+    } -result {image 1 {7000000 6000000 5000000 4000000 3000000 1000000} {6000000 1000000} {6000000 3000000 1000000} {6000000 3500000 1000000}}
+
+test media-counts-leave-a-sticker-out \
+    {media_counts counts no sticker row, in the chat or over the account (anotherim-js #37)} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_store [list [mm_msg 8000000 sticker 1 sticker_pack pk1 \
+            attachments [list [mm_att https://x/s.webp image/webp]]]]
+        set c [tacky message media_counts -acc $acc -chat alice@example.com]
+        list [dict get $c image] [dict get $c media] \
+             [dict get [tacky message media_counts -acc $acc -chat ""] image]
+    } -result {2 3 3}
+
 
 test media-two-direct-offers-in-one-second-are-two-rows \
     {insert_p2p_offer twice from one sender in one second stores both offers, each its own row} \
