@@ -1316,12 +1316,12 @@ test omemo-client-chat-state-is-told-again-when-the-versions-change {a device li
         }
     } -result {{{v2 legacy} romeo@montague.lit} {v2 romeo@montague.lit} {v2 {}}}
 
-# Notices (message.tcl): a device of the chat that writes to us in a new
-# OMEMO 0.3 session under mode auto is told in its history, so the user sees
-# a device writing 0.3 where OMEMO 2 was possible -- only the device a
-# message came from, and only the first of the chat in a connection (the
-# user's ruling of 2026-10-23); a session a send of ours starts is told
-# nothing.
+# Notices (message.tcl): a device of the chat that writes a message to us in
+# an OMEMO 0.3 session started this connection, under mode auto, is told in
+# its history, so the user sees a device writing 0.3 where OMEMO 2 was
+# possible -- only a device a message came from, and once per chat and
+# sender per connection (the user's ruling of 2026-10-23); a session a send
+# of ours starts is told when its device writes back, not before.
 proc ::test::omemoclient::notices {} {
     set out {}
     foreach m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
@@ -1431,6 +1431,40 @@ test omemo-client-legacy-devices-of-one-peer-are-one-notice {two devices of a pe
         list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result [list [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
         {{from the garden} {from the orchard}}]
+
+test omemo-client-legacy-session-we-start-is-told-at-the-reply {a 0.3 session our send started from the device's bundle is told when the device's reply comes, once: no notice at the send, one at its first reply, none at the second} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
+        set s [::test::omemoclient::sendRomeo "first"]
+        set atSend [::test::omemoclient::notices]
+        # Romeo reads it, so his reply rides the session we started: no key
+        # exchange, nothing new on our side.
+        set read [::test::omemoclient::readsAs $::R $s legacy]
+        $::R set_device_list $::test::omemoclient::JBARE legacy [list [c omemo device_id]]
+        ::test::omemoclient::legacyFrom $::R "reply"
+        set atReply [::test::omemoclient::notices]
+        ::test::omemoclient::legacyFrom $::R "second reply"
+        list $atSend $read $atReply [::test::omemoclient::notices] \
+            [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result [list {} first \
+        [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
+        [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
+        {first reply {second reply}}]
+
+test omemo-client-legacy-key-transport-is-no-notice {a key transport from a new 0.3 device (a JET key, no message) writes no notice; the device's first message after it does} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        set kt [$::R key_transport_encrypt legacy [list $::test::omemoclient::JBARE] 16]
+        set opened [c omemo openKeyTransport [::xmpp::client::omemo::encToNode [dict get $kt enc]] \
+            $::test::omemoclient::ROMEO]
+        ::test::omemoclient::settleClient
+        set atKey [::test::omemoclient::notices]
+        ::test::omemoclient::legacyFrom $::R "now a message"
+        list [dict get $opened status] $atKey [::test::omemoclient::notices]
+    } -result [list ok {} [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]]]
 
 test omemo-client-legacy-notice-again-after-a-reconnect {after a reconnect the next device of the chat writing in a new OMEMO 0.3 session is told again, a session from before the reconnect is not} \
     {*}$::test::omemoclient::common -body {

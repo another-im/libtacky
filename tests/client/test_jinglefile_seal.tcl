@@ -590,7 +590,10 @@ test jinglefile-legacy-announcement-merges-only-its-fallback-body {under OMEMO 0
     c message send -chat $::fs::RBARE -body "again"
     fs_settle
     set ::fs_tamper ""
+    # Without the OMEMO 0.3 session notice juliet's first message leaves in
+    # a session romeo's send started.
     lmap r [c2 message messagestore rows $::fs::JBARE] {
+        if {[dict getdef $r notice ""] ne ""} continue
         list [expr {[string match p2p:* [dict get $r body]] ? "file" : [dict get $r body]}] \
             [expr {[dict get $r origin_id] ne ""}] [llength [dict get $r attachments]] \
             [dict get $r encryption]

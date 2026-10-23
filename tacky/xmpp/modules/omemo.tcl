@@ -61,10 +61,11 @@
 #                     chat (a room by its bare JID): set_enabled 0
 #   omemo:<Devicelist>          -jid J -devices L   a peer's list changed
 #   omemo:<LegacySession>       -chat C -jid J -device D -direction in
-#                     a device of chat C wrote to us in a new OMEMO 0.3
-#                     session under mode auto, the first of C to in this
-#                     connection (LegacyStarted); -direction is always `in`
-#                     since 1.1.1, kept for the notice's wire shape
+#                     device D of J wrote a message to chat C in an OMEMO
+#                     0.3 session started this connection, under mode auto,
+#                     the first of J's devices to in C this connection
+#                     (LegacyStarted); -direction is always `in` since
+#                     1.1.1, kept for the notice's wire shape
 #
 # Storage: rows of module `omemo`, written as each change happens, since a
 # ratchet that moved in memory and not on disk is what a crash must not find;
@@ -1058,9 +1059,12 @@ snit::type tacky_omemo {
     variable Wiped {}
     variable Inventories {}
     variable InventorySerial 0
-    # The chats told of an OMEMO 0.3 session this connection (LegacyStarted):
-    # chat -> {jid device} of the device the notice named. Emptied on
-    # <Disconnect> (and so on a <Ready> that is no resume).
+    # The OMEMO 0.3 sessions started this connection whose device has not
+    # written a message to us since, by our send's plan or its key exchange:
+    # {jid device} -> 1 (LegacyStarted). And who was told of one: {chat jid}
+    # -> the device the notice named, one notice per chat and sender. Both
+    # emptied on <Disconnect> (and so on a <Ready> that is no resume).
+    variable LegacyPending {}
     variable LegacyTold {}
     # Rooms we are in or joining, by room JID, as this connection knows them:
     #   members      bare JID -> affiliation, everyone who reads the room
@@ -1514,7 +1518,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyTold} {
+                PostponedHeals PostponedBeats Rooms Bundles LegacyPending LegacyTold} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -2861,6 +2865,10 @@ snit::type tacky_omemo {
                         dict set Bundles $slot failed 1
                         continue
                     }
+                    # Told when the device writes to us (LegacyStarted).
+                    if {$p eq "legacy" && $jid ne $accountJid} {
+                        dict set LegacyPending [list $jid $dev] 1
+                    }
                 }
                 lappend targets [list $jid $dev $p $sess]
             }
@@ -2889,26 +2897,39 @@ snit::type tacky_omemo {
         return [dict create status ok targets $targets left $left]
     }
 
-    # An OMEMO 0.3 session came into being with $jid's device $dev by the
-    # device's key exchange reaching us, in a message to $chat: told to $chat
-    # as a notice (omemo:<LegacySession>, message.tcl) under mode auto, so the
-    # user sees a device writing in 0.3 where :2 was possible. Only the device
-    # a message came from, and only the first of a chat in this connection
-    # (LegacyTold; the user's ruling of 2026-10-23: "should be only one that
-    # we received message from, and only single message in session"); a
-    # session a send of ours starts from a 0.3 bundle is told nothing. Not
-    # under a mode the user chose, not for our own devices.
+    # $jid's device $dev wrote a message to $chat in an OMEMO 0.3 session
+    # started this connection (LegacyPending: by our send's plan from its
+    # bundle, or by its key exchange): told to $chat as a notice
+    # (omemo:<LegacySession>, message.tcl) under mode auto, so the user sees
+    # a device writing 0.3 where :2 was possible. Only a device a message
+    # came from, and once per chat and sender per connection (LegacyTold; the
+    # user's ruling of 2026-10-23: "should be only one that we received
+    # message from, and only single message in session"); a session our send
+    # starts is told when its device writes, not when it starts. Not under a
+    # mode the user chose, not for our own devices, not for what is no
+    # message (a key transport, a call's seal: DoDecrypt's $noticeChat "").
     method LegacyStarted {jid dev chat} {
+        dict unset LegacyPending [list $jid $dev]
         if {$chat eq "" || $jid eq $accountJid} return
         if {[$self ModeOf $chat] ne "auto"} return
-        if {[dict exists $LegacyTold $chat]} {
+        set told [list $chat $jid]
+        if {[dict exists $LegacyTold $told]} {
             jlog debug "OMEMO 0.3 session with $jid/$dev in $chat: not told,\
-                [join [dict get $LegacyTold $chat] /] was this connection"
+                device [dict get $LegacyTold $told] was this connection"
             return
         }
-        dict set LegacyTold $chat [list $jid $dev]
+        dict set LegacyTold $told $dev
         $client bus publish omemo:<LegacySession> -chat $chat -jid $jid \
             -device $dev -direction in
+    }
+
+    # The chat a 1:1 message from $peerJid is filed in, for its notice: a
+    # room's private message under room/nick (message.tcl PeerChat), else
+    # the peer's bare JID.
+    method NoticeChatOf {stanza peerJid} {
+        if {[$self PmRoom $stanza] eq ""} { return $peerJid }
+        set from [xsearch $stanza -get @from]
+        return "[jid norm [jid bare $from]]/[jid resource $from]"
     }
 
     # Whether a device of $jid proven to speak :2 cannot be written in it now:
@@ -3990,7 +4011,7 @@ snit::type tacky_omemo {
     # handed to tacky_message; a failure is told as <DecryptFailed> too.
     method DispatchDecrypt {stanza encNode peerJid} {
         set r [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
-            [$self ExpectedTo $stanza $peerJid]]
+            [$self ExpectedTo $stanza $peerJid] 0 [$self NoticeChatOf $stanza $peerJid]]
         if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
@@ -4062,8 +4083,11 @@ snit::type tacky_omemo {
     # account's first walk, heals nothing). The result is Outcome's, "" for
     # an element refused unread (malformed). $when is when it was sent as we
     # can vouch for it (SentAt), 0 for now: the device's last activity.
-    # $sceTo and $sceGroup are OpenEnvelope's.
-    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0}} {
+    # $sceTo and $sceGroup are OpenEnvelope's. $noticeChat is the chat a
+    # message is filed in, where a 0.3 session's first message is told
+    # (LegacyStarted); "" for what is no message (a key transport, a call's
+    # seal, a JET key, a PTE item).
+    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0} {noticeChat ""}} {
         set p [profileOf $encNode]
         if {[dict exists $encNode refused]} {
             jlog warn "OMEMO $p from $peerJid: [dict get $encNode refused], refused"
@@ -4097,8 +4121,15 @@ snit::type tacky_omemo {
         }
         if {$isMam} { set mamHadOmemo 1 }
         jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}]"
-        if {$p eq "legacy" && [dict get $d session_new] && $status in {ok payload}} {
-            $self LegacyStarted $peerJid $dev [expr {$sceGroup ? "$sceTo?join" : $peerJid}]
+        if {$p eq "legacy" && $status in {ok payload}} {
+            set slot [list $peerJid $dev]
+            if {[dict get $d session_new] && $peerJid ne $accountJid} {
+                dict set LegacyPending $slot 1
+            }
+            if {$noticeChat ne "" && $status eq "ok" && $hasPayload
+                    && ![dict get $d is_key_transport] && [dict exists $LegacyPending $slot]} {
+                $self LegacyStarted $peerJid $dev $noticeChat
+            }
         }
         # One empty message answers both XEP-0384's heartbeat (53 read with
         # none sent back) and a key exchange, which the sender repeats until
@@ -4378,7 +4409,8 @@ snit::type tacky_omemo {
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
-        set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid]]
+        set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
+            0 [$self NoticeChatOf $msgNode $peerJid]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         return [$self PlainOf $msgNode $r]
     }
@@ -4756,7 +4788,7 @@ snit::type tacky_omemo {
         if {$sender eq $accountJid && $sid == $Device} {
             return [dict replace [Result own "" "" $p $sid] sender $sender]
         }
-        set r [$self DoDecrypt $encNode $sender $isMam $when $room 1]
+        set r [$self DoDecrypt $encNode $sender $isMam $when $room 1 $room?join]
         if {$r eq ""} { return "" }
         return [dict replace $r sender $sender]
     }

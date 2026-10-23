@@ -2554,15 +2554,17 @@ snit::type tacky_message {
     # Never unread, notified, a chat's preview or its recency, nor backed
     # up; no ids and no sender (from_jid ''). One kind since 1.0.0-beta4:
     #   omemo_session {jid J device D profile legacy direction in}
-    #     device D of J, a recipient of the chat, wrote to us in an OMEMO
-    #     0.3 session its key exchange started where there was none, while
-    #     the chat's mode is auto (omemo.tcl LegacyStarted). So the user sees
-    #     a device writing in 0.3: one that could speak OMEMO 2 but writes
-    #     0.3, or a new 0.3-only device. Once per session start, not per
-    #     message, and since 1.1.1 once per chat per connection (the first
-    #     such device of the chat; the others are not told) and never for a
-    #     session a send of ours starts from a device's 0.3 bundle (before
-    #     that, `out`). `direction` is always `in`, kept for the wire.
+    #     device D of J, a recipient of the chat, wrote a message to us in
+    #     an OMEMO 0.3 session started this connection (by its key exchange,
+    #     or by our send from its 0.3 bundle), while the chat's mode is auto
+    #     (omemo.tcl LegacyStarted). So the user sees a device writing in
+    #     0.3: one that could speak OMEMO 2 but writes 0.3, or a new 0.3-only
+    #     device. Once per session start, not per message, and since 1.1.1
+    #     once per chat and sender per connection (J's first such device in
+    #     the chat; J's others are not told), at the device's first message,
+    #     never at our send (before that, `out`) nor for a key transport or
+    #     a call's seal; a room's private message is told in its room/nick
+    #     chat. `direction` is always `in`, kept for the wire.
     method OnOmemoLegacySession {args} {
         set chatJid [dict get $args -chat]
         set notice [dict create type omemo_session jid [dict get $args -jid] \

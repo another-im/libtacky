@@ -826,6 +826,7 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             c conn feed [::t::pm $::t::H($::t::ROMEO,11) $::t::ROMEO romeo "psst" $::p]
             ::t::settle
             list [lmap r [c message messagestore rows $::t::ROOM/romeo] {
+                    if {[dict get $r notice] ne ""} continue
                     list [dict get $r body] [dict get $r encryption]
                 }] \
                 [c omemo Devices $::t::ROOM] \
@@ -852,7 +853,10 @@ test omemo-muc-private-message-with-the-fallback-body-is-decrypted-live {a room'
         c conn feed $s
         ::t::settle
         list [xsearch $s body -get body] \
-            [lmap r [c message messagestore rows $::t::ROOM/romeo] {dict get $r body}] \
+            [lmap r [c message messagestore rows $::t::ROOM/romeo] {
+                if {[dict get $r notice] ne ""} continue
+                dict get $r body
+            }] \
             [::t::events <DecryptFailed>] \
             [expr {[llength [c conn get_written]] > 0}]
     } -result [list $::xmpp::client::omemo::FALLBACK_BODY {psst} {} 1]
@@ -956,13 +960,15 @@ test omemo-muc-legacy-sessions-we-start-are-no-notices {a room message under mod
         list [lsort $out] [::t::bodies]
     } -result {{} {first second}}
 
-test omemo-muc-legacy-devices-writing-are-one-notice-in-the-room {two devices of a member writing to the room in new OMEMO 0.3 sessions under mode auto give one notice in the room, for the first, direction in} \
+test omemo-muc-legacy-devices-writing-are-one-notice-per-member {members' devices writing to the room in new OMEMO 0.3 sessions under mode auto give one notice per member in the room, for each one's first device, direction in} \
     {*}$::t::common -body {
         ::t::privateRoom legacy
+        c conn feed [::t::presence merc $::t::MERC/home member occ-merc]
         ::t::settle
-        foreach dev {11 12} {
-            ::t::learnJuliet $::t::H($::t::ROMEO,$dev) legacy
-            c conn feed [::t::groupchat $::t::H($::t::ROMEO,$dev) $::t::ROMEO romeo occ-romeo "from $dev" legacy]
+        foreach {who nick occ dev} [list $::t::ROMEO romeo occ-romeo 11 $::t::ROMEO romeo occ-romeo 12 \
+                $::t::MERC merc occ-merc 21] {
+            ::t::learnJuliet $::t::H($who,$dev) legacy
+            c conn feed [::t::groupchat $::t::H($who,$dev) $who $nick $occ "from $dev" legacy]
             ::t::settle
         }
         set out {}
@@ -971,7 +977,21 @@ test omemo-muc-legacy-devices-writing-are-one-notice-in-the-room {two devices of
             lappend out [list [dict get $r notice direction] [dict get $r notice jid] [dict get $r notice device]]
         }
         list $out [::t::bodies]
-    } -result [list [list [list in $::t::ROMEO 11]] {{from 11} {from 12}}]
+    } -result [list [list [list in $::t::ROMEO 11] [list in $::t::MERC 21]] {{from 11} {from 12} {from 21}}]
+
+test omemo-muc-legacy-private-message-is-told-in-its-chat {a room's private message in a new OMEMO 0.3 session is told in the room/nick chat it is filed in, never in the occupant's 1:1 chat} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        c conn feed [::t::pm $::t::H($::t::ROMEO,11) $::t::ROMEO romeo "psst" legacy]
+        ::t::settle
+        lmap chat [list $::t::ROOM/romeo $::t::ROMEO] {
+            lmap r [c message messagestore rows $chat] {
+                if {[dict get $r notice] eq ""} continue
+                list [dict get $r notice jid] [dict get $r notice device]
+            }
+        }
+    } -result [list [list [list $::t::ROMEO 11]] {}]
 
 test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelope names no <to/> is refused: a group message must say the room (XEP-0384)} \
     {*}$::t::common -body {
