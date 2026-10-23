@@ -308,7 +308,7 @@ test stickers-add-makes-my-stickers {add fetches the image, hashes it, reads Web
         set p [lindex [tacky stickers packs -acc $acc] 0]
         set s [lindex [dict get $p stickers] 0]
         set pub [st_last_iq publish]
-        list [expr {$r eq [list ok $want]}] [dict get $p name] \
+        list [expr {$r eq [list ok [dict create id $want pack_id [dict get $p id]]]}] [dict get $p name] \
             [list [dict get $s id] [dict get $s hash] [dict get $s mime] [dict get $s name] \
                 [dict get $s size] [dict get $s width] [dict get $s height] [dict get $s url]] \
             [expr {[xsearch $pub pubsub publish item -get @id] eq [dict get $p id]}] \
@@ -1014,9 +1014,115 @@ test stickers-add-from-a-path-uploads-it {add -path reads the file, uploads it a
             set r [st_wait]
         } finally { st_unstub_uploads }
         set s [lindex [dict get [lindex [tacky stickers packs -acc $acc] 0] stickers] 0]
-        list [expr {$r eq [list ok [st_sha $a]]}] [dict get $s name] [dict get $s url] [dict get $s width] \
+        set p [lindex [tacky stickers packs -acc $acc] 0]
+        list [expr {$r eq [list ok [dict create id [st_sha $a] pack_id [dict get $p id]]]}] [dict get $s name] [dict get $s url] [dict get $s width] \
             [catch {$::_client stickers add -acc $acc}] \
             [catch {$::_client stickers add -acc $acc -path $a -url https://h.example/x.webp}]
     } -result {1 🙂 https://up.example/smile.webp 512 1 1}
+
+test stickers-add-answers-the-packs-new-id {add answers the sticker's id and the pack's id after the add: the new one when the pack changed, the same one when the file was in it already (anotherim-js #38)} \
+    {*}$common -body {
+        set a [st_image add1.webp 4000 31]
+        set b [st_image add2.webp 4100 32]
+        st_stub_uploads
+        try {
+            st_call $::_client stickers add -acc $acc -path $a
+            set r1 [lindex [st_wait] 1]
+            set first [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+            st_call $::_client stickers add -acc $acc -path $b -pack_id $first
+            set r2 [lindex [st_wait] 1]
+            set second [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+            st_call $::_client stickers add -acc $acc -path $a -pack_id $second
+            set r3 [lindex [st_wait] 1]
+        } finally { st_unstub_uploads }
+        list [expr {$r1 eq [dict create id [st_sha $a] pack_id $first]}] \
+             [expr {$r2 eq [dict create id [st_sha $b] pack_id $second]}] [expr {$first ne $second}] \
+             [expr {$r3 eq [dict create id [st_sha $a] pack_id $second]}] \
+             [string map [list [st_sha $b] SID $second PID] \
+                 [::tacky::core::wire::jsonify convert stickers/add $r2 string]]
+    } -result {1 1 1 1 {{"id":"SID","pack_id":"PID"}}}
+
+test stickers-add-paths-adds-several-in-one-republish {add -paths reads every file first, uploads each in turn and adds them in order with one publish, answering every sticker's id and the pack's new id; a file in the pack already or given twice is added once; -name with -paths, or a file that is no image, is the error before any upload (anotherim-js #38)} \
+    {*}$common -body {
+        set a [st_image m1.webp 4000 41]
+        set b [st_image m2.webp 4100 42]
+        set c [st_image m3.webp 4200 43]
+        set txt [file join [::tcltest::temporaryDirectory] st-images bad.txt]
+        set f [open $txt w]; puts $f "not an image"; close $f
+        st_stub_uploads
+        try {
+            st_call $::_client stickers add -acc $acc -path $a
+            st_wait
+            set first [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+            set pubs0 [llength [lsearch -all [lmap st [$::_client conn get_written] {
+                expr {[llength [xsearch $st pubsub publish]] > 0}}] 1]]
+            set errs [list [catch {$::_client stickers add -acc $acc -paths [list $b] -name x}] \
+                           [catch {$::_client stickers add -acc $acc -paths [list $b $txt]}] \
+                           [catch {$::_client stickers add -acc $acc -paths [list $b] -path $c}]]
+            set ups0 [llength $::st_uploads]
+            st_call $::_client stickers add -acc $acc -pack_id $first -paths [list $b $a $c $b]
+            set r [st_wait]
+        } finally { st_unstub_uploads }
+        set p [lindex [tacky stickers packs -acc $acc] 0]
+        set pubs [llength [lsearch -all [lmap st [$::_client conn get_written] {
+            expr {[llength [xsearch $st pubsub publish]] > 0}}] 1]]
+        set json [::tacky::core::wire::jsonify convert stickers/add [lindex $r 1] string]
+        list $errs $ups0 [lrange $::st_uploads 1 end] [lindex $r 0] [string match {\{"ids":\["*","*","*","*"\],"pack_id":"*"\}} $json] \
+            [expr {[dict get [lindex $r 1] ids] eq [list [st_sha $b] [st_sha $a] [st_sha $c] [st_sha $b]]}] \
+            [expr {[dict get [lindex $r 1] pack_id] eq [dict get $p id] && [dict get $p id] ne $first}] \
+            [lmap s [dict get $p stickers] { dict get $s name }] [expr {$pubs - $pubs0}] \
+            [llength [tacky stickers packs -acc $acc]]
+    } -result {{1 1 1} 1 {m2.webp m1.webp m3.webp m2.webp} ok 1 1 1 {m1 m2 m3} 1 1}
+
+test stickers-remove-takes-one-sticker-out {remove drops the sticker's item, gives the pack a new id in its place, publishes it, retracts the old item once the server has it and says PacksChanged; the answer is the new id (anotherim-js #38)} \
+    {*}$common -body {
+        set a [st_image r1.webp 4000 51]
+        set b [st_image r2.webp 4100 52]
+        set c [st_image r3.webp 4200 53]
+        st_stub_uploads
+        try {
+            st_call $::_client stickers add -acc $acc -paths [list $a $b $c]
+            st_wait
+        } finally { st_unstub_uploads }
+        st_answer [st_last_iq publish]
+        set first [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+        set changed [st_changed]
+        set r [st_call $::_client stickers remove -acc $acc -pack_id $first -sticker_id [st_sha $b]]
+        set p [lindex [tacky stickers packs -acc $acc] 0]
+        set pub [st_last_iq publish]
+        set item [lindex [xsearch $pub pubsub publish item] 0]
+        set pack [lindex [xsearch $item pack -ns urn:xmpp:stickers:0] 0]
+        set made [binary encode base64 [::tacky_stickers::PackHash $pack sha-256]]
+        set early [st_last_iq retract]
+        st_answer $pub
+        set ret [st_last_iq retract]
+        list [lindex $r 0] [expr {[lindex $r 1] eq [dict create pack_id [dict get $p id]]}] \
+            [expr {[dict get $p id] ne $first}] [llength [tacky stickers packs -acc $acc]] \
+            [lmap s [dict get $p stickers] { dict get $s name }] \
+            [expr {[xsearch $item -get @id] eq [dict get $p id] && [string range $made 0 23] eq [dict get $p id]}] \
+            [llength [xsearch $pack item -ns urn:xmpp:stickers:0]] \
+            $early [expr {[xsearch $ret pubsub retract item -get @id] eq $first}] [expr {[st_changed] - $changed}]
+    } -result {ok 1 1 1 {r1 r3} 1 2 {} 1 1}
+
+test stickers-remove-refuses-the-last-and-the-unknown {remove refuses the last sticker of a pack (remove_pack's), a sticker the pack lacks and a pack the account does not hold, changing nothing (anotherim-js #38)} \
+    {*}$common -body {
+        set a [st_image l1.webp 4000 61]
+        st_stub_uploads
+        try {
+            st_call $::_client stickers add -acc $acc -path $a
+            st_wait
+        } finally { st_unstub_uploads }
+        set id [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+        set changed [st_changed]
+        set out {}
+        foreach {pk sid} [list $id [st_sha $a] $id nosuchsticker nosuchpack [st_sha $a]] {
+            lappend out [catch {$::_client stickers remove -acc $acc -pack_id $pk -sticker_id $sid} e] $e
+        }
+        list [lindex $out 0] [string match "*last sticker*remove_pack*" [lindex $out 1]] \
+             [lindex $out 2] [string match "*has no sticker*" [lindex $out 3]] \
+             [lindex $out 4] [string match "*no sticker pack*" [lindex $out 5]] \
+             [expr {[dict get [lindex [tacky stickers packs -acc $acc] 0] id] eq $id}] \
+             [expr {[st_changed] - $changed}]
+    } -result {1 1 1 1 1 1 1 0}
 
 st_stop

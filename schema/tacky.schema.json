@@ -1589,6 +1589,15 @@
         "width": {"type": "int", "doc": "Since 1.0.6. Its width in pixels as the pack states it, 0 when it does not."}
       }
     },
+    "StickerAdded": {
+      "doc": "What stickers add did (since 1.1.2): the sticker's id, or with paths every file's, and the pack's id after the add, a new one when the pack changed.",
+      "kind": "object",
+      "fields": {
+        "id": {"type": "string", "doc": "The sticker's id (Sticker.id); absent with paths."},
+        "ids": {"type": "list<string>", "doc": "With paths: each file's sticker id, in the files' order (one already in the pack included)."},
+        "pack_id": {"type": "string", "required": true, "doc": "The pack's id now (StickerPack.id): the new id when the add changed it, else the one it had."}
+      }
+    },
     "StickerFile": {
       "doc": "One image of a new pack (stickers create_pack).",
       "kind": "object",
@@ -1611,6 +1620,13 @@
         "stickers": {"type": "list<Sticker>", "required": true, "doc": "Its stickers, in the pack's order."},
         "summary": {"type": "string", "doc": "A line describing it, empty when the pack has none."},
         "uri": {"type": "string", "doc": "Since 1.0.8. The pack's import URI as this client knows it (xmpp:JID?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=ID): from packs its item on the account's own node ('' for a restricted pack, which is never published there), from catalogue its item on the catalogue's service, from fetch_pack the URI it was asked for."}
+      }
+    },
+    "StickerRemoved": {
+      "doc": "What stickers remove did (since 1.1.2).",
+      "kind": "object",
+      "fields": {
+        "pack_id": {"type": "string", "required": true, "doc": "The pack's new id (StickerPack.id)."}
       }
     },
     "StorageInfoReply": {
@@ -8882,16 +8898,17 @@
       "methods": {
         "add": {
           "kind": "request",
-          "doc": "Add one image at an https: URL (plain http only to this machine) to one of the account's packs as a sticker: fetched (4 MiB at most), its sha-256 taken, its media type and size in pixels read off its first bytes (PNG, WebP, GIF and JPEG; AVIF by its type alone; anything else is the error), and added as the pack's last item with the URL as its source. The pack is pack_id's, else the account's own \"My stickers\", made when it has none. A pack that changes has a new hash and so a new id: it keeps its place, the new item is published to the account's own node and the old one retracted, and <PacksChanged> follows. The same file already in the pack changes nothing. Answers the sticker's id (Sticker.id). Refused on a transfer backend that writes no files (`memory`, `none`): a memory answer is text, not the image.",
+          "doc": "Add one image at an https: URL (plain http only to this machine) to one of the account's packs as a sticker: fetched (4 MiB at most), its sha-256 taken, its media type and size in pixels read off its first bytes (PNG, WebP, GIF and JPEG; AVIF by its type alone; anything else is the error), and added as the pack's last item with the URL as its source. The pack is pack_id's, else the account's own \"My stickers\", made when it has none. A pack that changes has a new hash and so a new id: it keeps its place, the new item is published to the account's own node and the old one retracted, and <PacksChanged> follows. The same file already in the pack changes nothing. Answers the sticker's id (Sticker.id) and, since 1.1.2, the pack's id after the add (its new id when it changed, so the host need not find the pack again), as a StickerAdded; until 1.1.2 the answer was the sticker's id alone, as a string. With paths (since 1.1.2) several files are added in one republish and the answer carries ids in place of id. Refused on a transfer backend that writes no files (`memory`, `none`): a memory answer is text, not the image.",
           "since": "1.0.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "name": {"type": "string", "required": false, "doc": "The sticker's text, its <desc/>: the body it is sent with and what a client without stickers shows (an emoji, say). By default the file's name without its extension."},
             "pack_id": {"type": "string", "required": false, "doc": "The pack to add it to (StickerPack.id), one the account holds that is not restricted; by default \"My stickers\"."},
             "path": {"type": "string", "required": false, "doc": "Since 1.0.8. In place of url: the image as a file on the host running Tacky (as message send_file's path), read and checked as a fetched one is and uploaded (XEP-0363) for its URL. An upload that fails is the error."},
-            "url": {"type": "string", "required": false, "doc": "The image's URL, which others fetch it from too. One of url and path is required (required until 1.0.8)."}
+            "paths": {"type": "list<string>", "required": false, "doc": "Since 1.1.2. In place of url and path: 1 to 120 image files on the host, every one read and checked as path's before anything is uploaded, uploaded in turn and added in the given order with one republish of the pack; each named by its file (name is refused with it), the same image twice added once. An upload that fails is the error and the pack is left as it was."},
+            "url": {"type": "string", "required": false, "doc": "The image's URL, which others fetch it from too. One of url, path and paths is required (required until 1.0.8)."}
           },
-          "reply": "string"
+          "reply": "StickerAdded"
         },
         "catalogue": {
           "kind": "request",
@@ -8946,6 +8963,17 @@
           },
           "reply": "list<StickerPack>",
           "notes": "Reserved at 0.9.9-alpha6 (answering \"not implemented\"); implemented since 1.0.6."
+        },
+        "remove": {
+          "kind": "request",
+          "doc": "Take one sticker out of one of the account's packs (not a restricted one), on every device: the pack without its item has a new hash and so a new id; it keeps its place, the new item is published to the account's own node and the old one retracted once the server has it (as add does), and <PacksChanged> follows. Answers the pack's new id. A pack or sticker the account does not hold is the error, and so is the pack's last sticker: a pack has at least one, and remove_pack removes it.",
+          "since": "1.1.2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "pack_id": {"type": "string", "required": true, "doc": "The pack's id (StickerPack.id)."},
+            "sticker_id": {"type": "string", "required": true, "doc": "The sticker's id within the pack (Sticker.id)."}
+          },
+          "reply": "StickerRemoved"
         },
         "remove_pack": {
           "kind": "request",

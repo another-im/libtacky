@@ -1063,6 +1063,12 @@ item-not-found node forgets nothing. `replaces` is the id `add` moved a
 pack from while the new one is not on the node: that item is not taken
 back at sign-in, and is retracted once the new one is published. Backups
 carry both as attributes of `<sticker-pack/>`.
+Since 1.1.2 (anotherim-js #38, #39) `add` answers `{id pack_id}` (the
+pack's id after the add) and takes `-paths` (AddNext uploads in turn, then
+AddImages, the one builder, republishes once, answering `{ids pack_id}`);
+`remove` takes one item out (WithoutItem) through the same Replace and
+Publish, refusing the last one; `create_pack` emits `<CreateProgress>`
+once at done 0 and after each upload.
 
 **Sign-in, in detail.** `account add` stores the account before anything is
 verified, hence `account remove` on `<AuthError>`. `<ConnError>` retries

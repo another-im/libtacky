@@ -32,8 +32,8 @@
 #     id unless it carries <restricted/>, and <PacksChanged> goes out.
 #     Answered once kept; the publish follows, and one the server refuses
 #     is tried again at every fresh <Ready> (the pack stays held).
-# tacky stickers add -acc $acc -url $url|-path $path ?-name $text? ?-pack_id $id?
-#                                                -> the sticker's id
+# tacky stickers add -acc $acc -url $url|-path $path|-paths $list ?-name $text?
+#                    ?-pack_id $id?             -> {id SID pack_id ID}
 #     One image at an https: URL, fetched (at most MaxStickerBytes), or a
 #     file on this machine, uploaded (XEP-0363, as message send_file
 #     uploads) for its URL; its
@@ -45,7 +45,18 @@
 #     name without its extension. A pack that changes has a new hash and so
 #     a new id: the new item is published and the old one retracted, and
 #     <PacksChanged> goes out. The same file already in the pack changes
-#     nothing and answers its id.
+#     nothing and answers its id. The answer is the sticker's id and the
+#     pack's id after the add (its new one when it changed; since 1.1.2,
+#     the id alone until then). -paths (since 1.1.2) adds several files on
+#     this machine (1 to MaxCreateFiles, no -name: each named by its file),
+#     uploaded in turn, with one republish, answering {ids LIST pack_id ID}.
+# tacky stickers remove -acc $acc -pack_id $id -sticker_id $sid
+#                                                -> {pack_id ID}
+#     Since 1.1.2: take one sticker out of a pack (not a restricted one):
+#     the pack, hashed again, has a new id, the new item is published and
+#     the old one retracted as add does, <PacksChanged> goes out, and the
+#     answer is the new id. The last sticker of a pack is refused (that is
+#     remove_pack's).
 # tacky stickers create_pack -acc $acc -name $name ?-summary $text?
 #                            -files {{path P ?name N?} ...}  -> the pack's id
 #     A new pack of the images at those paths (1 to MaxCreateFiles, each
@@ -357,10 +368,11 @@ snit::type tacky_stickers {
     method add {args} {
         set url [string trim [dict getdef $args -url ""]]
         set path [dict getdef $args -path ""]
+        set paths [dict getdef $args -paths {}]
         set command [dict getdef $args -command ""]
         set onerror [dict getdef $args -onerror ""]
-        if {($url eq "") == ($path eq "")} {
-            error "stickers add: give -url or -path, one of them"
+        if {($url ne "") + ($path ne "") + ([llength $paths] > 0) != 1} {
+            error "stickers add: give -url, -path or -paths, one of them"
         }
         if {$url ne "" && ![regexp -nocase {^https?://[^/?#]+} $url]} {
             error "stickers add: -url must be an https: URL (plain http only to this machine), not \"$url\""
@@ -375,6 +387,22 @@ snit::type tacky_stickers {
             }
         }
         set name [string trim [dict getdef $args -name ""]]
+        if {[llength $paths] > 0} {
+            # Several files here: every one read and checked before anything
+            # is uploaded, then uploaded in turn and added in one republish.
+            if {$name ne ""} {
+                error "stickers add: -name names one sticker; with -paths each is named by its file"
+            }
+            if {[llength $paths] > $MaxCreateFiles} {
+                error "stickers add: [llength $paths] files, at most $MaxCreateFiles"
+            }
+            set imgs [lmap p $paths {
+                if {$p eq ""} { error "stickers add: an empty path in -paths" }
+                dict replace [ReadImage $p "stickers add"] path $p
+            }]
+            $self AddNext $imgs {} $packId $command $onerror
+            return
+        }
         if {$path ne ""} {
             # A file here: read and checked now, uploaded for its URL.
             set img [ReadImage $path "stickers add"]
@@ -397,6 +425,21 @@ snit::type tacky_stickers {
 
     method OnStickerUploaded {img name packId command onerror url} {
         $self AddImage $url [dict get $img bytes] $name $packId $command $onerror
+    }
+
+    # add -paths: upload the first of $imgs, then the rest; $entries the
+    # {url bytes name} uploaded so far. With none left, they are added.
+    method AddNext {imgs entries packId command onerror} {
+        if {[llength $imgs] == 0} {
+            $self AddImages $entries $packId $command $onerror 1
+            return
+        }
+        set img [lindex $imgs 0]
+        $self Upload [dict get $img path] [list apply {{self imgs entries packId command onerror url} {
+            set img [lindex $imgs 0]
+            lappend entries [list $url [dict get $img bytes] [dict get $img desc]]
+            $self AddNext [lrange $imgs 1 end] $entries $packId $command $onerror
+        }} $self $imgs $entries $packId $command $onerror] $onerror
     }
 
     method OnStickerFetched {url path name packId command onerror result} {
@@ -430,8 +473,14 @@ snit::type tacky_stickers {
     # Add the image $bytes, fetched from $url, as sticker $name of pack
     # $packId ("" for our own): add's second half.
     method AddImage {url bytes name packId command onerror} {
-        lassign [ImageInfo $bytes] mime width height
-        set hash [binary encode base64 [::tacky::crypto::digest sha-256 $bytes]]
+        $self AddImages [list [list $url $bytes $name]] $packId $command $onerror 0
+    }
+
+    # Add each {url bytes name} of $entries, in order, to pack $packId (""
+    # for our own) in one republish. An image already in the pack (or given
+    # twice) is added once. $command hears {id SID pack_id ID}, or with
+    # $multi {ids {SID ...} pack_id ID}, ID the pack's id after the add.
+    method AddImages {entries packId command onerror multi} {
         # The pack it goes to: the one named, else ours by its name.
         if {$packId eq ""} {
             set packId [$self OwnPackId]
@@ -440,27 +489,43 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack $packId went while the sticker was fetched"
             return
         }
+        set have {}
         if {$packId ne ""} {
             set old [::tacky::core::xml::parse [$self PackXml $packId]]
             foreach item [xsearch $old item -ns $NS] {
                 foreach pair [hash_nodes [lindex [xsearch $item file -ns $NS_META] 0]] {
-                    if {$pair eq [list sha-256 $hash]} {
-                        Answer $command $hash
-                        return
-                    }
+                    if {[lindex $pair 0] eq "sha-256"} { lappend have [lindex $pair 1] }
                 }
             }
         } else {
             set old [j pack -ns $NS { j name -ns $::tacky_stickers::NS -body $::tacky_stickers::OwnPackName }]
         }
-        set item [NewItem $mime $name [string length $bytes] $width $height $hash $url]
-        if {[llength [xsearch $old item -ns $NS]] >= $MaxStickers} {
+        set ids {}
+        set items {}
+        foreach entry $entries {
+            lassign $entry url bytes name
+            lassign [ImageInfo $bytes] mime width height
+            set hash [binary encode base64 [::tacky::crypto::digest sha-256 $bytes]]
+            lappend ids $hash
+            if {$hash in $have} continue
+            lappend have $hash
+            lappend items [NewItem $mime $name [string length $bytes] $width $height $hash $url]
+        }
+        set answer [expr {$multi ? [list ids $ids] : [list id [lindex $ids 0]]}]
+        if {[llength $items] == 0} {
+            # Nothing new: the pack, and so its id, as it was.
+            Answer $command [dict create {*}$answer pack_id $packId]
+            return
+        }
+        if {[llength [xsearch $old item -ns $NS]] + [llength $items] > $MaxStickers} {
             Fail $onerror "The sticker pack is full ($MaxStickers stickers)"
             return
         }
+        set pack $old
+        foreach item $items { set pack [WithItem $pack $item] }
         # Written and read back, so every element names its namespace as
         # one off the wire does.
-        set pack [::tacky::core::xml::parse [::tacky::core::xml::write [WithItem $old $item]]]
+        set pack [::tacky::core::xml::parse [::tacky::core::xml::write $pack]]
         set info [ParsePack $pack]
         set newId [dict get $info id]
         set replaces ""
@@ -474,7 +539,46 @@ snit::type tacky_stickers {
         # <Ready> publishes the new one again, OnOwnItems).
         $self Publish $newId $pack $replaces
         $client emit stickers <PacksChanged>
-        Answer $command $hash
+        Answer $command [dict create {*}$answer pack_id $newId]
+    }
+
+    # One sticker out of a pack: the pack without its item, hashed again,
+    # under its new id in the same place (Replace), published with the old
+    # item retracted once the server has it, as AddImages does.
+    method remove {args} {
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set packId [dict get $args -pack_id]
+        set stickerId [dict get $args -sticker_id]
+        if {![$self Has $packId]} {
+            error "stickers remove: no sticker pack \"$packId\""
+        }
+        if {[$self Restricted $packId]} {
+            error "stickers remove: the sticker pack \"$packId\" is restricted"
+        }
+        set old [::tacky::core::xml::parse [$self PackXml $packId]]
+        set items [xsearch $old item -ns $NS]
+        set drop ""
+        foreach item $items {
+            if {![catch {ParseItem $item} st] && [dict get $st id] eq $stickerId} {
+                set drop $item
+                break
+            }
+        }
+        if {$drop eq ""} {
+            error "stickers remove: the sticker pack \"$packId\" has no sticker \"$stickerId\""
+        }
+        if {[llength $items] == 1} {
+            error "stickers remove: \"$stickerId\" is the last sticker of the pack \"$packId\"; remove the pack with remove_pack"
+        }
+        set pack [WithoutItem $old $drop]
+        set pack [::tacky::core::xml::parse [::tacky::core::xml::write $pack]]
+        set info [ParsePack $pack]
+        set newId [dict get $info id]
+        set replaces [$self Replace $packId $info]
+        $self Publish $newId $pack $replaces
+        $client emit stickers <PacksChanged>
+        Answer $command [dict create pack_id $newId]
     }
 
     # -- making a pack ---------------------------------------------------------
@@ -1112,6 +1216,21 @@ snit::type tacky_stickers {
 
     # $pack with $item appended after its last <item/>, and its <hash/> made
     # anew (sha-256) at its end.
+    # $pack without the child $item, its <hash/> made again.
+    proc WithoutItem {pack item} {
+        set kids {}
+        set gone 0
+        foreach child [dict get $pack children] {
+            if {[dict get $child tag] eq "hash" && [dict get $child ns] eq $NS_HASHES} continue
+            if {!$gone && $child eq $item} { set gone 1; continue }
+            lappend kids $child
+        }
+        dict set pack children $kids
+        set h [binary encode base64 [PackHash $pack sha-256]]
+        dict lappend pack children [j hash -ns $NS_HASHES -algo sha-256 -body $h]
+        return $pack
+    }
+
     proc WithItem {pack item} {
         set kids {}
         set last -1
