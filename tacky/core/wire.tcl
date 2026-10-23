@@ -340,7 +340,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         stickers/packs          {list sticker_pack}
         stickers/catalogue      {list sticker_pack}
         stickers/fetch_pack     sticker_pack
-        stickers/add            {dict {ids list}}
+        stickers/add_files      {dict {ids list}}
         stickers/remove         {dict {}}
         stickers/send           int
         stories/list            {list story}
