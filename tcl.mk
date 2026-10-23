@@ -440,7 +440,18 @@ $(SCRIPTS_OBJ): $(SCRIPTS_ZIP)
 	$(KIT_OBJCOPY) --rename-section .data=.rodata,alloc,load,readonly,data,contents $@
 endif
 
-$(SHIM_OBJ): $(LIB_SHIM_SRC) $(TCLMK_DIR)/embed/tacky.h $(TCLMK_DIR)/embed/extensions.h $(TCLSH)
+# The shim's flags, kept beside it: EMBED_CFLAGS decide what the shim
+# registers (extensions.h lists Tackymedia unless TACKY_WITHOUT_AV), so a
+# build tree whose flags changed compiles it again -- the Windows tree kept
+# a shim without the media binding across the flags' change (2026-10-24).
+SHIM_FLAGS  := $(BUILDDIR)/shim.flags
+.PHONY: shim-flags
+shim-flags:
+	@mkdir -p $(BUILDDIR); printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' | cmp -s - $(SHIM_FLAGS) 2>/dev/null \
+	    || printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' > $(SHIM_FLAGS)
+$(SHIM_FLAGS): shim-flags
+
+$(SHIM_OBJ): $(LIB_SHIM_SRC) $(TCLMK_DIR)/embed/tacky.h $(TCLMK_DIR)/embed/extensions.h $(TCLSH) $(SHIM_FLAGS)
 	mkdir -p $(@D)
 	$(SHIM_CC) $(TCL_CFLAGS) -O2 $(SIZE_CFLAGS) $(EMBED_CFLAGS) -c -o $@ $(LIB_SHIM_SRC)
 
