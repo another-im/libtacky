@@ -204,6 +204,61 @@ test reply-under-legacy-omemo-quotes-with-the-fallback-beside \
             [llength [xsearch $stanza reply -ns urn:xmpp:reply:0]]
     } -result {1 urn:xmpp:reply:0 11 1}
 
+# message send in the clear with -reply_to_ts at a stored row (`row`, a
+# dict over the row's defaults): the <body/>, the fallback's end and the
+# <reply/>'s id of the stanza written.
+proc reply_in_the_clear {row} {
+    $::_client omemo set_enabled -jid alice@example.com -value 0
+    $::_client message messagestore store [list [dict merge [dict create \
+        timestamp 1000000 chat_jid alice@example.com from_jid alice@example.com \
+        origin_id q1 server_id "" own_id ""] $row]]
+    $::_client conn clear
+    tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_to_ts 1000000
+    set st [lindex [$::_client conn get_written] end]
+    list [xsearch $st body -get body] \
+        [xsearch $st fallback -ns urn:xmpp:fallback:0 body -get @end] \
+        [xsearch $st reply -ns urn:xmpp:reply:0 -get @id]
+}
+
+test reply-in-the-clear-quotes-a-message-in-the-clear \
+    {a reply sent unencrypted to an unencrypted message quotes it} \
+    {*}$common -body {
+        reply_in_the_clear {body "hi there"}
+    } -result {{> hi there
+hello} 11 q1}
+
+test reply-in-the-clear-quotes-nothing-of-an-encrypted-message \
+    {a reply sent unencrypted to an OMEMO message carries no quote and no fallback, only the pointer (BUG_89)} \
+    {*}$common -body {
+        reply_in_the_clear {body "the secret" encryption omemo}
+    } -result {hello {} q1}
+
+test reply-in-the-clear-to-an-encrypted-file-leaks-no-key \
+    {a reply sent unencrypted to an OMEMO file puts neither its URL nor its key on the wire (BUG_89)} \
+    {*}$common -body {
+        set url aesgcm://up.example/[string repeat a 40]/n.pdf#[string repeat f 88]
+        set r [reply_in_the_clear [dict create body $url encryption omemo \
+            attachments [list [dict create url $url type file name n.pdf]]]]
+        list $r [string match *aesgcm* [lindex [$::_client conn get_written] end]]
+    } -result {{hello {} q1} 0}
+
+test reply-to-a-file-quotes-its-name-not-its-url \
+    {the quote of a file is its caption or name, as reply_body is, never the URL its body carries} \
+    {*}$common -body {
+        set url https://up.example/[string repeat a 40]/n.pdf
+        reply_in_the_clear [dict create body $url \
+            attachments [list [dict create url $url type file name n.pdf]]]
+    } -result {{> n.pdf
+hello} 8 q1}
+
+test reply-to-a-photo-with-no-caption-quotes-nothing \
+    {a photo with no caption leaves the quote out rather than send an empty one} \
+    {*}$common -body {
+        set url https://up.example/[string repeat a 40]/IMG_1.jpg
+        reply_in_the_clear [dict create body $url \
+            attachments [list [dict create url $url type image mime image/jpeg name IMG_1.jpg]]]
+    } -result {hello {} q1}
+
 # A <fallback/> read from the clear beside a legacy OMEMO body: omemo.tcl's
 # SynthesisePlain marks it `outside`, and fallback_ranges then takes only a
 # quote at the body's start (the user, 2026-10-05: "in message with replies

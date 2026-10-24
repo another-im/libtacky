@@ -3313,12 +3313,17 @@ snit::type tacky_message {
         }
         if {[info exists opts(-reply_to_ts)] && $opts(-reply_to_ts) ne ""} {
             lassign [$self BuildReplyTarget $opts(-chat) $opts(-reply_to_ts)] \
-                replyId replyTo quoteBody
+                replyId replyTo quoteBody quoteEnc
             # The quote goes out under OMEMO too: the encrypted body starts
             # with it, and its XEP-0428 fallback rides with the pointers
             # (inside the OMEMO 2 envelope; BuildMessageStanza), so a reader
-            # without XEP-0461 still sees what is answered.
-            if {$replyId ne ""} {
+            # without XEP-0461 still sees what is answered. A reply in the
+            # clear to an encrypted message quotes nothing of it (the app's
+            # QA, BUG_89: the quote put the words, or a file's aesgcm:// URL
+            # with its key, on the server); its <reply/> alone says what is
+            # answered. Nor is anything quoted when there is nothing to say.
+            if {$replyId ne "" && $quoteBody ne ""
+                    && ($encMode ne "" || $quoteEnc eq "")} {
                 lassign [reply::quote $quoteBody] quote fbEnd
                 set wireBody $quote$opts(-body)
             }
@@ -3413,13 +3418,21 @@ snit::type tacky_message {
     }
 
     # Look up the replied-to row and resolve its reply id (reply::pick_id).
-    # Returns {replyId author fullBody}; the body feeds the wire quote.
+    # Returns {replyId author quote encryption}: the quote feeds the wire
+    # fallback, the row's body, or for a file its caption or name, as the
+    # reply_body of messagestore's ReplyMedia, never the URL its body
+    # carries (an aesgcm:// one holds the key); the row's encryption says
+    # whether it may go in the clear.
     method BuildReplyTarget {chatJid ts} {
         set row [$self MessageRowAt $chatJid $ts]
-        if {$row eq ""} { return [list "" "" ""] }
+        if {$row eq ""} { return [list "" "" "" ""] }
         set replyId [reply::pick_id [IsRoomChatJid $chatJid] \
             [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
-        return [list $replyId [dict get $row from_jid] [dict get $row body]]
+        set quote [dict get $row body]
+        lassign [ReplyMedia $row] kind words
+        if {$kind ne ""} { set quote $words }
+        return [list $replyId [dict get $row from_jid] $quote \
+            [dict getdef $row encryption ""]]
     }
 
     # {thread thread_parent} of a stored row, or two empties for none: what a
