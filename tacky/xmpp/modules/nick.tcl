@@ -23,6 +23,24 @@
 # deletion of the node all say the person has no nick now: the cached one
 # is dropped and <Changed> goes out (XEP-0172 publishes an empty
 # <nick/> to clear it).
+#
+# A nick a stanza carries (XEP-0172 §4.2, §4.3): a person who is not our
+# contact yet, or whom the roster leaves unnamed, may say who they are on a
+# presence subscribe or on the messages they send (a gateway such as
+# tackygram puts its user's name on every message it relays). Such a nick
+# is kept beside the published one, as an item of its own (item id
+# `carried`, its `at` the stanza's time) under the same node in the same
+# SQLite table, and names the person only when nothing better does:
+#
+#   roster name  >  published nick (PEP)  >  carried nick  >  the address
+#
+# (author.tcl, chatlist.tcl). Only a 1:1 stanza from the peer's own bare
+# JID is heard (message.tcl, roster.tcl): never a room's groupchat, a MUC
+# PM, a stanza a room relays or a copy of our own. A JID that has a roster
+# name never takes one, so nobody renames a contact by writing; the newest
+# stanza's nick wins, so an archive page read after a live message does not
+# undo it. A change of the name it gives is told as <Changed> -jid, as a
+# published nick's is.
 
 snit::type tacky_nick {
     typevariable NS http://jabber.org/protocol/nick
@@ -61,6 +79,12 @@ snit::type tacky_nick {
         $self publish -nick $opts(-nick) \
             -command $opts(-command) -onerror $opts(-onerror)
     }
+
+    # The item id a carried nick is kept under (see the header).
+    typevariable CARRIED carried
+    # The longest carried nick kept, in characters: a stranger's name is
+    # one line on a row, not a payload.
+    typevariable CarriedMax 256
 
     # Get cached nick for a JID.  Returns the nick string or "".
     tackymethod get {args} {
@@ -163,6 +187,48 @@ snit::type tacky_nick {
         }
         $self Remember $from $nick
         $client emit nick <Changed> -jid $from
+    }
+
+    # The nick $jid's latest 1:1 stanza carried ("" for none), whatever
+    # outranks it.
+    method Carried {jid} {
+        set jid [jid norm [jid bare $jid]]
+        [$client store] pep_item_text [$client account_id] $jid $NS $CARRIED
+    }
+
+    # What names $jid when the roster does not: the published nick, else the
+    # carried one, else "".
+    method Name {jid} {
+        set jid [jid norm [jid bare $jid]]
+        set nick [$self get -jid $jid]
+        if {$nick ne ""} { return $nick }
+        return [$self Carried $jid]
+    }
+
+    # A 1:1 stanza from $jid's bare JID carried <nick/> $nick at $ts
+    # (microseconds; now when ""). The caller has judged the stanza (see the
+    # header); here a JID with a roster name, our own, an empty nick and an
+    # older stanza than the one kept are refused. <Changed> goes out when the
+    # name the nick gives moved: not while a published nick outranks it.
+    method Heard {jid nick {ts ""}} {
+        set jid [jid norm [jid bare $jid]]
+        set nick [string trim [regsub -all {[\x00-\x1f\x7f]+} $nick " "]]
+        set nick [string range $nick 0 [expr {$CarriedMax - 1}]]
+        if {$nick eq ""} return
+        if {$jid eq [jid norm [jid bare [$client cget -jid]]]} return
+        if {[$client roster nameOf $jid] ne ""} return
+        if {$ts eq ""} { set ts [clock microseconds] }
+        set at [expr {entier($ts) / 1000}]
+        set store [$client store]
+        set acc [$client account_id]
+        set keptAt [$store pep_item_at $acc $jid $NS $CARRIED]
+        if {$keptAt ne "" && $at < $keptAt} return
+        set old [$self Carried $jid]
+        $store commit [list [::tacky::core::storage::op_pep_put $acc \
+            $jid $NS $CARRIED [encoding convertto utf-8 $nick] $at]]
+        if {$old ne $nick && [$self get -jid $jid] eq ""} {
+            $client emit nick <Changed> -jid $jid
+        }
     }
 
     # The body of an item's <nick/> in the nick namespace, trimmed; "" for

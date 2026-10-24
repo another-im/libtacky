@@ -25,7 +25,11 @@
 #   MUC chat (chat_jid `room@muc?join` or `room@muc/nick`):
 #       name = [jid resource $fromJid]   (the participant nick)
 #   1:1 chat (bare chat_jid):
-#       name = roster_item.name → pep_nick.nick → bare JID itself
+#       name = roster_item.name → pep_nick.nick → carried nick → bare JID
+#       The carried nick is the <nick/> (XEP-0172) the peer's own latest
+#       1:1 message or subscribe carried, kept by nick.tcl (its header has
+#       the rule): it names a stranger or an unnamed roster item, never a
+#       contact the roster names, and a published nick outranks it.
 
 snit::type tacky_author {
     option -client -readonly yes
@@ -114,11 +118,11 @@ snit::type tacky_author {
         return $d
     }
 
-    # roster name → PEP nick → bare itself.
+    # roster name → PEP nick → carried nick → bare itself.
     method ResolveBareName {bareJid} {
         set item [[$client store] roster_item [$client account_id] $bareJid]
         if {$item ne "" && [dict get $item name] ne ""} { return [dict get $item name] }
-        set name [$client nick get -jid $bareJid]
+        set name [$client nick Name $bareJid]
         if {$name ne ""} { return $name }
         return $bareJid
     }

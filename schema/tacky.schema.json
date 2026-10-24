@@ -313,7 +313,7 @@
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
         "muted_until": {"type": "string"},
-        "name": {"type": "string", "doc": "The contact's roster name or the room's bookmark name; for a MUC PM the nick when nothing else names it."},
+        "name": {"type": "string", "doc": "The room's bookmark name; for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark. A MUC PM's (`pm`): the occupant's nick in `room`."},
         "notify": {"type": "string"},
         "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Since 1.1.0-beta1."},
@@ -7253,7 +7253,7 @@
       },
       "events": {
         "Changed": {
-          "doc": "A nick changed.",
+          "doc": "A nick changed: one a contact publishes, ours, or the one a person's own 1:1 message or subscribe carried (only while no published nick outranks it; `nick get` reads the published one alone). The chat list re-emits the person's row as `chatlist <Item>` with its new `name`.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

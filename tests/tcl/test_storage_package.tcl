@@ -191,6 +191,9 @@ check "pep_items lists in id order with the payload bytes" \
 check "pep_item is the bytes" {[S pep_item $a bob@example.com urn:node item2] eq $blob}
 check "pep_item_text decodes" {[S pep_item_text $a bob@example.com urn:node item1] eq "<metadata/>"}
 check "a missing item is empty" {[S pep_item $a bob@example.com urn:node nope] eq "" && [S pep_item_text $a bob@example.com urn:node nope] eq ""}
+check "pep_item_at is the item's at, empty when absent" \
+    {[S pep_item_at $a bob@example.com urn:node item2] == 1700000000001
+     && [S pep_item_at $a bob@example.com urn:node nope] eq ""}
 check "at is stored as an integer" {[$db onecolumn {SELECT typeof(at) FROM pep_items WHERE item_id = 'item2'}] eq "integer"}
 S commit [list [::tacky::core::storage::op_pep_put $a bob@example.com urn:node item1 replaced 5]]
 check "pep put replaces payload and at" \

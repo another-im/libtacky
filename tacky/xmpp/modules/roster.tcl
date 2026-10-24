@@ -38,7 +38,10 @@
 # tacky listen roster <Subscribe> -acc $jid $command
 #   -jid $contactJid
 #   -type subscribe | subscribed | unsubscribe | unsubscribed
-#   -nick $nick      the XEP-0172 nick the stanza carried, or ""
+#   -nick $nick      the XEP-0172 nick the stanza carried, or ""; a
+#                    subscribe's is also kept as the person's carried nick
+#                    (nick.tcl), which names their chat row while the
+#                    roster has no name for them
 #   -status $text    the <status/> line, or ""
 #   -preauth 0|1     1 when a subscribe was approved (and reciprocated)
 #                    here without asking: it carried one of our tokens,
@@ -534,6 +537,14 @@ snit::type tacky_roster {
         set nick [string trim [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]]
         set status [string trim [xsearch $stanza status -get body]]
         set preauth 0
+        # XEP-0172 §4.2: the nick a subscribe carries names the person while
+        # the roster does not (nick.tcl's carried nick), whoever answers it
+        # and however: approved here unasked (a token, a transport's user)
+        # or by the host with or without a name of its own.
+        if {$type_ eq "subscribe" && $nick ne ""
+                && [catch {$client nick Heard $bare $nick} err]} {
+            jlog warn "nick: the nick $bare's subscribe carried was not kept: $err"
+        }
         if {$type_ eq "subscribe"} {
             set token [xsearch $stanza preauth -ns urn:xmpp:pars:0 -get @token]
             if {[$self TakeExpected $bare]} {

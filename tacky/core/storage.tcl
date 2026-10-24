@@ -1468,6 +1468,16 @@ snit::type tacky_store {
         if {$b eq ""} { return "" }
         return [encoding convertfrom utf-8 $b]
     }
+
+    # The `at` (milliseconds) of one item, or "" when absent.
+    method pep_item_at {account publisher node itemId} {
+        $self db
+        $db onecolumn {
+            SELECT at FROM pep_items
+            WHERE account_id = $account AND publisher = $publisher
+              AND node = $node AND item_id = $itemId
+        }
+    }
 }
 
 # ---- op builders -----------------------------------------------------------

@@ -1107,6 +1107,10 @@ snit::type tacky_message {
         # (MUC/Sub): told their tail, never swept or bracketed, as below.
         set roomCopies [dict create]
 
+        # {jid nick ts ...}: the nicks the page's new 1:1 messages carried
+        # (CarriedNick), heard once the page is committed.
+        set carriedNicks {}
+
         # One commit for the page rather than one per stored row
         # (messagestore transaction): the page is handled within the
         # <fin/>'s stanza, so it is on disk before that stanza is acked.
@@ -1233,6 +1237,16 @@ snit::type tacky_message {
                             [list [dict get $r reconciled]]
                     }
                     new {
+                        # XEP-0172 §4.3, as live (OnMessage): the archive's
+                        # copy of the peer's own message names them too.
+                        if {!$ownRow && !$roomCopy} {
+                            set cMsg [lindex [xsearch [lindex [xsearch $resultNode forwarded \
+                                -ns urn:xmpp:forward:0] 0] message] 0]
+                            if {$cMsg ne "" && ![catch {jid norm [jid bare [xsearch $cMsg -get @from]]} cFrom]} {
+                                set cNick [$self CarriedNick $chatJid $cFrom $cMsg]
+                                if {$cNick ne ""} { lappend carriedNicks $cFrom $cNick $msgTs }
+                            }
+                        }
                         # A direct file's announcement read here rather than
                         # live goes onto the row its session made, as live.
                         set newMsg [dict get $r msg]
@@ -1284,6 +1298,11 @@ snit::type tacky_message {
             $self ResolvePendingMds
         }
 
+        foreach {cFrom cNick cTs} $carriedNicks {
+            if {[catch {$client nick Heard $cFrom $cNick $cTs} err]} {
+                jlog warn "nick: the nick $cFrom carried was not kept: $err"
+            }
+        }
         $self FlushRuns
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
@@ -1377,6 +1396,20 @@ snit::type tacky_message {
             $client emit message <Blocked> -from $fromBare -reason stranger
             return
         }
+        # XEP-0172 §4.3: a nick the peer's own message carries names a
+        # stranger or an unnamed contact (nick.tcl), heard before the row is
+        # stored so the chat list's first <Item> for it is named.
+        if {!$isOwn} {
+            set carried [$self CarriedNick $chatJid $fromBare $stanza]
+            if {$carried ne ""} {
+                set at [ParseTimestamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]]
+                set now [clock microseconds]
+                if {$at eq "" || $at > $now} { set at $now }
+                if {[catch {$client nick Heard $fromBare $carried $at} err]} {
+                    jlog warn "nick: the nick $fromBare carried was not kept: $err"
+                }
+            }
+        }
         if {$isOwn} {
             if {[$self HandleOwnMarker $chatJid $stanza]} return
         } elseif {[$self HandleMarker $chatJid $stanza]} {
@@ -1408,6 +1441,21 @@ snit::type tacky_message {
             return $bare/$nick
         }
         return $bare
+    }
+
+    # The <nick xmlns='http://jabber.org/protocol/nick'/> (XEP-0172 §4.3)
+    # a message from $fromBare filed under $chatJid carries, trimmed, when
+    # it may name the sender (nick.tcl's header); "" otherwise. Only a 1:1
+    # chat with the sender's own bare JID: not a room's groupchat or its
+    # relayed copy (a muc#user <x/>), not a PM (filed under room/nick), not
+    # anything from a room we know, not our own (the chat is the peer's, the
+    # sender us), not an error.
+    method CarriedNick {chatJid fromBare msgNode} {
+        if {$chatJid eq "" || $chatJid ne $fromBare} { return "" }
+        if {[xsearch $msgNode -get @type] ni {chat normal ""}} { return "" }
+        if {[llength [xsearch $msgNode x -ns http://jabber.org/protocol/muc#user]]} { return "" }
+        if {[$self IsKnownRoom $fromBare]} { return "" }
+        string trim [xsearch $msgNode nick -ns http://jabber.org/protocol/nick -get body]
     }
 
     # A room this client is in or joining, has bookmarked, or is subscribed

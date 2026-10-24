@@ -57,6 +57,15 @@
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
+# `name` is what names the row: a room's bookmark name, a MUC PM's nick,
+# and for a person the roster name, else the nickname they publish
+# (XEP-0172 over PEP), else the <nick/> their own latest 1:1 message or
+# subscribe carried (XEP-0172 §4.2/§4.3, kept by nick.tcl, whose header has
+# the rule: never a room's message, a PM, a relayed message or a copy of our
+# own, never for a JID the roster names, the newest stanza's nick winning).
+# "" when none says, and the host shows the address. A change of any of
+# them re-emits the row as <Item>.
+#
 # `self` is 1 for the chat with one's own bare JID -- Saved messages: a
 # front end labels it so and draws no presence for it, without comparing
 # JIDs itself. It is a `free` entry like any chat that is
@@ -109,7 +118,8 @@ snit::type tacky_chatlist {
         set client $options(-client)
 
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
-        # A published nickname names a row the roster leaves unnamed.
+        # A published or a carried nickname names a row the roster leaves
+        # unnamed: nick <Changed> for either re-emits the row as <Item>.
         $client bus subscribe $self nick:<Changed> [mymethod OnNickChanged]
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarkChanged]
         $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
@@ -577,11 +587,13 @@ snit::type tacky_chatlist {
         }
         # A person's row is named as the author module names its messages
         # (author.tcl): the roster name, else the nickname they publish
-        # (XEP-0172, nick.tcl), so the list and the roster read as the
-        # replies and the notices do; "" (the host shows the address) only
-        # when neither says.
+        # (XEP-0172, nick.tcl), else the nick their own latest 1:1 message
+        # or subscribe carried (nick.tcl's header: never a room's, a PM's or
+        # a relayed one, never for a JID the roster names), so the list and
+        # the roster read as the replies and the notices do; "" (the host
+        # shows the address) only when none says.
         if {!$isRoomEntry && !$pm && [dict get $entry name] eq ""
-                && ![catch {$client nick get -jid $chatJid} published] && $published ne ""} {
+                && ![catch {$client nick Name $chatJid} published] && $published ne ""} {
             dict set entry name $published
         }
         if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
@@ -648,7 +660,7 @@ snit::type tacky_chatlist {
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
         if {![dict exists $entry name]} { dict set entry name "" }
         if {[dict get $entry name] eq ""
-                && ![catch {$client nick get -jid $peer} published] && $published ne ""} {
+                && ![catch {$client nick Name $peer} published] && $published ne ""} {
             dict set entry name $published
         }
         if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
