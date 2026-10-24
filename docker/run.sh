@@ -90,9 +90,11 @@ for a in ${LIBTACKY_RUN_ARGS-}; do run_args+=("$a"); done
 # PATH), but under HOME=/tmp in a --rm container its cache died with every
 # run, so the SQLCipher amalgamation (one 250,000-line translation unit, one
 # cc1 for minutes) was compiled from scratch each time. _build/ is the
-# clone's own, gitignored.
-exec "$engine" run --rm --init "${tty_flags[@]}" \
-    "${user_args[@]}" \
+# clone's own, gitignored. Every array is expanded as ${a[@]+"${a[@]}"}:
+# macOS's bash 3.2 calls an empty one unbound under set -u (no terminal, so
+# no tty_flags; rootless docker, so no user_args).
+exec "$engine" run --rm --init ${tty_flags[@]+"${tty_flags[@]}"} \
+    ${user_args[@]+"${user_args[@]}"} \
     -e HOME=/tmp \
     -e LIBTACKY_IN_CONTAINER=1 \
     -e CCACHE_DIR=/src/_build/.ccache \
