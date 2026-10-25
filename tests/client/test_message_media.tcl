@@ -159,8 +159,8 @@ test media-page-leaves-a-retracted-row \
         mm_stamps [tacky message media -acc $acc -chat alice@example.com -kind media]
     } -result {6000000 1000000}
 
-test media-retraction-drops-the-downloaded-file-and-its-key \
-    {a retraction from the sender deletes the attachment's downloaded copy and its key row; another row's download stays} \
+test media-retraction-keeps-the-downloaded-file-and-its-key \
+    {a retraction from the sender keeps the attachment's downloaded copy and its key row (a message is never deleted), and its revisions name the file} \
     {*}$mm_common -body {
         mm_seed
         set fs [list $::_client file]
@@ -173,10 +173,13 @@ test media-retraction-drops-the-downloaded-file-and-its-key \
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
             j retract -ns urn:xmpp:message-retract:1 -id s3000000
         }]
-        lmap url {https://x/b.mp4 https://x/a.jpg} {
+        set ts [$::_client message messagestore resolveTargetTs alice@example.com s3000000]
+        list [lmap url {https://x/b.mp4 https://x/a.jpg} {
             list [file exists [{*}$fs AttachPath $url]] [llength [{*}$fs AttachKeyRow [{*}$fs UrlHash $url]]]
-        }
-    } -result {{0 0} {1 2}}
+        }] [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+            list [dict get $r kind] [lmap a [dict get $r attachments] { dict get $a url }]
+        }]
+    } -result {{{1 2} {1 2}} {{original https://x/b.mp4} {retract {}}}}
 
 test media-page-rows-are-message-dicts-with-facts \
     {each row is the message dict a bubble draws, its attachments carrying the file module's facts and the body's links} \

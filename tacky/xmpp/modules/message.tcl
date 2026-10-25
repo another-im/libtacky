@@ -5023,8 +5023,9 @@ snit::type tacky_message {
     }
 
     # revisions -chat $chatJid -timestamp $ts
-    # The earlier forms of a message kept while `preserve_history` is on
-    # (messagestore "Revisions"), oldest first; empty when none was kept.
+    # The earlier forms of a message, kept for every correction and
+    # retraction (messagestore "Revisions"), oldest first; empty for a
+    # message never patched.
     tackymethod revisions {args} {
         array set opts $args
         $messagestore revisions $opts(-chat) $opts(-timestamp)
@@ -5313,13 +5314,16 @@ snit::type tacky_message {
     }
 
     # clear_history ?-chat $chatJid?
-    # Forget what this device holds of one chat -- or, with no -chat, of
-    # every chat of the account: the rows, the holes, the call logs, the
-    # reactions and the read watermark. Local only: nothing is retracted and
-    # the archive on the server is not asked to forget anything, so the next
-    # catch-up refills what the server still has. Answers the number of rows
-    # removed; emits message <Cleared> -jid $chat (-jid "" for everything) and
-    # chatlist <Changed>, since every preview and tally moved.
+    # Clear one chat's history from view -- or, with no -chat, every chat's
+    # of the account: the messages and call logs move to the store's
+    # message_archive (messagestore clearChat), the holes and the read
+    # watermark go. Nothing is deleted (since 1.1.3): a message's revisions
+    # and reactions stay with the archived row. Local only: nothing is
+    # retracted and the archive on the server is not asked to forget
+    # anything, so the next catch-up refills what the server still has.
+    # Answers the number of rows that left the chat; emits message <Cleared>
+    # -jid $chat (-jid "" for everything) and chatlist <Changed>, since
+    # every preview and tally moved.
     tackymethod clear_history {args} {
         array set opts {-chat ""}
         array set opts $args
@@ -5752,27 +5756,14 @@ snit::type tacky_message {
         if {$targetTs ne ""} { $self EmitRetracted $chatJid $targetTs }
     }
 
-    # Tombstone the row at $targetTs (messagestore applyRetractAt) and drop
-    # what of its files we hold: the downloaded copy, its OMEMO key row, its
-    # thumbnail and hash records (file uncache), so a retracted picture is
-    # not still on disk and readable with its key. Only hash-derived paths
-    # under our own roots go; a file of ours we sent from stays where it is.
-    # Answers the row's timestamp, or "" when nothing was stored under it.
+    # Retract the row at $targetTs (messagestore applyRetractAt): it reads
+    # as retracted, and what it said -- its text and its files -- is kept as
+    # its revisions (since 1.1.3 a message is never deleted). The files we
+    # hold of it stay too: the downloaded copy, its key and thumbnail are
+    # what `message revisions` still shows. Answers the row's timestamp, or
+    # "" when nothing was stored under it.
     method Retract {chatJid targetTs {ts ""}} {
-        set row [$messagestore rowAt $chatJid $targetTs]
-        set targetTs [$messagestore applyRetractAt $chatJid $targetTs $ts]
-        if {$targetTs eq "" || $row eq ""} { return $targetTs }
-        set urls {}
-        foreach att [dict getdef $row attachments {}] {
-            set url [dict getdef $att url ""]
-            if {$url ne ""} { lappend urls $url }
-        }
-        foreach url [lsort -unique $urls] {
-            if {[catch {$client file uncache -url $url} err]} {
-                jlog warn "message: a retracted row's file was not dropped: $err"
-            }
-        }
-        return $targetTs
+        $messagestore applyRetractAt $chatJid $targetTs $ts
     }
 
     # moderate -chat $chatJid -timestamp $targetTs ?-reason $text?

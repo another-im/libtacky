@@ -824,7 +824,7 @@
         "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own."},
         "forward_timestamp": {"type": "timestamp_us", "doc": "On a forward of ours, the original's stamp in `forward_chat`."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
-        "has_history": {"type": "bool", "doc": "Since 1.0.0-rc1. True on an edited or retracted row whose earlier forms were kept while the installation setting `preserve_history` was 1: `message revisions` lists them. Absent otherwise, and on every row once the setting is turned off, which deletes what was kept."},
+        "has_history": {"type": "bool", "doc": "Since 1.0.0-rc1. True on an edited or retracted row whose earlier forms were kept: `message revisions` lists them. Since 1.1.3 every correction and retraction keeps them, so it is true on every edited or retracted row except one patched by an older build while `preserve_history` was off; absent otherwise."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
         "link_metadata": {"type": "list<LinkMetadata>", "doc": "Reserved (XEP-0511 link metadata): previews of the links in the body, as the sender attached them, shown or not by the setting `link_previews`; unset today. Not to be confused with `links`."},
@@ -915,7 +915,7 @@
       "doc": "Since 1.0.0-rc1. One kept form of a message (`message revisions`): what it said before a correction, each correction, and its retraction.",
       "kind": "object",
       "fields": {
-        "attachments": {"type": "list<dict>", "required": true, "doc": "The form's files as the row named them ({url name mime size}); empty for text, a correction and a retraction. The files themselves are not kept: a retracted message's downloaded copy is deleted as always."},
+        "attachments": {"type": "list<dict>", "required": true, "doc": "The form's files as the row named them ({url name mime size}); empty for text, a correction and a retraction. Since 1.1.3 a retracted message's downloaded copy stays on the device as well (before, it was deleted)."},
         "body": {"type": "string", "required": true, "doc": "The text, as `Message.body` holds it; empty for a retraction."},
         "encryption": {"type": "string", "required": true, "doc": "How the form came, as `Message.encryption`."},
         "kind": {"type": "string", "required": true, "doc": "`original` (the message as first stored), `edit` (a XEP-0308 correction; also the first form kept when a correction made before the setting was on had replaced the original) or `retract` (XEP-0424/0425)."},
@@ -5620,7 +5620,7 @@
         },
         "clear_history": {
           "kind": "request",
-          "doc": "Delete a chat's local history, or every chat's.",
+          "doc": "Clear a chat's local history from view, or every chat's: its rows leave every read, search and preview and the read watermark goes, while nothing is deleted (since 1.1.3): the rows move to the store's archive with their revisions and reactions kept. Local only, nothing is retracted, and the next catch-up may bring back what the server still holds. Answers the count of rows that left the chat; message <Cleared>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5901,7 +5901,7 @@
         },
         "retract": {
           "kind": "request",
-          "doc": "Retract our own message (XEP-0424), in a 1:1, a private message or a room; in a room it names the room's stanza-id, and another occupant's message is moderation's (moderate).",
+          "doc": "Retract our own message (XEP-0424), in a 1:1, a private message or a room; in a room it names the room's stanza-id, and another occupant's message is moderation's (moderate). Here the row reads as retracted and keeps what it said as its revisions (since 1.1.3, `message revisions`).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5934,7 +5934,7 @@
         },
         "revisions": {
           "kind": "request",
-          "doc": "The earlier forms of a message, oldest first: what it said before each correction and before its retraction, kept only while the installation setting `preserve_history` is 1 (`Message.has_history`). Empty when none was kept.",
+          "doc": "The earlier forms of a message, oldest first: what it said before each correction and before its retraction (`Message.has_history`). Since 1.1.3 always kept and never deleted: a retracted message reads as retracted and its text and files stay here. Empty for a message never patched (or patched by an older build while `preserve_history` was off).",
           "since": "1.0.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6216,7 +6216,7 @@
           }
         },
         "Retracted": {
-          "doc": "A message was retracted.",
+          "doc": "A message was retracted. The row stays, reading as retracted (the host's \"Message retracted\"); since 1.1.3 what it said is always kept as its revisions (`message revisions`, `Message.has_history`). No message is ever removed by a retraction.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -8138,7 +8138,7 @@
         },
         "forget": {
           "kind": "request",
-          "doc": "End and wipe: `otr end`, then the secret chat's entry and every row of its history are deleted from this device (message <Cleared>, chatlist <Remove>). The fingerprint's trust is kept: it is the peer's, not the chat's.",
+          "doc": "End and forget: `otr end`, then the secret chat's entry goes and its history is cleared from view as `message clear_history` clears it, archived and not deleted since 1.1.3 (message <Cleared>, chatlist <Remove>). The fingerprint's trust is kept: it is the peer's, not the chat's.",
           "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9074,7 +9074,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`1` or unset, since 1.0.0-rc1): every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`); setting it to anything else deletes all that was kept. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): Telegram secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, call propose, file offer, captcha, mediated invite) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies. The archive catch-up applies the same rule. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (since 1.0.0-rc1, deprecated and ignored since 1.1.3): every account always keeps the earlier forms of a message a correction or retraction replaces (`message revisions`) and never deletes them; the key may still be written and read, and changes nothing. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): Telegram secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, call propose, file offer, captcha, mediated invite) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies. The archive catch-up applies the same rule. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
       "methods": {
