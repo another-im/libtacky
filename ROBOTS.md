@@ -1031,6 +1031,20 @@ Limit: a message missing between two stored ones (above our archive's start
 and below the newest row) is found only by a chat's first fill, and only
 within its 200 newest messages.
 
+**A message is never deleted (since 1.1.3).** The user's rule: "we are
+never deleting messages in any protocol. Any retracting is just editing to
+'Message retracted', but we keeping its history and can view if we wish."
+Every correction and retraction (XEP-0308, XEP-0424 both ways, XEP-0425,
+pending ones, MAM catch-up, OTR) goes through messagestore `applyEditAt` /
+`applyRetractAt`, which always `KeepRevision` first; the row stays with
+`retracted` 1 and is told as `<Retracted>`, never `<Removed>`, and its
+downloaded files stay. `preserve_history` is read by nothing.
+`clear_history` (and `otr forget`, a declined room invite's chat) moves the
+rows to `message_archive` (messagestore `clearChat`/`archived`). What still
+deletes: account removal (the cascade), and `deleteAt`, mtproto.tcl's until
+its retractions take the revision API. A new code path never deletes a
+`chat_message` row of kind `message` or a `message_revision` row.
+
 **A transport's users ask for presence (since 1.1.0-rc3).** ejabberd stores
 a gateway's XEP-0356-pushed roster items at none and has no pre-approval, so
 the gateway sends `subscribe` from each user. roster.tcl `transportUser

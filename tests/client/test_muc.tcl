@@ -3927,7 +3927,7 @@ proc muc_retracted_events {} {
 }
 
 test muc-moderation-tells-who-and-why \
-    {a moderated retraction's <Retracted> carries the moderator and the reason} \
+    {a moderated retraction's <Retracted> carries the moderator and the reason, and the message's text is kept as its revisions} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me
@@ -3942,8 +3942,12 @@ test muc-moderation-tells-who-and-why \
                 j reason -body "off topic"
             }
         }]
-        list [dict get [lindex [muc_msgs] 0] retracted] [muc_retracted_events]
-    } -result {1 {{room@muc.example.com/mod {off topic}}}}
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m retracted] [muc_retracted_events] [dict get $m has_history] \
+            [lmap r [c message revisions -chat room@muc.example.com?join -timestamp [dict get $m timestamp]] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {1 {{room@muc.example.com/mod {off topic}}} 1 {{original spam} {retract {}}}}
 
 test muc-moderation-legacy-apply-to \
     {the legacy urn:xmpp:message-moderate:0 broadcast in a fastened <apply-to/> tombstones the message too, with who and why} \
@@ -4064,7 +4068,7 @@ proc muc_room_mam_iq {} {
 }
 
 test muc-moderation-through-the-room-archive \
-    {a moderation broadcast in the room's MAM page tombstones the message it names, with who and why} \
+    {a moderation broadcast in the room's MAM page tombstones the message it names, with who and why, and keeps what it said} \
     {*}$muc_common \
     -body {
         c.conn configure -bound-jid user@test.example.com/res
@@ -4109,8 +4113,12 @@ test muc-moderation-through-the-room-archive \
         }]
         set msgs [muc_msgs]
         list [llength $msgs] [dict get [lindex $msgs 0] server_id] \
-            [dict get [lindex $msgs 0] retracted] [muc_retracted_events]
-    } -result {1 srv1 1 {{room@muc.example.com/mod spam}}}
+            [dict get [lindex $msgs 0] retracted] [muc_retracted_events] \
+            [lmap r [c message revisions -chat room@muc.example.com?join \
+                    -timestamp [dict get [lindex $msgs 0] timestamp]] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {1 srv1 1 {{room@muc.example.com/mod spam}} {{original spam} {retract {}}}}
 
 # -- XEP-0486: the room's avatar ------------------------------------------------
 

@@ -265,7 +265,7 @@ test otr-send-before-encrypted-stores-a-failed-row \
     } -result {{OTR NOT_ENCRYPTED} failed otr otr 0}
 
 test otr-edit-and-retract-go-through-the-session \
-    {a correction and a retraction reach the peer's row through OTR, their targets inside it: no <replace/> or <retract/> beside the body} \
+    {a correction and a retraction reach the peer's row through OTR, their targets inside it: no <replace/> or <retract/> beside the body; both sides keep every form} \
     {*}$::otrt::common -body {
         ::otrt::ake
         set ts [c message send -chat $::otrt::RFULL -body "helo"]
@@ -280,8 +280,14 @@ test otr-edit-and-retract-go-through-the-session \
         ::otrt::pump
         set retract [xsearch [lindex $::otrt::Wire(c) 0] retract -ns urn:xmpp:message-retract:1 -get @id]
         set row [lindex [d message messagestore rows $::otrt::JFULL] 0]
-        list $edited $replace $retract [dict get $row retracted] [::otrt::bodies c $::otrt::RFULL]
-    } -result {hello {} {} 1 {{}}}
+        set kept [lmap side {c d} jid [list $::otrt::RFULL $::otrt::JFULL] {
+            set r [lindex [$side message messagestore rows $jid] 0]
+            lmap v [$side message revisions -chat $jid -timestamp [dict get $r timestamp]] {
+                list [dict get $v kind] [dict get $v body]
+            }
+        }]
+        list $edited $replace $retract [dict get $row retracted] [::otrt::bodies c $::otrt::RFULL] $kept
+    } -result {hello {} {} 1 {{}} {{{original helo} {edit hello} {retract {}}} {{original helo} {edit hello} {retract {}}}}}
 
 test otr-what-otr-cannot-carry-is-refused \
     {a file, an album, a reaction, a location, a forward in or out: {OTR REFUSED secret}, nothing sent} \

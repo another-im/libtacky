@@ -380,8 +380,9 @@ set ::tacky::core::storage::HISTORY_SQL {
     -- And v4's (UNREADABLE_SQL).
     @UNREADABLE_SQL@
 
-    -- And v5's (REVISION_SQL).
+    -- And v5's (REVISION_SQL), and the cleared rows (ARCHIVE_SQL).
     @REVISION_SQL@
+    @ARCHIVE_SQL@
     @STICKER_SQL@
     @MTPROTO_SQL@
 
@@ -582,13 +583,13 @@ set ::tacky::core::storage::UNREADABLE_SQL {
     CREATE INDEX IF NOT EXISTS chat_unreadable_msg_ts
         ON chat_unreadable_msg (account_id, chat_jid, timestamp);
 }
-# Schema v5: the earlier forms of a message, kept only while the
-# installation setting `preserve_history` is 1 (messagestore.tcl,
-# "Revisions"). One row per form, keyed by the message's row stamp: the
-# form it had before the first patch kept (`original`, or `edit` when an
-# edit made before the setting was on had already replaced it), each
-# correction (`edit`) and the retraction (`retract`, no body). `ts` is the
-# patch's own stamp, the form's order.
+# Schema v5: the earlier forms of a message (messagestore.tcl,
+# "Revisions"), kept always since 1.1.3 and before it only while the
+# installation setting `preserve_history` was 1. One row per form, keyed by
+# the message's row stamp: the form it had before the first patch kept
+# (`original`, or `edit` when an edit made before anything was kept had
+# already replaced it), each correction (`edit`) and the retraction
+# (`retract`, no body). `ts` is the patch's own stamp, the form's order.
 set ::tacky::core::storage::REVISION_SQL {
     CREATE TABLE IF NOT EXISTS message_revision (
         account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -600,6 +601,23 @@ set ::tacky::core::storage::REVISION_SQL {
         attachments TEXT    NOT NULL DEFAULT '',
         encryption  TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, target_ts, ts, kind)
+    ) STRICT;
+}
+# The rows a chat's history cleared (messagestore.tcl clearChat, since
+# 1.1.3): a message is never deleted, so clearing a chat moves its rows here
+# out of every view, each the column dict it was (`row`), stamped with
+# when it was cleared. Keyed by the row's own stamp: a row the archive
+# brought back and cleared again replaces its older copy. In HISTORY_SQL
+# for a fresh file and made in place in an older one (Migrate), a table an
+# older build never reads, so the version does not move.
+set ::tacky::core::storage::ARCHIVE_SQL {
+    CREATE TABLE IF NOT EXISTS message_archive (
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid    TEXT    NOT NULL,
+        timestamp   INTEGER NOT NULL,
+        archived_at INTEGER NOT NULL,
+        row         TEXT    NOT NULL,
+        PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 }
 # The account's XEP-0449 sticker packs (stickers.tcl, 1.0.6), in HISTORY_SQL
@@ -725,6 +743,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
     @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
     @REVISION_SQL@ $::tacky::core::storage::REVISION_SQL \
+    @ARCHIVE_SQL@ $::tacky::core::storage::ARCHIVE_SQL \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
     @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
@@ -878,7 +897,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
-        variable FAIL_COLUMNS; variable MTPROTO_SQL
+        variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS] {
@@ -891,6 +910,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
             $db eval $MTPROTO_SQL
+            $db eval $ARCHIVE_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
                 if {$col ni $packHas} {

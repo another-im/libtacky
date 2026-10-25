@@ -113,9 +113,6 @@ snit::type tacky_messagestore {
         }
         set account [Int $options(-account)]
         set db [$store db]
-        # What an account kept before `preserve_history` was turned off
-        # while it was not loaded (client.tcl SettingChanged).
-        if {![$self Preserving]} { $self purgeRevisions }
     }
 
     # --- SQL helpers ------------------------------------------------------
@@ -1424,7 +1421,6 @@ snit::type tacky_messagestore {
         set senderFp [dict get $stamp sender_fp]
         set profiles [dict getdef $stamp omemo_profiles ""]
         set out ""
-        set preserve [$self Preserving]
         $db transaction {
             lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
@@ -1434,7 +1430,7 @@ snit::type tacky_messagestore {
             # Kept even when it loses to a newer one already applied: an
             # archive walked backwards brings the newest correction first,
             # and the older ones are still part of what was said.
-            if {$preserve && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
+            if {$retracted == 0 || [$self HasRevisions $chatJid $targetTs]} {
                 $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
             }
             if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
@@ -1460,19 +1456,19 @@ snit::type tacky_messagestore {
     method applyRetractAt {chatJid targetTs {ts ""}} {
         set targetTs [Int $targetTs]
         set ts [expr {$ts eq "" ? [clock microseconds] : [Int $ts]}]
-        set preserve [$self Preserving]
         set out ""
         $db transaction {
-            # With `preserve_history` on, what the row said goes to its
-            # revisions first (KeepRevision), the retraction after it.
-            if {$preserve && [$db exists {SELECT 1 FROM chat_message
+            # What the row said goes to its revisions first (KeepRevision),
+            # the retraction after it: nothing a message said is ever lost.
+            if {[$db exists {SELECT 1 FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                       AND kind='message' AND retracted=0}]} {
                 $self KeepRevision $chatJid $targetTs retract $ts "" "" ""
             }
-            # A tombstone keeps nothing of what was said: not the text, not
-            # the stanza it came in, not its files or mentions. `retracted`
-            # is what is left, with the header a view redraws it by.
+            # The row itself keeps nothing of what was said: not the text,
+            # not the stanza it came in, not its files or mentions. Those
+            # are its revisions now; `retracted` is what the row shows,
+            # with the header a view redraws it by.
             $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
                     attachments='', media='', forward='', mentions=''
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
@@ -1483,17 +1479,12 @@ snit::type tacky_messagestore {
     }
 
     # --- Revisions --------------------------------------------------------
-    # With the installation setting `preserve_history` at 1, a correction
-    # or retraction does not lose what the message said before it: each form
-    # is a row of message_revision (storage.tcl REVISION_SQL), the first one
-    # the form the row had when the first patch came while the setting was
-    # on. Off (the default), nothing is kept, and turning it off deletes
-    # what was (purgeRevisions, from client.tcl SettingChanged).
-
-    method Preserving {} {
-        if {$options(-client) eq ""} { return 0 }
-        expr {[tacky_setting_get $options(-client) preserve_history 0] eq "1"}
-    }
+    # A message is never deleted (since 1.1.3): a correction or retraction
+    # does not lose what the message said before it. Each form is a row of
+    # message_revision (storage.tcl REVISION_SQL), the first one the form
+    # the row had when the first patch came. Nothing removes them: the
+    # installation setting `preserve_history` that once switched this off
+    # (and purged what was kept) is read by nothing any more.
 
     # Record the form $kind at $ts of the row at $targetTs, after the form
     # the row holds now when it has no revision yet. Inside the caller's
@@ -1519,13 +1510,17 @@ snit::type tacky_messagestore {
     }
 
     # The kept forms of the message at $ts, oldest first, as dicts
+    # (the form it had before the first patch always first, the retraction
+    # always last: a retraction that came before its message is stamped
+    # before it, and a correction an archive brings after it is still one
+    # it made before)
     # {timestamp kind body attachments encryption}; empty when none was kept.
     method revisions {chatJid ts} {
         set ts [Int $ts]
         set out {}
         $db eval {SELECT ts, kind, body, attachments, encryption FROM message_revision
             WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
-            ORDER BY ts, CASE kind WHEN 'original' THEN 0 WHEN 'edit' THEN 1 ELSE 2 END} {
+            ORDER BY CASE kind WHEN 'original' THEN 0 WHEN 'retract' THEN 2 ELSE 1 END, ts} {
             set atts [lmap a $attachments {
                 dict merge {url "" name "" mime "" size ""} [dict filter $a key url name mime size]
             }]
@@ -1533,11 +1528,6 @@ snit::type tacky_messagestore {
                 attachments $atts encryption $encryption]
         }
         return $out
-    }
-
-    # Delete every kept form of the account's messages.
-    method purgeRevisions {} {
-        $db eval {DELETE FROM message_revision WHERE account_id=$account}
     }
 
     # Whether the message at $ts has kept forms (Message.has_history).
@@ -1881,14 +1871,11 @@ snit::type tacky_messagestore {
             LIMIT 1}] 0
     }
 
-    # Forget one chat's rows (messages, holes, call logs, their reactions and
-    # the read watermark), or every chat's with "". Returns the row count.
-    # The notification policy stays: a muted chat emptied is still muted. The
-    # full-text index follows through the delete trigger; the v10 WebXDC
-    # tables (an experimental build's XEP-0491 app state) are cleared too.
     # One row deleted outright, with no tombstone and nothing kept of it (a
     # Telegram secret chat's message its peer deleted, or whose
     # self-destruct timer ran out: modules/mtproto.tcl). 1 when a row went.
+    # The one delete left (since 1.1.3 nothing else deletes a message): it
+    # goes when mtproto.tcl retracts those rows instead.
     method deleteAt {chatJid ts} {
         set ts [Int $ts]
         $db transaction {
@@ -1901,33 +1888,58 @@ snit::type tacky_messagestore {
         return [expr {$n > 0}]
     }
 
+    # Clear one chat's history from view, or every chat's with "": its
+    # messages (and call logs, invites, notices: every row of kind
+    # `message`) move to message_archive, each as the column dict it was,
+    # and its holes, the read watermark, the archive cursor mark and the
+    # unreadable ids a run counted go. Nothing a message said is deleted
+    # (since 1.1.3): its revisions, reactions, aliases and pending patches,
+    # the notification policy and a WebXDC app's state stay where they
+    # are, and a copy the archive brings back finds them again. Returns the
+    # row count that left the chat. The full-text index follows through
+    # the delete trigger, so an archived row is not found by search.
     method clearChat {{chatJid ""}} {
         set n 0
+        set now [clock microseconds]
         $db transaction {
+            set rows {}
+            $db eval {SELECT * FROM chat_message WHERE account_id=$account
+                    AND ($chatJid = '' OR chat_jid=$chatJid) AND kind='message'} r {
+                set row {}
+                foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
+                lappend rows $row
+            }
+            foreach row $rows {
+                set rowJid [dict get $row chat_jid]
+                set rowTs [dict get $row timestamp]
+                $db eval {INSERT OR REPLACE INTO message_archive
+                    (account_id, chat_jid, timestamp, archived_at, row)
+                    VALUES ($account, $rowJid, $rowTs, $now, $row)}
+            }
             $db eval {DELETE FROM chat_message WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             set n [$db changes]
-            $db eval {DELETE FROM message_reaction WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
-            $db eval {DELETE FROM message_patch WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
-            $db eval {DELETE FROM message_alias WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
             $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
-            $db eval {DELETE FROM message_revision WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
-            $db eval {DELETE FROM webxdc_update WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
-            $db eval {DELETE FROM webxdc_instance WHERE account_id=$account
-                AND ($chatJid = '' OR chat_jid=$chatJid)}
         }
         return $n
+    }
+
+    # The rows clearChat moved out of $chatJid (every chat's with ""), as
+    # the column dicts they were, oldest first; a row cleared twice once,
+    # as it was last.
+    method archived {{chatJid ""}} {
+        set out {}
+        $db eval {SELECT row FROM message_archive WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid) ORDER BY timestamp} {
+            lappend out $row
+        }
+        return $out
     }
 
     # --- Invites ----------------------------------------------------------

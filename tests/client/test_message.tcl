@@ -6592,7 +6592,9 @@ test message-retract-own-carries-the-store-hint \
             [expr {[xsearch $st body -get body] ne ""}]
     } -result {1 urn:xmpp:message-retract:1 1}
 
-# --- Preserved history (`preserve_history`, message revisions) -------------
+# --- Kept history (message revisions) --------------------------------------
+# A message is never deleted (since 1.1.3): every correction and retraction
+# keeps what the message said, and `preserve_history` is read by nothing.
 
 # A peer message m1 "helo", corrected to "hello", then retracted.
 proc msg_edit_then_retract {} {
@@ -6610,19 +6612,9 @@ proc msg_edit_then_retract {} {
     dict get [lindex [msg_store_latest alice@example.com] 0] timestamp
 }
 
-test message-revisions-not-kept-by-default \
-    {without preserve_history a correction and a retraction keep nothing of what was said} \
+test message-revisions-kept-always \
+    {with no setting the original, each correction and the retraction are kept, oldest first} \
     {*}$msg_common -body {
-        set ts [msg_edit_then_retract]
-        set m [lindex [msg_store_latest alice@example.com] 0]
-        list [dict get $m retracted] [dict exists $m has_history] \
-            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
-    } -result {1 0 {}}
-
-test message-revisions-kept-with-preserve-history \
-    {with preserve_history on the original, each correction and the retraction are kept, oldest first} \
-    {*}$msg_common -body {
-        tacky setting set -key preserve_history -value 1
         set ts [msg_edit_then_retract]
         set m [lindex [msg_store_latest alice@example.com] 0]
         list [dict get $m retracted] [dict getdef $m content ""] [dict get $m has_history] \
@@ -6634,7 +6626,6 @@ test message-revisions-kept-with-preserve-history \
 test message-revisions-own-edit \
     {our own correction keeps the text it replaced, and the row says it has a history} \
     {*}$msg_common -body {
-        tacky setting set -key preserve_history -value 1
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "helo"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
@@ -6649,7 +6640,6 @@ test message-revisions-own-edit \
 test message-revisions-every-correction-in-order \
     {each correction is kept in the order it was applied, the row holding the last} \
     {*}$msg_common -body {
-        tacky setting set -key preserve_history -value 1
         $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
             j origin-id -ns urn:xmpp:sid:0 -id m1
             j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago 300]
@@ -6669,25 +6659,72 @@ test message-revisions-every-correction-in-order \
             }]
     } -result {b {a c b}}
 
-test message-revisions-purged-when-turned-off \
-    {turning preserve_history off deletes every kept form, and the row no longer has a history} \
+test message-revisions-ignore-preserve-history \
+    {preserve_history at 0, set before or after, keeps every form and purges nothing} \
     {*}$msg_common -body {
-        tacky setting set -key preserve_history -value 1
+        tacky setting set -key preserve_history -value 0
         set ts [msg_edit_then_retract]
+        tacky setting set -key preserve_history -value 1
         tacky setting set -key preserve_history -value 0
         set m [lindex [msg_store_latest alice@example.com] 0]
-        list [dict exists $m has_history] \
-            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
-    } -result {0 {}}
+        list [tacky setting get -key preserve_history] [dict get $m has_history] \
+            [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+    } -result {0 1 3}
 
-test message-revisions-go-with-clear-history \
-    {clearing a chat's history clears its kept forms too} \
+test message-revisions-survive-a-new-store-object \
+    {a messagestore built over the account's store with preserve_history at 0 sweeps nothing, as the constructor once did} \
     {*}$msg_common -body {
-        tacky setting set -key preserve_history -value 1
+        tacky setting set -key preserve_history -value 0
+        set ts [msg_edit_then_retract]
+        set ms $::_client.message.messagestore
+        set other [tacky_messagestore %AUTO% -store [$::_client message messagestore cget -store] \
+            -account [$::_client message messagestore cget -account] -client $::_client]
+        set n [llength [$other revisions alice@example.com $ts]]
+        $other destroy
+        set n
+    } -result {3}
+
+test message-revisions-stay-through-clear-history \
+    {clearing a chat's history archives its rows and keeps their kept forms} \
+    {*}$msg_common -body {
         set ts [msg_edit_then_retract]
         tacky message clear_history -acc $acc -chat alice@example.com
-        $::_client message messagestore revisions alice@example.com $ts
-    } -result {}
+        list [$::_client message messagestore count alice@example.com] \
+            [lmap r [$::_client message messagestore archived alice@example.com] {
+                list [expr {[dict get $r timestamp] == $ts}] [dict get $r retracted]
+            }] \
+            [llength [$::_client message messagestore revisions alice@example.com $ts]]
+    } -result {0 {{1 1}} 3}
+
+test message-revisions-own-retract \
+    {our own retraction keeps what we said, and the row stays as retracted} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "oops"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [llength [msg_store_latest alice@example.com]] [dict get $m retracted] [dict get $m has_history] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {1 1 1 {{original oops} {retract {}}}}
+
+test message-revisions-pending-retraction \
+    {a retraction that came before its message keeps the message's text once it lands} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j body -body "secret"
+        }]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m retracted] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp [dict get $m timestamp]] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {1 {{original secret} {retract {}}}}
 
 test message-incoming-no-store-hints-are-the-servers \
     {a message the sender marked no-store or no-permanent-store is kept in local history: the hints are for the servers on its path} \
@@ -7575,7 +7612,7 @@ test message-mds-item-for-a-row-not-yet-held-waits-for-the-archive {a displayed 
 # clear_history
 # =============================================================================
 
-test message-clearhistory-one-chat {clear_history empties one chat, its watermark too, and leaves the others} \
+test message-clearhistory-one-chat {clear_history empties one chat from view, its watermark too, archives its rows and leaves the others} \
     {*}$msg_emit_common \
     -body {
         # A batch is one chat's, so bob's row goes in on its own.
@@ -7586,8 +7623,29 @@ test message-clearhistory-one-chat {clear_history empties one chat, its watermar
         list $n [$::_client message messagestore count alice@example.com] \
             [$::_client message messagestore count bob@example.com] \
             [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
-            [msg_emitted message <Cleared>] [llength [msg_emitted chatlist <Changed>]]
-    } -result {2 0 1 0 {{-jid alice@example.com}} 1}
+            [msg_emitted message <Cleared>] [llength [msg_emitted chatlist <Changed>]] \
+            [lmap r [$::_client message messagestore archived alice@example.com] {
+                list [dict get $r timestamp] [dict get $r body]
+            }] [llength [$::_client message messagestore archived bob@example.com]]
+    } -result {2 0 1 0 {{-jid alice@example.com}} 1 {{6100000 a} {6200000 b}} 0}
+
+test message-retractions-emit-no-removed \
+    {a peer's retraction and our own are told as <Retracted>, never <Removed>: the rows stay} \
+    {*}$msg_emit_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "theirs"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
+        tacky message retract -acc $acc -chat alice@example.com -timestamp $ts
+        list [llength [msg_emitted message <Retracted>]] [msg_emitted message <Removed>] \
+            [$::_client message messagestore count alice@example.com message]
+    } -result {2 {} 2}
 
 test message-clearhistory-everything {clear_history with no chat empties the account} \
     {*}$msg_emit_common \
@@ -7595,8 +7653,9 @@ test message-clearhistory-everything {clear_history with no chat empties the acc
         msg_store [list [msg_msg timestamp 6400000 body a]]
         msg_store [list [msg_msg timestamp 6500000 chat_jid bob@example.com from_jid bob@example.com body c]]
         set n [tacky message clear_history -acc $acc]
-        list $n [$::_client message messagestore count] [msg_emitted message <Cleared>]
-    } -result {2 0 {{-jid {}}}}
+        list $n [$::_client message messagestore count] [msg_emitted message <Cleared>] \
+            [llength [$::_client message messagestore archived]]
+    } -result {2 0 {{-jid {}}} 2}
 
 
 # =============================================================================
