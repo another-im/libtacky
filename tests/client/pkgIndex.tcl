@@ -16,3 +16,5 @@ package ifneeded tacky::mockstream 0.1 [list source [file join $dir mock_stream.
 package ifneeded tacky::sessionrig 0.1 [list source [file join $dir session_rig.tcl]]
 # Stand-ins for the OMEMO 2 binding and SCE codec until they are merged.
 package ifneeded tacky::omemov2standin 0.1 [list source [file join $dir omemo_v2_standin.tcl]]
+# A stand-in for tacky::crypto's mtproto commands until the binding has them.
+package ifneeded tacky::mtprotocryptostandin 0.1 [list source [file join $dir mtproto_crypto_standin.tcl]]
