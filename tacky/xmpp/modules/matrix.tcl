@@ -634,7 +634,8 @@ snit::type tacky_matrix {
             $self UploadKeys 0 $n
         }
         if {$withDevice && [$self Get xsign] ne ""} {
-            $client emit matrix <OwnKeysReady>
+            # Our own keys asked again: this device's row says it is signed.
+            $self Query [list [$self OwnMxid]] [mymethod OnOwnSigned]
         }
     }
 
@@ -2673,6 +2674,11 @@ snit::type tacky_matrix {
         }
     }
 
+    method OnOwnSigned {ok} {
+        set d [$self Get device/[$self OwnMxid]/[$self OwnDevice]]
+        if {$d ne "" && [dict get $d signed_by_ssk]} { $client emit matrix <OwnKeysReady> }
+    }
+
     method UploadSigning {} {
         set pub [::tacky::xmpp::matrix::xsign_public [$self Get xsign] [$self OwnMxid]]
         set payload [j signing-keys -ns $::tacky::xmpp::client::matrix::NS {
@@ -2915,6 +2921,9 @@ snit::type tacky_matrix {
         dict set d verified_by [expr {$t eq "verified" ? "manual" : ($t eq "blocked" ? "user" : "")}]
         dict set d attention 0
         $self Put device/$mxid/$dev $d
+        # A device blocked no longer reads what follows: the sessions it had
+        # rotate.
+        if {$t eq "blocked"} { $self DevicesChangedFor $mxid }
         foreach room [$self RoomsOf $mxid] {
             set jid [dict get [$self Get room/$room] jid]
             $client emit matrix <Members> -jid $jid
@@ -2929,9 +2938,8 @@ snit::type tacky_matrix {
         set now [clock milliseconds]
         set us [dict create user [$self OwnMxid] device [$self OwnDevice]]
         if {$dev ne ""} {
-            if {![$self Has device/$mxid/$dev]} {
-                return -code error -errorcode {MATRIX NO_DEVICE} "no device $dev of $mxid"
-            }
+            # Their keys asked meanwhile: the MACs are checked against them.
+            if {![$self Has device/$mxid/$dev]} { $self Query [list $mxid] [myproc Ignore] }
             set txn [::tacky::xmpp::matrix::txn_id]
             set s [::tacky::xmpp::matrix::sas new requester to_device $txn $us \
                 [dict create user $mxid device $dev] $now]

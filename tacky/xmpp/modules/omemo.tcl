@@ -3861,7 +3861,10 @@ snit::type tacky_omemo {
     # one. A server could add a hint, but all it can make of a cleartext
     # message is a notice in place of its text, the safe direction.
     method ForeignEncryption {stanza} {
-        if {[dict exists $stanza decrypted] || [dict exists $stanza unreadable]} { return "" }
+        # Opened already: by OMEMO, or by the Matrix module (matrix.tcl),
+        # whose plaintext carries its EME marker.
+        if {[dict exists $stanza decrypted] || [dict exists $stanza unreadable]
+                || [dict exists $stanza matrix_decrypted]} { return "" }
         set ns ""
         set name ""
         foreach e [xsearch $stanza encryption -ns $::xmpp::client::omemo::NS_EME] {

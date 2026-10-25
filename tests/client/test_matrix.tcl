@@ -414,9 +414,16 @@ proc ::mxg::message {cl s} {
 # A room event from bob to every online device of ours.
 proc ::mxg::fromBob {room type content {evid ""} {extra {}}} {
     if {$evid eq ""} { set evid "\$b[incr ::mxg::EvSeq]" }
+    set ::mxg::LastStanza [bobStanza $room $type $content $evid $extra]
     foreach cl {c e} {
         if {[info commands ::$cl] eq "" || $cl in $::mxg::Deaf} continue
-        $cl conn feed [j message -type chat -from $::mxg::BOBJID -to juliet@capulet.lit -id x$evid {
+        $cl conn feed $::mxg::LastStanza
+    }
+    return $evid
+}
+
+proc ::mxg::bobStanza {room type content evid extra} {
+        j message -type chat -from $::mxg::BOBJID -to juliet@capulet.lit -id x$evid {
             if {$type eq "m.room.encrypted"} {
                 j body -body "Encrypted message (Matrix)"
                 j encryption -ns urn:xmpp:eme:0 -namespace $::mxg::NS -name Matrix
@@ -427,9 +434,7 @@ proc ::mxg::fromBob {room type content {evid ""} {extra {}}} {
                 -ts 1761390000000 {*}[dict getdef $extra attrs {}] \
                 -body [expr {$content eq "" ? "" : [::mxg::M jtext $content]}]
             j x -ns p1:matrix -room_id $room
-        }]
-    }
-    return $evid
+        }
 }
 
 # ---- the scripted Matrix user: bob, two devices -------------------------------------
@@ -820,3 +825,333 @@ test matrix-a-placeholder-is-decrypted-in-place-when-its-key-comes \
             [expr {[dict get [lindex $after 0] timestamp] == [dict get [lindex $before 0] timestamp]}] \
             [dict exists [dict get $ed -message] unreadable] [dict get [dict get $ed -message] content body]
     } -result {1 matrix_key no_key 1 {late key} {} 1 0 {late key}}
+
+# ---- own devices: key requests -------------------------------------------------------
+
+test matrix-a-missing-key-is-asked-of-our-own-verified-device \
+    {bob shares with c only: e stores a placeholder; with each trusting the other, request_keys sends m.room_key_request to c, c answers m.forwarded_room_key, e decrypts in place} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set cdev [::mxg::devOf c]
+        set edev [::mxg::devOf e]
+        ::mxg::peer::outbound BOBPHONEAA $room 1 [list $cdev]
+        ::mxg::pump
+        set ev [::mxg::peer::say BOBPHONEAA $room "for c only" {} 0]
+        ::mxg::pump
+        set out [list [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] unreadable] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] body]]
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix request_keys -jid $::mxg::BOBJID
+        ::mxg::pump
+        set types [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice"} continue; lindex $x 3 }]
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        lappend out [expr {"m.room_key_request" in $types}] [dict get $row body] [dict get $row unreadable]
+    } -result {matrix_key {for c only} 1 {for c only} {}}
+
+test matrix-a-key-request-from-an-unverified-own-device-is-withheld \
+    {c does not trust e: e's request gets m.room_key.withheld m.unauthorised and e's placeholder says why} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set cdev [::mxg::devOf c]
+        ::mxg::peer::outbound BOBPHONEAA $room 1 [list $cdev]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "still for c" {} 0
+        ::mxg::pump
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix request_keys -jid $::mxg::BOBJID
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        list [dict get $row unreadable] [string match "*may not have the key*" [dict get $row body]] \
+            [dict get [::mxg::last matrix <DecryptFailed>] -reason]
+    } -result {matrix_key 1 withheld}
+
+test matrix-a-forwarded-key-is-refused-from-another-user \
+    {an m.forwarded_room_key from bob (not our own verified device) is dropped: the placeholder stays} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        set key0 [dict get $::mxg::peer::Out "BOBPHONEAA $room" key0]
+        ::mxg::peer::say BOBPHONEAA $room "forwarded?" {} 0
+        set h [::tacky::olm inbound new $key0]
+        set exp [::tacky::olm inbound export $h 0]
+        ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.forwarded_room_key [::mxg::M forwarded_room_key \
+            $room [::tacky::olm group id $g] $exp [string repeat A 43] [string repeat B 43]]
+        ::mxg::pump
+        dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] unreadable
+    } -result matrix_key
+
+# ---- rotation ---------------------------------------------------------------------------
+
+test matrix-the-outbound-session-rotates-at-its-count-and-when-a-member-leaves \
+    {101 sends: the 101st under a new session; a member's leave makes the next send rotate again} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        for {set i 1} {$i <= 101} {incr i} {
+            c message send -chat $::mxg::BOBJID -body "m$i"
+            ::mxg::pump
+        }
+        set sids [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message"} continue
+            ::mxg::M jval [lindex $x 5] session_id
+        }]
+        set out [list [llength $sids] [llength [lsort -unique [lrange $sids 0 99]]] \
+            [expr {[lindex $sids 100] ne [lindex $sids 99]}]]
+        dict set ::mxg::Rooms $room members [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
+        ::mxg::fromBob $room m.room.member [::mxg::M jobj membership [::mxg::M jstr join] \
+            state_key [::mxg::M jstr @carol:matrix.org]] "" {}
+        ::mxg::fromBob $room m.room.member [::mxg::M jobj membership [::mxg::M jstr leave] \
+            state_key [::mxg::M jstr @carol:matrix.org]] "" {}
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body after
+        ::mxg::pump
+        set last [lindex [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; ::mxg::M jval [lindex $x 5] session_id }] end]
+        lappend out [expr {$last ne [lindex $sids 100]}] \
+            [lmap g [lrange [::mxg::peer::read BOBLAPTOPB] end-1 end] { ::mxg::M jval [lindex $g 1] body }]
+    } -result {101 1 1 1 {m101 after}}
+
+# ---- redactions, retractions, edits ------------------------------------------------------
+
+test matrix-a-redaction-retracts-the-row-and-keeps-its-history \
+    {bob redacts his message: the row is retracted (<Retracted>), its text kept as a revision, no row deleted} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "regret this"]
+        ::mxg::pump
+        set n [llength [::mxg::rows c $::mxg::BOBJID]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $ev]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set revs [c message revisions -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]]
+        list $n [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $row retracted] \
+            [expr {"regret this" in [lmap r $revs { dict get $r body }]}] \
+            [expr {[::mxg::last message <Retracted>] ne ""}]
+    } -result {1 1 1 1 1}
+
+test matrix-our-retraction-sends-a-redaction \
+    {message retract of our own sent message: <redact event=$id/> to the chat, then the row retracted here with its history} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "take it back"]
+        ::mxg::pump
+        set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] 0 4]
+        c message retract -chat $::mxg::BOBJID -timestamp $ts
+        ::mxg::pump
+        set red [lindex [lsearch -inline -index 0 -all $::mxg::Events redact] 0]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [lindex $red 1] [expr {[lindex $red 2] eq $evid}] [dict get $row retracted] \
+            [llength [c message revisions -chat $::mxg::BOBJID -timestamp $ts]]
+    } -result {bob%matrix.org@mx.example 1 1 2}
+
+test matrix-an-edit-by-event-id-is-applied \
+    {bob's m.replace naming his message's event id corrects the row (edited, the old text a revision); one naming our message is refused} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "typo"]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "* typo fixed" [list {m.new_content} \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "typo fixed"]] \
+            {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $ev]]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $row body] [expr {[dict get $row edited_ts] != 0}] \
+            [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]] { dict get $r body }]
+    } -result {1 {typo fixed} 1 {typo {typo fixed}}}
+
+test matrix-our-edit-goes-as-an-m-replace \
+    {message edit of our message: an m.replace with m.new_content naming its event id, read by bob; the row corrected here} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "frist"]
+        ::mxg::pump
+        set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] 0 4]
+        c message edit -chat $::mxg::BOBJID -timestamp $ts -body "first"
+        ::mxg::pump
+        set g [lindex [::mxg::peer::read BOBPHONEAA] end 1]
+        list [::mxg::M jval $g m.new_content body] [::mxg::M jval $g m.relates_to rel_type] \
+            [expr {[::mxg::M jval $g m.relates_to event_id] eq $evid}] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] body]
+    } -result {first m.replace 1 first}
+
+test matrix-a-withheld-key-says-why-on-the-placeholder \
+    {m.room_key.withheld m.blacklisted for the session of a placeholder: its body says so, <DecryptFailed> withheld} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::say BOBPHONEAA $room "you are blocked" {} 0
+        ::mxg::pump
+        ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld $::mxg::BOB [::mxg::M withheld $room \
+            [::tacky::olm group id $g] [dict get [::mxg::peer::id BOBPHONEAA] curve25519] m.blacklisted]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [dict get $row unreadable] [dict get $row body] [dict get [::mxg::last matrix <DecryptFailed>] -reason]
+    } -result {matrix_key {The key to this message was withheld: the sender's device has blocked this device.} withheld}
+
+test matrix-a-blocked-device-is-withheld-the-room-key \
+    {trust blocked on bob's laptop: the next send's room key goes to his phone only, the laptop gets withheld m.blacklisted} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "first"
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::BOB -device BOBLAPTOPB -trust blocked
+        c message send -chat $::mxg::BOBJID -body "second"
+        ::mxg::pump
+        set wh [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice" || [lindex $x 3] ne "m.room_key.withheld"} continue
+            list [lindex $x 2] [::mxg::M jval [lindex $x 4] code] }]
+        list [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }] \
+            [lmap g [::mxg::peer::read BOBLAPTOPB] { ::mxg::M jval [lindex $g 1] body }] $wh
+    } -result {{first second} first {{BOBLAPTOPB m.blacklisted}}}
+
+# ---- SAS --------------------------------------------------------------------------------
+
+# Bob's side of a to-device verification, his engine fed what c sends and
+# its answers sent back, until both rest.
+proc ::mxg::sasBob {} {
+    set moved 1
+    while {$moved} {
+        set moved 0
+        ::mxg::pump
+        set keep {}
+        foreach g $::mxg::peer::Got {
+            lassign $g dev type content
+            if {![string match m.key.verification.* $type]} { lappend keep $g; continue }
+            set moved 1
+            set txn [::mxg::M jval $content transaction_id]
+            if {$type eq "m.key.verification.request"} {
+                set ::mxg::B [::mxg::M sas new responder to_device $txn \
+                    [dict create user $::mxg::BOB device $dev] \
+                    [dict create user $::mxg::ME device [::mxg::M jval $content from_device]] [clock milliseconds]]
+                set r [::mxg::M sas ready $::mxg::B]
+            } else {
+                set r [::mxg::M sas receive $::mxg::B $type $content [clock milliseconds]]
+            }
+            set ::mxg::B [dict get $r state]
+            foreach o [dict get $r out] {
+                lassign $o t c
+                ::mxg::toDevice [::mxg::devOf c] $t $::mxg::BOB $c
+            }
+        }
+        set ::mxg::peer::Got $keep
+    }
+}
+
+proc ::mxg::bobKeys {} {
+    dict create ed25519:BOBPHONEAA [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+}
+proc ::mxg::cKeys {} {
+    set dev [::mxg::devOf c]
+    dict create ed25519:$dev [dict get [c matrix own_keys] ed25519]
+}
+
+test matrix-sas-to-device-verifies-the-peers-device \
+    {verify_user -device: request, ready, start, accept, keys; the same seven emoji (as SasEmoji) on both sides; sas_match and bob's MAC: done, his device verified} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set s [c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA]
+        set txn [dict get $s txn]
+        ::mxg::sasBob
+        set ev [::mxg::last matrix <Sas>]
+        set ours [lmap e [dict get $ev -emoji] { dict get $e emoji }]
+        set theirs [lmap i [dict get $::mxg::B emoji] { lindex $::tacky_calls::SAS_EMOJI $i 0 }]
+        set out [list [dict get $s stage] [dict get $ev -stage] [expr {$ours eq $theirs}] [llength $ours] \
+            [dict exists [lindex [dict get $ev -emoji] 0] name] [llength [dict get $ev -decimal]]]
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        foreach o [dict get $r out] { ::mxg::toDevice [::mxg::devOf c] {*}[lrange $o 0 0] $::mxg::BOB [lindex $o 1] }
+        ::mxg::sasBob
+        set d [lsearch -inline -index 1 [lmap x [c matrix devices -mxid $::mxg::BOB] { list x [dict get $x device_id] [dict get $x trust] }] BOBPHONEAA]
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [dict get $::mxg::B stage] [lindex $d 2] \
+            [dict get $::mxg::B verified]
+    } -match glob -result {requested keys 1 7 1 3 done done verified ed25519:*}
+
+test matrix-sas-an-incoming-request-is-accepted-and-a-mismatch-cancels \
+    {bob's request reaches c as <Sas stage requested>; sas_accept answers ready; at the emoji sas_mismatch cancels with m.mismatched_sas, which bob hears} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set dev [::mxg::devOf c]
+        set ::mxg::B [::mxg::M sas new requester to_device T42 [dict create user $::mxg::BOB device BOBPHONEAA] \
+            [dict create user $::mxg::ME device $dev] [clock milliseconds]]
+        set r [::mxg::M sas request $::mxg::B]
+        set ::mxg::B [dict get $r state]
+        ::mxg::toDevice $dev m.key.verification.request $::mxg::BOB [lindex [dict get $r out] 0 1]
+        ::mxg::pump
+        set ev [::mxg::last matrix <Sas>]
+        set out [list [dict get $ev -stage] [dict get $ev -txn] [dict get $ev -mxid] [dict get $ev -device]]
+        c matrix sas_accept -txn T42
+        ::mxg::sasBob
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage]
+        c matrix sas_mismatch -txn T42
+        ::mxg::sasBob
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [dict get [::mxg::last matrix <Sas>] -reason] \
+            [dict get $::mxg::B stage] [dict get $::mxg::B code]
+    } -result {requested T42 @bob:matrix.org BOBPHONEAA keys cancelled m.mismatched_sas cancelled m.mismatched_sas}
+
+# ---- cross-signing -------------------------------------------------------------------------
+
+test matrix-cross-signing-is-made-once-and-signs-every-own-device \
+    {the first device finds no master key: it makes the three keys, uploads master and self-signing, and its device keys come back cross-signed; the second waits, and takes the seeds from the sealed list: its keys are signed too and it is verified on the first} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set out [list [dict exists $::mxg::Xsign $::mxg::ME] [dict get [c matrix own_keys] cross_signing_ready]]
+        set mpub [dict get [c matrix own_keys] master_key]
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        lappend out [dict get [e matrix own_keys] master_key] [llength [::mxg::sent e signing-keys]]
+        lassign [c matrix SecretsItem] ts xml
+        e matrix ApplySecrets $ts $xml ""
+        ::mxg::pump
+        set edev [::mxg::devOf e]
+        set dk [dict get $::mxg::Devices $::mxg::ME $edev]
+        set spub [::mxg::M check_csk [dict get $::mxg::Xsign $::mxg::ME self] $::mxg::ME self_signing]
+        lappend out [expr {[dict get [e matrix own_keys] master_key] eq $mpub}] \
+            [::mxg::M verify_json $dk $::mxg::ME ed25519:$spub $spub] [dict get [e matrix own_keys] cross_signing_ready]
+        c matrix QueryOwn
+        ::mxg::pump
+        set d [lindex [lmap x [c matrix devices -mxid $::mxg::ME] { if {[dict get $x device_id] ne $edev} continue; set x }] 0]
+        lappend out [dict get $d signed_by_ssk] [dict get $d trust]
+    } -result {1 1 {} 0 1 1 1 1 verified}
+
+# ---- the store, the switch -----------------------------------------------------------------
+
+test matrix-the-store-keeps-the-device-and-its-sessions \
+    {e destroyed and made again over its store: the same device id and keys, and bob's next message under the same session reads} \
+    {*}$::mxg::common -body {
+        ::mxg::up e
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "before"
+        ::mxg::pump
+        set k1 [e matrix own_keys]
+        # A new module over the same store, as a restart builds it.
+        e matrix destroy
+        tacky_matrix e.matrix2 -client e
+        lappend ::mxg::Deaf e
+        ::mxg::peer::say BOBPHONEAA $room "after"
+        set node [e.matrix2 Open $::mxg::LastStanza live]
+        set k2 [e.matrix2 own_keys]
+        list [expr {[dict get $k1 device_id] eq [dict get $k2 device_id]}] \
+            [expr {[dict get $k1 ed25519] eq [dict get $k2 ed25519]}] [::mxg::bodies e $::mxg::BOBJID] \
+            [xsearch $node body -get body] [dict get $node sender_fp] \
+            [expr {[dict get $node sender_fp] eq [dict get [::mxg::peer::id BOBPHONEAA] ed25519]}]
+    } -match glob -result {1 1 before after * 1}
+
+test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
+    {matrix_e2e_enabled 0: the feature leaves our caps, nothing is registered, a gateway iq is answered service-unavailable, a send goes as the ordinary path} \
+    {*}$::mxg::common -body {
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
+        c matrix OnSetting matrix_e2e_enabled 0
+        ::mxg::up c
+        set id [::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -count 1]]
+        ::mxg::pump
+        list [expr {$::mxg::NS in [set [lindex [c.caps info vars features] 0]]}] \
+            [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
+            [c matrix Routes $::mxg::BOBJID] [c matrix entryOf $::mxg::BOBJID]
+    } -result {0 0 service-unavailable 0 {}}
