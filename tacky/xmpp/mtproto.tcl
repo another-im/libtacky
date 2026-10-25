@@ -1077,6 +1077,13 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
         Abort st items seq
         return [list $st $items]
     }
+    # The envelope's layer is the peer's too: "immediately after receiving
+    # any packet containing information of an upper layer" (/api/end-to-end),
+    # not only its NotifyLayer; never above ours (AUDIT 2026-10-25 #12).
+    set envLayer [dict get $env layer]
+    if {[string is entier -strict $envLayer] && $envLayer > [dict get $st layer_peer]} {
+        dict set st layer_peer [expr {min($envLayer, [dict get $st layer_mine])}]
+    }
     set expected [dict get $st seq_in_expected]
     if {$out < $expected} {
         return [list $st [list [dict create kind dropped reason duplicate seq_in $out \
@@ -1215,10 +1222,12 @@ proc ::tacky::xmpp::mtproto::Process {st env done now itemsVar} {
             }
             if {$layer > [dict get $st layer_peer]} {
                 dict set st layer_peer $layer
-                if {[dict get $st layer_told] < [dict get $st layer_mine]} {
-                    lassign [NotifyLayer $st] st body
-                    dict lappend item send $body
-                }
+            }
+            # Ours answers the peer's once, when it was never told (the
+            # envelope may have raised layer_peer already).
+            if {[dict get $st layer_told] < [dict get $st layer_mine]} {
+                lassign [NotifyLayer $st] st body
+                dict lappend item send $body
             }
         }
         decryptedMessageActionResend {

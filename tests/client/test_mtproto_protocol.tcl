@@ -696,6 +696,18 @@ test mtproto-protocol-a-peer-rise-is-answered-once \
     list [::t::actions $r a] [::t::actions $r2 a]
 } -result {NotifyLayer {}}
 
+test mtproto-protocol-the-envelope-layer-raises-the-peers \
+    {AUDIT 2026-10-25 #12: a peer that never sends NotifyLayer but writes its envelopes at a higher layer is known at that layer (never above ours), so we stop writing layer-46 shapes to it; a lower envelope layer lowers nothing} -body {
+    ::t::ready
+    dict set ::t::S(b) layer_peer 46
+    set r [::t::pump a b [list [::t::forge a 0 [dict get $::t::S(a) seq_out_next] \
+        [dict create _ decryptedMessage random_id 77 ttl 0 message hi] 101]]]
+    set out [list [::t::texts $r b] [::t::d b peer_layer] [::t::d b layer]]
+    ::t::pump a b [list [::t::forge a 0 [dict get $::t::S(a) seq_out_next] \
+        [dict create _ decryptedMessage random_id 78 ttl 0 message hi2] 999]]
+    lappend out [::t::d b peer_layer]
+} -result {hi 101 101 144}
+
 test mtproto-protocol-layer-46-shapes-before-the-peer-is-known \
     {before the peer's NotifyLayer the message goes as decryptedMessage46 in a layer-46 envelope, with the old document and video shapes; the peer reads the current ones} -body {
     ::t::fresh
