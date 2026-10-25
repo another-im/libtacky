@@ -18,6 +18,10 @@ package require tacky::xmpp::client
 package require tacky::xmpp::component
 package require tacky::olm
 package require tacky::xmpp::matrix
+# The call scenarios run on tests/client's mock media backend (the design's
+# section 10.2: the signalling crosses the server, the SDP is generated).
+lappend auto_path [file normalize [file join [file dirname [info script]] .. client]]
+package require tacky::mockmedia
 
 namespace eval ::test::mx_int {
 
@@ -51,7 +55,7 @@ namespace eval ::test::mx_int {
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
         set G [dict create devices {} otks {} device "" full "" room "" encrypted 0 seq 0 \
-            texts {} sent {} evseq 0]
+            texts {} sent {} evseq 0 calls {} plain 0]
         set acc [::tacky::olm account new]
         ::tacky::olm account generate_one_time_keys $acc 3
         set otks [M one_time_keys_json $acc $::test::mx_int::BOB BOBDEVICEX]
@@ -116,8 +120,12 @@ namespace eval ::test::mx_int {
     proc roomInfo {} {
         variable NS
         variable G
-        j room-info -ns $NS -id [dict get $G room] -version 9 -direct 1 -power 100 \
-            -encryption m.megolm.v1.aes-sha2 -rotation_period_ms 604800000 -rotation_period_msgs 100 {
+        # An unencrypted DM (G plain) has no algorithm.
+        set enc {}
+        if {![dict get $G plain]} {
+            set enc {-encryption m.megolm.v1.aes-sha2 -rotation_period_ms 604800000 -rotation_period_msgs 100}
+        }
+        j room-info -ns $NS -id [dict get $G room] -version 9 -direct 1 -power 100 {*}$enc {
             j member -id $::test::mx_int::ME -membership join
             j member -id $::test::mx_int::BOB -membership join
         }
@@ -200,13 +208,20 @@ namespace eval ::test::mx_int {
         }
     }
 
-    # Romeo's room events: bob reads them and answers each text with an echo.
+    # Romeo's room events: bob reads them and answers each text with an echo;
+    # a call event (plain, in an unencrypted DM) is kept in G calls as
+    # {type content}.
     proc onMessage {h node} {
         variable NS
         variable G
         set ev ""
         foreach c [dict get $node children] {
             if {[dict get $c tag] eq "event"} { set ev $c }
+        }
+        if {$ev ne "" && [string match m.call.* [attr $ev type]]} {
+            dict lappend G calls [list [attr $ev type] [M jparse [dict get $ev body]] plain]
+            set [namespace current]::tick 1
+            return
         }
         if {$ev eq "" || [attr $ev type] ne "m.room.encrypted"} return
         dict incr G evseq
@@ -226,6 +241,11 @@ namespace eval ::test::mx_int {
         if {![dict exists $Bob in $sid]} return
         set r [::tacky::olm inbound decrypt [dict get $Bob in $sid] [M jval $content ciphertext]]
         set p [M megolm_check [encoding convertfrom utf-8 [dict get $r plaintext]] [dict get $G room]]
+        if {[string match m.call.* [M jval $p type]]} {
+            dict lappend G calls [list [M jval $p type] [M jget $p content] megolm]
+            set [namespace current]::tick 1
+            return
+        }
         set text [M jval $p content body]
         dict lappend G texts $text
         bobSays "echo: $text"
@@ -233,6 +253,12 @@ namespace eval ::test::mx_int {
 
     # Bob writes to romeo: his session's key shared to romeo's device first.
     proc bobSays {text} {
+        bobSends m.room.message [M jobj msgtype [M jstr m.text] body [M jstr $text]] $text
+    }
+
+    # Bob's room event TYPE with CONTENT inside Megolm (KEY names its event
+    # id in G bobEvents).
+    proc bobSends {type content {key ""}} {
         variable Bob
         variable G
         variable C
@@ -252,26 +278,48 @@ namespace eval ::test::mx_int {
                 [M jval $dk keys ed25519:$dev] m.room_key \
                 [M room_key [dict get $G room] [::tacky::olm group id $g] [dict get $Bob key0]]]
             set enc [::tacky::olm session encrypt $s [encoding convertto utf-8 $plain]]
-            set content [M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+            set olmc [M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
             dict incr G seq
             tacky::xmpp::component request $C [j iq -type set -to [dict get $G full] {
                 j to-device -ns $NS -seq [dict get $G seq] -type m.room.encrypted \
-                    -sender $::test::mx_int::BOB -message_id m[dict get $G seq] -body [M jtext $content]
+                    -sender $::test::mx_int::BOB -message_id m[dict get $G seq] -body [M jtext $olmc]
             }] -command [list apply {{args} { lappend ::test::mx_int::IqAnswers $args }}]
         }
         set g [dict get $Bob out]
         set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [M megolm_wrap [dict get $G room] \
-            m.room.message [M jobj msgtype [M jstr m.text] body [M jstr $text]]]]]
+            $type $content]]]
         set me [::tacky::olm account identity [dict get $Bob acc]]
         set ev [M megolm_event [dict get $me curve25519] BOBDEVICEX [::tacky::olm group id $g] $ct]
         dict incr G evseq
         set evid "\$b[dict get $G evseq]"
-        dict set G bobEvents $text $evid
+        if {$key ne ""} { dict set G bobEvents $key $evid }
         tacky::xmpp::component send $C [j message -type chat -to $::test::mx_int::ROMEO -from [bobJid] -id x$evid {
             j body -body "Encrypted message (Matrix)"
             j encryption -ns urn:xmpp:eme:0 -namespace $NS -name Matrix
             j event -ns $NS -type m.room.encrypted -id $evid -room [dict get $G room] \
                 -sender $::test::mx_int::BOB -body [M jtext $ev]
+            j store -ns urn:xmpp:hints
+        }]
+    }
+
+    # disco#info of a Matrix user's JID on the gateway.
+    proc onUserDisco {h kind to node from} {
+        variable NS
+        if {$kind ne "info"} { return {} }
+        dict create identities {{category account type registered}} features [list $NS $NS#calls]
+    }
+
+    # Bob's plain room event (an unencrypted DM): the gateway's forwarded
+    # <event/>.
+    proc bobPlain {type content} {
+        variable G
+        variable C
+        variable NS
+        dict incr G evseq
+        set evid "\$p[dict get $G evseq]"
+        tacky::xmpp::component send $C [j message -type chat -to $::test::mx_int::ROMEO -from [bobJid] -id x$evid {
+            j event -ns $NS -type $type -id $evid -room [dict get $G room] \
+                -sender $::test::mx_int::BOB -body [M jtext $content]
             j store -ns urn:xmpp:hints
         }]
     }
@@ -300,6 +348,10 @@ namespace eval ::test::mx_int {
                 -name Matrix -backoff {500} -command [namespace current]::onEvent]
             tacky::xmpp::component disco $C identity gateway matrix -name Matrix
             tacky::xmpp::component disco $C feature $NS
+            # The gateway forwards m.call.* events both ways (design §10.2):
+            # on G and on its users' JIDs.
+            tacky::xmpp::component disco $C feature $NS#calls
+            tacky::xmpp::component disco $C entity [namespace current]::onUserDisco
             tacky::xmpp::component handle $C iq get $NS [namespace current]::onGet
             tacky::xmpp::component handle $C iq set $NS [namespace current]::onSet
             tacky::xmpp::component handle $C message [namespace current]::onMessage
@@ -438,6 +490,211 @@ namespace eval ::test::mx_int {
             list $got [expr {[llength [rows $acc [bobJid]]] == $n}] \
                 [lindex [lmap v [$acc message revisions -chat [bobJid] -timestamp [dict get $row timestamp]] { dict get $v body }] 0]
         } -result {1 1 {echo: but soft}}
+
+
+    # ---- Matrix 1:1 calls (design §10.2) -------------------------------------
+    #
+    # The call module's call with the Matrix VoIP events as its signalling,
+    # across the rig: bob's m.call.* events reach romeo's device as the
+    # gateway's <event/> (inside Megolm in an encrypted DM, plain in an
+    # unencrypted one) and romeo's go back the same way. The media is
+    # tests/client's mock backend, driven with generated SDP.
+
+    variable OFFER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio\r\na=msid-semantic: WMS ours\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\na=msid:ours track1\r\n"
+    variable ANSWER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=msid-semantic: WMS ours\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:active\r\na=mid:0\r\na=sendrecv\r\na=msid:ours track1\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:active\r\na=mid:1\r\na=sendrecv\r\na=msid:ours track2\r\n"
+    variable BOB_OFFER "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=msid:bobs bobtrack\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:1\r\na=sendrecv\r\na=msid:bobs bobvideo\r\n"
+    variable BOB_ANSWER "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:active\r\na=mid:audio\r\na=sendrecv\r\na=msid:bobs bobtrack\r\n"
+    variable CallEvents {}
+
+    proc onCall {name ev} {
+        variable CallEvents
+        lappend CallEvents [list $name {*}$ev]
+        set [namespace current]::tick 1
+    }
+
+    # The rig as bringUp leaves it, on the mock media backend, romeo's call
+    # events in CallEvents.
+    proc callsUp {} {
+        variable ROMEO
+        variable CallEvents {}
+        bringUp
+        mockmedia::reset
+        ::tacky::media open mock
+        foreach ev {<Outgoing> <Incoming> <Active> <Ended> <Failed>} {
+            tacky listen -tag mxcall calls $ev -acc $ROMEO [list [namespace current]::onCall $ev]
+        }
+    }
+
+    proc callsDown {} {
+        catch {tacky unlisten mxcall}
+        cleanup
+    }
+
+    proc pc {} { lindex [lindex [mockmedia::calls CreatePeer] end] 0 }
+
+    # A call event's content: the common fields and the rest.
+    proc callContent {callId party args} {
+        set c [M jobj call_id [M jstr $callId] party_id [M jstr $party] version [M jstr 1]]
+        foreach {k v} $args { set c [M jput $c $k $v] }
+        return $c
+    }
+
+    # The call events of TYPE bob's side took from romeo's device: {content
+    # how} each, how megolm or plain.
+    proc callsOf {type} {
+        variable G
+        lmap c [dict get $G calls] {
+            if {[lindex $c 0] ne $type} continue
+            lrange $c 1 end
+        }
+    }
+
+    # The last call event NAME romeo's device raised, without the account
+    # and the stamps that vary.
+    proc lastCall {name} {
+        variable CallEvents
+        set e [lindex [lsearch -all -inline -index 0 $CallEvents $name] end]
+        if {$e eq ""} { return "" }
+        set d [lrange $e 1 end]
+        foreach k {-acc -since -duration_ms} { if {[dict exists $d $k]} { dict unset d $k } }
+        list $name {*}$d
+    }
+
+    # What the call left in romeo's chat with bob: {state direction} per
+    # call row.
+    proc loggedCalls {acc} {
+        set out {}
+        foreach m [dict get [$acc message messagestore get latest [bobJid]] messages] {
+            set c [dict get $m content]
+            if {[dict get $c type] ne "call"} continue
+            lappend out [list [dict get $c state] [dict get $c direction]]
+        }
+        return $out
+    }
+
+    set callCommon {
+        -constraints withServer
+        -setup { ::test::mx_int::callsUp }
+        -cleanup { ::test::mx_int::callsDown }
+    }
+
+    test matrix-int-a-call-to-bob-in-the-encrypted-dm \
+        {romeo calls bob in their encrypted DM: the invite (romeo's SDP as it is), the candidates and the end-of-candidates marker cross the server inside Megolm; bob's sealed answer is applied as it came and select_answer names his party; connected is <Active>; romeo's hangup reaches bob as m.call.hangup user_hangup and the row says ended} \
+        {*}$callCommon \
+        -body {
+            variable G
+            variable ROMEO
+            variable OFFER
+            variable BOB_ANSWER
+            set acc [tacky client $ROMEO]
+            # The DM first, and bob's Megolm session with it.
+            $acc message send -chat [bobJid] -body "a call, soon"
+            until { expr {"echo: a call, soon" in [bodies $acc [bobJid]]} } 1
+            set sid [tacky calls start -acc $ROMEO -to [bobJid]]
+            until { llength [mockmedia::calls CreatePeer] } 1
+            mockmedia::drive localDescription [pc] $OFFER offer
+            until { llength [callsOf m.call.invite] } 1
+            lassign [lindex [callsOf m.call.invite] 0] inv how
+            set out [list [lastCall <Outgoing>] $how [M jval $inv call_id] [M jval $inv version] \
+                [M jval $inv invitee] [expr {[M jval $inv offer sdp] eq $OFFER}] [M jval $inv lifetime]]
+            mockmedia::drive iceCandidate [pc] "candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host" audio
+            mockmedia::drive gatheringState [pc] complete
+            # The batch and the marker: two events or one, by the 200 ms batch.
+            set want "candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host generation 0"
+            until { expr {"" in [concat {*}[lmap c [callsOf m.call.candidates] {
+                lmap x [M jlist [M jget [lindex $c 0] candidates]] { M jval $x candidate }
+            }]]} } 1
+            set cands [concat {*}[lmap c [callsOf m.call.candidates] {
+                lmap x [M jlist [M jget [lindex $c 0] candidates]] { M jval $x candidate }
+            }]]
+            lappend out $cands [lsort -unique [lmap c [callsOf m.call.candidates] { lindex $c 1 }]]
+            bobSends m.call.answer [callContent $sid BOBPARTY answer \
+                [M jobj type [M jstr answer] sdp [M jstr $BOB_ANSWER]]]
+            until { llength [callsOf m.call.select_answer] } 1
+            set applied [lindex [mockmedia::calls SetRemoteDescription] end]
+            lassign [lindex [callsOf m.call.select_answer] 0] sel how
+            lappend out [expr {[lindex $applied [lsearch -exact $applied -sdp]+1] eq $BOB_ANSWER}] \
+                [M jval $sel selected_party_id] $how
+            mockmedia::drive connectionState [pc] connected
+            until { expr {[lastCall <Active>] ne ""} } 1
+            lappend out [lindex [lastCall <Active>] 0]
+            tacky calls hangup -acc $ROMEO -sid $sid
+            until { llength [callsOf m.call.hangup] } 1
+            lassign [lindex [callsOf m.call.hangup] 0] hang how
+            lappend out [M jval $hang reason] $how [lastCall <Ended>] [loggedCalls $acc]
+            string map [list $sid SID [bobJid] BOB] $out
+        } -result {{<Outgoing> -sid SID -to BOB -video 0} megolm SID 1 @bob:matrix.org 1 60000 {{candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host generation 0} {}} megolm 1 BOBPARTY megolm <Active> user_hangup megolm {<Ended> -sid SID -outcome ended -direction out -video 0} {{ended out}}}
+
+    test matrix-int-bob-declines-romeos-call \
+        {bob's sealed m.call.reject to romeo's invite ends romeo's call as declined} \
+        {*}$callCommon \
+        -body {
+            variable ROMEO
+            variable OFFER
+            set acc [tacky client $ROMEO]
+            $acc message send -chat [bobJid] -body "ring ring"
+            until { expr {"echo: ring ring" in [bodies $acc [bobJid]]} } 1
+            set sid [tacky calls start -acc $ROMEO -to [bobJid]]
+            until { llength [mockmedia::calls CreatePeer] } 1
+            mockmedia::drive localDescription [pc] $OFFER offer
+            until { llength [callsOf m.call.invite] } 1
+            bobSends m.call.reject [callContent $sid BOBPARTY]
+            until { expr {[lastCall <Ended>] ne ""} } 1
+            string map [list $sid SID] [list [lastCall <Ended>] [loggedCalls $acc] \
+                [llength [callsOf m.call.hangup]]]
+        } -result {{<Ended> -sid SID -outcome declined -direction out -video 0} {{declined out}} 0}
+
+    test matrix-int-bobs-call-in-a-plain-dm \
+        {bob's m.call.invite, the gateway's plain <event/> of an unencrypted DM, rings romeo (<Incoming>, video off the SDP); accept applies bob's offer and romeo's answer reaches bob as a plain m.call.answer; bob's hangup ends it, the row logged} \
+        {*}$callCommon \
+        -body {
+            variable G
+            variable ROMEO
+            variable BOB_OFFER
+            variable ANSWER
+            set acc [tacky client $ROMEO]
+            dict set G plain 1
+            dict set G room "!plain[clock clicks]:matrix.org"
+            bobPlain m.call.invite [callContent bobcall1 BOBPARTY \
+                offer [M jobj type [M jstr offer] sdp [M jstr $BOB_OFFER]] lifetime [M jint 60000]]
+            until { expr {[lastCall <Incoming>] ne ""} } 1
+            set out [list [lastCall <Incoming>]]
+            tacky calls accept -acc $ROMEO -sid bobcall1
+            until { llength [mockmedia::calls CreatePeer] } 1
+            until { llength [mockmedia::calls SetRemoteDescription] } 1
+            set applied [lindex [mockmedia::calls SetRemoteDescription] end]
+            lappend out [expr {[lindex $applied [lsearch -exact $applied -sdp]+1] eq $BOB_OFFER}]
+            mockmedia::drive localDescription [pc] $ANSWER answer
+            until { llength [callsOf m.call.answer] } 1
+            lassign [lindex [callsOf m.call.answer] 0] ans how
+            lappend out $how [M jval $ans call_id] [expr {[M jval $ans answer sdp] eq $ANSWER}]
+            mockmedia::drive connectionState [pc] connected
+            until { expr {[lastCall <Active>] ne ""} } 1
+            bobPlain m.call.hangup [callContent bobcall1 BOBPARTY reason [M jstr user_hangup]]
+            until { expr {[lastCall <Ended>] ne ""} } 1
+            lappend out [lastCall <Ended>] [loggedCalls $acc] [llength [callsOf m.call.hangup]] \
+                [dict get [$acc matrix state -jid [bobJid]] encrypted]
+            string map [list [bobJid] BOB] $out
+        } -result {{<Incoming> -sid bobcall1 -from BOB -video 1} 1 plain bobcall1 1 {<Ended> -sid bobcall1 -outcome ended -direction in -video 1} {{ended in}} 0 0}
+
+    test matrix-int-romeo-declines-bobs-call \
+        {romeo rejects bob's ringing call: m.call.reject reaches bob through the gateway, the row says declined} \
+        {*}$callCommon \
+        -body {
+            variable G
+            variable ROMEO
+            variable BOB_OFFER
+            set acc [tacky client $ROMEO]
+            dict set G plain 1
+            dict set G room "!plain[clock clicks]:matrix.org"
+            bobPlain m.call.invite [callContent bobcall2 BOBPARTY \
+                offer [M jobj type [M jstr offer] sdp [M jstr $BOB_OFFER]] lifetime [M jint 60000]]
+            until { expr {[lastCall <Incoming>] ne ""} } 1
+            tacky calls reject -acc $ROMEO -sid bobcall2
+            until { llength [callsOf m.call.reject] } 1
+            lassign [lindex [callsOf m.call.reject] 0] rej how
+            list $how [M jval $rej call_id] [lastCall <Ended>] [loggedCalls $acc]
+        } -result {plain bobcall2 {<Ended> -sid bobcall2 -outcome declined -direction in -video 1} {{declined in}}}
 
     componentDown
 }
