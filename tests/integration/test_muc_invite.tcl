@@ -4,6 +4,7 @@
 # frontend acts on either identically (tacky/xmpp/modules/muc.tcl).
 package require tcltest
 namespace import ::tcltest::*
+package require tacky::testhelpers
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
@@ -161,4 +162,67 @@ namespace eval ::test::muc_invite_int {
             }]
             list [llength $invites] [lindex $invites 0]
         } -result {1 invitetest@conference.example.local}
+
+    # A fresh room per test, so no earlier run's affiliations linger.
+    proc freshRoom {acc nick} {
+        variable TIMEOUT
+        set room "inv-[clock microseconds]@conference.example.local"
+        awaitEvent muc <Joined> -acc $acc -jid $room {
+            [tacky client $acc] muc join -jid $room -nick $nick
+        }
+        wait_call [tacky client $acc] muc create_instant -jid $room
+        return $room
+    }
+
+    # The bare JIDs on one of $room's affiliation lists, as $acc reads it.
+    proc listed {acc room what} {
+        lsort [lmap i [wait_call [tacky client $acc] muc get_list -jid $room -what $what] {
+            jid bare [dict get $i jid]
+        }]
+    }
+
+    test muc-invite-int-owner-members-only \
+        {an owner's mediated invite to a members-only room reaches the invitee and leaves them a member} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+
+            set room [freshRoom $JULIET juliet]
+            set c [tacky client $JULIET]
+            set form [wait_call $c muc get_config -jid $room]
+            wait_call $c muc set_config -jid $room \
+                -form [::tacky::forms::apply $form {muc#roomconfig_membersonly 1}]
+            set ev [awaitEvent muc <Invite> -acc $ROMEO -jid $room {
+                $c muc invite -jid $room -to $ROMEO -reason "members only"
+            }]
+            set members {}
+            for {set i 0} {$i < 25 && $ROMEO ni $members} {incr i} {
+                after 200; update
+                set members [listed $JULIET $room members]
+            }
+            list [dict get $ev -jid] [dict get $ev -reason] [expr {$ROMEO in $members}]
+        } -match glob -result {inv-*@conference.example.local {members only} 1}
+
+    # ejabberd lets only owners and admins invite unless the room says
+    # otherwise (allow_user_invites, off by default) and answers anyone else
+    # with an error message; Prosody lets anyone invite into an open room.
+    test muc-invite-int-refused-is-told \
+        {an invite the room refuses comes back as muc <InviteFailed> naming the invitee} \
+        -constraints {withServer notProsody} \
+        -setup { ::test::muc_invite_int::setup } \
+        -cleanup { ::test::muc_invite_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+
+            set room [freshRoom $JULIET juliet]
+            awaitEvent muc <Joined> -acc $ROMEO -jid $room {
+                [tacky client $ROMEO] muc join -jid $room -nick romeo
+            }
+            set ev [awaitEvent muc <InviteFailed> -acc $ROMEO -jid $room {
+                [tacky client $ROMEO] muc invite -jid $room -to nurse@example.local
+            }]
+            list [dict get $ev -to] [dict get $ev -error] [expr {[dict get $ev -text] ne ""}]
+        } -result {nurse@example.local not-allowed 1}
 }
