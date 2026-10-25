@@ -92,7 +92,6 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
-    variable NS_DISCO_ITEMS http://jabber.org/protocol/disco#items
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     # The account's own synced lists (pte_seal sync): the cross-signing seeds
     # and the master keys we verified.
@@ -149,8 +148,11 @@ snit::type tacky_matrix {
     # keys should go up again after it
     variable Uploading 0
     variable UploadAgain 0
-    # 1 once this session's <resume/> answered
+    # 1 once this session's <resume/> answered; 1 while a <device/> or a
+    # <resume/> is out
     variable Resumed 0
+    variable Registering 0
+    variable Resuming 0
     # 1 once the secrets list was read this connection
     variable SecretsRead 0
     # 1 once our own user's keys were asked this connection
@@ -161,6 +163,8 @@ snit::type tacky_matrix {
     # gateway items in processing order (inbox keys), and 1 while one runs
     variable Working 0
     variable TickTimer ""
+    # The `after` ids still to run (Later), cancelled with the module.
+    variable Afters {}
 
     constructor args {
         $self configurelist $args
@@ -180,6 +184,7 @@ snit::type tacky_matrix {
         $client iq handler set $ns [mymethod OnIq]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self search:<Services> [mymethod OnServices]
         if {[$self Enabled]} { $client caps addFeature $ns }
         catch {
             set SecretsList [$client pte_seal sync matrix-secrets \
@@ -199,6 +204,7 @@ snit::type tacky_matrix {
         catch {$client iq unhandler set $::tacky::xmpp::client::matrix::NS}
         catch {$client bus unsubscribe $self}
         if {$TickTimer ne ""} { after cancel $TickTimer }
+        foreach id $Afters { after cancel $id }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
         if {$Acc ne ""} { catch {::tacky::olm account free $Acc} }
     }
@@ -228,6 +234,13 @@ snit::type tacky_matrix {
                 set Acc ""
             }
         }
+    }
+
+    # SCRIPT (a method and its arguments) once the event loop is idle, its
+    # id kept so the module's end cancels it.
+    method Later {args} {
+        set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
+        lappend Afters [after idle [list {*}[mymethod {*}$args]]]
     }
 
     method Get {key {default ""}} { dict getdef $St $key $default }
@@ -332,6 +345,8 @@ snit::type tacky_matrix {
     method OnReady {args} {
         set Live 1
         set Resumed 0
+        set Registering 0
+        set Resuming 0
         set OwnQueried 0
         set SecretsRead 0
         set Uploading 0
@@ -349,11 +364,25 @@ snit::type tacky_matrix {
             if {[dict getdef $Gw $d ""] ne "1"} { $self Disco $d }
         }
         $self Start
-        set server [jid domain [$client cget -jid]]
-        $client iq request -type get -to $server \
-            -payload [j query -ns $::tacky::xmpp::client::matrix::NS_DISCO_ITEMS] \
-            -command [mymethod OnServerItems]
         $self ScheduleTick
+    }
+
+    # The server's services, as the search module's walk found them (the
+    # same walk every <Ready> starts): a gateway/matrix among them with the
+    # feature is a Matrix gateway.
+    method OnServices {args} {
+        foreach svc [dict getdef $args -services {}] {
+            set feat [expr {$::tacky::xmpp::client::matrix::NS in [dict getdef $svc features {}]}]
+            set ident 0
+            foreach i [dict getdef $svc identities {}] {
+                if {[dict getdef $i category ""] eq "gateway" && [dict getdef $i type ""] eq "matrix"} { set ident 1 }
+            }
+            if {$feat && $ident} {
+                dict set Gw [jid norm [dict get $svc jid]] 1
+                set found 1
+            }
+        }
+        if {[info exists found]} { $self Start }
     }
 
     method OnDisconnect {args} {
@@ -372,14 +401,6 @@ snit::type tacky_matrix {
             lappend out $j
         }
         return $out
-    }
-
-    method OnServerItems {stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} return
-        foreach j [xsearch $stanza query item -gather @jid] {
-            if {$j eq "" || [string first @ $j] >= 0 || [dict exists $Gw $j]} continue
-            $self Disco $j
-        }
     }
 
     method Disco {domain} {
@@ -424,6 +445,7 @@ snit::type tacky_matrix {
         if {$Acc eq "" || [$self A device_id] eq ""} {
             $self NewDevice $gw ""
         }
+        if {$Registering} return
         if {![$self A registered 0] || [$self A gw] ne $gw} {
             $self Register $gw
             return
@@ -531,10 +553,12 @@ snit::type tacky_matrix {
             -name [jid resource [$client cget -jid]]]
         set rep [$self A replaces]
         if {$rep ne ""} { lappend attrs -replaces $rep }
+        set Registering 1
         $self Iq set $gw [j device {*}$attrs] [mymethod OnRegistered $gw $dev]
     }
 
     method OnRegistered {gw dev verdict answer} {
+        set Registering 0
         if {$dev ne [$self A device_id]} return
         if {$verdict ne "ok"} {
             lassign $answer cond app
@@ -640,11 +664,13 @@ snit::type tacky_matrix {
     }
 
     method Resume {} {
-        if {![$self A registered 0]} return
+        if {![$self A registered 0] || $Resuming} return
+        set Resuming 1
         $self Iq set [$self A gw] [j resume -ns $::tacky::xmpp::client::matrix::NS] [mymethod OnResumed]
     }
 
     method OnResumed {verdict answer} {
+        set Resuming 0
         if {$verdict ne "ok"} {
             lassign $answer cond
             if {$cond eq "not-authorized"} {
@@ -1659,7 +1685,7 @@ snit::type tacky_matrix {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
         }
-        after idle [mymethod Pump $chat]
+        $self Later Pump $chat
     }
 
     method Plan {chat job} {
@@ -2731,12 +2757,12 @@ snit::type tacky_matrix {
         }
         $self Put xsign $xs
         set SecretsRead 1
-        after idle [mymethod MaybeBootstrap]
+        $self Later MaybeBootstrap
         return 0
     }
     method SecretsAhead {nodeTs} {
         set SecretsRead 1
-        after idle [mymethod MaybeBootstrap]
+        $self Later MaybeBootstrap
         expr {[$self SecretsTs] > $nodeTs}
     }
 
