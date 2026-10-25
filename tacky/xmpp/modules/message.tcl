@@ -5451,9 +5451,13 @@ snit::type tacky_message {
     # Encrypted media going into a chat that is not encrypted is the one case
     # the url cannot be reused: an aesgcm:// url carries the media key in its
     # fragment, and a cleartext OOB would hand that key to the server. The
-    # local copy is uploaded again in the clear instead (OnForwardUploaded),
-    # the way a fresh send_file of that file would be, and a row with no local
-    # copy is refused rather than sent without its picture.
+    # file is uploaded again in the clear instead (OnForwardUploaded), the
+    # way a fresh send_file of it would be: our own file where we still have
+    # it, else a plaintext copy of the download, fetched first when it is not
+    # on this device yet (OnForwardFetched). The original's body, which for
+    # such a share is the aesgcm:// url itself, goes neither on the wire nor
+    # on the row (ForwardPlainBody). A host asks its user before it forwards
+    # so: the file goes out readable by the server.
     tackymethod forward {args} {
         array set opts $args
         $self RefuseSecret $opts(-chat) "forwarding"
@@ -5473,25 +5477,27 @@ snit::type tacky_message {
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
 
+        # Nothing that holds a media key goes out where the wire is not
+        # encrypted: the original's body is the aesgcm:// url itself for a
+        # XEP-0454 share (and may name one among its words), and a forward
+        # carries that body inside <forwarded/> and keeps it on the row. In
+        # the clear what is left of it is the caption, the url gone; a share
+        # with no words has none, and its fresh url stands in (ForwardNodes).
+        if {$encMode ne "omemo"} {
+            set origBody [ForwardPlainBody $origBody \
+                [expr {[dict size $share] > 0 ? [dict get $share url] : ""}]]
+        }
+
         if {[dict size $share] > 0 && $encMode ne "omemo" \
                 && [is_aesgcm_url [dict get $share url]]} {
             # The bytes go up again in the clear, from our own file where
             # the share is ours, else from the download -- which is
             # ciphertext at rest (MEDIA.md §0.2), so a plaintext scratch
-            # copy is asked of the file module once the row exists. Neither
-            # on disk is a refusal: the key must not travel in clear.
+            # copy is made of it (OnForwardFetched). One not downloaded yet
+            # is fetched and opened first, as a tap on it would. The key
+            # never travels in clear.
             set path [dict get $share path]
-            set fromDownload 0
-            if {$path eq "" || ![file isfile $path]} {
-                set path ""
-                if {![catch {$client file describe -url [dict get $share url]} d]
-                        && ![catch {dict get $d downloaded} dl] && $dl} {
-                    set fromDownload 1
-                }
-            }
-            if {$path eq "" && !$fromDownload} {
-                error "cannot forward encrypted media into an unencrypted chat: no local copy"
-            }
+            if {$path ne "" && ![file isfile $path]} { set path "" }
             # The same optimistic row send_file leaves while its bytes go up:
             # `uploading`, the url empty, the local path for the view to draw.
             set att [dict replace $share url ""]
@@ -5501,18 +5507,25 @@ snit::type tacky_message {
                 encryption "" attachments [ShareAttachments $att ""] \
                 server_status uploading forward $header]
             set inserted [dict get [$messagestore store [list $msg]] inserted]
+            set ts [lindex $inserted 0]
             $self HandleInsertion $target $inserted
-            if {$fromDownload} {
-                $client file plain_copy -url [dict get $share url] \
-                    -command [mymethod OnForwardCopy $target $oid \
-                        [lindex $inserted 0] $att $header $origBody] \
-                    -onerror [mymethod OnForwardCopyFailed $target $oid [lindex $inserted 0]]
+            set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
+            if {$path ne ""} {
+                $client file upload -id $ts -path $path -encrypt 0 \
+                    -personal [$self IsSelfChat $target] -command $done \
+                    -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return
             }
-            $client file upload -id [lindex $inserted 0] -path $path -encrypt 0 \
-                -personal [$self IsSelfChat $target] \
-                -command [mymethod OnForwardUploaded $target $oid \
-                    [lindex $inserted 0] $att $header $origBody]
+            set url [dict get $share url]
+            set downloaded [expr {![catch {$client file describe -url $url} d]
+                && [dict getdef $d downloaded 0]}]
+            if {$downloaded} {
+                $self OnForwardFetched $target $oid $ts $att $header $origBody $url ""
+            } else {
+                $client file download -url $url \
+                    -command [mymethod OnForwardFetched $target $oid $ts $att $header $origBody $url] \
+                    -onerror [mymethod OnForwardCopyFailed $target $oid $ts]
+            }
             return
         }
 
@@ -5553,28 +5566,48 @@ snit::type tacky_message {
         }
     }
 
-    # The scratch copy a forward of a downloaded encrypted share asked for
-    # (see forward): its bytes go up in the clear, or the row fails when the
-    # file module could not produce one.
-    # The file module refused the copy (the download gone from disk, say):
-    # the row fails as it does for no copy, rather than stay `uploading`.
+    # The share of a forward into the clear is on disk (it was, or its
+    # download just ended): a plaintext copy of it goes up, named as the
+    # share is -- the cache keeps it under its hash, and the url the
+    # reader sees ends in the name. The copy goes once the upload ends.
+    method OnForwardFetched {target oid ts att header origBody url args} {
+        if {[catch {$client file plain_copy -url $url} plain] || ![file isfile $plain]} {
+            set why [expr {[info exists plain] && $plain ne "" ? $plain : "file is not on disk"}]
+            $self OnForwardCopyFailed $target $oid $ts $why
+            return
+        }
+        set name [file tail [dict getdef $att name ""]]
+        if {$name eq "" || $name in {. ..}} { set name [file tail $plain] }
+        set dir [file join [file dirname $plain] forward-$oid]
+        set copy [file join $dir $name]
+        if {[catch {
+            file mkdir $dir
+            file copy -force -- $plain $copy
+        } err]} {
+            catch {file delete -force -- $dir}
+            $self OnForwardCopyFailed $target $oid $ts $err
+            return
+        }
+        $client file upload -id $ts -path $copy -encrypt 0 \
+            -personal [$self IsSelfChat $target] \
+            -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
+            -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]
+    }
+
+    method OnForwardCopyUploaded {dir target oid ts att header origBody url} {
+        catch {file delete -force -- $dir}
+        $self OnForwardUploaded $target $oid $ts $att $header $origBody $url
+    }
+
+    # The share could not be had in the clear (the download failed, the
+    # file module has no copy): the row fails rather than stay `uploading`.
     method OnForwardCopyFailed {target oid ts err} {
         jlog warn "forward to $target: no plaintext copy of the share: $err"
         $self FailUpload $target $oid $ts "no plain copy of the file to send: $err"
     }
 
-    method OnForwardCopy {target oid ts att header origBody path} {
-        if {$path eq "" || ![file isfile $path]} {
-            $self FailUpload $target $oid $ts "no plain copy of the file to send"
-            return
-        }
-        $client file upload -id $ts -path $path -encrypt 0 \
-            -personal [$self IsSelfChat $target] \
-            -command [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody] \
-            -onerror [mymethod OnForwardUploadError $target $oid $ts]
-    }
-
-    method OnForwardUploadError {target oid ts err} {
+    method OnForwardUploadError {target oid ts dir err} {
+        if {$dir ne ""} { catch {file delete -force -- $dir} }
         $self FailUpload $target $oid $ts $err
     }
 
@@ -9251,6 +9284,15 @@ proc attachment_caption {body attachments} {
     foreach att $attachments {
         if {$trimmed eq [dict get $att url]} { return "" }
     }
+    # A body that is one aesgcm:// url beside an attachment is the share's
+    # stand-in, never words: until 2026-10-25 a forward of an OMEMO file
+    # into the clear carried the original's aesgcm:// body inside its
+    # <forwarded/> while the share went up again under a fresh url, and
+    # such a row is not to show its key as text.
+    if {[llength $attachments] > 0 && [is_aesgcm_url $trimmed]
+            && ![regexp {\s} $trimmed]} {
+        return ""
+    }
     return $body
 }
 
@@ -9437,6 +9479,23 @@ proc ForwardShare {row} {
         }
     }
     return {}
+}
+
+# A forwarded body as it may go out in the clear: without the share's url
+# (a XEP-0454 share's body is its aesgcm:// url, which a fresh url replaces)
+# and without any other aesgcm:// url, whose fragment is a media key. What
+# is left, trimmed, is the caption; "" when the body was only urls. A body
+# with no aesgcm:// url in it and no share url is returned as it is.
+proc ForwardPlainBody {body shareUrl} {
+    set out $body
+    if {$shareUrl ne "" && [is_aesgcm_url $shareUrl]} {
+        set out [string map [list $shareUrl ""] $out]
+    }
+    if {[regexp -nocase {aesgcm://} $out]} {
+        regsub -all -nocase {aesgcm://[^\s<>"']+} $out "" out
+    }
+    if {$out eq $body} { return $body }
+    return [string trim $out]
 }
 
 # Author identity within a chat: full `room/nick` for MUC chats (resource

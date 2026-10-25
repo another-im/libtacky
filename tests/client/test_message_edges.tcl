@@ -1,6 +1,6 @@
 # Two corners of tacky_message that test_message.tcl leaves out: the observe
 # hook (`pull`) that seeds a fresh <Tail> listener, and the plaintext scratch
-# copy a forward of downloaded encrypted media waits on (OnForwardCopy).
+# copy a forward of downloaded encrypted media goes up from (OnForwardFetched).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -41,10 +41,10 @@ test message-pull-refuses-other-events {only <Tail> is pullable from the message
         tacky message pull -acc $acc -event <New> -jid alice@example.com
     } -returnCodes error -result {message pull: event <New> is not pullable}
 
-# -- OnForwardCopy ---------------------------------------------------------------
+# -- OnForwardFetched ------------------------------------------------------------
 
 # The forward's optimistic row in bob's chat, as forward leaves it before the
-# scratch copy is ready: uploading, the url empty.
+# share is on disk: uploading, the url empty.
 proc forward_row {} {
     set oid [clock microseconds]
     set att [dict create url "" path "" type image name pic.png size 4 mime image/png \
@@ -58,54 +58,84 @@ proc forward_row {} {
 
 proc row_of {chat ts} { $::_client message messagestore rowAt $chat $ts }
 
-test message-forward-copy-missing-fails-the-row {with no scratch copy the forward's row fails and a failed <Status> goes out; nothing is sent} \
+set fwd_url "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
+
+# The file module's plaintext copy stood in for: $answer is the path it
+# gives, or an error when it starts with "error:".
+proc with_plain_copy {answer script} {
+    set ::_plain_answer $answer
+    rename ::tacky_file::Snit_methodplain_copy ::tacky_file::Snit_methodplain_copy.real
+    proc ::tacky_file::Snit_methodplain_copy {type selfns win self args} {
+        if {[string match error:* $::_plain_answer]} {
+            error [string range $::_plain_answer 6 end]
+        }
+        return $::_plain_answer
+    }
+    try {
+        uplevel 1 $script
+    } finally {
+        rename ::tacky_file::Snit_methodplain_copy {}
+        rename ::tacky_file::Snit_methodplain_copy.real ::tacky_file::Snit_methodplain_copy
+    }
+}
+
+test message-forward-copy-missing-fails-the-row {with no plaintext copy the forward's row fails and a failed <Status> goes out; nothing is sent} \
     {*}$captured -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         lassign [forward_row] oid ts att
         $::_client conn clear
         set ::_emitted {}
-        $::_client message OnForwardCopy bob@example.com $oid $ts $att \
-            [dict create name "" from alice@example.com date 2 peer "" id ""] "" ""
+        with_plain_copy "error:file is not on disk" {
+            $::_client message OnForwardFetched bob@example.com $oid $ts $att \
+                [dict create name "" from alice@example.com date 2 peer "" id ""] "" $fwd_url ""
+        }
         set st [lsearch -inline -index 1 $::_emitted <Status>]
         list [dict get [row_of bob@example.com $ts] server_status] \
             [dict get [lrange $st 2 end] -server_status] [llength [$::_client conn get_written]]
     } -result {failed failed 0}
 
-test message-forward-copy-gone-file-fails-the-row {a scratch path that no longer names a file fails the row the same way} \
+test message-forward-copy-gone-file-fails-the-row {a copy path that no longer names a file fails the row the same way} \
     {*}$captured -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         lassign [forward_row] oid ts att
-        $::_client message OnForwardCopy bob@example.com $oid $ts $att \
-            [dict create name "" from alice@example.com date 2 peer "" id ""] "" \
-            /tmp/no-such-forward-copy-[pid].png
+        with_plain_copy /tmp/no-such-forward-copy-[pid].png {
+            $::_client message OnForwardFetched bob@example.com $oid $ts $att \
+                [dict create name "" from alice@example.com date 2 peer "" id ""] "" $fwd_url ""
+        }
         dict get [row_of bob@example.com $ts] server_status
     } -result failed
 
-test message-forward-copy-uploads-in-the-clear {with the scratch copy in hand the bytes go up unencrypted and the row stays uploading} \
+test message-forward-copy-uploads-in-the-clear {with the plaintext copy in hand the bytes go up unencrypted, under the share's name, and the row stays uploading} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         lassign [forward_row] oid ts att
-        set tmp /tmp/fwdcopy_[pid].png
+        set dir /tmp/fwdcopy_[pid]
+        file mkdir $dir
+        set tmp $dir/0d4c1e.png
         set f [open $tmp w]; puts -nonewline $f data; close $f
         set ::uploads {}
         # Record what the file module is asked for instead of discovering an
         # upload service the mock server never answers.
         rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
         proc ::tacky_file::Snit_methodupload {type selfns win self args} {
-            lappend ::uploads [dict remove $args -command]
+            lappend ::uploads [dict remove $args -command -onerror]
+            lappend ::uploads [file exists [dict get $args -path]]
         }
         try {
-            $::_client message OnForwardCopy bob@example.com $oid $ts $att \
-                [dict create name "" from alice@example.com date 2 peer "" id ""] "" $tmp
+            with_plain_copy $tmp {
+                $::_client message OnForwardFetched bob@example.com $oid $ts $att \
+                    [dict create name "" from alice@example.com date 2 peer "" id ""] "" $fwd_url ""
+            }
         } finally {
             rename ::tacky_file::Snit_methodupload {}
             rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
-            file delete $tmp
+            file delete -force $dir
         }
-        set u [lindex $::uploads 0]
-        list [llength $::uploads] [dict get $u -path] [dict get $u -encrypt] [expr {[dict get $u -id] == $ts}] \
-            [dict get [row_of bob@example.com $ts] server_status]
-    } -result [list 1 /tmp/fwdcopy_[pid].png 0 1 uploading]
+        lassign $::uploads u there
+        list [llength $::uploads] \
+            [expr {[dict get $u -path] eq "$dir/forward-$oid/pic.png"}] $there [dict get $u -encrypt] \
+            [expr {[dict get $u -id] == $ts}] [dict get [row_of bob@example.com $ts] server_status]
+    } -result {2 1 1 0 1 uploading}
 
 # -- pending_uploads ---------------------------------------------------------------
 
