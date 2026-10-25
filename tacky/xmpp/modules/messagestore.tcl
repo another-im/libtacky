@@ -433,6 +433,12 @@ snit::type tacky_messagestore {
             # check below, as an id-less stanza always did.
             if {$hit ne "" || $server_id ne "" || $own_id ne ""} { return $hit }
         }
+        # A Matrix event's id (matrix.tcl: the origin-id of every row a
+        # Matrix gateway's event made) names it alone: two messages with one
+        # text in one second are two.
+        if {[string index $origin_id 0] eq "\$" || [dict getdef $m encryption ""] eq "matrix"} {
+            return ""
+        }
         if {[dict get $m call] ne "" || [dict get $m notice] ne ""} {
             # A notice has neither ids nor a body either, and two (two
             # devices' sessions started by one send) are two.
@@ -1898,6 +1904,34 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # The ids standing for the message $targetId names (message_alias):
+    # a Matrix send's event id (matrix.tcl), a correction's id.
+    method aliasesOf {chatJid targetId} {
+        $db eval {SELECT alias_id FROM message_alias
+            WHERE account_id=$account AND chat_jid=$chatJid AND target_id=$targetId}
+    }
+
+    # A Matrix placeholder (unreadable `matrix_key`) decrypted in place
+    # (matrix.tcl): its text, sending device, stanza and reply; it is no
+    # placeholder any more. Answers its timestamp, "" when it is none.
+    method matrixOpened {chatJid ts body senderFp rawXml replyId} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET body=$body, sender_fp=$senderFp, raw_xml=$rawXml,
+                reply_id=$replyId, unreadable='', encryption='matrix'
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='matrix_key'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # A Matrix placeholder's text: why it stays unread (a withheld key).
+    method matrixPlaceholderText {chatJid ts text} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET body=$text
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='matrix_key'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
     # The id of the message a correction's id $id stands for
     # (message_alias), or "" when $id is no alias.
     method aliasOf {chatJid id} {
@@ -2538,7 +2572,7 @@ snit::type tacky_messagestore {
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
