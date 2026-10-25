@@ -1273,3 +1273,22 @@ test mtproto-an-item-seq-far-past-the-last-is-refused \
         ::mtg::pump
         lappend out [::mtg::bodies d $rjid]
     } -result {error bad-request {{still taken}}}
+
+test mtproto-a-notice-from-anyone-else-hides-nothing \
+    {AUDIT 2026-10-25 #17: a <notice/> in a message from a contact who is no transport's user, or in a groupchat message, is an ordinary message (a row, no <Nudge>), live and from the archive; the gateway's own is still claimed} \
+    {*}$::mtg::common -body {
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] nurse@capulet.lit \
+            -subscription both -name Nurse]]
+        set ::_emitted {}
+        c conn feed [j message -type chat -from nurse@capulet.lit/phone -to juliet@capulet.lit -id n2 {
+            j body -body "you will not see me"
+            j notice -ns urn:tacky:mtproto-e2e:0 -chat 7001
+        }]
+        update
+        set nurse [j message -type chat -from nurse@capulet.lit/phone { j body -body x; j notice -ns urn:tacky:mtproto-e2e:0 -chat 1 }]
+        set room [j message -type groupchat -from romeo@tg.example/nick { j body -body x; j notice -ns urn:tacky:mtproto-e2e:0 -chat 1 }]
+        set gw [j message -type chat -from romeo@tg.example { j body -body x; j notice -ns urn:tacky:mtproto-e2e:0 -chat 1 }]
+        list [llength [::mtg::events mtproto <Nudge>]] \
+            [lmap r [c message messagestore rows nurse@capulet.lit] { dict get $r body }] \
+            [c mtproto claimsArchived $nurse] [c mtproto claimsArchived $room] [c mtproto claimsArchived $gw]
+    } -result {0 {{you will not see me}} 0 0 1}

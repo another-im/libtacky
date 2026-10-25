@@ -151,8 +151,10 @@ with a body ("New message in your Telegram secret chat") and a child
 `<notice xmlns='urn:tacky:mtproto-e2e:0' chat='C'/>`, storable and pushable
 like any message: it holds nothing but the fact. A device turns such a
 message into the event `mtproto <Nudge> -chat <peer>@D/e2e-C` rather than a
-row, live or from the archive (mtproto.tcl `OnMessage`, `claimsArchived`);
-other clients show the body.
+row when it comes, and leaves it out of the history when it comes from the
+archive (no row, no event: mtproto.tcl `OnMessage`, `claimsArchived`), only
+for a message that is not `groupchat` from a user of a transport the account
+is subscribed to (`NoticeChat`); other clients show the body.
 
 ## The owner, offline devices, queues
 

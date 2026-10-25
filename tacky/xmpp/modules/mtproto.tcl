@@ -1895,22 +1895,36 @@ snit::type tacky_mtproto {
     # A <message> carrying <notice xmlns=NS chat=C/> from a gateway's user:
     # mtproto <Nudge>, no text row (client.tcl's message chain).
     method OnMessage {stanza} {
-        if {[dict get $stanza tag] ne "message" || ![$self Enabled]} { return 0 }
-        set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS -get node]
-        if {$n eq ""} { return 0 }
-        set chat [xsearch $n -get @chat]
-        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
-        if {![regexp {^-?[0-9]{1,11}$} $chat] || [string first @ $from] < 0
-                || [catch {$client roster transportUser $from} t] || !$t} {
-            return 0
-        }
-        $client emit mtproto <Nudge> -chat [ChatJid $from $chat]
+        if {[dict get $stanza tag] ne "message"} { return 0 }
+        set jid [$self NoticeChat $stanza]
+        if {$jid eq ""} { return 0 }
+        $client emit mtproto <Nudge> -chat $jid
         return 1
     }
 
+    # An archived nudge is no row; it was told when it came (or the chat's
+    # items have been delivered since), so it tells nothing now.
     method claimsArchived {node} {
-        expr {[xsearch $node notice -ns $::tacky::xmpp::client::mtproto::NS -get node] ne ""
-            && [$self Enabled]}
+        expr {[$self NoticeChat $node] ne ""}
+    }
+
+    # The secret chat a gateway's nudge names, or "" for a message that is
+    # none: only a non-groupchat message from a transport's user carries
+    # one, so a contact or a room occupant cannot hide a message others
+    # see behind a <notice/> (AUDIT 2026-10-25 #17).
+    method NoticeChat {stanza} {
+        if {![$self Enabled]} { return "" }
+        set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS -get node]
+        if {$n eq "" || [xsearch $stanza -get @type] eq "groupchat"} { return "" }
+        set chat [xsearch $n -get @chat]
+        set raw [xsearch $stanza -get @from]
+        if {![regexp {^-?[0-9]{1,11}$} $chat] || ![jid valid $raw]} { return "" }
+        set from [jid norm [jid bare $raw]]
+        if {[string first @ $from] < 0
+                || [catch {$client roster transportUser $from} t] || !$t} {
+            return ""
+        }
+        ChatJid $from $chat
     }
 
     # =====================================================================
