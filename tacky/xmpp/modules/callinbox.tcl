@@ -197,14 +197,24 @@ proc ::tacky::callinbox::remove {callStore jid keys} {
     dict unset Known [list $callStore $acc]
 }
 
-# The stanza with a <delay/> of AT (microseconds) from DOMAIN, unless it
-# carries one already (the server's, on an offline or resumed copy).
-proc ::tacky::callinbox::stamped {stanza at domain} {
-    if {[llength [xsearch $stanza delay -ns urn:xmpp:delay]]} { return $stanza }
+# The stanza with a <delay/> of AT (microseconds) from DOMAIN, first of its
+# delays, unless it carries one from DOMAIN or OWNBARE already (the server's,
+# on an offline or resumed copy). A delay anyone else wrote (a peer's, a
+# bridge's backfill) is no reason to leave ours out: the replay would file
+# that message at "now", as live, and close the offline window under every
+# later row (AUDIT 2026-10-25 #6).
+proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
+    set ours [list [string tolower $domain]]
+    if {$ownBare ne ""} { lappend ours [jid norm [jid bare $ownBare]] }
+    foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
+        set by [xsearch $d -get @from]
+        if {$by ne "" && [jid valid $by] && [jid norm [jid bare $by]] in $ours} { return $stanza }
+    }
     set secs [expr {$at / 1000000}]
     set frac [format %06d [expr {$at % 1000000}]]
     set stamp "[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1].${frac}Z"
-    dict lappend stanza children [j delay -ns urn:xmpp:delay -from $domain -stamp $stamp]
+    dict set stanza children [linsert [dict get $stanza children] 0 \
+        [j delay -ns urn:xmpp:delay -from $domain -stamp $stamp]]
     return $stanza
 }
 

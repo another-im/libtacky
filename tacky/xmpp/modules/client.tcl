@@ -212,6 +212,9 @@ snit::type tacky_client {
     # 2026-10-23). The stream's resume offers the count made durable before
     # it, and the server sends them again. Cleared on the next ready stream.
     variable AckHeld 0
+    # 1 while CallInboxReplay hands the call tier's kept stanzas to
+    # HandleStanza (replaying): none of them is live.
+    variable Replaying 0
     typevariable DURABLE_EVERY 50
     typevariable DURABLE_MS 200
 
@@ -1039,10 +1042,12 @@ snit::type tacky_client {
                     continue
                 }
                 lassign $row at stanza
-                set stanza [::tacky::callinbox::stamped $stanza $at $domain]
+                set stanza [::tacky::callinbox::stamped $stanza $at $domain [jid bare $options(-jid)]]
+                set Replaying 1
                 if {[catch {$self HandleStanza $stanza} err]} {
                     jlog error "call inbox: a kept message failed: $err" -obj $self
                 }
+                set Replaying 0
                 incr filed
             }
             set done [lindex $keys end]
@@ -1061,6 +1066,11 @@ snit::type tacky_client {
     # Called at the top of OnStanza, before the stanza is handled: see
     # DurableAfter. Every stanza counted in DurableCount was handled and
     # reported before this one was delivered.
+    # Whether the stanza being handled is one the call tier kept, replayed
+    # (CallInboxReplay): it says nothing of whether the offline flush is
+    # over, so it never closes the offline window (message LiveStamp).
+    method replaying {} { return $Replaying }
+
     method DurableSoon {} {
         if {[info exists ::tacky::durable_by_host] && $::tacky::durable_by_host} return
         if {$DurableCount >= $DURABLE_EVERY} { $self Durable }

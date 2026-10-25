@@ -502,6 +502,42 @@ test closemain-a-message-in-the-call-tier-is-sealed-and-filed-after-the-unlock \
             [closetest_inbox alice@example.com]
     } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
 
+test closemain-a-peer-stamped-message-in-the-call-tier-misdates-nothing \
+    {AUDIT 2026-10-25 #6: a sealed message carrying the peer's own <delay/> is filed at its arrival like the rest, and the replay leaves the offline window open, so the next sealed message is filed at its arrival too, not at the unlock} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set t0 [clock microseconds]
+        $c conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m1 {
+            j body -body "backfilled"
+            j delay -ns urn:xmpp:delay -from peer@example.com -stamp 2020-01-01T00:00:00Z
+        }]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone m2 "after it"]
+        set t1 [clock microseconds]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        lmap r [closetest_rows alice@example.com peer@example.com] {
+            lassign $r body ts
+            list $body [expr {$ts >= $t0 && $ts <= $t1}]
+        }
+    } -result {{backfilled 1} {{after it} 1}}
+
+test closemain-the-replay-stamp-goes-first-unless-ours-is-there \
+    {AUDIT 2026-10-25 #6: callinbox stamped puts our domain's <delay/> first beside a peer's, and adds none when our domain or our own bare JID stamped the stanza} \
+    -body {
+        set peer [j message -from p@x.example/r { j delay -ns urn:xmpp:delay -from p@x.example -stamp 2020-01-01T00:00:00Z }]
+        set srv [j message -from p@x.example/r { j delay -ns urn:xmpp:delay -from Example.com -stamp 2020-01-01T00:00:00Z }]
+        set own [j message -from p@x.example/r { j delay -ns urn:xmpp:delay -from alice@example.com -stamp 2020-01-01T00:00:00Z }]
+        list [lmap d [xsearch [::tacky::callinbox::stamped $peer 1000000 example.com alice@example.com] delay -ns urn:xmpp:delay] {
+                xsearch $d -get @from }] \
+            [llength [xsearch [::tacky::callinbox::stamped $srv 1000000 example.com alice@example.com] delay -ns urn:xmpp:delay]] \
+            [llength [xsearch [::tacky::callinbox::stamped $own 1000000 example.com alice@example.com] delay -ns urn:xmpp:delay]]
+    } -result {{example.com p@x.example} 1 1}
+
 test closemain-a-receipt-in-the-call-tier-moves-the-sent-message \
     {a delivery receipt the call tier kept marks our send delivered once the main tier opens, and tells no notice} \
     {*}$tiers_env -body {

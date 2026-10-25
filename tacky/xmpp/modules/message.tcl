@@ -1971,7 +1971,10 @@ snit::type tacky_message {
             set fromBare [expr {[jid valid $rawFrom] ? [jid norm [jid bare $rawFrom]] : ""}]
             if {[string match {*\?join} $chatJid]} {
                 dict unset JoinHistory [jid norm [jid bare [regsub {\?join$} $chatJid {}]]]
-            } elseif {$fromBare ne [jid norm [jid bare $myJid]]} {
+            } elseif {$fromBare ne [jid norm [jid bare $myJid]]
+                    && ([catch {$client replaying} replayed] || !$replayed)} {
+                # A row the call tier kept is no live message (AUDIT
+                # 2026-10-25 #6).
                 $self CloseOfflineWindow
             }
             return $now
