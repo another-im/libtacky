@@ -21,7 +21,9 @@
 //! is the same face for C, declared in include/tacky_crypto.h. Nothing here
 //! implements a primitive itself but [`otr`], OTR version 3's DSA and SMP
 //! over crypto-bigint's constant-time arithmetic, every secret of it behind
-//! an object (its C face is [`otr::ffi`]).
+//! an object (its C face is [`otr::ffi`]), and [`mtproto`], Telegram's
+//! end-to-end MTProto 2.0 for secret chats: its Diffie-Hellman checks and
+//! exchange, the message KDF and AES-256-IGE (C face in [`ffi`]).
 
 // Unsafe code is for the C boundary alone: `ffi` allows it on itself, and
 // every raw pointer it takes is checked there before it becomes a slice.
@@ -32,6 +34,7 @@ pub mod curve;
 #[cfg(feature = "capi")]
 pub mod ffi;
 pub mod hash;
+pub mod mtproto;
 pub mod otr;
 pub mod random;
 

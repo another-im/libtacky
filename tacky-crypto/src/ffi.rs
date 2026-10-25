@@ -19,6 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::aes::{self, Mode};
 use crate::hash::{self, Hash};
+use crate::mtproto::{self, Ige};
 use crate::{Error, curve, random};
 
 /// The operating system gave no random bytes.
@@ -516,6 +517,179 @@ pub unsafe extern "C" fn tacky_crypto_memzero(buf: *mut u8, len: usize) {
     if let Ok(buf) = unsafe { bytes_mut(buf, len) } {
         buf.zeroize();
     }
+}
+
+// ---- MTProto 2.0's end-to-end encryption (src/mtproto.rs) -----------------
+
+/// The length of p, of every D-H value and of the shared key.
+pub const TACKY_MTPROTO_KEY_LEN: usize = mtproto::KEY_LEN;
+/// What `tacky_mtproto_seal` wants beyond the TL object's length in `out_cap`.
+pub const TACKY_MTPROTO_SEAL_OVERHEAD: usize = mtproto::SEAL_OVERHEAD;
+
+/// The streaming AES-256-IGE cipher (`tacky_mtproto_ige_t`).
+pub type TackyMtprotoIge = Ige;
+
+/// x as the header has it: 0 or 8, else `E_ARG`.
+fn side_of(x: i32) -> Result<usize, c_int> {
+    match x {
+        0 | 8 => Ok(x as usize),
+        _ => Err(TACKY_CRYPTO_E_ARG),
+    }
+}
+
+/// The D-H checks of p, g and, when `peer` is not NULL, a peer's value.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_dh_check`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_dh_check(p: *const u8, g: i32, peer: *const u8, peer_len: usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 256 readable bytes at `p` and, when `peer` is not NULL, `peer_len` at `peer`.
+        let (p, peer) = unsafe { (array(p)?, if peer.is_null() { None } else { Some(bytes(peer, peer_len)?) }) };
+        mtproto::dh_check(p, g, peer).map_err(code)
+    })
+}
+
+/// A fresh private exponent and g^a.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_dh_keypair`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_dh_keypair(p: *const u8, g: i32, server_random: *const u8, a_out: *mut u8, g_a_out: *mut u8) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 256 readable bytes at `p` and `server_random`, 256 writable ones at each output.
+        let (p, server_random, a_out, g_a_out) =
+            unsafe { (array(p)?, array(server_random)?, bytes_mut(a_out, TACKY_MTPROTO_KEY_LEN)?, bytes_mut(g_a_out, TACKY_MTPROTO_KEY_LEN)?) };
+        let (a, g_a) = mtproto::dh_keypair(p, g, server_random).map_err(code)?;
+        a_out.copy_from_slice(a.as_ref());
+        g_a_out.copy_from_slice(&g_a);
+        Ok(())
+    })
+}
+
+/// The shared key.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_dh_agree`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_dh_agree(p: *const u8, a: *const u8, peer: *const u8, peer_len: usize, key_out: *mut u8) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for 256 readable bytes at `p` and `a`, `peer_len` at `peer` and 256 writable ones at `key_out`.
+        let (p, a, peer, key_out) = unsafe { (array(p)?, array(a)?, bytes(peer, peer_len)?, bytes_mut(key_out, TACKY_MTPROTO_KEY_LEN)?) };
+        key_out.copy_from_slice(mtproto::dh_agree(p, a, peer).map_err(code)?.as_ref());
+        Ok(())
+    })
+}
+
+/// The key's fingerprint, 0 for a NULL key.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_key_fingerprint`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_key_fingerprint(key: *const u8) -> i64 {
+    // SAFETY: the header asks for 256 readable bytes at `key`.
+    guarded(0, || unsafe { array(key) }.map_or(0, mtproto::key_fingerprint))
+}
+
+/// Seal a TL object. `out_cap` must hold the worst case up front (the
+/// padding is random), so the call never has to run twice for a size.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_seal`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_seal(key: *const u8, x: i32, tl: *const u8, tl_len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        let x = side_of(x)?;
+        // SAFETY: a writable size_t when not null, by the header.
+        let len = unsafe { out_len.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)?;
+        let need = tl_len.checked_add(TACKY_MTPROTO_SEAL_OVERHEAD).ok_or(TACKY_CRYPTO_E_LENGTH)?;
+        if out_cap < need {
+            *len = need;
+            return Err(TACKY_CRYPTO_E_LENGTH);
+        }
+        // SAFETY: the header asks for 256 readable bytes at `key`, `tl_len` at `tl`, `out_cap` writable ones at `out`.
+        unsafe { deliver(mtproto::seal(array(key)?, x, bytes(tl, tl_len)?), out, out_cap, out_len) }
+    })
+}
+
+/// Open a message.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_open`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_open(
+    key: *const u8, x: i32, msg_key: *const u8, ct: *const u8, ct_len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize,
+) -> c_int {
+    run(|| {
+        let x = side_of(x)?;
+        // SAFETY: the header asks for 256 readable bytes at `key`, 16 at `msg_key`, `ct_len` at `ct`, `out_cap` writable ones at `out`.
+        unsafe { deliver(mtproto::open(array(key)?, x, array(msg_key)?, bytes(ct, ct_len)?), out, out_cap, out_len) }
+    })
+}
+
+/// A streaming AES-256-IGE cipher; NULL for a NULL key or IV.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_ige_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_ige_new(key: *const u8, iv: *const u8, encrypt: c_int) -> *mut TackyMtprotoIge {
+    guarded(ptr::null_mut(), || {
+        // SAFETY: the header asks for 32 readable bytes at `key` and at `iv`.
+        match unsafe { (array(key), array(iv)) } {
+            (Ok(key), Ok(iv)) => Box::into_raw(Box::new(Ige::new(key, iv, encrypt != 0))),
+            _ => ptr::null_mut(),
+        }
+    })
+}
+
+/// The next whole blocks through the cipher.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_ige_update`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_ige_update(c: *mut TackyMtprotoIge, data: *const u8, len: usize, out: *mut u8) -> c_int {
+    run(|| {
+        // SAFETY: a live cipher from `tacky_mtproto_ige_new`, used by one thread, by the header.
+        let c = unsafe { c.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)?;
+        if len % 16 != 0 {
+            return Err(TACKY_CRYPTO_E_LENGTH);
+        }
+        // The input is copied out before `out` becomes a slice, so the two may overlap.
+        // SAFETY: the header asks for `len` readable bytes at `data`.
+        let mut buf = Zeroizing::new(unsafe { bytes(data, len) }?.to_vec());
+        // SAFETY: the header asks for `len` writable bytes at `out`; checked before the chain moves.
+        let out = unsafe { bytes_mut(out, len) }?;
+        c.update(&mut buf).map_err(code)?;
+        out.copy_from_slice(&buf);
+        Ok(())
+    })
+}
+
+/// Free a cipher, wiping it.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_ige_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_ige_free(c: *mut TackyMtprotoIge) {
+    if !c.is_null() {
+        // SAFETY: from Box::into_raw in `_new`, and given up by the caller here.
+        drop(unsafe { Box::from_raw(c) });
+    }
+}
+
+/// A file key's fingerprint, 0 for a NULL key or IV.
+///
+/// # Safety
+/// As the header states for `tacky_mtproto_file_fingerprint`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_mtproto_file_fingerprint(key: *const u8, iv: *const u8) -> i32 {
+    guarded(0, || {
+        // SAFETY: the header asks for 32 readable bytes at `key` and at `iv`.
+        match unsafe { (array(key), array(iv)) } {
+            (Ok(key), Ok(iv)) => mtproto::file_fingerprint(key, iv),
+            _ => 0,
+        }
+    })
 }
 
 // What tests/ffi.rs cannot reach through the ABI: the primitives do not
