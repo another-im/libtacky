@@ -1258,3 +1258,18 @@ test mtproto-the-bookkeeping-cap-keeps-unstarted-timers \
         }
         lsort -integer [dict keys [dict get [set [d mtproto info vars Chats]] $rjid msgs]]
     } -result {1 3 4 5}
+
+test mtproto-an-item-seq-far-past-the-last-is-refused \
+    {AUDIT 2026-10-25 #14: a <read> numbered far past the chat's last item is refused bad-request and moves nothing, so the next real item is still taken} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set id [::mtg::deliver d $rjid [j read -ns urn:tacky:mtproto-e2e:0 -seq 4611686018427387904 \
+            -max_date 1 -date 1]]
+        ::mtg::pump
+        set a $::mtg::Answers($id)
+        set out [list [xsearch $a -get @type] [xsearch $a error bad-request -get tag]]
+        c message send -chat $cjid -body "still taken"
+        ::mtg::pump
+        lappend out [::mtg::bodies d $rjid]
+    } -result {error bad-request {{still taken}}}

@@ -108,6 +108,10 @@ namespace eval ::tacky::xmpp::client::mtproto {
     variable REKEY_TIMEOUT 86400
     # How many messages' bookkeeping (date, TTL) a chat keeps, oldest first out.
     variable MSGS_MAX 2048
+    # The furthest a gateway's item seq may jump past the last one taken:
+    # one far beyond it would make every later real item a "duplicate",
+    # answered and dropped (AUDIT 2026-10-25 #14).
+    variable SEQ_JUMP_MAX 1048576
     # The TTL values Telegram offers (seconds); any other non-negative value is
     # taken too.
     variable TTLS {0 5 10 30 60 3600 86400 604800}
@@ -622,6 +626,9 @@ snit::type tacky_mtproto {
         # answered and not acted on again. What it tells at once (an offer,
         # elsewhere, typing, a discard of an offer) carries none.
         set seq ""
+        if {$tag in {state read message service}} {
+            $self SeqInReach $jid [::tacky::xmpp::client::mtproto::int [xsearch $child -get @seq]]
+        }
         if {$tag in {state read}} {
             set seq [::tacky::xmpp::client::mtproto::int [xsearch $child -get @seq]]
             if {$seq ne "" && [dict exists $Chats $jid] && $seq <= [dict get $Chats $jid gw_seq]} {
@@ -692,6 +699,16 @@ snit::type tacky_mtproto {
             if {$cmd ne "" && [catch {{*}$cmd error {internal-server-error "" "the store could not save it"}} err]} {
                 jlog warn "mtproto: an answer's handler failed: $err"
             }
+        }
+    }
+
+    # A gateway item's seq no further past the last one taken than
+    # SEQ_JUMP_MAX, else bad-request (nothing taken, nothing acked).
+    method SeqInReach {jid seq} {
+        if {$seq eq "" || ![dict exists $Chats $jid]} return
+        if {$seq - [dict get $Chats $jid gw_seq] > $::tacky::xmpp::client::mtproto::SEQ_JUMP_MAX} {
+            jlog warn "mtproto: $jid: an item numbered $seq, far past [dict get $Chats $jid gw_seq]: refused"
+            Fail bad-request
         }
     }
 
