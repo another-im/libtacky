@@ -104,8 +104,10 @@
 #   - Sequence numbers: the creator sends out_seq_no 1, 3, 5 and in_seq_no
 #     0, 2, 4; the other 0, 2, 4 and 1, 3, 5. A wrong parity, an in_seq_no
 #     that falls or passes what we sent, aborts (`seq`). A message past the
-#     one expected is held (64 at most) and the hole asked for with one
-#     Resend; a second hole, or 120 s, aborts (`gap`). Below the expected:
+#     one expected is held (64 at most) and each hole asked for with one
+#     Resend; a 65th held message, or a hole open for 120 s, aborts (`gap`).
+#     A message that decrypts but does not parse uses its seq number and is
+#     dropped (`parse`), as is an envelope with under 15 random bytes. Below the expected:
 #     a duplicate, dropped, as is a repeated random_id (1024 remembered).
 #     The last 128 sent envelopes are kept for the peer's Resend; a range
 #     no longer kept aborts (`resend`).
