@@ -547,6 +547,31 @@ chat's key and counters). `tests/client/test_mtproto.tcl` runs two real
 engines through a fake gateway; `tests/integration/test_mtproto_gateway.tcl`
 runs one on the rig against a component whose Telegram user is the engine.
 
+**Silent and scheduled messages (2026-10-26, for 1.1.4).** The user: "tell
+my friend at night ... so I'll send silently" and "set to send after 8
+hours", Telegram's native ways for a Telegram contact, a small ejabberd
+module for the rest.
+Silent is `urn:tacky:silent:0` (silent-0.md): a marker beside the payload,
+never inside an envelope (omemo.tcl SERVER_SIDE), added by WriteOrFail to
+every stanza of a row with `silent` 1, read in Classify off the stanza as
+it came; XEP-0334's proposed `<no-notify/>` is read, never written.
+Scheduled is `urn:tacky:schedule:0` (schedule-0.md), the module
+`schedule.tcl`: the scheduler is the chat's domain when its disco#info says
+so (a gateway), else the account's server (whose disco#info is caps'
+answer; the suites that answer "the newest disco#info to the domain"
+depend on that); a send with `-at` is built as any send and handed to
+`schedule Hold`/`HoldFiles` instead of the stream, its row in
+`scheduled_message`, never in `chat_message`, until the release's copy
+comes through Classify, which asks `schedule Released` by origin-id before
+decrypting (omemo.tcl's OnMessage hands a live copy of ours naming a held
+row to message.tcl undecrypted: our own echo is otherwise dropped, and our
+other devices already spent the key decrypting the listed payload).
+RetrySend's rebuild of a row is `RowParts`, which `ScheduledWire` shares.
+The two specs were committed first, for the server's `mod_schedule` and
+tackygram to build against. `tests/client/test_schedule.tcl` plays the
+scheduler; `tests/integration/test_schedule.tcl` needs the server's beam
+(`EJABBERD_MOD_SCHEDULE`).
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt
