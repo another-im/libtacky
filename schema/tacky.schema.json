@@ -4625,7 +4625,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "form": {"type": "dict", "required": true, "doc": "The form as `registration` (or the last `register`) answered it."},
-            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually."},
+            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually. A remote service's domain JID: the account's own domain, a JID with a localpart (the account's own above all) or an invalid one is refused as an error before anything is sent."},
             "values": {"type": "dict", "required": false, "doc": "The answers by field var: a string, or a list for a multi-valued field."}
           },
           "reply": "GatewayRegistration",
@@ -4637,7 +4637,7 @@
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually."}
+            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually. A remote service's domain JID: the account's own domain, a JID with a localpart (the account's own above all) or an invalid one is refused as an error before anything is sent."}
           },
           "reply": "GatewayRegistration",
           "notes": "Tcl: the search module's `gateway_registration`. A service that answers an error does not register."
@@ -4671,7 +4671,7 @@
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually."}
+            "jid": {"type": "jid", "required": true, "doc": "The service's JID: a gateway's, usually. A remote service's domain JID: the account's own domain, a JID with a localpart (the account's own above all) or an invalid one is refused as an error before anything is sent."}
           },
           "reply": "string",
           "notes": "Tcl: the search module's `gateway_unregister`."

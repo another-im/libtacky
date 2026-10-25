@@ -534,10 +534,29 @@ snit::type tacky_search {
     typevariable NS_REGISTER jabber:iq:register
     typevariable NS_BOB urn:xmpp:bob
 
+    # The service a gateway method may address: a remote service's domain
+    # JID, never the account's own server or an account (a user's bare or
+    # full JID). A <remove/> to our own domain or bare JID is byte for byte
+    # account unregister's and deletes the account; a register set to it
+    # is an in-band password change behind the account module (AUDIT
+    # 2026-10-25 #2). Raises before anything is sent.
+    method GatewayTarget {verb raw} {
+        set raw [string trim $raw]
+        if {$raw eq "" || ![jid valid $raw] || [catch {jid norm $raw} gw]} {
+            error "gateway $verb: \"$raw\" is not a service address"
+        }
+        set own [$client cget -jid]
+        if {[jid username $gw] ne ""
+                || ($own ne "" && [::jid::Compared [jid domain $gw]] eq [::jid::Compared [jid domain $own]])} {
+            error "gateway $verb: $gw is not a remote service"
+        }
+        return $gw
+    }
+
     method gateway_registration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        set gw [dict get $args -jid]
+        set gw [$self GatewayTarget registration [dict get $args -jid]]
         $client iq request -type get -to $gw -payload [j query -ns $NS_REGISTER] \
             -command [mymethod OnRegistration $opts(-command) $opts(-onerror)]
     }
@@ -590,7 +609,7 @@ snit::type tacky_search {
     method gateway_register {args} {
         array set opts {-command "" -onerror "" -values {}}
         array set opts $args
-        set gw [jid norm [dict get $args -jid]]
+        set gw [$self GatewayTarget register [dict get $args -jid]]
         set form [::tacky::forms::apply [dict get $args -form] $opts(-values)]
         set why [::tacky::forms::validate $form]
         if {$why ne ""} { error "gateway register: $why" }
@@ -653,7 +672,7 @@ snit::type tacky_search {
     method gateway_unregister {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        set gw [jid norm [dict get $args -jid]]
+        set gw [$self GatewayTarget unregister [dict get $args -jid]]
         $client iq request -type set -to $gw -payload [j query -ns $NS_REGISTER { j remove }] \
             -command [mymethod OnUnregister $gw $opts(-command) $opts(-onerror)]
     }

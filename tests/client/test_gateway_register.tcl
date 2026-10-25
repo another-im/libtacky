@@ -319,3 +319,27 @@ test gateway-unregister-refused-keeps-the-roster {a refused <remove/> reaches -o
         gwreg_answer_disco [list $::GW]
         list $::err [gwreg_written]
     } -result {{The service did not remove the registration (not-allowed)} {}}
+
+# -- the target: a remote service, never the account's own server or an account (AUDIT 2026-10-25 #2)
+
+test gateway-methods-refuse-the-accounts-own-server-and-accounts {registration, register and unregister refuse the account's own domain, its bare and full JID, any JID with a localpart, and an empty one, before anything is written} \
+    {*}$gwreg_common \
+    -body {
+        set form {type form fields {{var username type text-single label User required 0 desc "" value {}}}}
+        $_client.conn clear
+        set out {}
+        foreach target {example.com EXAMPLE.com user@example.com user@example.com/res1 someone@tg.example.com "" "not a jid@"} {
+            lappend out [catch {$_client gateway unregister -jid $target -command {apply {{r} {}}}}] \
+                [catch {$_client gateway register -jid $target -form $form -command {apply {{r} {}}}}] \
+                [catch {$_client gateway registration -jid $target -command {apply {{r} {}}}}]
+        }
+        list [lsort -unique $out] [gwreg_last_iq jabber:iq:register]
+    } -result {1 {}}
+
+test gateway-unregister-still-reaches-a-remote-service {the guard leaves a remote service's domain JID alone} \
+    {*}$gwreg_common \
+    -body {
+        $_client.conn clear
+        $_client gateway unregister -jid TG.example.com -command {apply {{r} {}}}
+        xsearch [gwreg_last_iq jabber:iq:register] -get @to
+    } -result tg.example.com
