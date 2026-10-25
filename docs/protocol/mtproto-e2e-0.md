@@ -116,25 +116,30 @@ excepted). With `mtproto_enabled` at 0 it answers `service-unavailable`
 | child | meaning | the device's result means |
 |---|---|---|
 | `<offer id='C' access_hash='H' admin='int' date='…' g_a='base64'/>` | the peer's app asked for a chat; sent to every capable online device of the user | shown as a pending request (not an acceptance) |
-| `<state kind='waiting'/>` | our request stands | |
-| `<state kind='ready' g_a_or_b='base64' key_fingerprint='int64' date='…'/>` | the peer accepted our request (the device computes the key and checks the fingerprint), or our accept went through | the key is stored, or the chat discarded on a mismatch |
-| `<state kind='discarded' history_deleted='true\|false' reason='peer\|owner\|queue\|gateway'/>` | the chat ended | |
+| `<state kind='waiting'/>` | our request stands; optional, since the request's result says `waiting` already (a gateway may never send it) | |
+| `<state seq='n' kind='ready' g_a_or_b='base64' key_fingerprint='int64' date='…'/>` | the peer accepted our request (the device computes the key and checks the fingerprint), or our accept went through | the key is stored, or the chat discarded on a mismatch |
+| `<state seq='n'? kind='discarded' history_deleted='true\|false' reason='peer\|owner\|queue\|gateway'/>` | the chat ended | |
 | `<state kind='elsewhere' owner='resource'/>` | another device of the user accepted or owns this chat (to the devices that got the `<offer>`) | the pending row goes |
 | `<message seq='n' random_id='int64' date='…' qts='…'><data>base64</data><file id access_hash size dc_id key_fingerprint/>?</message>` | an encrypted message | stored: the gateway forgets it |
 | `<service seq='n' random_id='…' date='…'><data>…</data></service>` | an encrypted service message | as above |
-| `<read max_date='…' date='…'/>` | the peer read ours up to `max_date` | |
+| `<read seq='n' max_date='…' date='…'/>` | the peer read ours up to `max_date` | |
 | `<typing/>` | the peer is typing | |
 
-- `seq` is the gateway's per-chat delivery counter. The device answers
-  `result` for a `seq` it has taken already, storing nothing
-  (mtproto.tcl `OnDelivery`).
+- `seq` is the gateway's per-chat delivery counter over everything it
+  queued for the owner: a `<message>`, a `<service>`, a `<read>` and a
+  `<state>` alike, one counter per chat. The device answers `result` for a
+  `seq` it has taken already and acts on nothing (mtproto.tcl `OnIq`,
+  `OnDelivery`). What the gateway tells at once rather than queues carries
+  no `seq` and is acted on each time: an `<offer>`, `elsewhere`, `<typing/>`,
+  the end of an offer no device took, and the `discarded` that answers a
+  `<not-owner/>`.
 - The device answers a delivery only after the engine's new state and the
   rows the message made are committed in one transaction, so a crash
   between the two cannot lose or duplicate a message.
 - A device that answers a delivery with `not-acceptable` + `<not-owner/>`
   (it lost the chat, e.g. a reinstall under the same resource) makes the
-  gateway discard the chat on Telegram and tell the user's devices
-  `<state kind='discarded' reason='gateway'/>`: a key lost is lost.
+  gateway discard the chat on Telegram and tell that device `<state
+  kind='discarded' reason='gateway'/>`: a key lost is lost.
 
 ## The offline nudge
 
@@ -155,8 +160,9 @@ other clients show the body.
   user may `<discard>` any chat (to end one whose owner is gone); only the
   owner sends, reads and accepts.
 - An offer with no owner yet goes to every online capable device; with none
-  online, the nudge, and the offer goes to the first capable device that
-  comes online.
+  online, the nudge (its body "New Telegram secret chat request", the same
+  `<notice chat='C'/>`), and the offer goes to the first capable device
+  that comes online.
 - Items for an offline owner are queued by the gateway per chat, in order,
   durably, and delivered one at a time when the owner is online again (its
   presence or its `<resume/>`), each waiting for its `result`. The queue is
@@ -175,15 +181,32 @@ ciphertext only:
   sends `<send>` with `<file url size key_fingerprint mime/>`; the key, IV
   and the plaintext's size ride inside the sealed message's media
   (mtproto.tcl `SendFile`, `EncryptFile`, `OutboundMedia`). The gateway
-  fetches the url (https only) and uploads it to Telegram.
+  fetches the url (https, or http where the user's upload service gives
+  that, as a test rig's does) and uploads it to Telegram.
 - Incoming: `<message>` carries the encrypted file's reference; nothing is
   fetched until the user opens the attachment (the row's url
   `mtproto:<file id>/<name>`; never fetched automatically). Then the device
   checks the key's fingerprint against the reference, asks `<file/>`, the
   gateway copies the ciphertext into a slot of the user's upload service
-  and answers its url, and the device downloads it, decrypts it as it lands
-  and cuts it to the plaintext's size (mtproto.tcl `FetchFile`,
-  `DecryptFile`; file.tcl `OnMtprotoSource`).
+  and answers its url (https, or http as the service gives it: the same
+  service the account's own files use), and the device downloads it,
+  decrypts it as it lands and cuts it to the plaintext's size (mtproto.tcl
+  `FetchFile`, `DecryptFile`; file.tcl `OnMtprotoSource`).
+
+## Nothing is deleted on the device
+
+The protocol's deletions go to the peer as Telegram's apps send them (a
+retraction is DeleteMessages, clearing is FlushHistory, ending can ask to
+delete the history, the self-destruct timer runs on both ends), and the
+peer's app deletes as Telegram's do. On the device no row of the chat is
+ever deleted: a self-destruct timer's end, the peer's DeleteMessages and
+the user's own retraction retract the row, what it said kept as its
+history (`message revisions`), as every chat's retractions are
+(mtproto.tcl `RetractByRid`); the peer's FlushHistory, a history deleted
+with the chat, `clear_history` and `forget` clear the chat as `message
+clear_history` clears any chat, its rows moved to the message archive
+(mtproto.tcl `ArchiveAll`, `message <Cleared>`). A row whose timer runs
+carries `ttl` and `expires_at` (mtproto.tcl `RowTimer`).
 
 ## Errors and the addressing rule
 

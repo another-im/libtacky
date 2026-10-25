@@ -1039,10 +1039,12 @@ pending ones, MAM catch-up, OTR) goes through messagestore `applyEditAt` /
 `applyRetractAt`, which always `KeepRevision` first; the row stays with
 `retracted` 1 and is told as `<Retracted>`, never `<Removed>`, and its
 downloaded files stay. `preserve_history` is read by nothing.
-`clear_history` (and `otr forget`, a declined room invite's chat) moves the
-rows to `message_archive` (messagestore `clearChat`/`archived`). What still
-deletes: account removal (the cascade), and `deleteAt`, mtproto.tcl's until
-its retractions take the revision API. A new code path never deletes a
+`clear_history` (and `otr forget`, a declined room invite's chat, and a
+Telegram secret chat's clearing, FlushHistory, deleted history and `mtproto
+forget`) moves the rows to `message_archive` (messagestore
+`clearChat`/`archived`); a secret chat's deletions and self-destruct timers
+retract (mtproto.tcl `RetractByRid`). What still deletes: account removal
+(the cascade). A new code path never deletes a
 `chat_message` row of kind `message` or a `message_revision` row.
 
 **A transport's users ask for presence (since 1.1.0-rc3).** ejabberd stores

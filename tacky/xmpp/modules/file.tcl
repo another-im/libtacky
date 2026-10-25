@@ -2561,6 +2561,8 @@ proc hash_digest {algo bytes} {
 proc hash_nodes {node} {
     set out {}
     set seen {}
+    # A share with no <file/> (a peer's, malformed) has no hashes.
+    if {$node eq ""} { return $out }
     foreach h [xsearch $node hash -ns urn:xmpp:hashes:2] {
         set algo [string tolower [xsearch $h -get @algo]]
         set value [string trim [xsearch $h -get body]]

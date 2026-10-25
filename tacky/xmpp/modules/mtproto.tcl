@@ -83,6 +83,14 @@
 #      they land and kept decrypted.
 #   9. Not in the browser build (client.tcl InitModules): its store does not
 #      outlive a reload, and a chat's key and counters must.
+#  10. No row of a chat is ever deleted here (the user's rule, 2026-10-25):
+#      a timer's end, the peer's DeleteMessages and our retract retract the
+#      row, what it said kept as its history (messagestore applyRetractAt,
+#      RetractByRid); the peer's FlushHistory, a history deleted with the
+#      chat, clear_history and forget clear the chat as `message
+#      clear_history` does, its rows moved to the message archive
+#      (messagestore clearChat, ArchiveAll). The peer is still sent what
+#      Telegram's protocol says, and its app deletes as Telegram's do.
 
 namespace eval ::tacky::xmpp::client::mtproto {
     variable NS urn:tacky:mtproto-e2e:0
@@ -574,6 +582,18 @@ snit::type tacky_mtproto {
         set child [lindex [dict getdef $stanza children {}] 0]
         set tag [dict get $child tag]
         if {[xsearch $stanza -get @type] eq "get"} { Fail feature-not-implemented }
+        # Every item the gateway queued carries its `seq` (a <state> and a
+        # <read> as well as a <message> or <service>): one taken already is
+        # answered and not acted on again. What it tells at once (an offer,
+        # elsewhere, typing, a discard of an offer) carries none.
+        set seq ""
+        if {$tag in {state read}} {
+            set seq [::tacky::xmpp::client::mtproto::int [xsearch $child -get @seq]]
+            if {$seq ne "" && [dict exists $Chats $jid] && $seq <= [dict get $Chats $jid gw_seq]} {
+                $client iq respond -for $stanza
+                return
+            }
+        }
         switch -- $tag {
             offer   { $self OnOffer $jid $peer $chatId $child }
             state   { $self OnState $jid $child }
@@ -584,6 +604,10 @@ snit::type tacky_mtproto {
                 $client emit mtproto <Typing> -chat $jid
             }
             default { Fail feature-not-implemented }
+        }
+        if {$seq ne "" && [dict exists $Chats $jid] && $seq > [dict get $Chats $jid gw_seq]} {
+            dict set Chats $jid gw_seq $seq
+            $self Save $jid
         }
         $client iq respond -for $stanza
     }
@@ -643,7 +667,9 @@ snit::type tacky_mtproto {
         }
     }
 
-    # A chat and everything of it gone from this device: rows, files, state.
+    # An offer gone from this device (declined, taken elsewhere, withdrawn,
+    # bounded): its state and its list row. An offer has no message rows;
+    # a chat that had some is never dropped (rule 10).
     method Drop {jid} {
         $self CancelTtl $jid
         dict unset Chats $jid
@@ -653,8 +679,6 @@ snit::type tacky_mtproto {
             catch {$client file uncache -url [dict get $f url]}
         }
         $store commit [list [::tacky::core::storage::op_mtproto_chat_delete $accountId $jid]]
-        $client message messagestore clearChat $jid
-        catch {$client chatsync forgetChat $jid}
         catch {$client chatlist forgetChat $jid}
         catch {$client chatlist EmitEntry $jid}
     }
@@ -739,7 +763,7 @@ snit::type tacky_mtproto {
     }
 
     # A chat that ended: its secrets go (the engine's state), its rows stay
-    # (or go too when the history was deleted).
+    # (archived when the history was deleted, rule 10).
     method Ended {jid reason deleted} {
         if {![dict exists $Chats $jid]} return
         dict set Chats $jid key_hash [$self KeyHash $jid]
@@ -748,11 +772,9 @@ snit::type tacky_mtproto {
         dict set Chats $jid state ended
         dict set Chats $jid reason $reason
         dict unset Outq $jid
+        if {$deleted} { $self ArchiveAll $jid }
         $self Save $jid
-        if {$deleted} {
-            $client message messagestore clearChat $jid
-            $client emit message <Cleared> -jid $jid
-        }
+        if {$deleted} { $client emit message <Cleared> -jid $jid }
         $self EmitState $jid
     }
 
@@ -840,12 +862,7 @@ snit::type tacky_mtproto {
             switch -- $what {
                 insert  { $client message HandleInsertion $jid [lindex $args 0] }
                 send    { $self SendAll $jid [lindex $args 0] }
-                removed {
-                    foreach ts [lindex $args 0] {
-                        $client emit message <Removed> -jid $jid -timestamp $ts
-                    }
-                    $client message EmitTail $jid
-                }
+                retracted { $self EmitRetracted $jid [lindex $args 0] }
                 cleared { $client emit message <Cleared> -jid $jid }
                 state   { $self EmitState $jid }
                 notice  { $self EmitNotice $jid {*}$args }
@@ -880,12 +897,11 @@ snit::type tacky_mtproto {
                 lappend post [list notice $ts] [list state]
             }
             decryptedMessageActionDeleteMessages {
-                set gone [$self DeleteByRid $jid [dict getdef $a random_ids {}]]
-                if {[llength $gone]} { lappend post [list removed $gone] }
+                set gone [$self RetractByRid $jid [dict getdef $a random_ids {}]]
+                if {[llength $gone]} { lappend post [list retracted $gone] }
             }
             decryptedMessageActionFlushHistory {
-                $client message messagestore clearChat $jid
-                dict set Chats $jid msgs {}
+                $self ArchiveAll $jid
                 lappend post [list cleared]
             }
             decryptedMessageActionScreenshotMessages {
@@ -1058,28 +1074,35 @@ snit::type tacky_mtproto {
         list [list $att] $sticker "" $duration
     }
 
-    # The rows of these random_ids deleted here; answers their stamps.
-    method DeleteByRid {jid rids} {
+    # The rows of these random_ids retracted here (rule 10: never deleted;
+    # what they said kept as their history, messagestore applyRetractAt);
+    # answers their stamps.
+    method RetractByRid {jid rids} {
         set gone {}
         foreach rid $rids {
             set row ""
             catch {set row [$client message messagestore rowByTarget $jid $rid]}
-            if {$row eq ""} continue
-            set ts [dict get $row timestamp]
-            $self DropFilesOf $jid $row
-            $client message messagestore deleteAt $jid $ts
             if {[dict exists $Chats $jid msgs $rid]} { dict unset Chats $jid msgs $rid }
             $self CancelTtlOf $jid $rid
-            lappend gone $ts
+            if {$row eq ""} continue
+            set ts [$client message messagestore applyRetractAt $jid [dict get $row timestamp]]
+            if {$ts ne ""} { lappend gone $ts }
         }
         return $gone
     }
 
-    method DropFilesOf {jid row} {
-        foreach a [dict getdef $row attachments {}] {
-            set url [dict getdef $a url ""]
-            if {[::tacky::xmpp::client::mtproto::is_url $url]} { catch {$client file uncache -url $url} }
-        }
+    # The chat's history cleared as `message clear_history` clears any
+    # chat's (a FlushHistory, a history deleted with the chat,
+    # clear_history, forget): its rows moved to the message archive, none
+    # deleted (rule 10); the caller emits message <Cleared>.
+    method ArchiveAll {jid} {
+        $client message messagestore clearChat $jid
+        if {[dict exists $Chats $jid]} { dict set Chats $jid msgs {} }
+        $self CancelTtl $jid
+    }
+
+    method EmitRetracted {jid stamps} {
+        foreach ts $stamps { $client message EmitRetracted $jid $ts }
     }
 
     # =====================================================================
@@ -1123,6 +1146,19 @@ snit::type tacky_mtproto {
         set at [expr {[clock milliseconds] + 1000 * [dict get $m ttl]}]
         dict set Chats $jid msgs $rid expires $at
         $self ArmTtl $jid $rid $at
+        # The row's expires_at now runs (RowTimer): the host told.
+        catch {$client message EmitMessagePatch $jid [dict get $m ts]}
+    }
+
+    # A row's self-destruct timer, for messagestore's rows (Message.ttl,
+    # and Message.expires_at in microseconds once it runs): {} for none.
+    method RowTimer {jid rid} {
+        if {![dict exists $Chats $jid msgs $rid]} { return {} }
+        set m [dict get $Chats $jid msgs $rid]
+        set out {}
+        if {[dict get $m ttl] > 0} { dict set out ttl [dict get $m ttl] }
+        if {[dict get $m expires] > 0} { dict set out expires_at [expr {[dict get $m expires] * 1000}] }
+        return $out
     }
 
     method ArmTtl {jid rid at} {
@@ -1157,15 +1193,14 @@ snit::type tacky_mtproto {
         }
     }
 
-    # A message's time is up: its row (and decrypted file) deleted here;
-    # nothing is sent, each side deletes its own (§1.6).
+    # A message's time is up: its row retracted here, what it said kept as
+    # its history (rule 10); nothing is sent, each side does its own (§1.6).
     method Expire {jid rid} {
         dict unset TtlTimers [list $jid $rid]
         if {![dict exists $Chats $jid]} return
-        set gone [$self DeleteByRid $jid [list $rid]]
+        set gone [$self RetractByRid $jid [list $rid]]
         $self Save $jid
-        foreach ts $gone { $client emit message <Removed> -jid $jid -timestamp $ts }
-        if {[llength $gone]} { $client message EmitTail $jid }
+        $self EmitRetracted $jid $gone
     }
 
     # message mark_displayed on a secret chat: the read point here, the
@@ -1363,8 +1398,9 @@ snit::type tacky_mtproto {
             cmd [mymethod OnSent $jid $rid $ts]]
     }
 
-    # message retract on a secret chat: DeleteMessages for both sides, the
-    # row deleted here (Telegram's secret chats delete either side's).
+    # message retract on a secret chat: DeleteMessages for both sides (the
+    # peer's app deletes it, as Telegram's do), the row retracted here with
+    # its history kept (rule 10).
     method Retract {args} {
         array set opts $args
         set jid $opts(-chat)
@@ -1378,12 +1414,11 @@ snit::type tacky_mtproto {
         if {![string is entier -strict $rid]} return
         set r [::tacky::xmpp::client::mtproto::flat [::tacky::xmpp::mtproto::delete [dict get $Chats $jid engine] [list $rid]]]
         dict set Chats $jid engine [dict get $r state]
-        set gone [$self DeleteByRid $jid [list $rid]]
+        set gone [$self RetractByRid $jid [list $rid]]
         dict unset Chats $jid pending $rid
         $self Save $jid
         $self SendAll $jid [list $r]
-        foreach ts $gone { $client emit message <Removed> -jid $jid -timestamp $ts }
-        $client message EmitTail $jid
+        $self EmitRetracted $jid $gone
     }
 
     # =====================================================================
@@ -1422,20 +1457,27 @@ snit::type tacky_mtproto {
         if {$why ne ""} {
             return -code error -errorcode {MTPROTO NOT_READY} "the Telegram secret chat is not ready: $why"
         }
-        if {[catch {$self EncryptFile $opts(-path)} enc]} {
-            $client message FailUpload $jid $ts $ts "encrypt: $enc"
-            return $ts
-        }
-        lassign $enc tmp key iv size
-        set job [dict create rid $rid ts $ts att $att key $key iv $iv size $size tmp $tmp \
-            sticker $opts(-sticker) caption $opts(-caption)]
-        $client file upload -id $ts -path $tmp -encrypt 0 \
-            -command [mymethod OnFileUp $jid $job] -onerror [mymethod OnFileUpError $jid $job]
+        $self FileJob $jid $ts $rid $att $opts(-path) $opts(-sticker) $opts(-caption)
         return $ts
     }
 
-    # message retry_upload on a secret chat's failed file: sent again from
-    # its local copy as a new message (the failed row goes).
+    # The file at PATH encrypted and uploaded for the row at TS, then sent
+    # (OnFileUp) as the message RID.
+    method FileJob {jid ts rid att path sticker caption} {
+        if {[catch {$self EncryptFile $path} enc]} {
+            $client message FailUpload $jid $ts $ts "encrypt: $enc"
+            return
+        }
+        lassign $enc tmp key iv size
+        set job [dict create rid $rid ts $ts att $att key $key iv $iv size $size tmp $tmp \
+            sticker $sticker caption $caption]
+        $client file upload -id $ts -path $tmp -encrypt 0 \
+            -command [mymethod OnFileUp $jid $job] -onerror [mymethod OnFileUpError $jid $job]
+    }
+
+    # message retry_upload on a secret chat's failed file: the same row
+    # uploading again from its local copy, as message.tcl does for any
+    # chat's (nothing is deleted, rule 10).
     method RetryUpload {jid ts} {
         set row [$client message messagestore rowAt $jid $ts]
         if {$row eq "" || [dict get $row server_status] ne "failed"} return
@@ -1444,14 +1486,15 @@ snit::type tacky_mtproto {
         if {$path eq "" || ![file isfile $path]} {
             error "retry_upload: the file is no longer here"
         }
-        $client message messagestore deleteAt $jid $ts
-        $client emit message <Removed> -jid $jid -timestamp $ts
-        $self SendFile -chat $jid -path $path -name [dict getdef $att name ""] \
-            -mime [dict getdef $att mime ""] -thumb [dict getdef $att thumb ""] \
-            -thumb-width [dict getdef $att thumb_width 0] -thumb-height [dict getdef $att thumb_height 0] \
-            -kind [dict getdef $att kind ""] -duration [dict getdef $att duration 0] \
-            -width [dict getdef $att width 0] -height [dict getdef $att height 0] \
-            -sticker [dict getdef $row sticker 0] -caption [dict get $row body]
+        set why [$self NotReady $jid]
+        if {$why ne ""} {
+            return -code error -errorcode {MTPROTO NOT_READY} "the Telegram secret chat is not ready: $why"
+        }
+        set rid [dict get $row origin_id]
+        if {![string is entier -strict $rid]} { set rid [::tacky::xmpp::client::mtproto::rand64] }
+        $client message messagestore markUploading $jid [dict get $row own_id]
+        $client emit message <Status> -jid $jid -timestamp $ts -server_status uploading -fail_reason ""
+        $self FileJob $jid $ts $rid $att $path [dict getdef $row sticker 0] [dict get $row body]
     }
 
     # A sticker (stickers send): its bytes fetched or found, then sent as a
@@ -1655,9 +1698,13 @@ snit::type tacky_mtproto {
             {*}$cmd error "the gateway could not fetch the file: [ErrorText $answer]"
             return
         }
+        # The url is a slot of the user's own upload service, which the
+        # account's own files use too: https, or http where the service
+        # gives that (a test rig's). It holds ciphertext only, or for a
+        # document Telegram's own plaintext of it.
         set url [xsearch $answer file -ns $::tacky::xmpp::client::mtproto::NS -get @url]
-        if {![string match -nocase https://* $url]} {
-            {*}$cmd error "the gateway answered no https url"
+        if {![string match -nocase https://* $url] && ![string match -nocase http://* $url]} {
+            {*}$cmd error "the gateway answered no http(s) url"
             return
         }
         {*}$cmd ok [dict create url $url key [dict get $f key] iv [dict get $f iv] \
@@ -2098,8 +2145,14 @@ snit::type tacky_mtproto {
     tackymethod forget {args} {
         set jid [dict get $args -chat]
         $self Known $jid
+        if {[dict get $Chats $jid state] eq "offered"} {
+            $self Discard $jid 1
+            $self Drop $jid
+            return $jid
+        }
         if {[dict get $Chats $jid state] ne "ended"} { $self Discard $jid 1 }
-        $self Drop $jid
+        $self ArchiveAll $jid
+        $self Ended $jid owner 0
         $client emit message <Cleared> -jid $jid
         return $jid
     }
@@ -2113,11 +2166,9 @@ snit::type tacky_mtproto {
         }
         set r [::tacky::xmpp::client::mtproto::flat [::tacky::xmpp::mtproto::flush [dict get $Chats $jid engine]]]
         dict set Chats $jid engine [dict get $r state]
-        dict set Chats $jid msgs {}
-        $self CancelTtl $jid
+        $self ArchiveAll $jid
         $self Save $jid
         $self SendAll $jid [list $r]
-        $client message messagestore clearChat $jid
         $client emit message <Cleared> -jid $jid
         catch {$client chatlist EmitEntry $jid}
         return cleared
