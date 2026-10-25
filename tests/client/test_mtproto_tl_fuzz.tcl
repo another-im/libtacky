@@ -8,7 +8,6 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto
-package require tacky::mtprotocryptostandin
 package require tacky::xmpp::mtproto
 
 namespace eval ::f {

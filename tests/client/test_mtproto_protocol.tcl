@@ -4,13 +4,11 @@
 # sequence numbers with their exact fields, holes and Resend, what a peer can
 # send that must abort, re-keying every way it starts and ends, TTL, deletes,
 # layers, the TL codec's every constructor, and a thousand messages with
-# holes and re-keys. tacky::crypto's mtproto commands come from
-# mtproto_crypto_standin.tcl until the binding has them; the interop with a
-# real Telegram client is the design's manual plan.
+# holes and re-keys, and tacky-crypto's vectors (fixtures/mtproto, gen.py)
+# through the whole path. The interop with a real Telegram client is manual.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::crypto
-package require tacky::mtprotocryptostandin
 package require tacky::xmpp::mtproto
 fconfigure stdout -encoding utf-8
 fconfigure stderr -encoding utf-8
@@ -198,7 +196,8 @@ test mtproto-protocol-peer-values-out-of-range-are-refused \
     {a g_a or g_b of 1, of p - 1, or below 2^1984 is refused {MTPROTO DH}, at create, accept and established} -body {
     set a [::tacky::xmpp::mtproto::create -role creator -p $::t::P -g 3]
     set b [::tacky::xmpp::mtproto::create -role recipient -p $::t::P -g 3]
-    set pm1 [::tacky::crypto::mtproto::standin::ToBytes [expr {[::tacky::crypto::mtproto::standin::ToInt $::t::P] - 1}] 256]
+    binary scan $::t::P H* ph
+    set pm1 [binary decode hex [format %0512llx [expr {"0x$ph" - 1}]]]
     list [::t::code {::tacky::xmpp::mtproto::accept $b \x01}] \
         [::t::code {::tacky::xmpp::mtproto::accept $b $pm1}] \
         [::t::code {::tacky::xmpp::mtproto::established $a [binary format x200I 5] 0}] \
