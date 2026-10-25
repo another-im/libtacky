@@ -61,6 +61,9 @@ snit::type tacky_client {
     delegate method {gateway resolve} to search as resolve
     delegate method {gateway prompt} to search as gateway_prompt
     delegate method {gateway translate} to search as gateway_translate
+    delegate method {gateway registration} to search as gateway_registration
+    delegate method {gateway register} to search as gateway_register
+    delegate method {gateway unregister} to search as gateway_unregister
 
     component conn -public conn
     component iq -public iq

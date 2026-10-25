@@ -815,9 +815,17 @@ snit::type tacky_roster {
         if {[dict get $parsed token] ne ""} { lappend subArgs -preauth [dict get $parsed token] }
         if {$opts(-nick) ne ""} { lappend subArgs -nick $opts(-nick) }
         $self subscribe {*}$subArgs
-        # The inviter will ask for our presence back: approve it ahead,
-        # through the server when it can hold that (pre-approval), else here
-        # when the request arrives.
+        # The inviter will ask for our presence back: approved ahead.
+        $self Expect -jid $jid
+        return $jid
+    }
+
+    # A subscribe from $jid that is expected (an inviter asking back, a
+    # gateway just registered with, XEP-0100 4.1 step 10) is approved ahead:
+    # through the server when it can hold that (pre-approval), else here
+    # when the request arrives, within EXPECT_TTL.
+    method Expect {args} {
+        set jid [jid norm [dict get $args -jid]]
         if {[$self StreamHas urn:xmpp:features:pre-approval]} {
             $client write [j presence -type subscribed -to $jid]
         } else {
@@ -825,7 +833,6 @@ snit::type tacky_roster {
             dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
             $self SaveExpected $expected
         }
-        return $jid
     }
 
     # Store one roster <item/> node, committed on its own.

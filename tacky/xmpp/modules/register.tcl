@@ -541,11 +541,6 @@ snit::type tacky_register_session {
     }
     typevariable FallbackFields {captcha-fallback-text captcha-fallback-url}
 
-    typevariable LegacyFields {
-        username password nick name first last email address city state
-        zip phone url date misc text key
-    }
-
     constructor {args} {
         $self configurelist $args
     }
@@ -681,42 +676,10 @@ snit::type tacky_register_session {
         set id [incr idCounter]
         set SubmitId reg-$id
 
-        # Check whether the original form was XEP-0004 (has FORM_TYPE)
-        set useDataForm 0
-        foreach field [dict get $filled fields] {
-            if {[dict get $field var] eq "FORM_TYPE"} {
-                set useDataForm 1
-                break
-            }
-        }
-
-        if {$useDataForm} {
-            set formNode [::tacky::forms::serialize $filled]
-            $conn writeStanza [j iq -type set -id reg-$id {
-                j query -ns jabber:iq:register {
-                    j #as-is $formNode
-                }
-            }]
-        } else {
-            # Legacy submission - emit plain field elements
-            $conn writeStanza [j iq -type set -id reg-$id {
-                j query -ns jabber:iq:register {
-                    foreach field [dict get $filled fields] {
-                        set var [dict get $field var]
-                        if {$var ni $LegacyFields} {
-                            jlog warn "register: skipping field '$var'"
-                            continue
-                        }
-                        set vals [dict get $field value]
-                        if {[llength $vals] > 0} {
-                            j $var -body [lindex $vals 0]
-                        } else {
-                            j $var
-                        }
-                    }
-                }
-            }]
-        }
+        # A data form when the form came as one (it has a FORM_TYPE), else
+        # the legacy elements (forms.tcl toRegister).
+        set query [::tacky::forms::toRegister $filled]
+        $conn writeStanza [j iq -type set -id reg-$id { j #as-is $query }]
     }
 
     # A slice of the hashcash: candidates `<prefix><counter>` until the
@@ -1073,42 +1036,10 @@ snit::type tacky_register_session {
         }
     }
 
+    # The legacy fields (XEP-0077 3.1) as a form: forms.tcl's, shared with
+    # a service's registration (search.tcl).
     method LegacyToForm {queryNode} {
-        set fields {}
-        set instructions ""
-        if {[xsearch $queryNode instructions -get node] ne ""} {
-            set instructions [xsearch $queryNode instructions -get body]
-        }
-
-        # Only the XEP-0077 3.1 field elements are fields: <registered/>,
-        # <remove/>, <data/> (XEP-0231), <x/> (a form, an OOB redirect) and
-        # whatever else a server adds are not questions for the user.
-        foreach child [dict get $queryNode children] {
-            set ctag [dict get $child tag]
-            if {$ctag ni $LegacyFields || [dict get $child ns] ni {jabber:iq:register ""}} continue
-            lappend fields $child
-        }
-
-        j x -ns jabber:x:data -type form {
-            if {$instructions ne ""} {
-                j instructions -body $instructions
-            }
-            foreach child $fields {
-                set ctag [dict get $child tag]
-                # <key/> is the server's token, returned as it came (3.1).
-                set ftype [switch -- $ctag {
-                    password { list text-private }
-                    key { list hidden }
-                    default { list text-single }
-                }]
-                set val [dict get $child body]
-                j field -var $ctag -type $ftype -label $ctag {
-                    if {$val ne ""} {
-                        j value -body $val
-                    }
-                }
-            }
-        }
+        ::tacky::forms::fromRegister $queryNode
     }
 
     # The stream ended (the variables' header, issue #1): an error before the

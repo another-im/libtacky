@@ -1110,6 +1110,25 @@ takes an XEP-0445 invitation (`xmpp:domain?register;preauth=TOKEN`), held
 for the next `register connect` to that domain, so no proof of work is
 asked.
 
+**Registering with a service (2026-10-25).** The user: "please use standard
+things wherever possible" -- a host links a gateway through XEP-0077 rather
+than its ad-hoc `register`. `gateway registration`, `register` and
+`unregister` (search.tcl) are jabber:iq:register towards a JID; the form is
+forms.tcl's `fromRegister` (a data form, else the 3.1 legacy fields, shared
+with register.tcl) and goes back by `toRegister` (a data form when it has a
+FORM_TYPE, else the elements). A registration that takes more than one
+round (a login code sent after the first form) comes back as an error
+carrying the next form in its query, XEP-0077 3.3's shape, and `register`
+answers it as `registered` 0 with that form, not as an error. On a result,
+for a gateway (the domain's discovery or a disco#info asked), XEP-0100 4.1:
+the gateway is added and subscribed to, its own subscribe approved ahead
+(roster `Expect`: pre-approval, else on arrival, as an accepted
+invitation's inviter); a completed ad-hoc `register` does the same. On
+`unregister`'s result, 4.3 step 6: the gateway and every item at its domain
+leave the roster. tests/client/test_gateway_register.tcl and
+tests/integration/test_gateway_register.tcl (a two-round gateway in the
+test on the component port).
+
 **Stanza bounds (2026-10-08).** Inbound, the stream core's reader holds
 every element to 1 MiB, 100 levels, 65,536 elements and 256 attributes in
 a start tag, and a breach is CLOSED io. Outbound, the writer holds itself

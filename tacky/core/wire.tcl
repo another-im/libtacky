@@ -284,6 +284,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         disco_info  {identities {list {dict {}}} features list forms {list form}}
         disco_item  {}
         gateway_target {ok bool}
+        gateway_registration {registered bool form form media {map {dict {type string data string}}}}
         invite      {reusable bool expires int}
         server_info {connection server_connection server_software {dict {}} identities {list {dict {}}} features list forms {list server_form} xeps {list xep_support} http_upload {dict {max_file_size int}} push {dict {supported bool targets int}} our_caps {dict {identities {list {dict {}}} features list}}}
         server_connection {port int direct_tls bool sasl2 bool fast bool bind2 bool csi bool connected_since int}
@@ -466,6 +467,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         gateway/prompt          {dict {}}
         search/gateway_prompt   {dict {}}
         gateway/translate       string
+        gateway/registration    gateway_registration
+        gateway/register        gateway_registration
+        gateway/unregister      string
+        search/gateway_registration gateway_registration
+        search/gateway_register gateway_registration
+        search/gateway_unregister string
         roster/invite           string
         roster/invites          {list invite}
         roster/accept_invite    string
