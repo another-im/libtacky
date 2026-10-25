@@ -1079,7 +1079,10 @@ snit::type tacky_mtproto {
         set msgs [dict get $Chats $jid msgs]
         if {[dict size $msgs] > $::tacky::xmpp::client::mtproto::MSGS_MAX} {
             foreach k [lrange [dict keys $msgs] 0 [expr {[dict size $msgs] - $::tacky::xmpp::client::mtproto::MSGS_MAX - 1}]] {
-                if {[dict get $msgs $k expires] == 0 || [dict get $msgs $k ttl] == 0} { dict unset msgs $k }
+                # A self-destructing message is kept whether or not its
+                # timer has started: one not started yet (unread) still has
+                # to start it (Displayed, PeerRead) (AUDIT 2026-10-25 #19).
+                if {[dict get $msgs $k ttl] == 0} { dict unset msgs $k }
             }
             dict set Chats $jid msgs $msgs
         }

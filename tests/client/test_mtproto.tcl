@@ -1239,3 +1239,22 @@ test mtproto-chats-that-cannot-be-read-are-never-answered-not-owner \
         ::mtg::pump
         lappend out [xsearch $::mtg::Answers($id) -get @type] [::mtg::bodies d $rjid]
     } -result {error service-unavailable 0 result {{while broken}}}
+
+test mtproto-the-bookkeeping-cap-keeps-unstarted-timers \
+    {AUDIT 2026-10-25 #19: past the bookkeeping cap the oldest entries without a timer go; a self-destructing message whose timer has not started yet stays, so its read still starts it} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set max $::tacky::xmpp::client::mtproto::MSGS_MAX
+        set ::tacky::xmpp::client::mtproto::MSGS_MAX 3
+        try {
+            d mtproto Track $rjid 1 [dict create ts 1 dir in date 1 ttl 5 expires 0]
+            d mtproto Track $rjid 2 [dict create ts 2 dir in date 1 ttl 0 expires 0]
+            foreach rid {3 4 5} {
+                d mtproto Track $rjid $rid [dict create ts $rid dir in date 1 ttl 0 expires 0]
+            }
+        } finally {
+            set ::tacky::xmpp::client::mtproto::MSGS_MAX $max
+        }
+        lsort -integer [dict keys [dict get [set [d mtproto info vars Chats]] $rjid msgs]]
+    } -result {1 3 4 5}
