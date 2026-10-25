@@ -418,6 +418,15 @@ test mtproto-protocol-a-message-that-does-not-parse-still-takes-its-seq \
     list [::t::kinds $r b] [::t::texts $r b] [::t::actions $r a] [::t::d b state] [llength $later]
 } -result {{dropped:parse message} after {} ready 0}
 
+test mtproto-protocol-an-envelope-with-short-random-bytes-is-dropped-but-counted \
+    {AUDIT 2026-10-25 #12: an envelope with fewer than 15 random bytes is dropped (random_bytes), as Telegram's apps drop it, and still takes its seq number} -body {
+    ::t::ready
+    set m1 [::t::forgeRaw a 2 3 [dict create _ decryptedMessage random_id 93 ttl 0 message short] {} 4]
+    set m2 [::t::forge a 2 5 [dict create _ decryptedMessage random_id 94 ttl 0 message after]]
+    set r [::t::pump a b [list $m1 $m2]]
+    list [::t::kinds $r b] [::t::texts $r b]
+} -result {{dropped:random_bytes message} after}
+
 test mtproto-protocol-resend-reseals-what-is-kept \
     {resend re-seals stored envelopes (same seq, random_id and plaintext) under the current key; a range no longer kept or of the wrong parity is {MTPROTO RESEND}} -body {
     ::t::ready

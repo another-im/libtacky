@@ -46,8 +46,9 @@
 #                      requests, AcceptKey, CommitKey, AbortKey, Noop,
 #                      NotifyLayer, a re-key's RequestKey, a resend's copies)
 #            reason    dropped: state key crypto parse unknown duplicate
-#                      (a message that did not parse still uses its seq
-#                      number)
+#                      random_bytes (a message that did not parse, or an
+#                      envelope with fewer than 15 random bytes, still
+#                      uses its seq number: parse, random_bytes)
 #                      ended; abort: seq layer gap resend dh fingerprint
 #          An abort leaves the state `ended`; the caller discards the chat.
 #   ::tacky::xmpp::mtproto::tick STATE NOW
@@ -1110,6 +1111,11 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
     }
     if {[catch {tl::decodeLayer $tl} env]} {
         return [list $st [list [dict create kind dropped reason parse send {}]]]
+    }
+    # Fewer than 15 random bytes: dropped as Telegram's apps drop it, its
+    # seq number still used (AUDIT 2026-10-25 #12).
+    if {[string length [dict get $env random_bytes]] < 15} {
+        dict set env message [dict create _ unknown id 0 raw "" why random_bytes]
     }
     # The accepter switches at the first message under the new key.
     if {$which eq "future"} {
