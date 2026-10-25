@@ -186,6 +186,9 @@ namespace eval ::tacky::core::wire {
             last_activity preapprove remove request revoke_invite subscribe
             subscription unsubscribe
         }
+        schedule {
+            cancel edit list send_now supported
+        }
         search {
             form listing services submit unlist
         }
@@ -604,6 +607,11 @@ namespace eval ::tacky::core::wire {
         roster/subscribe {acc jid}
         roster/subscription {acc jid}
         roster/unsubscribe {acc jid}
+        schedule/cancel {acc chat timestamp}
+        schedule/edit {acc chat timestamp}
+        schedule/list {acc}
+        schedule/send_now {acc chat timestamp}
+        schedule/supported {acc chat}
         search/form {acc service}
         search/listing {acc service}
         search/services {acc}
@@ -740,10 +748,10 @@ namespace eval ::tacky::core::wire {
         message/retry_upload {timestamp int}
         message/revisions {timestamp int}
         message/search {before int limit int}
-        message/send {mentions list_dict reply_to_ts int}
-        message/send_album {files list_dict}
-        message/send_file {duration int height int thumb-height int thumb-width int width int}
-        message/send_location {accuracy double lat double lon double}
+        message/send {at int mentions list_dict reply_to_ts int silent bool}
+        message/send_album {at int files list_dict silent bool}
+        message/send_file {at int duration int height int silent bool thumb-height int thumb-width int width int}
+        message/send_location {accuracy double lat double lon double silent bool}
         message/thread_id {timestamp int}
         message/upload_slot {size int}
         message/uploaded {timestamp int}
@@ -782,11 +790,15 @@ namespace eval ::tacky::core::wire {
         roster/add {groups list}
         roster/invite {reusable bool ttl int}
         roster/item {groups list}
+        schedule/cancel {timestamp int}
+        schedule/edit {at int timestamp int}
+        schedule/send_now {timestamp int}
         search/services {refresh bool}
         search/submit {form dict values dict}
         stickers/add_files {paths list}
         stickers/catalogue {refresh bool}
         stickers/create_pack {files list_dict}
+        stickers/send {at int silent bool}
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}

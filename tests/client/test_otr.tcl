@@ -240,6 +240,19 @@ test otr-messages-both-ways-are-rows-of-the-secret-chat \
             [llength [d message messagestore rows $::otrt::JBARE]]
     } -result {1 {{meet me at the balcony} {at midnight ✓}} {{meet me at the balcony} {at midnight ✓}} otr juliet@capulet.lit otr juliet@capulet.lit balcony {chat romeo@montague.lit/garden 1 1 1 1 urn:xmpp:otr:0 1} 0 0 0}
 
+test otr-a-silent-send-carries-the-marker-beside-the-otr-body \
+    {send -silent 1 in a secret chat puts <silent xmlns='urn:tacky:silent:0'/> beside the OTR body (silent-0.md), and both rows say silent} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::otrt::Wire(c) {}
+        c message send -chat $::otrt::RFULL -body "psst" -silent 1
+        ::otrt::pump
+        set wire [lindex $::otrt::Wire(c) 0]
+        list [llength [xsearch $wire silent -ns urn:tacky:silent:0]] \
+            [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] silent] \
+            [dict get [lindex [d message messagestore rows $::otrt::JFULL] 0] silent]
+    } -result {1 1 1}
+
 test otr-the-chat-list-row-carries-its-own-last-message-and-unread \
     {the secret row's last message and unread count are its own; the contact's ordinary row has neither} \
     {*}$::otrt::common -body {

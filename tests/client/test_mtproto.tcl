@@ -607,6 +607,22 @@ test mtproto-send-stores-first-and-the-peer-reads-it \
             [dict get [::mtg::entry d $rjid] unread]
     } -result {pending mtproto {} 1 1 {wherefore art thou} mtproto juliet@tg.example 1 1}
 
+test mtproto-a-silent-send-goes-silent-both-ways \
+    {send -silent 1: <send silent='true'/> to the gateway and the sealed message's own silent flag, so the sender's and the peer's rows are both silent (silent-0.md)} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "hush" -silent 1
+        ::mtg::pump
+        set s [lindex [::mtg::sent c send] end]
+        c message send -chat $cjid -body "loud"
+        ::mtg::pump
+        set l [lindex [::mtg::sent c send] end]
+        list [xsearch $s send -get @silent] [xsearch $l send -get @silent] \
+            [lmap r [::mtg::rows c $cjid] { dict get $r silent }] \
+            [lmap r [::mtg::rows d $rjid] { dict get $r silent }]
+    } -result {true {} {1 0} {1 0}}
+
 test mtproto-a-refused-send-fails-and-retries-the-same-random-id \
     {the gateway refuses a <send>: the row fails (fail_reason mtproto); RetrySend sends the same random_id and data, and the peer gets it once} \
     {*}$::mtg::common -body {

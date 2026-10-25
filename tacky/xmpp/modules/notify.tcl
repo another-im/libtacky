@@ -42,6 +42,7 @@
 #                                    ;# mute clears it
 #
 #   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
+#                       -silent B (1: the message asked to be quiet, silent-0.md)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -until U
 #
@@ -304,8 +305,12 @@ snit::type tacky_notify {
         # mtproto.tcl).
         set body [expr {[dict getdef $opts(-message) encryption ""] in {otr mtproto}
             ? $::tacky::xmpp::client::otr::PREVIEW : [ContentPreview $opts(-message)]}]
+        # A silent message (docs/protocol/silent-0.md) alerts quietly: the
+        # host posts it with no sound, vibration or banner.
+        set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
+            && [dict getdef $opts(-message) silent 0]}]
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] body $body]
+            from [dict get $opts(-message) from_jid] body $body silent $silent]
     }
 
     method Schedule {alert} {
@@ -344,7 +349,8 @@ snit::type tacky_notify {
             -nick $nick \
             -body $body \
             -unread [$self Store unreadCount $chatJid] \
-            -mention [dict get $alert mention]
+            -mention [dict get $alert mention] \
+            -silent [dict getdef $alert silent 0]
     }
 
     # A call nobody here answered (the file header): by the chat's mute,
@@ -410,10 +416,11 @@ snit::type tacky_notify {
         set rows [$self Store unreadTail \
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {
-            lassign $row ts mention fromJid body attachments
+            lassign $row ts mention fromJid body attachments silent
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
-                from $fromJid body [RowPreview $body $attachments]]
+                from $fromJid body [RowPreview $body $attachments] \
+                silent [expr {$silent eq "1"}]]
         }
     }
 

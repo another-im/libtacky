@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto payment microblog
+        stickers stories spaces otr mtproto payment microblog schedule
     }
     variable _modules $mods
     foreach mod $mods {
@@ -923,6 +923,7 @@ snit::type tacky_client {
         #            invites, declines, voice requests, config changes
         #   mucsub:  ejabberd MUC/Sub events from a subscribed room
         #   pubsub:  XEP-0060 event stanzas → per-node handler
+        #   schedule: a scheduler's <changed/> headline → re-list the chat
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   otr:     an OTR body (secret chats, otr.tcl) → its session
         #   mtproto: a Telegram secret chat's nudge (mtproto.tcl) → <Nudge>
@@ -971,6 +972,8 @@ snit::type tacky_client {
         # handler for (mucsub.tcl).
         if {[$mucsub OnMessage $stanza]} return
         if {[$pubsub OnMessage $stanza]} return
+        # A scheduler's <changed/> headline (schedule.tcl).
+        if {$schedule ne "" && [$schedule OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).
@@ -1005,7 +1008,8 @@ snit::type tacky_client {
         set n [::tacky::callinbox::notice $stanza $options(-jid) $CarbonKind]
         if {$n ne ""} {
             $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
-                -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at
+                -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
+                -silent [dict get $n silent]
         }
         return ""
     }

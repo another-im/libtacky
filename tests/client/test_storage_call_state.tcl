@@ -678,8 +678,26 @@ test closemain-what-a-sealed-message-tells \
             [j message -from bob@example.com/phone -type chat { j body -body copy }] sent]
         lmap {m carbon} $cases { ::tacky::callinbox::notice $m $own $carbon }
     } -result [list \
-        {chat bob@example.com nick {} kind chat encrypted 0} \
-        {chat room@muc.example.com nick Ann kind pm encrypted 0} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 0} \
-        {chat bob@example.com nick {} kind chat encrypted 1} \
+        {chat bob@example.com nick {} kind chat encrypted 0 silent 0} \
+        {chat room@muc.example.com nick Ann kind pm encrypted 0 silent 0} \
+        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0} \
+        {chat bob@example.com nick {} kind chat encrypted 1 silent 0} \
         {} {} {} {} {} {}]
+
+test closemain-a-sealed-silent-message-says-so \
+    {notify <Sealed> says a message came with the silent marker, urn:tacky:silent:0 or XEP-0334's proposed <no-notify/>, beside its payload} \
+    -body {
+        set own alice@example.com/res
+        lmap m [list \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body hush
+                j silent -ns urn:tacky:silent:0
+            }] \
+            [j message -from room@muc.example.com/Ann -type groupchat {
+                j body -body hush
+                j no-notify -ns urn:xmpp:hints
+            }] \
+            [j message -from bob@example.com/phone -type chat { j body -body loud }]] {
+            dict get [::tacky::callinbox::notice $m $own ""] silent
+        }
+    } -result {1 1 0}

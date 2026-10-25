@@ -768,8 +768,13 @@ namespace eval ::xmpp::client::omemo {
     # claim about the server. PEER_SIGNALS have no content of their own
     # (receipts, markers, chat states). Everything else is content, and comes
     # from the envelope or not at all.
+    # urn:tacky:silent:0 and XEP-0334's proposed <no-notify/> are the
+    # servers' too (docs/protocol/silent-0.md): a push service decides by
+    # them, so they stand beside the ciphertext, and one inside an envelope
+    # is not read.
     variable SERVER_SIDE {
-        urn:xmpp:hints                        {store no-store no-permanent-store no-copy}
+        urn:xmpp:hints                        {store no-store no-permanent-store no-copy no-notify}
+        urn:tacky:silent:0                    silent
         urn:xmpp:sid:0                        {stanza-id origin-id}
         urn:xmpp:delay                        delay
         urn:xmpp:occupant-id:0                occupant-id
@@ -3941,6 +3946,18 @@ snit::type tacky_omemo {
         # 1:1 chat with us, so it is read as a 1:1 message; the plaintext
         # still goes to the room/nick chat (message.tcl PeerChat).
         set room [$self PmRoom $stanza]
+        # A scheduled message of ours its scheduler released (schedule.tcl,
+        # docs/protocol/schedule-0.md §6): this device holds its plaintext,
+        # and message.tcl takes it by its origin-id before anything is
+        # decrypted, so no message key is used twice, and the device that
+        # sent it -- whose own echo is dropped below, no key naming it -- has
+        # it in its history all the same.
+        if {$peerJid eq $accountJid && $room eq ""
+                && ![catch {$client has schedule} has] && $has
+                && ![catch {$client schedule Holds $stanza} held] && $held} {
+            $client message OnMessage $stanza
+            return 1
+        }
         # The stranger rule (message.tcl StrangerBlocked) applies before
         # anything is read: decrypting would build a session, write a trust
         # row, and answer or heal on the wire, each confirming this device to

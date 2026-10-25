@@ -139,6 +139,30 @@ test messagestore-upgrade-a-1.0.5-store-gains-the-sticker-columns {a v5 store fr
             [dict get $m sticker] [dict get $m sticker_pack] [dict get $m content type]
     } -result {5 2 1 P media}
 
+test messagestore-upgrade-a-1.1.3-store-gains-silent-and-the-scheduled-table {a v5 store from before 1.1.4 gains chat_message's silent column and the scheduled_message table in place, stays at v5, and stores a silent row} \
+    -setup {
+        set path [file join $up_dir silent.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP TABLE scheduled_message;
+                     ALTER TABLE chat_message DROP COLUMN silent}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set db [up_store db]
+        up_ms store [list [dict create timestamp 5 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body hush server_id s5 own_id "" raw_xml "" silent 1]]
+        set m [lindex [dict get [up_ms get latest alice@example.com] messages] 0]
+        list [$db onecolumn {PRAGMA user_version}] \
+            [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'scheduled_message'}] \
+            [dict get $m silent]
+    } -result {5 1 1}
+
 test messagestore-upgrade-a-1.0.8-store-gains-the-pack-published-columns {a sticker_pack table from before 1.0.9 gains published and replaces in place, its packs not published, and the version stays} \
     -setup {
         set path [file join $up_dir packs.db]

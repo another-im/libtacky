@@ -340,11 +340,13 @@ snit::type tacky_message {
         # (XEP-0393), replies (XEP-0461), OOB and SIMS shares (XEP-0066,
         # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
         # their room-wide #channel group; its #associations is not claimed,
-        # since of its roles and affiliations only the roles are read).
+        # since of its roles and affiliations only the roles are read),
+        # and a silent message's marker (urn:tacky:silent:0, silent-0.md).
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
-                         urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel} {
+                         urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
+                         urn:tacky:silent:0} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -3358,8 +3360,16 @@ snit::type tacky_message {
     # Answers the stored row's timestamp (the key its <New> carries), so a
     # host can match the bubble it drew while waiting.
     tackymethod send {args} {
-        array set opts {-mentions {}}
+        array set opts {-mentions {} -silent 0 -at ""}
         array set opts $args
+        set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
+        # Scheduled (schedule.tcl): refused now when the chat cannot be.
+        set at $opts(-at)
+        if {$at ne "" && $at != 0} {
+            $client schedule Check $opts(-chat) $at
+        } else {
+            set at ""
+        }
         set private [$self PrivateChat $opts(-chat)]
         if {$private ne ""} { return [$client $private Send {*}[array get opts]] }
         set opts(-body) [XmlText $opts(-body)]
@@ -3432,7 +3442,7 @@ snit::type tacky_message {
             if {$encMode eq ""} {
                 lassign [StickerFallbackWire $stickerAtt $wireBody 1] wireBody fbNodes
                 lappend extra {*}$fbNodes
-            } else {
+            } elseif {$at eq ""} {
                 set stickerLater 1
             }
         }
@@ -3448,9 +3458,19 @@ snit::type tacky_message {
                     $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]
             } trap TACKY_OMEMO_NOT_READY {emsg} {
+                # A scheduled message is built once, now: there is no row
+                # to park (the warming the encrypt started lets the next
+                # try through).
+                if {$at ne ""} {
+                    return -code error -errorcode {SCHEDULE NOT_READY} \
+                        "the chat's encryption is not ready yet: try again in a moment"
+                }
                 # Stays pending; warming kicks via encrypt side effect.
                 jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
             } trap TACKY_OMEMO_TERMINAL {emsg} {
+                if {$at ne ""} {
+                    return -code error -errorcode {SCHEDULE ENCRYPT} $emsg
+                }
                 jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
                 set status "failed"
                 set failReason "encrypt"
@@ -3485,7 +3505,16 @@ snit::type tacky_message {
             attachments $stickerAtts \
             sticker [expr {$sticker ne ""}] \
             sticker_pack [expr {$sticker ne "" ? [dict get $sticker pack] : ""}] \
-            sticker_pack_uri $stickerUri]
+            sticker_pack_uri $stickerUri \
+            silent $silent]
+
+        # A scheduled message goes to its scheduler, not the stream, and its
+        # row to scheduled_message, not the history (schedule.tcl).
+        if {$at ne ""} {
+            set key [$client schedule Hold $opts(-chat) $msg $stanza $at]
+            catch {$client chatsync clearDraft $opts(-chat)}
+            return $key
+        }
 
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
@@ -3562,7 +3591,7 @@ snit::type tacky_message {
         dict set loc accuracy $acc
         dict set loc text [string trim [dict getdef $args -text ""]]
         $self send -acc [dict get $args -acc] -chat [dict get $args -jid] \
-            -body [GeoUri $loc] -location $loc
+            -body [GeoUri $loc] -location $loc -silent [dict getdef $args -silent 0]
     }
 
     # A contact card (no XEP; urn:tacky:contact:0, with the contact's
@@ -3596,9 +3625,16 @@ snit::type tacky_message {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
             -width 0 -height 0 -desc "" \
-            -thread "" -thread_parent ""}
+            -thread "" -thread_parent "" -silent 0 -at ""}
         array set opts $args
         set chatJid $opts(-chat)
+        set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
+        set at $opts(-at)
+        if {$at ne "" && $at != 0} {
+            $client schedule Check $chatJid $at
+        } else {
+            set at ""
+        }
         # A Telegram secret chat carries files, encrypted its own way.
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto SendFile {*}[array get opts]]
@@ -3611,7 +3647,9 @@ snit::type tacky_message {
                 && [file size $opts(-path)] == 0} {
             error "send_file: the file is empty: [file tail $opts(-path)]"
         }
-        set target [$self P2pTarget $chatJid $opts(-path)]
+        # A scheduled file is uploaded, never sent directly: nobody may be
+        # there to take it when it goes.
+        set target [expr {$at ne "" ? "" : [$self P2pTarget $chatJid $opts(-path)]}]
         set oid [clock microseconds]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
@@ -3627,7 +3665,12 @@ snit::type tacky_message {
             encryption $encMode \
             attachments [ShareAttachments $att ""] \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
-            server_status uploading]
+            server_status uploading silent $silent]
+        # Scheduled: the upload and the submit are schedule.tcl's.
+        if {$at ne ""} {
+            return [$client schedule HoldFiles $chatJid $msg \
+                [list [dict replace $att url $opts(-url)]] [list $opts(-path)] $encMode $at]
+        }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -3673,9 +3716,17 @@ snit::type tacky_message {
     # every url on a line of its own; XEP-0428 marks the urls as standing in
     # for the shares, so a reader of XEP-0447 keeps the caption alone.
     tackymethod send_album {args} {
-        array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent ""}
+        array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
+            -silent 0 -at ""}
         array set opts $args
         set chatJid $opts(-chat)
+        set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
+        set at $opts(-at)
+        if {$at ne "" && $at != 0} {
+            $client schedule Check $chatJid $at
+        } else {
+            set at ""
+        }
         $self RefuseSecret $chatJid "an album"
         set files $opts(-files)
         if {[llength $files] < 2} {
@@ -3696,12 +3747,14 @@ snit::type tacky_message {
         if {$encMode ne ""} {
             foreach f $files {
                 set fargs [list -chat $chatJid -thread $opts(-thread) \
-                    -thread_parent $opts(-thread_parent)]
+                    -thread_parent $opts(-thread_parent) -silent $silent -at $at]
                 dict for {k v} $f { lappend fargs -$k $v }
                 $self send_file {*}$fargs
             }
             if {$caption ne ""} {
-                $self send -chat $chatJid -body $caption
+                # Scheduled, a moment after the files, so it lands below them.
+                $self send -chat $chatJid -body $caption -silent $silent \
+                    -at [expr {$at eq "" ? "" : $at + 1000000}]
             }
             return
         }
@@ -3723,7 +3776,12 @@ snit::type tacky_message {
             body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
             encryption "" attachments $atts \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
-            server_status uploading]
+            server_status uploading silent $silent]
+        if {$at ne ""} {
+            $client schedule HoldFiles $chatJid $msg $atts \
+                [lmap f $files {dict getdef $f path ""}] "" $at
+            return
+        }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -4756,62 +4814,18 @@ snit::type tacky_message {
         return 0
     }
 
-    method RetrySend {msg} {
-        set chatJid [dict get $msg chat_jid]
-        set private [$self PrivateChat $chatJid]
-        if {$private ne ""} { return [$client $private Resend $msg] }
-        set body    [dict get $msg body]
-        set oid     [dict get $msg own_id]
-        # double check encryption desire
-        set dbRow [$messagestore rowByOwnId $chatJid $oid]
-        # Only a row still pending goes out, and not while the current
-        # stream holds it: one the server confirmed, or one already failed,
-        # is past retrying (resend flips a failed row back to pending
-        # first), and a wired one is SM's to ack or replay.
-        if {$dbRow ne "" && [dict get $dbRow server_status] ne "pending"} {
-            jlog debug "RetrySend $chatJid oid=$oid: no longer pending, not sent"
-            dict unset StickerFallbacks $oid
-            return
-        }
-        if {[$self IsWired $oid]} {
-            jlog debug "RetrySend $chatJid oid=$oid: on the wire already, not sent"
-            return
-        }
-        set dbEnc [expr {$dbRow eq "" ? "" : [dict get $dbRow encryption]}]
-        set dictEnc [expr {[dict exists $msg encryption] \
-            ? [dict get $msg encryption] : ""}]
-        set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
-            ? "omemo" : ""}]
-        # The one exception to "never downgrade": a row stamped `omemo` by
-        # the default alone, held while the peer's device lists were still
-        # to come, whose peer has since shown it has no OMEMO at all
-        # (omemo DefaultPlaintext: no choice of the user's for the chat, every
-        # list known and empty, no device ever on record). Such a chat is in
-        # the clear by default (omemo IsEnabled), and the message goes as
-        # the chat does instead of failing for good; the stamp moves with
-        # it, so the row is not drawn as encrypted. A chat the user switched
-        # on keeps failing closed. Never a row that carries an OMEMO file's
-        # aesgcm:// url (its own upload, or a forwarded share): in the clear
-        # that url and its key would reach both servers, and the forward's
-        # plain path (re-upload, ForwardPlainBody) ran only at the first
-        # send; the row fails `encrypt` instead (AUDIT 2026-10-25 #3).
-        if {$encMode eq "omemo" && $dbRow ne ""
-                && ![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain} {
-            if {[RowCarriesAesgcm $dbRow]} {
-                jlog warn "RetrySend $chatJid oid=$oid: the peer has no OMEMO and the\
-                    row carries an encrypted file's key; failed rather than sent in the clear"
-                dict unset StickerFallbacks $oid
-                $self MarkOutgoingFailed $chatJid $oid encrypt
-                return
-            }
-            jlog debug "RetrySend $chatJid oid=$oid: peer has no OMEMO and the\
-                chat was never switched on; sending in the clear"
-            set encMode ""
-            $messagestore setEncryption $chatJid [dict get $dbRow timestamp] ""
-            $client emit message <Status> -jid $chatJid \
-                -timestamp [dict get $dbRow timestamp] -server_status pending \
-                -fail_reason "" -encryption ""
-        }
+    # What a stored row goes out with, rebuilt from it (RetrySend, and a
+    # scheduled message's files once they are up, ScheduledWire): a dict
+    # {body replyId replyTo share oobUrl extra thread threadParent} for
+    # BuildMessageStanza, or "" when an encrypted sticker's fallback had to
+    # be uploaded first (PrepareStickerFallback sends the row once it has
+    # answered). $msg's body and reply fields are the ones sent; $dbRow the
+    # row they belong to ("" for none). With $nofallback such a sticker goes
+    # with its name as the body instead (a scheduled one: nothing is uploaded
+    # for it).
+    method RowParts {chatJid msg dbRow encMode {nofallback 0}} {
+        set body [dict get $msg body]
+        set oid  [dict get $msg own_id]
         # Preserve the reply linkage across retries. The textual quote
         # fallback isn't reconstructed (the stored body is the clean,
         # unquoted text), so fbEnd stays 0 - 0461-aware peers still see
@@ -4882,12 +4896,95 @@ snit::type tacky_message {
                     lassign [StickerFallbackWire [dict replace $stickerAtt \
                         url [dict get $StickerFallbacks $oid]] $body 0] body fbNodes
                     lappend extra {*}$fbNodes
-                } else {
+                } elseif {!$nofallback} {
                     $self PrepareStickerFallback $chatJid $oid $stickerAtt
-                    return
+                    return ""
                 }
             }
         }
+
+        return [dict create body $body replyId $replyId replyTo $replyTo \
+            share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent]
+    }
+
+    # A scheduled message's stanza, from its row (schedule.tcl, once its
+    # files are up, and for an edit): what RetrySend would build of it, for
+    # the scheduler rather than the stream, with its silent marker
+    # (SilentEl) and no chat state (it goes hours from now). Throws as
+    # BuildMessageStanza does (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL).
+    # An encrypted sticker goes with its name as the body: no fallback copy
+    # is uploaded for it.
+    method ScheduledWire {chatJid row} {
+        set encMode [expr {[dict getdef $row encryption ""] eq "omemo" ? "omemo" : ""}]
+        lassign [$self DeriveAddressing $chatJid] msgType toJid
+        set parts [$self RowParts $chatJid $row $row $encMode 1]
+        dict with parts {}
+        set stanza [$self BuildMessageStanza wire $chatJid $body [dict get $row own_id] \
+            $msgType $toJid $encMode $replyId $replyTo 0 "" $oobUrl $share $extra \
+            $thread $threadParent]
+        return [ScheduledStanza $stanza [dict getdef $row silent 0]]
+    }
+
+    method RetrySend {msg} {
+        set chatJid [dict get $msg chat_jid]
+        set private [$self PrivateChat $chatJid]
+        if {$private ne ""} { return [$client $private Resend $msg] }
+        set body    [dict get $msg body]
+        set oid     [dict get $msg own_id]
+        # double check encryption desire
+        set dbRow [$messagestore rowByOwnId $chatJid $oid]
+        # Only a row still pending goes out, and not while the current
+        # stream holds it: one the server confirmed, or one already failed,
+        # is past retrying (resend flips a failed row back to pending
+        # first), and a wired one is SM's to ack or replay.
+        if {$dbRow ne "" && [dict get $dbRow server_status] ne "pending"} {
+            jlog debug "RetrySend $chatJid oid=$oid: no longer pending, not sent"
+            dict unset StickerFallbacks $oid
+            return
+        }
+        if {[$self IsWired $oid]} {
+            jlog debug "RetrySend $chatJid oid=$oid: on the wire already, not sent"
+            return
+        }
+        set dbEnc [expr {$dbRow eq "" ? "" : [dict get $dbRow encryption]}]
+        set dictEnc [expr {[dict exists $msg encryption] \
+            ? [dict get $msg encryption] : ""}]
+        set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
+            ? "omemo" : ""}]
+        # The one exception to "never downgrade": a row stamped `omemo` by
+        # the default alone, held while the peer's device lists were still
+        # to come, whose peer has since shown it has no OMEMO at all
+        # (omemo DefaultPlaintext: no choice of the user's for the chat, every
+        # list known and empty, no device ever on record). Such a chat is in
+        # the clear by default (omemo IsEnabled), and the message goes as
+        # the chat does instead of failing for good; the stamp moves with
+        # it, so the row is not drawn as encrypted. A chat the user switched
+        # on keeps failing closed. Never a row that carries an OMEMO file's
+        # aesgcm:// url (its own upload, or a forwarded share): in the clear
+        # that url and its key would reach both servers, and the forward's
+        # plain path (re-upload, ForwardPlainBody) ran only at the first
+        # send; the row fails `encrypt` instead (AUDIT 2026-10-25 #3).
+        if {$encMode eq "omemo" && $dbRow ne ""
+                && ![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain} {
+            if {[RowCarriesAesgcm $dbRow]} {
+                jlog warn "RetrySend $chatJid oid=$oid: the peer has no OMEMO and the\
+                    row carries an encrypted file's key; failed rather than sent in the clear"
+                dict unset StickerFallbacks $oid
+                $self MarkOutgoingFailed $chatJid $oid encrypt
+                return
+            }
+            jlog debug "RetrySend $chatJid oid=$oid: peer has no OMEMO and the\
+                chat was never switched on; sending in the clear"
+            set encMode ""
+            $messagestore setEncryption $chatJid [dict get $dbRow timestamp] ""
+            $client emit message <Status> -jid $chatJid \
+                -timestamp [dict get $dbRow timestamp] -server_status pending \
+                -fail_reason "" -encryption ""
+        }
+        set parts [$self RowParts $chatJid $msg $dbRow $encMode]
+        if {$parts eq ""} return
+        dict with parts {}
+        lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
 
         jlog debug "RetrySend $chatJid oid=$oid encMode=$encMode"
 
@@ -5026,6 +5123,12 @@ snit::type tacky_message {
     # would be refused again on every retry and every reconnect, so the row
     # fails with fail_reason too-large instead of staying pending.
     method WriteOrFail {chatJid oid stanza} {
+        # A silent row's every stanza carries the marker (SilentEl): the
+        # first send's, a retry's, an upload's.
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row ne "" && [string is true -strict [dict getdef $row silent 0]]} {
+            set stanza [WithSilent $stanza]
+        }
         try {
             $client write $stanza
         } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
@@ -7031,6 +7134,9 @@ snit::type tacky_message {
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
     # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
     method Classify {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
+        # Read off the stanza as it came, outside any encryption
+        # (docs/protocol/silent-0.md).
+        set silent [IsSilent $msgNode]
         # An error stanza reports a failed delivery; it is never content.
         # What it echoes back describes the original message, so storing any
         # of it files another author's text into this chat. Above the patch
@@ -7099,6 +7205,16 @@ snit::type tacky_message {
                     stored_ts [dict get $v stored_ts] clock $clock]
             }
         }
+        # A scheduled message of ours that its scheduler released (a carbon,
+        # the archive's copy): the row this device holds, plaintext and all,
+        # becomes the history's, matched by origin-id before anything is
+        # decrypted, so no message key is used twice (schedule.tcl Released).
+        if {$originId ne "" || $ownId ne ""} {
+            set held [$client schedule Released $chatJid $msgNode $ts $serverId $ownId $originId]
+            if {$held ne ""} {
+                return [dict create verdict new timestamp $ts msg $held]
+            }
+        }
 
         # A sealed message a run counts already is not opened again: the
         # archive's page walked a second time, its side effects (a heal, a
@@ -7126,6 +7242,7 @@ snit::type tacky_message {
                 return [dict create verdict drop timestamp $ts]
             }
             dict set msg unreadable $why
+            if {$silent} { dict set msg silent 1 }
             return [dict create verdict unreadable timestamp $ts seen 0 reason $why msg $msg]
         }
         if {$sealed} {
@@ -7138,6 +7255,7 @@ snit::type tacky_message {
         if {$msg eq ""} {
             return [dict create verdict drop timestamp $ts]
         }
+        if {$silent} { dict set msg silent 1 }
         return [dict create verdict new timestamp $ts msg $msg]
     }
 
@@ -9738,4 +9856,45 @@ proc p2p_fallback_body {name} {
 # message.tcl stores as occupant_id and compares a room's authors by.
 proc stanza_occupant_id {msgNode} {
     return [xsearch $msgNode occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+}
+
+# urn:tacky:silent:0 (docs/protocol/silent-0.md): the marker a silent
+# message carries beside everything else, outside any encryption.
+proc SilentEl {} {
+    j silent -ns urn:tacky:silent:0
+}
+
+# The stanza with the silent marker as a direct child, once.
+proc WithSilent {stanza} {
+    if {[IsSilent $stanza]} { return $stanza }
+    dict lappend stanza children [SilentEl]
+    return $stanza
+}
+
+# Whether a message asks to be announced quietly: urn:tacky:silent:0's
+# <silent/> or XEP-0334's proposed <no-notify/>, as a direct child (one
+# inside an encryption is never read: omemo.tcl SERVER_SIDE drops it from
+# the decrypted message).
+proc IsSilent {msgNode} {
+    foreach c [dict getdef $msgNode children {}] {
+        set tag [dict get $c tag]
+        set ns [dict get $c ns]
+        if {($tag eq "silent" && $ns eq "urn:tacky:silent:0")
+                || ($tag eq "no-notify" && $ns eq "urn:xmpp:hints")} { return 1 }
+    }
+    return 0
+}
+
+# A <message/> as it goes to a scheduler (schedule.tcl): its XEP-0085
+# chat state left out (it is sent hours from now, when nobody is typing),
+# and the silent marker added for a silent one.
+proc ScheduledStanza {stanza silent} {
+    set kids {}
+    foreach c [dict get $stanza children] {
+        if {[dict get $c ns] eq "http://jabber.org/protocol/chatstates"} continue
+        lappend kids $c
+    }
+    dict set stanza children $kids
+    if {[string is true -strict $silent] && $silent} { set stanza [WithSilent $stanza] }
+    return $stanza
 }

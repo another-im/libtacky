@@ -126,7 +126,7 @@ snit::type tacky_messagestore {
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
-                sticker_pack_uri fail_text}
+                sticker_pack_uri fail_text silent}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -340,7 +340,7 @@ snit::type tacky_messagestore {
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
-                            sticker_pack_uri, fail_text)
+                            sticker_pack_uri, fail_text, silent)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -348,7 +348,8 @@ snit::type tacky_messagestore {
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
                             $omemo_profiles, $unreadable, $notice, $location,
-                            $sticker, $sticker_pack, $sticker_pack_uri, $fail_text)}
+                            $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
+                            $silent)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -381,6 +382,9 @@ snit::type tacky_messagestore {
         # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
         set st [dict getdef $m sticker 0]
         dict set row sticker [expr {[string is true -strict $st] ? 1 : 0}]
+        # A silent message (urn:tacky:silent:0, message.tcl IsSilent): 0 or 1.
+        set si [dict getdef $m silent 0]
+        dict set row silent [expr {[string is true -strict $si] ? 1 : 0}]
         # An invite's room and id are the dict's, kept beside it as columns.
         set inv [dict get $row invite]
         dict set row invite_room [expr {$inv eq "" ? "" : [dict getdef $inv room ""]}]
@@ -959,18 +963,18 @@ snit::type tacky_messagestore {
         return $moved
     }
 
-    # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments}.
+    # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments silent}.
     method unreadTail {chatJid floorTs limit} {
         set floorTs [Int $floorTs]
         set limit [Int $limit]
         set out {}
-        $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments FROM chat_message
+        $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments, silent FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND timestamp > $floorTs
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
             ORDER BY timestamp DESC LIMIT $limit} r {
-            lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments)]
+            lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments) $r(silent)]
         }
         return $out
     }
@@ -1841,7 +1845,7 @@ snit::type tacky_messagestore {
         set d $row
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
-                   sticker_pack sticker_pack_uri fail_text} { dict unset d $k }
+                   sticker_pack sticker_pack_uri fail_text silent} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2559,6 +2563,9 @@ snit::type tacky_messagestore {
         } elseif {![dict exists $d sticker_pack_uri]} {
             dict set d sticker_pack_uri ""
         }
+        # A silent message (docs/protocol/silent-0.md): `silent` 1, absent
+        # when it was not.
+        if {![string is true -strict [dict getdef $d silent 0]]} { dict unset d silent }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }

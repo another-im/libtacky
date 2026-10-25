@@ -1182,6 +1182,10 @@ snit::type tacky_mtproto {
             sender_fp [dict getdef [$self Describe $jid] fp ""] fail_reason ""]
         if {[llength $atts]} { dict set m attachments $atts }
         if {$sticker} { dict set m sticker 1 }
+        # Sent quietly: the sealed message's own flag (silent-0.md).
+        if {[string is true -strict [dict getdef $msg silent 0]] && [dict get $msg silent]} {
+            dict set m silent 1
+        }
         set inserted [dict get [$client message messagestore store [list $m]] inserted]
         if {![llength $inserted]} { return "" }
         $self Track $jid $rid [dict create ts [lindex $inserted 0] dir in date $date ttl $ttl expires 0]
@@ -1530,12 +1534,15 @@ snit::type tacky_mtproto {
     # the result's date marks it sent, an error fails it (fail_reason
     # mtproto) and a retry sends the same random_id and data again.
     method Send {args} {
-        array set opts {-body "" -reply_to_ts "" -location "" -sticker ""}
+        array set opts {-body "" -reply_to_ts "" -location "" -sticker "" -silent 0}
         array set opts $args
         set jid $opts(-chat)
+        # Sent quietly (silent-0.md): the sealed message's own silent flag
+        # and the <send silent='true'/> the gateway maps to Telegram's.
+        set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent) ? 1 : 0}]
         if {$opts(-location) ne ""} { $self RefuseWrite location }
         $self Held $jid
-        if {$opts(-sticker) ne ""} { return [$self SendSticker $jid $opts(-sticker)] }
+        if {$opts(-sticker) ne ""} { return [$self SendSticker $jid $opts(-sticker) $silent] }
         set ts [clock microseconds]
         set why [$self NotReady $jid]
         set rid [::tacky::xmpp::client::mtproto::rand64]
@@ -1546,6 +1553,7 @@ snit::type tacky_mtproto {
             set msg [dict create _ decryptedMessage random_id $rid ttl [$self TtlFor $jid] \
                 message $opts(-body)]
             if {$replyRid ne ""} { dict set msg reply_to_random_id $replyRid }
+            if {$silent} { dict set msg silent 1 }
             if {[catch {::tacky::xmpp::client::mtproto::flat [::tacky::xmpp::mtproto::send [dict get $Chats $jid engine] $msg]} r]} {
                 set why "seal: $r"
             } else {
@@ -1556,15 +1564,18 @@ snit::type tacky_mtproto {
             }
         }
         set row [$self OwnRow $jid $ts $rid $opts(-body) $why $fp $replyRid]
+        dict set row silent $silent
         $client message messagestore store [list $row]
         $client message HandleInsertion $jid [list $ts]
         if {$why ne ""} {
             return -code error -errorcode [expr {$why eq "disabled" ? {MTPROTO REFUSED disabled} : {MTPROTO NOT_READY}}] \
                 "the Telegram secret chat is not ready: $why"
         }
-        dict set Chats $jid pending $rid [dict create kind send data [binary encode base64 $data] ts $ts file ""]
+        dict set Chats $jid pending $rid [dict create kind send data [binary encode base64 $data] ts $ts file "" \
+            silent $silent]
         $self Save $jid
-        $self Enqueue $jid [dict create kind send rid $rid data $data cmd [mymethod OnSent $jid $rid $ts]]
+        $self Enqueue $jid [dict create kind send rid $rid data $data silent $silent \
+            cmd [mymethod OnSent $jid $rid $ts]]
         return $ts
     }
 
@@ -1630,7 +1641,7 @@ snit::type tacky_mtproto {
         catch {$client message messagestore retryPending $jid [dict get $msg timestamp]}
         $self Enqueue $jid [dict create kind send rid $rid \
             data [binary decode base64 [dict get $p data]] file [dict get $p file] \
-            cmd [mymethod OnSent $jid $rid $ts]]
+            silent [dict getdef $p silent 0] cmd [mymethod OnSent $jid $rid $ts]]
     }
 
     # message retract on a secret chat: DeleteMessages for both sides (the
@@ -1666,9 +1677,11 @@ snit::type tacky_mtproto {
     # message with its media and <file url size key_fingerprint mime/>.
     method SendFile {args} {
         array set opts {-path "" -url "" -name "" -size "" -mime "" -thumb "" -thumb-width 0
-            -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -sticker 0 -caption ""}
+            -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -sticker 0 -caption "" \
+            -silent 0}
         array set opts $args
         set jid $opts(-chat)
+        set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent) ? 1 : 0}]
         $self Held $jid
         if {$opts(-path) eq ""} { $self RefuseWrite "a file without a path" }
         if {![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
@@ -1687,25 +1700,26 @@ snit::type tacky_mtproto {
         dict set row server_status [expr {$why eq "" ? "uploading" : "failed"}]
         dict set row attachments [list [dict replace $att url ""]]
         if {$opts(-sticker)} { dict set row sticker 1 }
+        dict set row silent $silent
         $client message messagestore store [list $row]
         $client message HandleInsertion $jid [list $ts]
         if {$why ne ""} {
             return -code error -errorcode {MTPROTO NOT_READY} "the Telegram secret chat is not ready: $why"
         }
-        $self FileJob $jid $ts $rid $att $opts(-path) $opts(-sticker) $opts(-caption)
+        $self FileJob $jid $ts $rid $att $opts(-path) $opts(-sticker) $opts(-caption) $silent
         return $ts
     }
 
     # The file at PATH encrypted and uploaded for the row at TS, then sent
     # (OnFileUp) as the message RID.
-    method FileJob {jid ts rid att path sticker caption} {
+    method FileJob {jid ts rid att path sticker caption {silent 0}} {
         if {[catch {$self EncryptFile $path} enc]} {
             $client message FailUpload $jid $ts $ts "encrypt: $enc"
             return
         }
         lassign $enc tmp key iv size
         set job [dict create rid $rid ts $ts att $att key $key iv $iv size $size tmp $tmp \
-            sticker $sticker caption $caption]
+            sticker $sticker caption $caption silent $silent]
         $client file upload -id $ts -path $tmp -encrypt 0 \
             -command [mymethod OnFileUp $jid $job] -onerror [mymethod OnFileUpError $jid $job]
     }
@@ -1729,12 +1743,13 @@ snit::type tacky_mtproto {
         if {![string is entier -strict $rid]} { set rid [::tacky::xmpp::client::mtproto::rand64] }
         $client message messagestore markUploading $jid [dict get $row own_id]
         $client emit message <Status> -jid $jid -timestamp $ts -server_status uploading -fail_reason ""
-        $self FileJob $jid $ts $rid $att $path [dict getdef $row sticker 0] [dict get $row body]
+        $self FileJob $jid $ts $rid $att $path [dict getdef $row sticker 0] [dict get $row body] \
+            [dict getdef $row silent 0]
     }
 
     # A sticker (stickers send): its bytes fetched or found, then sent as a
     # document with documentAttributeSticker.
-    method SendSticker {jid sticker} {
+    method SendSticker {jid sticker {silent 0}} {
         set att [dict getdef $sticker attachment {}]
         set url [dict getdef $att url ""]
         if {$url eq ""} { $self RefuseWrite "a sticker with no source" }
@@ -1743,18 +1758,18 @@ snit::type tacky_mtproto {
             return -code error -errorcode {MTPROTO NOT_READY} "the Telegram secret chat is not ready: $why"
         }
         set ts [clock microseconds]
-        $client file download -url $url -command [mymethod OnStickerBytes $jid $att]
+        $client file download -url $url -command [mymethod OnStickerBytes $jid $att $silent]
         return $ts
     }
 
-    method OnStickerBytes {jid att path} {
+    method OnStickerBytes {jid att silent path} {
         if {$path eq "" || ![file isfile $path]} {
             $self EmitError $jid "the sticker could not be fetched"
             return
         }
         catch {$self SendFile -chat $jid -path $path -mime [dict getdef $att mime image/webp] \
             -name sticker[file extension $path] -width [dict getdef $att width 0] \
-            -height [dict getdef $att height 0] -sticker 1}
+            -height [dict getdef $att height 0] -sticker 1 -silent $silent}
     }
 
     method OnFileUpError {jid job why} {
@@ -1780,6 +1795,8 @@ snit::type tacky_mtproto {
         if {![string is entier -strict $duration]} { set duration 0 }
         set msg [dict create _ decryptedMessage random_id [dict get $job rid] \
             ttl [$self TtlFor $jid $duration] message [dict get $job caption] media $media]
+        set silent [dict getdef $job silent 0]
+        if {$silent} { dict set msg silent 1 }
         if {[catch {::tacky::xmpp::client::mtproto::flat [::tacky::xmpp::mtproto::send [dict get $Chats $jid engine] $msg]} r]} {
             $client message MarkOutgoingFailed $jid $ts mtproto 0 "seal: $r"
             return
@@ -1792,13 +1809,13 @@ snit::type tacky_mtproto {
         dict set Chats $jid pending $rid [dict create kind send data [binary encode base64 [dict get $r data]] \
             ts $ts file $fileEl duration $duration name [dict get $att name] mime [dict get $att mime] \
             key [binary encode base64 [dict get $job key]] iv [binary encode base64 [dict get $job iv]] \
-            plain_size [dict get $att size]]
+            plain_size [dict get $att size] silent $silent]
         $self Save $jid
         $client message messagestore markUploaded $jid $ts [dict get $job caption] "" \
             [list [dict replace $att url ""]] mtproto
         $client emit message <Status> -jid $jid -timestamp $ts -server_status pending
         $self Enqueue $jid [dict create kind send rid $rid data [dict get $r data] file $fileEl \
-            cmd [mymethod OnSent $jid $rid $ts]]
+            silent $silent cmd [mymethod OnSent $jid $rid $ts]]
     }
 
     # The media dict of a file we send (§3.3): a photo for a JPEG or PNG

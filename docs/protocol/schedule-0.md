@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:schedule:0` (iq payloads, a headline's child, a disco feature and form) |
 | **Status** | Implemented (the client side) |
 | **Since** | v1.1.4 |
-| **Code** | `tacky/xmpp/modules/schedule.tcl` (the client: `Scheduler`, `Submit`, `List`, `OnChanged`, `Released`), `tacky/xmpp/modules/message.tcl` (the sends' `at`, Classify's release match), `tacky/xmpp/modules/messagestore.tcl` (the `scheduled_message` table) |
+| **Code** | `tacky/xmpp/modules/schedule.tcl` (the client: `SchedulerOf`, `Resolve`, `Check`, `Hold`, `HoldFiles`, `Submit`, `OnSubmitted`, `ListAll`, `ListChat`, `ListedBy`, `OnMessage`, `OnChanged`, `Holds`, `Released`), `tacky/xmpp/modules/message.tcl` (the sends' `at`, `ScheduledWire`, Classify's release match), `tacky/xmpp/modules/omemo.tcl` (`OnMessage`: a released copy of ours goes to message.tcl undecrypted), `tacky/core/storage.tcl` (the `scheduled_message` table) |
 | **Disco feature** | `urn:tacky:schedule:0` on the scheduler, with an XEP-0128 form of its limits |
 | **Depends on** | RFC 6120, RFC 6121, XEP-0030, XEP-0082, XEP-0128, XEP-0297, XEP-0359; XEP-0280 and XEP-0313 at the user's server |
 
@@ -45,7 +45,7 @@ that was held).
 
 An entity is a scheduler if its disco#info lists `urn:tacky:schedule:0`.
 For a chat with JID `C` (a contact's or a room's bare JID), the client
-uses (`schedule.tcl Scheduler`):
+uses (`schedule.tcl SchedulerOf`, `Resolve`):
 
 1. the domain of `C`, when its disco#info lists the feature (a gateway);
 2. otherwise the account's own server (its domain), when it lists the
@@ -242,10 +242,12 @@ outgoing path:
   release, it mirrors the sent message into the user's archive and carbons
   as the user (XEP-0356), with the origin-id it was submitted with.
 
-The client (`message.tcl` Classify, `schedule.tcl Released`):
+The client (`message.tcl` Classify, `schedule.tcl Released`, `omemo.tcl
+OnMessage`):
 
 - The released message is matched to the scheduled row by its origin-id
-  **before** it is decrypted: the row, with the plaintext the device holds,
+  **before** it is decrypted (a live copy of ours naming a held row skips
+  the OMEMO module's decryption and its drop of our own echo): the row, with the plaintext the device holds,
   moves into the history as a sent message, stamped at the release, and
   the copy is not decrypted (so no OMEMO message key is used twice, and a
   device that cannot decrypt its own message still has it).

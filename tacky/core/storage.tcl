@@ -323,6 +323,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- since 1.1): the upload's, the server's error <text/>, the
         -- encryption's; '' when nothing said, and on every row not failed.
         fail_text      TEXT   NOT NULL DEFAULT '',
+        -- 1 on a message sent or received silently (urn:tacky:silent:0,
+        -- docs/protocol/silent-0.md; SILENT_COLUMNS, since 1.1.4): its
+        -- alert is quiet.
+        silent         INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1)),
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -386,6 +390,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @REVISION_SQL@
     @ARCHIVE_SQL@
     @STICKER_SQL@
+    @SCHEDULE_SQL@
     @MTPROTO_SQL@
 
     -- How far we have read each chat ourselves.
@@ -537,6 +542,43 @@ set ::tacky::core::storage::STICKER_COLUMNS {
 # markUploadFailed), served as the row's `error`.
 set ::tacky::core::storage::FAIL_COLUMNS {
     fail_text {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's silent (HISTORY_SQL), added in place the same way
+# (1.1.4): a message that came or went with urn:tacky:silent:0's marker
+# (message.tcl IsSilent, the sends' -silent).
+set ::tacky::core::storage::SILENT_COLUMNS {
+    silent {INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1))}
+}
+# Scheduled messages (modules/schedule.tcl, urn:tacky:schedule:0, since
+# 1.1.4), made in place like the sticker tables, with no version step: one
+# row per message held at a scheduler (or on its way there), keyed by its
+# chat and its origin-id, which is how the released copy is recognised.
+# `msg` is the message as chat_message would keep it (a Tcl dict of its
+# columns, the plaintext the device holds), moved there at the release;
+# `stanza` the <message/> submitted (serialised, as it went: ciphertext for
+# OMEMO), `at_us` when it goes. `state`: preparing (its files uploading),
+# submitting (built, not yet taken), scheduled, failed (`error` says why)
+# or released (the scheduler sent it; waiting, hidden, for its copy).
+set ::tacky::core::storage::SCHEDULE_SQL {
+    CREATE TABLE IF NOT EXISTS scheduled_message (
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid    TEXT    NOT NULL,
+        origin_id   TEXT    NOT NULL,
+        schedule_id TEXT    NOT NULL DEFAULT '',
+        scheduler   TEXT    NOT NULL DEFAULT '',
+        at_us       INTEGER NOT NULL,
+        state       TEXT    NOT NULL DEFAULT 'submitting'
+            CHECK (state IN ('preparing', 'submitting', 'scheduled', 'failed', 'released')),
+        error       TEXT    NOT NULL DEFAULT '',
+        silent      INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1)),
+        msg         TEXT    NOT NULL,
+        stanza      TEXT    NOT NULL DEFAULT '',
+        created     INTEGER NOT NULL,
+        changed     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, chat_jid, origin_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS scheduled_message_id
+        ON scheduled_message (account_id, schedule_id) WHERE schedule_id != '';
 }
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
@@ -749,6 +791,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @REVISION_SQL@ $::tacky::core::storage::REVISION_SQL \
     @ARCHIVE_SQL@ $::tacky::core::storage::ARCHIVE_SQL \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
+    @SCHEDULE_SQL@ $::tacky::core::storage::SCHEDULE_SQL \
     @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
@@ -894,17 +937,19 @@ proc ::tacky::core::storage::Migrate {db path} {
         # The invite columns (INVITE_COLUMNS), omemo_profiles
         # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS), location
         # (LOCATION_COLUMNS), the sticker's (STICKER_COLUMNS) and fail_text
-        # (FAIL_COLUMNS), NOT NULL
-        # with a default; and the sticker packs' tables (STICKER_SQL).
+        # (FAIL_COLUMNS) and silent (SILENT_COLUMNS), NOT NULL
+        # with a default; and the sticker packs' tables (STICKER_SQL) and
+        # the scheduled messages' (SCHEDULE_SQL).
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
+        variable SILENT_COLUMNS; variable SCHEDULE_SQL
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
-                                   $STICKER_COLUMNS $FAIL_COLUMNS] {
+                                   $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
@@ -913,6 +958,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
+            $db eval $SCHEDULE_SQL
             # mtproto_file keyed by the file id alone (before 2026-10-26):
             # rebuilt under (account, chat, id), its rows kept (#13).
             if {[$db exists {SELECT 1 FROM sqlite_master

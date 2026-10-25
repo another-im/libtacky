@@ -473,9 +473,12 @@ snit::type tacky_otr {
     # The wire (XEP-0364)
     # =====================================================================
 
-    method Wire {jid body {id ""}} {
+    method Wire {jid body {id ""} {silent 0}} {
         if {$id eq ""} { set id otr[incr Seq]-[clock microseconds] }
         $client write [j message -to $jid -type chat -id $id {
+            # Sent quietly (silent-0.md): the marker beside the OTR body,
+            # which no server can read.
+            if {$silent} { j silent -ns urn:tacky:silent:0 }
             j body -body $body
             j encryption -ns $::tacky::xmpp::client::otr::NS_EME \
                 -namespace $::tacky::xmpp::client::otr::NS_OTR -name OTR
@@ -549,7 +552,7 @@ snit::type tacky_otr {
                 || ![::tacky::xmpp::client::otr::opens_session $body])} {
             return 0
         }
-        $self Receive $from $body [xsearch $stanza -get @id]
+        $self Receive $from $body [xsearch $stanza -get @id] [IsSilent $stanza]
         return 1
     }
 
@@ -647,7 +650,7 @@ snit::type tacky_otr {
     # so what makes a request is the engine's word on the reassembled
     # message (`offer`), not the body's first characters; a body that
     # offers nothing leaves a chat as it was.
-    method Receive {jid body {id ""}} {
+    method Receive {jid body {id ""} {silent 0}} {
         set fresh [expr {![dict exists $Chats $jid]}]
         if {$fresh} { dict set Chats $jid [$self Fresh] }
         set before [$self StateOf $jid]
@@ -703,7 +706,7 @@ snit::type tacky_otr {
                         $self ApplyPeerRetract $jid $retractId
                     } elseif {$replaceId ne "" && [$self ApplyPeerEdit $jid $replaceId $text]} {
                     } elseif {$text ne ""} {
-                        $self StoreInbound $jid $text $id
+                        $self StoreInbound $jid $text $id $silent
                     }
                 }
             }
@@ -762,7 +765,7 @@ snit::type tacky_otr {
     # own (HandleInsertion: <New>, <Tail>, the chat list, the alert). The
     # stanza id is the row's origin_id: the sender's own id for it, which a
     # later <replace/> or <retract/> names.
-    method StoreInbound {jid text {id ""}} {
+    method StoreInbound {jid text {id ""} {silent 0}} {
         set msg [dict create \
             timestamp [clock microseconds] \
             chat_jid $jid \
@@ -775,7 +778,8 @@ snit::type tacky_otr {
             server_status "" \
             encryption otr \
             sender_fp [$self PeerFp $jid] \
-            fail_reason ""]
+            fail_reason "" \
+            silent $silent]
         set result [$client message messagestore store [list $msg]]
         $client message HandleInsertion $jid [dict get $result inserted]
     }
@@ -845,8 +849,9 @@ snit::type tacky_otr {
 
     # send -chat JID -body TEXT: the row first (rule 1), then the wire.
     method Send {args} {
-        array set opts {-forward ""}
+        array set opts {-forward "" -silent 0}
         array set opts $args
+        set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent) ? 1 : 0}]
         foreach o {-location -sticker} {
             if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite "a [string range $o 1 end]" }
         }
@@ -890,13 +895,14 @@ snit::type tacky_otr {
             server_status [expr {$ok ? "pending" : "failed"}] \
             encryption otr \
             sender_fp [expr {$ok ? [$self PeerFp $jid] : ""}] \
-            fail_reason [expr {$ok ? "" : $reason}]]
+            fail_reason [expr {$ok ? "" : $reason}] \
+            silent $silent]
         set result [$client message messagestore store [list $msg]]
         $client message HandleInsertion $jid [dict get $result inserted]
         if {!$ok} {
             return -code error -errorcode $code $err
         }
-        $self WireBodies $jid $oid $bodies
+        $self WireBodies $jid $oid $bodies 1 $silent
         return $ts
     }
 
@@ -906,12 +912,12 @@ snit::type tacky_otr {
     # archive keeps a copy to judge it by, so the row is settled once
     # written and never sent again on its own (Resend); a correction's
     # or retraction's id is no row's and is never marked in flight.
-    method WireBodies {jid oid bodies {row 1}} {
+    method WireBodies {jid oid bodies {row 1} {silent 0}} {
         set held [expr {$row && [$client message WriteHeld]}]
         if {$held} { $client message MarkWired $oid }
         set first 1
         foreach b $bodies {
-            $self Wire $jid $b [expr {$first ? $oid : ""}]
+            $self Wire $jid $b [expr {$first ? $oid : ""}] $silent
             set first 0
         }
         if {$row && !$held} { $client message ConfirmOwnIds [list $oid] }
@@ -1011,7 +1017,10 @@ snit::type tacky_otr {
             $client message MarkOutgoingFailed $jid $oid otr
             return
         }
-        $self WireBodies $jid $oid $bodies
+        set row ""
+        catch {set row [$client message messagestore rowByOwnId $jid $oid]}
+        $self WireBodies $jid $oid $bodies 1 \
+            [expr {$row ne "" && [dict getdef $row silent 0] == 1}]
     }
 
     # =====================================================================

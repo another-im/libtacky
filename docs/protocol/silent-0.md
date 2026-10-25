@@ -5,8 +5,8 @@
 | **Namespace** | `urn:tacky:silent:0` (an element on a `<message/>`) |
 | **Status** | Implemented |
 | **Since** | v1.1.4 |
-| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `IsSilent`, the sends' `silent` argument, Classify), `tacky/xmpp/modules/messagestore.tcl` (the `silent` column), `tacky/xmpp/modules/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/modules/mtproto.tcl` (a Telegram secret chat's flag) |
-| **Disco feature** | `urn:tacky:silent:0` (`caps.tcl`): this client reads the marker |
+| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `WithSilent`, `IsSilent`, the sends' `silent` argument, `WriteOrFail`, Classify), `tacky/xmpp/modules/messagestore.tcl` (the `silent` column), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`: read outside the envelope only), `tacky/xmpp/modules/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s), `tacky/xmpp/modules/mtproto.tcl` (a Telegram secret chat's flag), `tacky/xmpp/modules/otr.tcl` (beside an OTR body) |
+| **Disco feature** | `urn:tacky:silent:0` (`message.tcl` constructor): this client reads the marker |
 | **Depends on** | RFC 6121; read beside XEP-0334's proposed `<no-notify/>` |
 
 ## 1. Purpose and requirements
@@ -34,7 +34,7 @@ Requirements:
 
 XEP-0334's `<no-notify xmlns='urn:xmpp:hints'/>` was proposed on standards@
 (2026-02) with the same meaning but has no ProtoXEP or namespace yet. It is
-read as this marker (§5) and never written.
+read as this marker (§4) and never written.
 
 ## 3. Wire format
 
@@ -60,7 +60,7 @@ SilentEl`):
 Sender:
 
 - Every send of the `message` module (`send`, `send_file`, `send_album`,
-  `send_contact`, `send_location`) and `stickers send` take `silent: bool`.
+  `send_location`) and `stickers send` take `silent: bool`.
   The row records it (`chat_message.silent`), and a retry of the row sends
   it again.
 - A scheduled message (`urn:tacky:schedule:0`) carries it inside the

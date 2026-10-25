@@ -850,9 +850,12 @@
         "reply_to": {"type": "jid"},
         "reply_to_ts": {"type": "timestamp_us", "required": true},
         "retracted": {"type": "bool", "required": true},
+        "schedule_id": {"type": "string", "doc": "Since 1.1.4, on a row of `schedule list` only: the scheduler's id for it, \"\" while it has not been taken."},
+        "scheduled_at": {"type": "timestamp_us", "doc": "Since 1.1.4, on a row of `schedule list` only: when the scheduler is to send it, in microseconds since the epoch."},
         "sender_fp": {"type": "string", "doc": "On an `omemo` row received (or one our other device sent), the fingerprint of the sending device's identity key, lowercase hex, as trust_list's `fingerprint` names it; empty on our own sends from this device, on a placeholder and on a row of no OMEMO. On an `otr` row (since 1.1.0) the peer's OTR fingerprint, 40 upper-case hex: the one it came from, or on our own the one it was encrypted to; `untrusted_sender` does not read it. Documented since 1.0.0-beta4 (it was always sent). Join it with trust_list for the device's id and trust; `untrusted_sender` is that join made for the host."},
         "server_id": {"type": "string", "doc": "The XEP-0359 ids as stored: what a reply, or a thread (THREADS.md §2), names a row by."},
-        "server_status": {"type": "string", "doc": "Not in the typed table, so a string: `sent`, `delivered`, ..."},
+        "server_status": {"type": "string", "doc": "Not in the typed table, so a string: `sent`, `delivered`, ... On a row of `schedule list` (since 1.1.4): `uploading` (its files going up), `pending` (on its way to the scheduler), `scheduled`, or `failed` with its `error`."},
+        "silent": {"type": "bool", "doc": "Since 1.1.4. 1 on a message sent or received quietly (urn:tacky:silent:0, or XEP-0334's proposed <no-notify/>; docs/protocol/silent-0.md): draw a small bell-off mark by its time; its alert was quiet. Absent when it was not."},
         "sticker": {"type": "bool", "required": true, "doc": "Since 1.0.6. The row is a XEP-0449 sticker: a <sticker xmlns='urn:xmpp:stickers:0'/> came (or went, stickers send) beside the XEP-0447 share that is its attachment. Draw the attachment inline as the sticker, not as a file to download; the body (content caption) is its text, an emoji most often, for a reader without the image. 0 on every other row and on a tombstone."},
         "sticker_pack": {"type": "string", "doc": "Since 1.0.6. On a sticker row only: the pack id its <sticker/> named (an item of the sender's urn:xmpp:stickers:0 node, xmpp:<sender>?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=<id> to import it), '' when it named none. Absent on every other row."},
         "sticker_pack_uri": {"type": "string", "doc": "Since 1.0.8. On a sticker row only: the import URI of the sticker's pack, what stickers fetch_pack and import_pack take: xmpp:<JID>?pubsub;action=retrieve;node=<NODE>;item=<ID>, from the <sticker/>'s pack, its jid (else the sender's bare JID: the contact's in a 1:1, in a room the real JID the room shows for the sender, else none) and its node (else urn:xmpp:stickers:0), the id percent-encoded (+ as %2B). Our own sticker's names our own node. '' when the sticker named no pack or there is no JID to ask (a room that hides real JIDs, and the sender gave none). Absent on every other row."},
@@ -1483,6 +1486,15 @@
         "last_seen": {"type": "timestamp_s", "doc": "When the contact was last online as its server says (a XEP-0012 Last Activity answer to roster last_activity, a value that exists while the contact is offline); not the live presence's idle time (XEP-0319, presence idle_since). Absent when unknown. Reserved at 0.9.9-alpha6: never set yet."},
         "name": {"type": "string"},
         "subscription": {"type": "string"}
+      }
+    },
+    "ScheduleSupport": {
+      "doc": "Whether a chat's messages can be scheduled (schedule supported).",
+      "kind": "object",
+      "fields": {
+        "max_at": {"type": "timestamp_us", "required": true, "doc": "The latest time the scheduler takes, microseconds since the epoch; 0 when not supported."},
+        "reason": {"type": "string", "required": true, "doc": "\"\" when supported; else `secret`, `pm`, `not_subscribed`, `unsupported` or `offline`."},
+        "supported": {"type": "bool", "required": true, "doc": "Whether `at` may be given for the chat."}
       }
     },
     "SearchPage": {
@@ -5969,10 +5981,12 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "mentions": {"type": "list<Mention>", "required": false, "doc": "Mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. A person (kind unset or `user`) needs begin, end and uri, and goes out as a XEP-0372 reference and, since 1.0.5, a XEP-0513 <mention/>: by the occupant_id or bare jid given, else by the occupant id (room vouching for ids) or real JID (room showing it) of whoever is in the room under the uri's nick, else by the uri's bare JID when it names no room occupant; an occupant known by neither gets the reference alone. Since 1.0.5 kind `everyone` and kind `role` (role moderator, participant or visitor) mention the room or a role in it (#channel, #moderators, ...) with no reference; their begin, end and uri are optional, and outside a room they are an error. The row keeps what was sent, and a retry sends it again; noping and active are not sent."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
           },
@@ -5984,9 +5998,11 @@
           "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once. Into an OMEMO chat, where an album goes as its files one by one and the caption after them, each is scheduled so (the caption a second later); the answer is then empty, as the album's is."},
             "caption": {"type": "string", "required": false, "doc": "The words sent with the files; may be empty."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "files": {"type": "list<AlbumFile>", "required": true, "doc": "Two files or more, in the order shown."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
           },
@@ -6011,6 +6027,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "desc": {"type": "string", "required": false, "doc": "A description of the file (XEP-0446 <desc/>), sent with its metadata; not the caption."},
             "duration": {"type": "int", "required": false, "doc": "A note's length in milliseconds."},
@@ -6019,6 +6036,7 @@
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": false, "doc": "The file name shown."},
             "path": {"type": "string", "required": false, "doc": "The file on the host running Tacky."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "size": {"type": "int|string", "required": false, "doc": "The size in bytes; empty when unknown."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."},
@@ -6040,6 +6058,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
             "lat": {"type": "double", "required": true, "doc": "Latitude in decimal degrees, WGS84."},
             "lon": {"type": "double", "required": true, "doc": "Longitude in decimal degrees, WGS84."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "text": {"type": "string", "required": false, "doc": "A description of the place."}
           },
           "reply": "timestamp_us"
@@ -7630,6 +7649,7 @@
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
             "nick": {"type": "string"},
+            "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
             "timestamp": {"type": "int"},
             "unread": {"type": "int"}
           },
@@ -7644,6 +7664,7 @@
             "encrypted": {"type": "bool", "required": true, "doc": "Whether it came encrypted (OMEMO, OTR)."},
             "kind": {"type": "string", "required": true, "doc": "`chat` (a 1:1), `pm` (a room's private message) or `groupchat` (a room's message)."},
             "nick": {"type": "string", "doc": "The occupant's nick for `pm` and `groupchat`, \"\" for `chat`."},
+            "silent": {"type": "bool", "required": true, "doc": "Since 1.1.4. The message carried the silent marker (urn:tacky:silent:0, or <no-notify xmlns='urn:xmpp:hints'/>) beside its payload: tell of it quietly."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it arrived, in microseconds since the epoch."}
           }
         },
@@ -8934,6 +8955,79 @@
         }
       }
     },
+    "schedule": {
+      "doc": "Scheduled messages (urn:tacky:schedule:0, docs/protocol/schedule-0.md): a message written now and sent later by a scheduler, the chat's own domain when its disco#info lists the feature (a gateway to a network with scheduling of its own, which holds the message there) or else the account's server. message send, send_file, send_album and stickers send take `at` to schedule; this module lists, changes, cancels and sends them early. Every device of the account sees the same list: a device lists every scheduler it knows on each <Ready>, and again for a chat on each <changed/> headline its scheduler sends (taken only from that chat's scheduler). At the release the scheduler sends the message as the user (the server from the user's bare JID, into the archive and every resource's carbons); the copy is matched to the row by its origin-id before anything is decrypted, and the row, with the plaintext this device holds, moves into the history (message <New>). A row the scheduler no longer lists whose time is past waits, hidden, up to 30 days for that copy. Rooms: only while we are a MUC/Sub subscriber (the server's release comes from our bare JID).",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/schedule.tcl"],
+      "methods": {
+        "cancel": {
+          "kind": "request",
+          "doc": "Cancel a scheduled message: the scheduler deletes it (one it no longer has counts as deleted) and it goes from the list; it is never sent. The scheduler's refusal is the error.",
+          "since": "1.1.4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat, as message send names it: a bare JID, or room@service?join for a room."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The scheduled message's key: its `timestamp` in schedule list (what the send answered)."}
+          },
+          "reply": "string"
+        },
+        "edit": {
+          "kind": "request",
+          "doc": "Change a scheduled message's text, its time, or both. A new text is for a message with no file, location or sticker (else the error): encrypted afresh as a send is, its mentions dropped, its reply kept. The scheduler's refusal is the error ({SCHEDULE TOO_FAR} past its horizon). A failed one goes back to scheduled; one never taken by the scheduler is submitted again.",
+          "since": "1.1.4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "at": {"type": "timestamp_us", "required": false, "doc": "The new time, microseconds since the epoch."},
+            "body": {"type": "string", "required": false, "doc": "The new text."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat, as message send names it: a bare JID, or room@service?join for a room."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The scheduled message's key: its `timestamp` in schedule list (what the send answered)."}
+          },
+          "reply": "string"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "The scheduled messages kept here, by their time: Messages with `scheduled_at`, `schedule_id` and `server_status` (`uploading`, `pending`, `scheduled` or `failed` with `error`), `is_outgoing` 1. Without `chat`, every chat's. Answers what is stored; the module lists from the schedulers on every <Ready> and on each <changed/> headline, and says <Changed> when a chat's list changed.",
+          "since": "1.1.4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": false, "doc": "One chat's only."}
+          },
+          "reply": "list<Message>"
+        },
+        "send_now": {
+          "kind": "request",
+          "doc": "Send a scheduled message now: the scheduler releases it (a failed one is the retry; one never taken is submitted to go at once). It leaves the list and reaches the history when its copy comes back, as at its time.",
+          "since": "1.1.4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat, as message send names it: a bare JID, or room@service?join for a room."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The scheduled message's key: its `timestamp` in schedule list (what the send answered)."}
+          },
+          "reply": "string"
+        },
+        "supported": {
+          "kind": "request",
+          "doc": "Whether messages to the chat can be scheduled, asking the chat's domain and the account's server (XEP-0030) what this session has not asked yet. `reason` when not: `secret` (an OTR or Telegram secret chat), `pm` (a room's private message), `not_subscribed` (a room we are not a MUC/Sub subscriber of: offer it greyed, saying so), `unsupported` (no scheduler), `offline` (signed out, and the chat's scheduler not known yet: ask again once online). `max_at` is the latest time the scheduler takes (now plus its max-horizon); a time picker stops there.",
+          "since": "1.1.4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat, as message send names it: a bare JID, or room@service?join for a room."}
+          },
+          "reply": "ScheduleSupport"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A chat's scheduled messages changed (one added, changed, failed, cancelled, sent; here or on another device, or by the scheduler): read schedule list for it again.",
+          "since": "1.1.4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat whose list changed."},
+            "count": {"type": "int", "required": true, "doc": "How many scheduled messages the chat has now (its chip's number)."}
+          }
+        }
+      }
+    },
     "search": {
       "doc": "XEP-0055 directory search, and the services the domain's disco walk found.",
       "scope": "account",
@@ -9374,8 +9468,10 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once."},
             "jid": {"type": "jid", "required": true, "doc": "The chat, as `message send` names it: a bare JID, or room@service?join for a room."},
             "pack_id": {"type": "string", "required": true, "doc": "The pack's id (StickerPack.id)."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "sticker_id": {"type": "string", "required": true, "doc": "The sticker's id within the pack (Sticker.id)."}
           },
           "reply": "timestamp_us",

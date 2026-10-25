@@ -235,7 +235,7 @@ snit::type ::tacky::core::wire::jsonify_type {
 
 ::tacky::core::wire::jsonify_type ::tacky::core::wire::jsonify \
     -types {
-        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool has_history bool reply_to_ts int thread_root_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool name_unauthenticated bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll device int profile string count int not_for_us int crypto int unknown_sender int first_ts int last_ts int}} links {list string} omemo_profiles {list string} untrusted_sender bool media string mentions_me bool sticker bool mentions {list {dict {begin int end int noping bool active bool}}} expires_at int ttl int link_metadata {list {dict {}}} forward_timestamp int}
+        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool has_history bool reply_to_ts int thread_root_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool name_unauthenticated bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll device int profile string count int not_for_us int crypto int unknown_sender int first_ts int last_ts int}} links {list string} omemo_profiles {list string} untrusted_sender bool media string mentions_me bool sticker bool silent bool scheduled_at int mentions {list {dict {begin int end int noping bool active bool}}} expires_at int ttl int link_metadata {list {dict {}}} forward_timestamp int}
         styled_run  {styles list marker bool}
         poll        {options list multiple bool closed bool votes {map {list int}}}
         webxdc_update {serial int}
@@ -344,6 +344,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         stickers/add_files      {dict {ids list}}
         stickers/remove         {dict {}}
         stickers/send           int
+        schedule/list           {list message}
+        schedule/supported      {dict {supported bool max_at int}}
         stories/list            {list story}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
@@ -546,6 +548,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         notify/<MissedCall>     {dict {timestamp int video bool}}
         otr/<State>             {dict {fingerprint_changed bool}}
         stickers/<CreateProgress> {dict {done int total int}}
+        schedule/<Changed>      {dict {count int}}
         storage/<MigrateProgress> {dict {done int total int}}
         message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string omemo_profiles {list string}}}
         message/<Confirmed>     {dict {timestamp int newtimestamp int server_status string}}
@@ -570,9 +573,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc/<VoiceRequest>      {dict {form form}}
         muc/<RoomInfo>          {dict {info room_info}}
         chatlist/<Item>         {dict {item chat_entry}}
-        notify/<Notify>         {dict {timestamp int nick string unread int mention bool}}
+        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool}}
         notify/<Settings>       {dict {muted bool mentions bool}}
-        notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int}}
+        notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int}}
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}

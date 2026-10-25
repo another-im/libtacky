@@ -220,7 +220,7 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 
 # What a person would be told of a sealed message, from the stanza as the
 # chain sees it (a carbon unwrapped; CARBON its kind): "" for nothing, else
-# a dict {chat nick kind encrypted} for notify <Sealed>. A message with a
+# a dict {chat nick kind encrypted silent} for notify <Sealed>. A message with a
 # body, an OMEMO payload or an OTR body from someone else: a 1:1 (`chat`),
 # a room's private message (`pm`, the room's bare JID and the nick), a
 # room's message (`groupchat`). Never a copy of our own send, a receipt, a
@@ -242,11 +242,15 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {!$encrypted && [string trim $body] eq ""} { return "" }
     set bare [jid norm [jid bare $from]]
     set res [jid resource $from]
+    # Sent quietly (docs/protocol/silent-0.md): the marker beside everything,
+    # never inside the encryption.
+    set silent [expr {[xsearch $stanza silent -ns urn:tacky:silent:0 -get node] ne ""
+        || [xsearch $stanza no-notify -ns urn:xmpp:hints -get node] ne ""}]
     if {$type eq "groupchat"} {
-        return [dict create chat $bare nick $res kind groupchat encrypted $encrypted]
+        return [dict create chat $bare nick $res kind groupchat encrypted $encrypted silent $silent]
     }
     if {$res ne "" && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user -get node] ne ""} {
-        return [dict create chat $bare nick $res kind pm encrypted $encrypted]
+        return [dict create chat $bare nick $res kind pm encrypted $encrypted silent $silent]
     }
-    dict create chat $bare nick "" kind chat encrypted $encrypted
+    dict create chat $bare nick "" kind chat encrypted $encrypted silent $silent
 }

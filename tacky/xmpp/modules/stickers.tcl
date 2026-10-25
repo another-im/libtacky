@@ -76,7 +76,8 @@
 #     once the server has (its refusal is the error; the pack is gone here
 #     all the same).
 # tacky stickers send -acc $acc -jid $chat -pack_id $id -sticker_id $sid
-#                                                -> the row's timestamp
+#                    ?-silent 0|1? ?-at $timestamp_us?   -> the row's timestamp
+#     (-silent and -at as message send takes them, since 1.1.4)
 #     `message send` with the sticker: the <sticker pack=.../> and a
 #     XEP-0447 <file-sharing/> built from the pack's item (message.tcl
 #     StickerNodes), content that rides inside the OMEMO envelope in an
@@ -775,7 +776,8 @@ snit::type tacky_stickers {
         set att [dict merge [attachment_dict $url] [dict create type image mime $mime \
             size $size width $width height $height desc $name hashes $hashes]]
         $client message send -acc [dict get $args -acc] -chat $chat -body $name \
-            -sticker [dict create pack $packId attachment $att]
+            -sticker [dict create pack $packId attachment $att] \
+            -silent [dict getdef $args -silent 0] -at [dict getdef $args -at ""]
     }
 
     # -- the account's own node ----------------------------------------------

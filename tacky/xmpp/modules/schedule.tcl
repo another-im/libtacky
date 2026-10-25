@@ -1,0 +1,1074 @@
+# tacky_schedule - scheduled messages, urn:tacky:schedule:0
+# (docs/protocol/schedule-0.md).
+#
+# A message written now and sent later by a scheduler: the chat's own domain
+# when its disco#info lists the feature (a gateway, which hands the message
+# to its network's own scheduled messages), else the account's server.
+# libtacky names neither: "the entity that serves the chat", found by disco.
+#
+# tacky schedule supported -acc $acc -chat $chat     (async: -command)
+#                                  -> {supported B max_at US reason R}
+#     Whether the chat can be scheduled: R `secret` (an OTR or Telegram
+#     secret chat), `pm` (a room's private message), `not_subscribed` (a
+#     room we are not a MUC/Sub subscriber of: the server releases a room's
+#     message from our bare JID, which the room takes only from one),
+#     `unsupported` (no scheduler), `offline` (signed out, and its
+#     scheduler not known yet); max_at the latest `at` (now plus the
+#     scheduler's max-horizon).
+# tacky schedule list -acc $acc ?-chat $chat?        -> list of Message
+#     The scheduled messages kept here, by `at`: each a Message with
+#     scheduled_at, schedule_id and server_status `uploading` (its files
+#     going up), `pending` (on its way to the scheduler), `scheduled` or
+#     `failed` (with `error`). What is stored: the module lists from the
+#     schedulers on every <Ready> and on each <changed/> headline.
+# tacky schedule edit -acc $acc -chat $chat -timestamp $ts ?-body T? ?-at US?
+#                                                    (async: -command)
+#     A new text (a message with no file; encrypted afresh, mentions
+#     dropped) or time, or both; a failed one goes back to scheduled.
+# tacky schedule cancel -acc $acc -chat $chat -timestamp $ts   (async)
+# tacky schedule send_now -acc $acc -chat $chat -timestamp $ts (async)
+#
+# tacky listen schedule <Changed>  ;# -chat $chat -count N: re-read the chat's list
+#
+# The sends: message send, send_file, send_album and stickers send take
+# -at US (message.tcl): the message is built as any send (encrypted, its
+# files uploaded first) and handed here (Hold, HoldFiles) instead of the
+# stream; its row lives in scheduled_message, never in the history, until
+# the release. At the release the scheduler's copy (a carbon, the archive)
+# comes through message.tcl's Classify, which asks Released before it
+# decrypts anything: the row this device holds becomes the history's with
+# its plaintext, and the copy is never decrypted, so no OMEMO key is used
+# twice.
+
+snit::type tacky_schedule {
+    typevariable NS urn:tacky:schedule:0
+    typevariable NS_FWD urn:xmpp:forward:0
+    typevariable NS_INFO http://jabber.org/protocol/disco#info
+    typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    # max-horizon when a scheduler does not tell it (Telegram's), seconds.
+    typevariable DefaultHorizon 31536000
+    # A minute of grace on the horizon, for clocks a little apart.
+    typevariable HorizonSlackUs 60000000
+    # An `at` closer than this is sent at once (schedule-0.md §4.1).
+    typevariable NowWindowUs 10000000
+    # A released row waits this long for its copy before it is dropped.
+    typevariable WaitUs [expr {30 * 86400 * 1000000}]
+    # Errors after which a submit is tried again on the next <Ready>.
+    typevariable Transient {remote-server-timeout service-unavailable
+        recipient-unavailable remote-server-not-found internal-server-error}
+
+    variable client
+    option -client -readonly yes
+
+    # entity -> {scheduler 0|1 limits {max-horizon S ...}}: this session's
+    # disco#info answers.
+    variable Info {}
+    # entity -> the commands waiting for its answer.
+    variable Asking {}
+    # "chat oid" -> 1 while its submit is out.
+    variable Inflight {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        # The account's server's disco#info is caps' (asked once a session):
+        # read from its answer, never asked again here.
+        $client bus subscribe $self caps:<ServerFeatures> [mymethod OnServerFeatures]
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    method Db {} { [$client store] db }
+    method Acc {} { $client account_id }
+    method OwnBare {} { jid norm [jid bare [$client cget -jid]] }
+    method OwnDomain {} { jid domain [$client cget -jid] }
+
+    # -- discovery -----------------------------------------------------------
+
+    # The bare JID a chat key is on the wire: a room's without ?join.
+    # A <message/> as the store keeps it: written with its namespace, so
+    # that it parses back (tacky::core::xml::parse wants one on the root).
+    proc Serialize {stanza} {
+        if {[dict get $stanza ns] eq ""} { dict set stanza ns jabber:client }
+        ::tacky::core::xml::write $stanza
+    }
+
+    proc WireJid {chatJid} {
+        regsub {\?join$} $chatJid {} bare
+        return $bare
+    }
+
+    # The scheduler of a chat as far as this session knows: its entity, ""
+    # for none, or "?" while a disco#info it depends on is unanswered.
+    method SchedulerOf {chatJid} {
+        set domain [jid domain [WireJid $chatJid]]
+        set own [$self OwnDomain]
+        if {$domain ne $own} {
+            if {![dict exists $Info $domain]} { return ? }
+            if {[dict get $Info $domain scheduler]} { return $domain }
+        }
+        if {![dict exists $Info $own]} { return ? }
+        expr {[dict get $Info $own scheduler] ? $own : ""}
+    }
+
+    # The scheduler of a chat, asking whatever is not known yet; then
+    # {*}$cmd ENTITY ("" for none).
+    method Resolve {chatJid cmd} {
+        set s [$self SchedulerOf $chatJid]
+        if {$s ne "?"} { {*}$cmd $s; return }
+        set domain [jid domain [WireJid $chatJid]]
+        set own [$self OwnDomain]
+        if {$domain ne $own && ![dict exists $Info $domain]} {
+            $self Ask $domain [mymethod Resolved $chatJid $cmd]
+        } else {
+            $self Ask $own [mymethod Resolved $chatJid $cmd]
+        }
+    }
+
+    method Resolved {chatJid cmd args} { $self Resolve $chatJid $cmd }
+
+    # disco#info of an entity, once at a time; {*}$cmd when it is known.
+    # The account's server's is caps' answer (OnServerFeatures).
+    method Ask {entity cmd} {
+        if {[dict exists $Info $entity]} { {*}$cmd; return }
+        set first [expr {![dict exists $Asking $entity]}]
+        dict lappend Asking $entity $cmd
+        if {$entity eq [$self OwnDomain]} {
+            set q [$client caps server_query]
+            if {$q ne ""} { $self OnInfo $entity [j iq -type result { j #as-is $q }] }
+            return
+        }
+        if {!$first} return
+        $client iq request -type get -to $entity -payload [j query -ns $NS_INFO] \
+            -command [mymethod OnInfo $entity]
+    }
+
+    method OnInfo {entity stanza} {
+        set has 0
+        set limits {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set has [expr {$NS in [xsearch $stanza query feature -gather @var]}]
+            foreach x [xsearch $stanza query x -ns jabber:x:data] {
+                set form [::tacky::forms::parse $x]
+                set ft ""
+                foreach f [dict get $form fields] {
+                    if {[dict get $f var] eq "FORM_TYPE"} { set ft [lindex [dict get $f value] 0] }
+                }
+                if {$ft ne $NS} continue
+                foreach f [dict get $form fields] {
+                    set v [lindex [dict get $f value] 0]
+                    if {[dict get $f var] in {max-horizon max-per-chat max-total max-bytes}
+                            && [string is entier -strict $v] && $v > 0} {
+                        dict set limits [dict get $f var] $v
+                    }
+                }
+            }
+        }
+        dict set Info $entity [dict create scheduler $has limits $limits]
+        set cmds [dict getdef $Asking $entity {}]
+        dict unset Asking $entity
+        foreach cmd $cmds { {*}$cmd }
+    }
+
+    method OnServerFeatures {args} {
+        set q [$client caps server_query]
+        if {$q eq ""} return
+        $self OnInfo [$self OwnDomain] [j iq -type result { j #as-is $q }]
+    }
+
+    method Limit {entity name {default ""}} {
+        if {![dict exists $Info $entity]} { return $default }
+        dict getdef [dict get $Info $entity limits] $name $default
+    }
+
+    # Why a chat cannot be scheduled whatever the schedulers say, or "".
+    method Refusal {chatJid} {
+        if {![catch {$client message PrivateChat $chatJid} p] && $p ne ""} { return secret }
+        if {[string match {*\?join} $chatJid]} {
+            set room [WireJid $chatJid]
+            if {[catch {$client muc Subscribed $room} sub] || !$sub} { return not_subscribed }
+            return ""
+        }
+        if {[jid resource $chatJid] ne ""} { return pm }
+        return ""
+    }
+
+    # -- the sends (message.tcl) ----------------------------------------------
+
+    # Refuse a send with -at now, when it cannot be held: the chat's kind,
+    # an `at` past the scheduler's horizon, a chat or an account at its
+    # limit. A chat whose scheduler is not known yet is let through: it is
+    # asked at the submit, and the row fails `unsupported` if none.
+    method Check {chatJid at} {
+        if {![string is wide -strict $at] || $at <= 0} {
+            return -code error -errorcode {SCHEDULE BAD_AT} \
+                "schedule: -at must be a time in microseconds since the epoch"
+        }
+        set why [$self Refusal $chatJid]
+        if {$why eq "not_subscribed"} {
+            return -code error -errorcode {SCHEDULE NOT_SUBSCRIBED} \
+                "a message to a room is scheduled only while we are its MUC/Sub subscriber"
+        }
+        if {$why ne ""} {
+            return -code error -errorcode {SCHEDULE UNSUPPORTED} \
+                "this chat cannot be scheduled ($why)"
+        }
+        set s [$self SchedulerOf $chatJid]
+        if {$s eq ""} {
+            return -code error -errorcode {SCHEDULE UNSUPPORTED} \
+                "no scheduler serves this chat"
+        }
+        set horizon [expr {$s eq "?" ? $DefaultHorizon : [$self Limit $s max-horizon $DefaultHorizon]}]
+        if {$at > [clock microseconds] + $horizon * 1000000 + $HorizonSlackUs} {
+            return -code error -errorcode {SCHEDULE TOO_FAR} \
+                "the time is past what the scheduler takes ($horizon seconds ahead)"
+        }
+        if {$s ne "?"} {
+            set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+            set perChat [$self Limit $s max-per-chat]
+            if {$perChat ne "" && [$db onecolumn {SELECT COUNT(*) FROM scheduled_message
+                    WHERE account_id = $acc AND chat_jid = $chatJid AND state != 'released'}] >= $perChat} {
+                return -code error -errorcode {SCHEDULE TOO_MANY} \
+                    "the chat has as many scheduled messages as the scheduler takes ($perChat)"
+            }
+            set total [$self Limit $s max-total]
+            if {$total ne "" && [$db onecolumn {SELECT COUNT(*) FROM scheduled_message
+                    WHERE account_id = $acc AND state != 'released'}] >= $total} {
+                return -code error -errorcode {SCHEDULE TOO_MANY} \
+                    "the account has as many scheduled messages as the scheduler takes ($total)"
+            }
+        }
+    }
+
+    # A message built by `message send` (its row dict and its wire stanza):
+    # kept, then submitted. Answers its key, the row's timestamp.
+    method Hold {chatJid msg stanza at} {
+        set oid [dict get $msg own_id]
+        dict set msg server_status ""
+        set stanza [ScheduledStanza $stanza [dict getdef $msg silent 0]]
+        $self Put $chatJid $oid $at submitting $msg [Serialize $stanza]
+        $self Changed $chatJid
+        $self Submit $chatJid $oid
+        return [dict get $msg timestamp]
+    }
+
+    # A file or an album (send_file, send_album): kept as `preparing`, its
+    # files uploaded one after another (each att with no url, from the path
+    # beside it), then built and submitted (Prepared). Answers the key.
+    method HoldFiles {chatJid msg atts paths encMode at} {
+        set oid [dict get $msg own_id]
+        dict set msg attachments $atts
+        dict set msg encryption $encMode
+        dict set msg server_status ""
+        dict set msg _paths $paths
+        $self Put $chatJid $oid $at preparing $msg ""
+        $self Changed $chatJid
+        $self UploadNext $chatJid $oid
+        return [dict get $msg timestamp]
+    }
+
+    method UploadNext {chatJid oid} {
+        set r [$self Get $chatJid $oid]
+        if {$r eq "" || [dict get $r state] ne "preparing"} return
+        set row [dict get $r msg]
+        set atts [dict get $row attachments]
+        set paths [dict getdef $row _paths {}]
+        set i 0
+        foreach att $atts {
+            if {[dict getdef $att url ""] eq ""} {
+                set path [lindex $paths $i]
+                $client file upload -id $oid -path $path \
+                    -encrypt [expr {[dict get $row encryption] eq "omemo"}] \
+                    -personal [$client message IsSelfChat $chatJid] \
+                    -command [mymethod OnUploaded $chatJid $oid $i] \
+                    -onerror [mymethod OnUploadFailed $chatJid $oid]
+                return
+            }
+            incr i
+        }
+        $self Prepared $chatJid $oid
+    }
+
+    method OnUploadFailed {chatJid oid err} {
+        $self Fail $chatJid $oid upload $err
+    }
+
+    method OnUploaded {chatJid oid i url {text ""}} {
+        if {$url eq ""} {
+            $self Fail $chatJid $oid upload $text
+            return
+        }
+        set r [$self Get $chatJid $oid]
+        if {$r eq "" || [dict get $r state] ne "preparing"} return
+        set row [dict get $r msg]
+        set atts [dict get $row attachments]
+        lset atts $i [dict replace [lindex $atts $i] url $url]
+        dict set row attachments $atts
+        $self SetRow $chatJid $oid $row
+        $self UploadNext $chatJid $oid
+    }
+
+    # Every file is up: the row as the history would keep it (one file's
+    # body is its url, as message.tcl OnUploaded makes it; an album keeps
+    # its caption), its stanza built, and submitted.
+    method Prepared {chatJid oid} {
+        set r [$self Get $chatJid $oid]
+        set row [dict get $r msg]
+        dict unset row _paths
+        set atts [dict get $row attachments]
+        if {[llength $atts] == 1} {
+            dict set row body [dict get [lindex $atts 0] url]
+        }
+        try {
+            set stanza [$client message ScheduledWire $chatJid $row]
+        } trap TACKY_OMEMO_NOT_READY {} {
+            $self SetRow $chatJid $oid $row
+            $self Fail $chatJid $oid encrypt "the chat's encryption was not ready"
+            return
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
+            $self SetRow $chatJid $oid $row
+            $self Fail $chatJid $oid encrypt $emsg
+            return
+        }
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set xml [Serialize $stanza]
+        $db eval {UPDATE scheduled_message SET msg = $row, stanza = $xml, state = 'submitting',
+                  error = '' WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
+        $self Changed $chatJid
+        $self Submit $chatJid $oid
+    }
+
+    # -- the store --------------------------------------------------------------
+
+    method Put {chatJid oid at state row stanza} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set silent [expr {[dict getdef $row silent 0] == 1 ? 1 : 0}]
+        set now [clock microseconds]
+        $db eval {INSERT OR REPLACE INTO scheduled_message(account_id, chat_jid, origin_id,
+                    at_us, state, silent, msg, stanza, created, changed)
+                  VALUES ($acc, $chatJid, $oid, $at, $state, $silent, $row, $stanza, $now, $now)}
+    }
+
+    # A row as a dict of its columns, or "".
+    method Get {chatJid oid} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set out ""
+        $db eval {SELECT * FROM scheduled_message WHERE account_id = $acc
+                  AND chat_jid = $chatJid AND origin_id = $oid} r {
+            set out [array get r]
+            dict unset out *
+        }
+        return $out
+    }
+
+    method SetRow {chatJid oid row} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        $db eval {UPDATE scheduled_message SET msg = $row WHERE account_id = $acc
+                  AND chat_jid = $chatJid AND origin_id = $oid}
+    }
+
+    # Every row of the chats in $chats (a list of chat keys), as dicts.
+    method RowsOf {chats {states {preparing submitting scheduled failed released}}} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set out {}
+        foreach c $chats {
+            $db eval {SELECT * FROM scheduled_message WHERE account_id = $acc AND chat_jid = $c
+                      ORDER BY at_us, created} r {
+                set d [array get r]
+                dict unset d *
+                if {[dict get $d state] in $states} { lappend out $d }
+            }
+        }
+        return $out
+    }
+
+    method Delete {chatJid oid} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        $db eval {DELETE FROM scheduled_message WHERE account_id = $acc
+                  AND chat_jid = $chatJid AND origin_id = $oid}
+    }
+
+    method Fail {chatJid oid reason {text ""}} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set error [expr {$text ne "" ? $text : $reason}]
+        $db eval {UPDATE scheduled_message SET state = 'failed', error = $error,
+                  changed = $now
+                  WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid
+                  AND state != 'released'}
+        $self Changed $chatJid
+    }
+
+    # How many of a chat's messages the list shows.
+    method Count {chatJid} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        $db onecolumn {SELECT COUNT(*) FROM scheduled_message WHERE account_id = $acc
+                       AND chat_jid = $chatJid AND state != 'released'}
+    }
+
+    method Changed {chatJid} {
+        $client emit schedule <Changed> -chat $chatJid -count [$self Count $chatJid]
+    }
+
+    # -- submitting -------------------------------------------------------------
+
+    method Submit {chatJid oid {to ""}} {
+        set r [$self Get $chatJid $oid]
+        if {$r eq "" || [dict get $r state] ne "submitting"} return
+        if {[dict exists $Inflight [list $chatJid $oid]]} return
+        if {$to eq ""} { set to [dict get $r scheduler] }
+        if {$to eq ""} {
+            set s [$self SchedulerOf $chatJid]
+            if {$s eq "?"} {
+                $self Resolve $chatJid [mymethod Resolved2 $chatJid $oid]
+                return
+            }
+            if {$s eq ""} {
+                $self Fail $chatJid $oid unsupported "no scheduler serves this chat"
+                return
+            }
+            set to $s
+        }
+        set at [dict get $r at_us]
+        set msg [::tacky::core::xml::parse [dict get $r stanza]]
+        dict set msg ns jabber:client
+        dict set msg attrs [dict remove [dict get $msg attrs] from]
+        dict set Inflight [list $chatJid $oid] 1
+        $client iq request -type set -to $to \
+            -payload [j schedule -ns $NS -at [FormatTimestampISO [expr {max($at, 0)}]] {
+                j forwarded -ns $::tacky_schedule::NS_FWD { j #as-is $msg }
+            }] \
+            -command [mymethod OnSubmitted $chatJid $oid $to]
+    }
+
+    method Resolved2 {chatJid oid s} {
+        if {$s eq ""} {
+            $self Fail $chatJid $oid unsupported "no scheduler serves this chat"
+            return
+        }
+        $self Submit $chatJid $oid $s
+    }
+
+    method OnSubmitted {chatJid oid to stanza} {
+        dict unset Inflight [list $chatJid $oid]
+        set r [$self Get $chatJid $oid]
+        if {$r eq "" || [dict get $r state] ne "submitting"} return
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set el [lindex [xsearch $stanza scheduled -ns $NS] 0]
+            set id [xsearch $el -get @id]
+            if {$id eq "" || [string length $id] > 256} {
+                $self Fail $chatJid $oid bad-answer "the scheduler answered no id"
+                return
+            }
+            set at [ParseTimestamp [xsearch $el -get @at]]
+            if {$at eq ""} { set at [dict get $r at_us] }
+            $db eval {UPDATE scheduled_message SET state = 'scheduled', schedule_id = $id,
+                      scheduler = $to, at_us = $at, error = '', changed = $now
+                      WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
+            $self Changed $chatJid
+            return
+        }
+        set err [stanza_error $stanza]
+        set cond [dict get $err condition]
+        # Asked of the wrong entity: the one the redirect names, once, and
+        # only a domain that says it schedules (schedule-0.md §4.4).
+        if {$cond eq "redirect" && [dict get $r scheduler] eq ""} {
+            set target [string trim [xsearch $stanza error redirect -ns $NS_STANZAS -get body]]
+            regsub {^xmpp:} $target {} target
+            if {[jid valid $target] && [jid username $target] eq "" && [jid resource $target] eq ""
+                    && $target ne $to} {
+                $db eval {UPDATE scheduled_message SET scheduler = $target
+                          WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
+                # Asked afresh: what the server names is the authority now.
+                dict unset Info $target
+                $self Ask $target [mymethod Redirected $chatJid $oid $target]
+                return
+            }
+        }
+        if {$cond in $Transient} {
+            jlog inform "schedule: $to did not take a message for $chatJid now ($cond): tried again at the next sign-in"
+            return
+        }
+        $self Fail $chatJid $oid $cond [ErrorText $stanza $err]
+    }
+
+    method Redirected {chatJid oid target} {
+        if {![dict get $Info $target scheduler]} {
+            $self Fail $chatJid $oid redirect "$target does not schedule messages"
+            return
+        }
+        $self Submit $chatJid $oid $target
+    }
+
+    # A refusal in words: the scheduler's text, else its condition or the
+    # extension's own (too-far, too-many, too-large).
+    proc ErrorText {stanza err} {
+        foreach c {too-far too-many too-large} {
+            if {[xsearch $stanza error $c -ns urn:tacky:schedule:0 -get node] ne ""} {
+                set own $c
+                break
+            }
+        }
+        set text [dict get $err text]
+        if {$text ne ""} { return $text }
+        if {[info exists own]} { return $own }
+        return [dict get $err condition]
+    }
+
+    # -- listing ----------------------------------------------------------------
+
+    method OnReady {args} {
+        set Info {}
+        set Asking {}
+        set Inflight {}
+        # Every scheduler this account has rows at, and its own server.
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set entities [list [$self OwnDomain]]
+        foreach e [$db eval {SELECT DISTINCT scheduler FROM scheduled_message
+                             WHERE account_id = $acc AND scheduler != ''}] {
+            if {$e ni $entities} { lappend entities $e }
+        }
+        foreach e $entities {
+            $self Ask $e [mymethod ListAll $e]
+        }
+        # Rows never submitted, with no scheduler yet.
+        $self SubmitWaiting ""
+        set stale [expr {$now - $WaitUs}]
+        $db eval {DELETE FROM scheduled_message WHERE account_id = $acc AND state = 'released'
+                  AND changed < $stale}
+    }
+
+    method OnResumed {args} {
+        foreach e [dict keys $Info] { $self SubmitWaiting $e }
+        $self SubmitWaiting ""
+    }
+
+    # The rows still to be submitted to $entity ("" for those with none).
+    method SubmitWaiting {entity} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        foreach {chat oid} [$db eval {SELECT chat_jid, origin_id FROM scheduled_message
+                WHERE account_id = $acc AND state = 'submitting' AND scheduler = $entity}] {
+            $self Submit $chat $oid
+        }
+    }
+
+    # The whole account's list at $entity: then each chat that has items
+    # there, or rows here, is listed with its payloads; then what waits to
+    # be submitted there goes.
+    method ListAll {entity} {
+        if {![dict get $Info $entity scheduler]} {
+            $self SubmitWaiting $entity
+            return
+        }
+        $client iq request -type get -to $entity -payload [j list -ns $NS] \
+            -command [mymethod OnListAll $entity]
+    }
+
+    method OnListAll {entity stanza} {
+        set withs {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach item [xsearch $stanza list -ns $NS item] {
+                set to [xsearch $item -get @to]
+                if {![jid valid $to]} continue
+                set to [jid norm [jid bare $to]]
+                if {$to ni $withs} { lappend withs $to }
+            }
+        }
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        foreach c [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message WHERE account_id = $acc
+                             AND scheduler = $entity AND state IN ('scheduled', 'failed')}] {
+            set w [WireJid $c]
+            if {$w ni $withs} { lappend withs $w }
+        }
+        foreach w $withs { $self ListChat $entity $w }
+        $self SubmitWaiting $entity
+    }
+
+    method ListChat {entity with} {
+        $client iq request -type get -to $entity -payload [j list -ns $NS -with $with] \
+            -command [mymethod OnListChat $entity $with]
+    }
+
+    # A chat's items at its scheduler, made the truth here
+    # (schedule-0.md §6, §7).
+    method OnListChat {entity with stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog inform "schedule: $entity would not list $with: [dict get [stanza_error $stanza] condition]"
+            return
+        }
+        # The chat's scheduler only, once it is known.
+        if {[$self SchedulerOf $with] eq "?"} {
+            $self Resolve $with [mymethod ListedBy $entity $with $stanza]
+            return
+        }
+        $self ListedBy $entity $with $stanza
+    }
+
+    method ListedBy {entity with stanza args} {
+        if {[$self SchedulerOf $with] ne $entity} {
+            jlog warn "schedule: a list for $with from $entity, not its scheduler, ignored"
+            return
+        }
+        set keys [list $with $with?join]
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set seen {}
+        set touched {}
+        foreach item [xsearch $stanza list -ns $NS item] {
+            set id [xsearch $item -get @id]
+            set to [xsearch $item -get @to]
+            if {$id eq "" || [string length $id] > 256 || ![jid valid $to]
+                    || [jid norm [jid bare $to]] ne $with} continue
+            set type [xsearch $item -get @type]
+            set chat [expr {$type eq "groupchat" ? "$with?join" : $with}]
+            set at [ParseTimestamp [xsearch $item -get @at]]
+            if {$at eq ""} continue
+            set failed [expr {[xsearch $item -get @status] eq "failed"}]
+            set error [expr {$failed ? [string trim "[xsearch $item -get @error] [xsearch $item -get @text]"] : ""}]
+            set state [expr {$failed ? "failed" : "scheduled"}]
+            set silentAttr [expr {[xsearch $item -get @silent] in {true 1}}]
+            set originId [xsearch $item -get @origin-id]
+            set fwd [lindex [xsearch $item forwarded -ns $NS_FWD message] 0]
+            if {$originId eq "" && $fwd ne ""} {
+                set originId [xsearch $fwd origin-id -ns urn:xmpp:sid:0 -get @id]
+            }
+            lappend seen $id
+            # This device's row: by the scheduler's id, else by origin-id.
+            set local ""
+            $db eval {SELECT chat_jid, origin_id FROM scheduled_message WHERE account_id = $acc
+                      AND schedule_id = $id AND scheduler = $entity} r {
+                if {$r(chat_jid) in $keys} { set local [list $r(chat_jid) $r(origin_id)] }
+            }
+            if {$local eq "" && $originId ne ""} {
+                foreach k $keys {
+                    if {[$db exists {SELECT 1 FROM scheduled_message WHERE account_id = $acc
+                                     AND chat_jid = $k AND origin_id = $originId}]} {
+                        set local [list $k $originId]
+                    }
+                }
+            }
+            if {$local ne ""} {
+                lassign $local lchat loid
+                set row [dict get [$self Get $lchat $loid] msg]
+                set key [WireKey $fwd]
+                if {$fwd ne "" && $key ne "" && $key ne [dict getdef $row _wirekey ""]
+                        && $key ne [WireKey [$self StoredStanza $lchat $loid]]} {
+                    # Changed by another device: its new payload.
+                    set fresh [$self RowFromWire $lchat $loid $fwd]
+                    if {$fresh ne ""} { set row $fresh }
+                }
+                $db eval {UPDATE scheduled_message SET schedule_id = $id, scheduler = $entity,
+                          at_us = $at, state = $state, error = $error, msg = $row,
+                          silent = $silentAttr,
+                          changed = $now
+                          WHERE account_id = $acc AND chat_jid = $lchat AND origin_id = $loid}
+                dict set touched $lchat 1
+                continue
+            }
+            # Another device's, or one made in the network's own apps.
+            set oid [expr {$originId ne "" ? $originId : "s:$id"}]
+            set row [expr {$fwd eq "" ? "" : [$self RowFromWire $chat $oid $fwd]}]
+            if {$row eq ""} continue
+            set xml [Serialize $fwd]
+            $self Put $chat $oid $at $state $row $xml
+            $db eval {UPDATE scheduled_message SET schedule_id = $id, scheduler = $entity,
+                      error = $error WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
+            dict set touched $chat 1
+        }
+        # This device's rows the list no longer has: cancelled when their
+        # time is still ahead, else released (or cancelled while this device
+        # was away): waiting, hidden, for their copy.
+        set now [clock microseconds]
+        foreach k $keys {
+            foreach {oid sid at} [$db eval {SELECT origin_id, schedule_id, at_us FROM scheduled_message
+                    WHERE account_id = $acc AND chat_jid = $k AND scheduler = $entity
+                    AND schedule_id != '' AND state IN ('scheduled', 'failed')}] {
+                if {$sid in $seen} continue
+                if {$at > $now + $NowWindowUs} {
+                    $self Delete $k $oid
+                } else {
+                    $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
+                              WHERE account_id = $acc AND chat_jid = $k AND origin_id = $oid}
+                }
+                dict set touched $k 1
+            }
+        }
+        foreach k [dict keys $touched] { $self Changed $k }
+    }
+
+    method StoredStanza {chatJid oid} {
+        set r [$self Get $chatJid $oid]
+        if {$r eq "" || [dict get $r stanza] eq ""} { return "" }
+        if {[catch {::tacky::core::xml::parse [dict get $r stanza]} n]} { return "" }
+        return $n
+    }
+
+    # What tells two copies of a message apart: its ciphertext, or its body
+    # and attachment url. "" for none.
+    proc WireKey {msg} {
+        if {$msg eq ""} { return "" }
+        set p [xsearch $msg encrypted payload -get body]
+        set b [xsearch $msg body -get body]
+        set u [xsearch $msg x -ns jabber:x:oob url -get body]
+        if {$p eq "" && $b eq "" && $u eq ""} { return "" }
+        list $p $b $u
+    }
+
+    # A row made of a listed <message/> (another device's, or a gateway's
+    # rendering): decrypted once, here, as our own message to the chat, and
+    # parsed as any message is. "" when it is nothing to show.
+    method RowFromWire {chatJid oid msg} {
+        set own [$self OwnBare]
+        dict set msg ns jabber:client
+        dict set msg attrs from $own
+        set ts [expr {[string is wide -strict $oid] ? $oid : [clock microseconds]}]
+        set plain $msg
+        if {[catch {$client omemo decryptForwarded $msg $ts} plain] || $plain eq ""} {
+            set plain $msg
+        }
+        set row [$client message ParseMessage $plain -chat_jid $chatJid -timestamp $ts \
+            -server_id "" -own_id $oid -origin_id $oid]
+        if {$row eq ""} { return "" }
+        lassign [$client message DeriveAddressing $chatJid] _ _ fromJid fromRes
+        dict set row from_jid $fromJid
+        dict set row from_resource $fromRes
+        dict set row own_id $oid
+        dict set row origin_id $oid
+        dict set row timestamp $ts
+        dict set row server_status ""
+        if {[IsSilent $msg]} { dict set row silent 1 }
+        dict set row _wirekey [WireKey $msg]
+        return $row
+    }
+
+    # -- headlines ----------------------------------------------------------------
+
+    # From client.tcl's message chain: 1 for a <changed/> headline (claimed,
+    # whoever sent it), after acting on it when it comes from the chat's
+    # scheduler to this account.
+    method OnMessage {stanza} {
+        set ch [lindex [xsearch $stanza changed -ns $NS] 0]
+        if {$ch eq ""} { return 0 }
+        set from [xsearch $stanza -get @from]
+        set with [xsearch $ch -get @with]
+        set to [xsearch $stanza -get @to]
+        if {![jid valid $from] || ![jid valid $with] || [jid username $from] ne ""
+                || [jid resource $from] ne ""
+                || ($to ne "" && [jid norm [jid bare $to]] ne [$self OwnBare])} {
+            jlog warn "schedule: a <changed/> from $from refused"
+            return 1
+        }
+        set with [jid norm [jid bare $with]]
+        $self Resolve $with [mymethod OnChanged $from $with]
+        return 1
+    }
+
+    method OnChanged {from with scheduler} {
+        if {$scheduler ne $from} {
+            jlog warn "schedule: a <changed/> for $with from $from, not its scheduler ($scheduler), ignored"
+            return
+        }
+        $self ListChat $from $with
+    }
+
+    # -- the release (message.tcl Classify) -----------------------------------
+
+    # Whether a stanza names a scheduled row of this account by its
+    # origin-id or id (omemo.tcl, before it would decrypt our own copy).
+    method Holds {stanza} {
+        set db [$self Db]; set acc [$self Acc]
+        foreach id [list [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id] \
+                [xsearch $stanza -get @id]] {
+            if {$id ne "" && [$db exists {SELECT 1 FROM scheduled_message
+                    WHERE account_id = $acc AND origin_id = $id}]} { return 1 }
+        }
+        return 0
+    }
+
+    # The scheduled row a copy of ours names by its origin-id (or id),
+    # moved into the history: the message dict Classify stores, or "".
+    method Released {chatJid msgNode ts serverId ownId originId} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set hit ""
+        foreach id [list $originId $ownId] {
+            if {$id eq ""} continue
+            set r [$self Get $chatJid $id]
+            if {$r ne ""} { set hit $r; break }
+        }
+        if {$hit eq ""} { return "" }
+        if {![dict get [$client message resolveSender $chatJid $msgNode] is_own]} {
+            jlog warn "schedule: a message naming a scheduled id of ours in $chatJid, not from us, ignored"
+            return ""
+        }
+        set row [dict get $hit msg]
+        foreach k {_paths _wirekey} { dict unset row $k }
+        dict set row timestamp $ts
+        dict set row chat_jid $chatJid
+        dict set row server_id $serverId
+        dict set row server_status ""
+        dict set row origin_id [dict get $hit origin_id]
+        if {[dict getdef $row own_id ""] eq ""} { dict set row own_id [dict get $hit origin_id] }
+        $self Delete $chatJid [dict get $hit origin_id]
+        $self Changed $chatJid
+        return $row
+    }
+
+    # -- the host's calls -------------------------------------------------------
+
+    method supported {args} {
+        set chat [dict get $args -chat]
+        set cmd [dict getdef $args -command ""]
+        set why [$self Refusal $chat]
+        if {$why ne ""} {
+            Answer $cmd [dict create supported 0 max_at 0 reason $why]
+            return
+        }
+        # Signed out, what is not known yet cannot be asked: not now.
+        if {[$self SchedulerOf $chat] eq "?"
+                && ([catch {$client conn connected_since} since] || $since == 0)} {
+            Answer $cmd [dict create supported 0 max_at 0 reason offline]
+            return
+        }
+        $self Resolve $chat [mymethod OnSupported $cmd]
+    }
+
+    method OnSupported {cmd s} {
+        if {$s eq ""} {
+            Answer $cmd [dict create supported 0 max_at 0 reason unsupported]
+            return
+        }
+        set horizon [$self Limit $s max-horizon $DefaultHorizon]
+        Answer $cmd [dict create supported 1 \
+            max_at [expr {[clock microseconds] + $horizon * 1000000}] reason ""]
+    }
+
+    proc Answer {cmd value} {
+        if {$cmd ne ""} { {*}$cmd $value }
+    }
+    proc Refuse {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text; return }
+        error $text
+    }
+
+    tackymethod list {args} {
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set chat [dict getdef $args -chat ""]
+        set chats [expr {$chat eq "" ? [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
+                WHERE account_id = $acc}] : [list $chat]}]
+        set out {}
+        foreach r [$self RowsOf $chats {preparing submitting scheduled failed}] {
+            lappend out [$self View $r]
+        }
+        lsort -command [list apply {{a b} {
+            expr {[dict get $a scheduled_at] < [dict get $b scheduled_at] ? -1
+                : [dict get $a scheduled_at] > [dict get $b scheduled_at]}
+        }}] $out
+    }
+
+    # A row as the host sees it: a Message (messagestore RowToDict) with
+    # scheduled_at, schedule_id, server_status and error.
+    method View {r} {
+        set row [dict get $r msg]
+        foreach k {_paths _wirekey} { dict unset row $k }
+        set full [::tacky_messagestore::MessageRow $row]
+        set full [dict merge [dict create kind message edited_ts 0 retracted 0 remote_status "" \
+            unreadable "" unreadable_run "" notice ""] $full]
+        set d [$client message messagestore RowToDict $full]
+        dict set d is_outgoing 1
+        dict set d scheduled_at [dict get $r at_us]
+        dict set d schedule_id [dict get $r schedule_id]
+        dict set d server_status [dict get {preparing uploading submitting pending
+            scheduled scheduled failed failed released scheduled} [dict get $r state]]
+        dict unset d error
+        if {[dict get $r state] eq "failed" && [dict get $r error] ne ""} {
+            dict set d error [dict get $r error]
+        }
+        if {[dict get $r silent]} { dict set d silent 1 }
+        return $d
+    }
+
+    # The row the host names by chat and timestamp, or the error.
+    method Named {args} {
+        set chat [dict get $args -chat]
+        set ts [dict get $args -timestamp]
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        set out ""
+        foreach r [$self RowsOf [list $chat] {preparing submitting scheduled failed}] {
+            if {[dict get [dict get $r msg] timestamp] == $ts} { set out $r; break }
+        }
+        if {$out eq ""} {
+            return -code error -errorcode {SCHEDULE NOT_FOUND} "no scheduled message at $ts in $chat"
+        }
+        return $out
+    }
+
+    method edit {args} {
+        set cmd [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        if {[catch {$self Named {*}$args} r]} { Refuse $onerror $r; return }
+        set chat [dict get $r chat_jid]
+        set oid [dict get $r origin_id]
+        set row [dict get $r msg]
+        set at [dict getdef $args -at ""]
+        set body [dict getdef $args -body ""]
+        set hasBody [dict exists $args -body]
+        if {$at ne "" && [catch {$self CheckAt $chat $at} e]} { Refuse $onerror $e; return }
+        if {$at eq ""} { set at [dict get $r at_us] }
+        set stanza ""
+        if {$hasBody} {
+            if {[llength [dict getdef $row attachments {}]] > 0 || [dict getdef $row location ""] ne ""
+                    || [string is true -strict [dict getdef $row sticker 0]] && [dict getdef $row sticker 0]} {
+                Refuse $onerror "only a scheduled text can be edited; change its time, or delete it"
+                return
+            }
+            if {[string trim $body] eq ""} { Refuse $onerror "the text is empty"; return }
+            dict set row body [XmlText $body]
+            dict set row mentions ""
+            try {
+                set stanza [$client message ScheduledWire $chat $row]
+            } on error {emsg} {
+                Refuse $onerror "the message could not be built: $emsg"
+                return
+            }
+        }
+        if {[dict get $r schedule_id] eq "" || [dict get $r state] in {preparing submitting}} {
+            # Nothing at a scheduler yet: changed here and submitted again.
+            if {[dict get $r state] eq "preparing" && $stanza eq ""} {
+                set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+                $db eval {UPDATE scheduled_message SET at_us = $at WHERE account_id = $acc
+                          AND chat_jid = $chat AND origin_id = $oid}
+                $self Changed $chat
+                Answer $cmd ""
+                return
+            }
+            $self Resubmit $r $row $stanza $at
+            Answer $cmd ""
+            return
+        }
+        set payload [j replace -ns $NS -id [dict get $r schedule_id] -at [FormatTimestampISO $at] {
+            if {$stanza ne ""} {
+                set m [dict replace $stanza ns jabber:client]
+                j forwarded -ns $::tacky_schedule::NS_FWD { j #as-is $m }
+            }
+        }]
+        $client iq request -type set -to [dict get $r scheduler] -payload $payload \
+            -command [mymethod OnEdited $chat $oid $row $stanza $at $cmd $onerror]
+    }
+
+    method OnEdited {chat oid row stanza at cmd onerror answer} {
+        if {[xsearch $answer -get @type] ne "result"} {
+            Refuse $onerror [ErrorText $answer [stanza_error $answer]]
+            return
+        }
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        if {$stanza ne ""} {
+            set xml [Serialize $stanza]
+            dict set row _wirekey [WireKey $stanza]
+            $db eval {UPDATE scheduled_message SET msg = $row, stanza = $xml WHERE account_id = $acc
+                      AND chat_jid = $chat AND origin_id = $oid}
+        }
+        $db eval {UPDATE scheduled_message SET at_us = $at, state = 'scheduled', error = '',
+                  changed = $now
+                  WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
+        $self Changed $chat
+        Answer $cmd ""
+    }
+
+    # A row never taken by a scheduler, submitted again (a failed submit's
+    # retry, an edit of one).
+    method Resubmit {r row stanza at} {
+        set chat [dict get $r chat_jid]
+        set oid [dict get $r origin_id]
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        if {$stanza eq ""} {
+            set xml [dict get $r stanza]
+        } else {
+            set xml [Serialize $stanza]
+        }
+        if {$xml eq ""} {
+            # Its files never went up: from the start.
+            $db eval {UPDATE scheduled_message SET at_us = $at, state = 'preparing', error = '', msg = $row
+                      WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
+            $self Changed $chat
+            $self UploadNext $chat $oid
+            return
+        }
+        $db eval {UPDATE scheduled_message SET at_us = $at, state = 'submitting', error = '',
+                  row = $row, stanza = $xml, schedule_id = ''
+                  WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
+        $self Changed $chat
+        $self Submit $chat $oid
+    }
+
+    method CheckAt {chat at} {
+        if {![string is wide -strict $at] || $at <= 0} {
+            error "-at must be a time in microseconds since the epoch"
+        }
+        set s [$self SchedulerOf $chat]
+        set horizon [expr {$s in {? ""} ? $DefaultHorizon : [$self Limit $s max-horizon $DefaultHorizon]}]
+        if {$at > [clock microseconds] + $horizon * 1000000 + $HorizonSlackUs} {
+            return -code error -errorcode {SCHEDULE TOO_FAR} \
+                "the time is past what the scheduler takes ($horizon seconds ahead)"
+        }
+    }
+
+    method cancel {args} {
+        set cmd [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        if {[catch {$self Named {*}$args} r]} { Refuse $onerror $r; return }
+        set chat [dict get $r chat_jid]
+        set oid [dict get $r origin_id]
+        if {[dict get $r schedule_id] eq ""} {
+            $self Delete $chat $oid
+            $self Changed $chat
+            Answer $cmd ""
+            return
+        }
+        $client iq request -type set -to [dict get $r scheduler] \
+            -payload [j cancel -ns $NS -id [dict get $r schedule_id]] \
+            -command [mymethod OnCancelled $chat $oid $cmd $onerror]
+    }
+
+    method OnCancelled {chat oid cmd onerror answer} {
+        if {[xsearch $answer -get @type] ne "result"
+                && [dict get [stanza_error $answer] condition] ne "item-not-found"} {
+            Refuse $onerror [ErrorText $answer [stanza_error $answer]]
+            return
+        }
+        $self Delete $chat $oid
+        $self Changed $chat
+        Answer $cmd ""
+    }
+
+    method send_now {args} {
+        set cmd [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        if {[catch {$self Named {*}$args} r]} { Refuse $onerror $r; return }
+        set chat [dict get $r chat_jid]
+        set oid [dict get $r origin_id]
+        if {[dict get $r schedule_id] eq ""} {
+            $self Resubmit $r [dict get $r msg] "" [clock microseconds]
+            Answer $cmd ""
+            return
+        }
+        $client iq request -type set -to [dict get $r scheduler] \
+            -payload [j release -ns $NS -id [dict get $r schedule_id]] \
+            -command [mymethod OnReleased $chat $oid $cmd $onerror]
+    }
+
+    method OnReleased {chat oid cmd onerror answer} {
+        if {[xsearch $answer -get @type] ne "result"} {
+            Refuse $onerror [ErrorText $answer [stanza_error $answer]]
+            return
+        }
+        set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+        $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
+                  WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid
+                  AND state != 'released'}
+        $self Changed $chat
+        Answer $cmd ""
+    }
+}

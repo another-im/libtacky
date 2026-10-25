@@ -1,0 +1,581 @@
+# tacky_schedule (tacky/xmpp/modules/schedule.tcl): scheduled messages,
+# urn:tacky:schedule:0 (docs/protocol/schedule-0.md), and the sends' -at
+# (message.tcl). One client on a mock connection; this file plays the
+# account's server as a scheduler (::fs below): it answers disco#info with
+# the feature and its limits, holds what is submitted, lists, replaces,
+# cancels and releases, and at a release hands the client the copy the
+# server would (a sent carbon from the account's bare JID, or the archive's).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set NS urn:tacky:schedule:0
+
+namespace eval ::fs {
+    variable NS urn:tacky:schedule:0
+    variable Domain test.example.com
+    variable Me user@test.example.com/res
+    # id -> {to T type Y at US msg NODE status scheduled|failed error E}
+    variable Items {}
+    variable Next 0
+    # The iq ids answered already.
+    variable Answered {}
+    # Entities that say they schedule, and their max-horizon.
+    variable Schedulers {test.example.com 86400}
+    # The next submit is refused so: {condition app-element-or-"" text}.
+    variable RefuseNext ""
+    # Iqs held unanswered (a scheduler that does not answer yet).
+    variable Hold 0
+}
+
+proc ::fs::reset {} {
+    set ::fs::Items {}
+    set ::fs::Next 0
+    set ::fs::Answered {}
+    set ::fs::Schedulers {test.example.com 86400}
+    set ::fs::RefuseNext ""
+    set ::fs::Hold 0
+}
+
+proc ::fs::answer {iq type {payload ""}} {
+    $::_client conn feed [j iq -type $type -id [xsearch $iq -get @id] \
+        -from [xsearch $iq -get @to] -to $::fs::Me {
+        if {$payload ne ""} { j #as-is $payload }
+    }]
+}
+
+proc ::fs::refuse {iq cond {app ""} {text ""}} {
+    set e [j error -type cancel {
+        j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
+        if {$app ne ""} { j #as-is $app }
+    }]
+    answer $iq error $e
+}
+
+# Every iq the client wrote to a scheduler (or an entity it asks), answered
+# once each, until nothing new comes.
+proc ::fs::serve {} {
+    if {$::fs::Hold} return
+    set again 1
+    while {$again} {
+        set again 0
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] ne "iq"} continue
+            set id [xsearch $st -get @id]
+            set to [xsearch $st -get @to]
+            if {$id in $::fs::Answered} continue
+            if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                    && [xsearch $st query -get @node] eq ""
+                    && $to ne "" && [string first @ $to] < 0} {
+                lappend ::fs::Answered $id
+                set again 1
+                answer $st result [info_of $to]
+                continue
+            }
+            set el [lindex [xsearch $st * -ns $::fs::NS] 0]
+            if {$el eq "" || ![dict exists $::fs::Schedulers $to]} continue
+            lappend ::fs::Answered $id
+            set again 1
+            handle $st $el $to
+        }
+    }
+}
+
+proc ::fs::info_of {entity} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category server -type im
+        if {[dict exists $::fs::Schedulers $entity]} {
+            j feature -var urn:tacky:schedule:0
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body urn:tacky:schedule:0 }
+                j field -var max-horizon { j value -body [dict get $::fs::Schedulers $entity] }
+                j field -var max-per-chat { j value -body 100 }
+                j field -var max-total { j value -body 500 }
+                j field -var max-bytes { j value -body 262144 }
+            }
+        }
+    }
+}
+
+proc ::fs::handle {iq el entity} {
+    switch -- [dict get $el tag] {
+        schedule {
+            if {$::fs::RefuseNext ne ""} {
+                lassign $::fs::RefuseNext cond app text
+                set ::fs::RefuseNext ""
+                refuse $iq $cond $app $text
+                return
+            }
+            set msg [lindex [xsearch $el forwarded -ns urn:xmpp:forward:0 message] 0]
+            set at [ParseTimestamp [xsearch $el -get @at]]
+            set sid S[incr ::fs::Next]
+            dict set ::fs::Items $sid [dict create to [xsearch $msg -get @to] \
+                type [xsearch $msg -get @type] at $at msg $msg status scheduled error ""]
+            answer $iq result [j scheduled -ns $::fs::NS -id $sid -at [FormatTimestampISO $at]]
+        }
+        list {
+            set with [xsearch $el -get @with]
+            answer $iq result [j list -ns $::fs::NS {
+                dict for {sid it} $::fs::Items {
+                    if {$with ne "" && [jid bare [dict get $it to]] ne $with} continue
+                    set m [dict get $it msg]
+                    set attrs [list -id $sid -to [jid bare [dict get $it to]] -type [dict get $it type] \
+                        -at [FormatTimestampISO [dict get $it at]]]
+                    set oid [xsearch $m origin-id -ns urn:xmpp:sid:0 -get @id]
+                    if {$oid ne ""} { lappend attrs -origin-id $oid }
+                    if {[xsearch $m silent -ns urn:tacky:silent:0 -get node] ne ""} {
+                        lappend attrs -silent true
+                    }
+                    if {[dict get $it status] eq "failed"} {
+                        lappend attrs -status failed -error [dict get $it error]
+                    }
+                    j item {*}$attrs {
+                        if {$with ne ""} {
+                            j forwarded -ns urn:xmpp:forward:0 { j #as-is $m }
+                        }
+                    }
+                }
+            }]
+        }
+        replace {
+            set sid [xsearch $el -get @id]
+            if {![dict exists $::fs::Items $sid]} { refuse $iq item-not-found; return }
+            set at [xsearch $el -get @at]
+            if {$at ne ""} { dict set ::fs::Items $sid at [ParseTimestamp $at] }
+            set m [lindex [xsearch $el forwarded -ns urn:xmpp:forward:0 message] 0]
+            if {$m ne ""} { dict set ::fs::Items $sid msg $m }
+            dict set ::fs::Items $sid status scheduled
+            answer $iq result
+        }
+        cancel {
+            set sid [xsearch $el -get @id]
+            if {![dict exists $::fs::Items $sid]} { refuse $iq item-not-found; return }
+            dict unset ::fs::Items $sid
+            answer $iq result
+        }
+        release {
+            set sid [xsearch $el -get @id]
+            if {![dict exists $::fs::Items $sid]} { refuse $iq item-not-found; return }
+            answer $iq result
+            release $sid
+        }
+    }
+}
+
+# The server's release: the stored message from the account's bare JID, as
+# the sent carbon every resource gets ($how carbon), or only kept for the
+# archive ($how archive: answers the archive's <result/>), and the headline.
+proc ::fs::release {sid {how carbon}} {
+    set it [dict get $::fs::Items $sid]
+    dict unset ::fs::Items $sid
+    set m [dict get $it msg]
+    dict set m attrs from user@test.example.com
+    dict set m ns ""
+    if {$how eq "carbon"} {
+        $::_client conn feed [j message -from user@test.example.com -to $::fs::Me {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 { j #as-is $m }
+            }
+        }]
+    }
+    headline [jid bare [dict get $it to]] $sid released
+    return $m
+}
+
+proc ::fs::headline {with sid what {from test.example.com}} {
+    $::_client conn feed [j message -type headline -from $from -to user@test.example.com {
+        j changed -ns urn:tacky:schedule:0 -with $with -id $sid -what $what
+    }]
+    serve
+}
+
+proc sch_ready {} {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    ::fs::serve
+}
+
+proc sch_list {{chat ""}} {
+    if {$chat eq ""} { return [tacky schedule list -acc $::acc] }
+    tacky schedule list -acc $::acc -chat $chat
+}
+
+proc sch_history {jid} {
+    dict get [$::_client message messagestore get latest $jid] messages
+}
+
+# An async call's answer: {ok VALUE} or {error TEXT}.
+proc sch_call {args} {
+    set ::_sch_answer ""
+    $::_client schedule {*}$args -acc $::acc \
+        -command [list apply {{v} { set ::_sch_answer [list ok $v] }}] \
+        -onerror [list apply {{e} { set ::_sch_answer [list error $e] }}]
+    ::fs::serve
+    set ::_sch_answer
+}
+
+# The last <schedule/> submit the client wrote.
+proc sch_last_submit {} {
+    set out ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st schedule -ns $::NS] ne ""} { set out $st }
+    }
+    return $out
+}
+
+proc sch_written_messages {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "message" && [xsearch $st body -get node] ne ""} { incr n }
+    }
+    return $n
+}
+
+proc sch_events {event} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "schedule" && [lindex $e 1] eq $event} { lappend out [lrange $e 2 end] }
+    }
+    return $out
+}
+
+set sch_env [tacky_env -mock conn -capture-emit 1 -account $acc -extra-setup {
+    ::fs::reset
+    $::_client omemo set_enabled -jid alice@example.com -value 0
+    $::_client omemo set_enabled -jid bob@tg.example -value 0
+}]
+
+set hour [expr {3600 * 1000000}]
+
+test schedule-supported-asks-the-server-and-tells-the-horizon {supported asks the account's server by disco#info and answers its max-horizon as max_at} \
+    {*}$sch_env -body {
+        sch_ready
+        set r [lindex [sch_call supported -chat alice@example.com] 1]
+        set now [clock microseconds]
+        list [dict get $r supported] [dict get $r reason] \
+            [expr {abs([dict get $r max_at] - $now - 86400 * 1000000) < 5000000}]
+    } -result {1 {} 1}
+
+test schedule-a-server-without-the-feature-schedules-nothing {a server whose disco#info lacks the feature: supported says unsupported and a send with -at is refused, nothing kept or sent} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {}
+        sch_ready
+        set r [lindex [sch_call supported -chat alice@example.com] 1]
+        set n [sch_written_messages]
+        set e [catch {tacky message send -acc $acc -chat alice@example.com -body hi \
+            -at [expr {[clock microseconds] + $hour}]} msg opts]
+        list [dict get $r supported] [dict get $r reason] $e [lrange [dict get $opts -errorcode] 0 1] \
+            [expr {[sch_written_messages] - $n}] [llength [sch_list]] \
+            [llength [sch_history alice@example.com]]
+    } -result {0 unsupported 1 {SCHEDULE UNSUPPORTED} 0 0 0}
+
+test schedule-a-send-at-goes-to-the-scheduler-not-the-stream {a send with -at submits the message (origin-id, body, no chat state) to the server, writes no message, stores nothing in the history, and lists it as scheduled} \
+    {*}$sch_env -body {
+        sch_ready
+        set at [expr {[clock microseconds] + $hour}]
+        set n [sch_written_messages]
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "good morning" -at $at]
+        ::fs::serve
+        set st [sch_last_submit]
+        set m [lindex [xsearch $st schedule forwarded message] 0]
+        set rows [sch_list alice@example.com]
+        set row [lindex $rows 0]
+        list [xsearch $st -get @to] [expr {[ParseTimestamp [xsearch $st schedule -get @at]] / 1000000 == $at / 1000000}] \
+            [xsearch $m -get @to] [xsearch $m body -get body] \
+            [expr {[xsearch $m origin-id -ns urn:xmpp:sid:0 -get @id] eq [dict get $row origin_id]}] \
+            [xsearch $m active -ns http://jabber.org/protocol/chatstates -get node] \
+            [expr {[sch_written_messages] - $n}] [llength [sch_history alice@example.com]] \
+            [llength $rows] [dict get $row server_status] [dict get $row schedule_id] \
+            [expr {[dict get $row timestamp] == $ts}] [dict get $row is_outgoing] \
+            [dict get $row content body] [expr {[dict get $row scheduled_at] / 1000000 == $at / 1000000}]
+    } -result {test.example.com 1 alice@example.com {good morning} 1 {} 0 0 1 scheduled S1 1 1 {good morning} 1}
+
+test schedule-changes-are-told-as-changed-events {a scheduled send tells schedule <Changed> with the chat's count} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body x -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set evs [sch_events <Changed>]
+        list [expr {[llength $evs] >= 1}] [dict get [lindex $evs end] -chat] [dict get [lindex $evs end] -count]
+    } -result {1 alice@example.com 1}
+
+test schedule-a-time-past-the-horizon-is-refused-now {an -at past the scheduler's max-horizon is refused at once, nothing kept} \
+    {*}$sch_env -body {
+        sch_ready
+        sch_call supported -chat alice@example.com
+        set e [catch {tacky message send -acc $acc -chat alice@example.com -body hi \
+            -at [expr {[clock microseconds] + 2 * 86400 * 1000000}]} msg opts]
+        list $e [lrange [dict get $opts -errorcode] 0 1] [llength [sch_list]]
+    } -result {1 {SCHEDULE TOO_FAR} 0}
+
+test schedule-a-room-needs-a-mucsub-subscription {a room we are not a MUC/Sub subscriber of is refused, and supported says not_subscribed} \
+    {*}$sch_env -body {
+        sch_ready
+        set r [lindex [sch_call supported -chat room@muc.example.com?join] 1]
+        set e [catch {tacky message send -acc $acc -chat room@muc.example.com?join -body hi \
+            -at [expr {[clock microseconds] + $hour}]} msg opts]
+        list [dict get $r supported] [dict get $r reason] $e [lrange [dict get $opts -errorcode] 0 1]
+    } -result {0 not_subscribed 1 {SCHEDULE NOT_SUBSCRIBED}}
+
+test schedule-the-release-by-carbon-moves-the-row-into-the-history {the server's release, a sent carbon from our bare JID with the origin-id, makes the scheduled row a sent message of the history and empties the list} \
+    {*}$sch_env -body {
+        sch_ready
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "at seven" \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set before [clock microseconds]
+        ::fs::release S1
+        set h [sch_history alice@example.com]
+        set row [lindex $h 0]
+        list [llength $h] [dict get $row content body] [dict get $row is_outgoing] \
+            [dict get $row server_status] [expr {[dict get $row timestamp] >= $before}] \
+            [llength [sch_list]] [dict get [lindex [sch_events <Changed>] end] -count]
+    } -result {1 {at seven} 1 {} 1 0 0}
+
+test schedule-the-release-is-taken-before-any-decryption {a released copy whose payload is an OMEMO ciphertext this device cannot open becomes the row it holds, with its plaintext, and no placeholder} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body "the plaintext" \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set oid [dict get [lindex [sch_list] 0] origin_id]
+        dict unset ::fs::Items S1
+        # The copy as an OMEMO send of ours would come back: sealed, our sid.
+        $::_client conn feed [j message -from user@test.example.com -to $::fs::Me {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -to alice@example.com -id $oid {
+                        j origin-id -ns urn:xmpp:sid:0 -id $oid
+                        j encrypted -ns eu.siacs.conversations.axolotl {
+                            j header -sid 4242 {
+                                j key -rid 1 -body AAAA
+                                j iv -body AAAAAAAAAAAAAAAA
+                            }
+                            j payload -body AAAAAAAA
+                        }
+                        j body -body "I sent you an OMEMO encrypted message"
+                    }
+                }
+            }
+        }]
+        set h [sch_history alice@example.com]
+        list [llength $h] [dict get [lindex $h 0] content body] [dict getdef [lindex $h 0] unreadable ""] \
+            [llength [sch_list]]
+    } -result {1 {the plaintext} {} 0}
+
+test schedule-the-release-from-the-archive-moves-the-row {a release this device missed live comes back in the archive's catch-up and moves the row the same way} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body "while away" \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set m [::fs::release S1 archive]
+        set stamp [clock format [expr {[clock seconds] - 5}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+        set res [j result -ns urn:xmpp:mam:2 -id arch-1 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp $stamp
+                j #as-is $m
+            }
+        }]
+        set v [$::_client message ParseResultNode $res alice@example.com]
+        list [dict get $v verdict] [dict get $v msg body] [dict get $v msg server_id] [llength [sch_list]]
+    } -result {new {while away} arch-1 0}
+
+test schedule-a-copy-naming-our-id-from-someone-else-is-not-ours {a message from a peer carrying the origin-id of a scheduled row of ours does not take that row} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body "mine" \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set oid [dict get [lindex [sch_list] 0] origin_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id $oid {
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j body -body "forged"
+        }]
+        set h [sch_history alice@example.com]
+        list [llength $h] [dict get [lindex $h 0] content body] [dict get [lindex $h 0] is_outgoing] \
+            [llength [sch_list]]
+    } -result {1 forged 0 1}
+
+test schedule-another-devices-item-is-listed-on-its-headline {an item another device of ours submitted reaches this one by the headline's re-list, payload and all} \
+    {*}$sch_env -body {
+        sch_ready
+        set at [expr {[clock microseconds] + $hour}]
+        dict set ::fs::Items S9 [dict create to alice@example.com type chat at $at status scheduled error "" \
+            msg [j message -ns jabber:client -to alice@example.com -type chat -id 777 {
+                j origin-id -ns urn:xmpp:sid:0 -id 777
+                j silent -ns urn:tacky:silent:0
+                j body -body "from the phone"
+            }]]
+        ::fs::headline alice@example.com S9 added
+        set row [lindex [sch_list alice@example.com] 0]
+        list [dict get $row schedule_id] [dict get $row content body] [dict get $row silent] \
+            [dict get $row origin_id] [dict get $row server_status]
+    } -result {S9 {from the phone} 1 777 scheduled}
+
+test schedule-a-changed-from-anyone-but-the-scheduler-is-ignored {a <changed/> headline from an entity that is not the chat's scheduler lists nothing} \
+    {*}$sch_env -body {
+        sch_ready
+        set before [llength [$::_client conn get_written]]
+        ::fs::headline alice@example.com S1 added evil.example
+        set lists 0
+        foreach st [lrange [$::_client conn get_written] $before end] {
+            if {[xsearch $st list -ns $::NS] ne ""} { incr lists }
+        }
+        set lists
+    } -result {0}
+
+test schedule-a-ready-lists-every-chat-of-the-account {on <Ready> the module lists the server without `with`, then each chat it holds items for} \
+    {*}$sch_env -body {
+        set at [expr {[clock microseconds] + $hour}]
+        dict set ::fs::Items S5 [dict create to bob@example.net type chat at $at status scheduled error "" \
+            msg [j message -ns jabber:client -to bob@example.net -type chat -id 555 {
+                j origin-id -ns urn:xmpp:sid:0 -id 555
+                j body -body "listed at sign-in"
+            }]]
+        sch_ready
+        lmap r [sch_list] { dict get $r content body }
+    } -result {{listed at sign-in}}
+
+test schedule-edit-replaces-the-text-and-the-time {edit sends <replace/> with the new message and time, and the list shows both} \
+    {*}$sch_env -body {
+        sch_ready
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "first words" \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set at2 [expr {[clock microseconds] + 2 * $hour}]
+        set a [sch_call edit -chat alice@example.com -timestamp $ts -body "second words" -at $at2]
+        set row [lindex [sch_list alice@example.com] 0]
+        set it [dict get $::fs::Items S1]
+        list $a [dict get $row content body] [expr {[dict get $row scheduled_at] / 1000000 == $at2 / 1000000}] \
+            [xsearch [dict get $it msg] body -get body] \
+            [expr {[xsearch [dict get $it msg] origin-id -get @id] eq [dict get $row origin_id]}]
+    } -result {{ok {}} {second words} 1 {second words} 1}
+
+test schedule-cancel-deletes-it-at-the-scheduler-and-here {cancel sends <cancel/>, and the row is gone, never in the history} \
+    {*}$sch_env -body {
+        sch_ready
+        set ts [tacky message send -acc $acc -chat alice@example.com -body gone \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set a [sch_call cancel -chat alice@example.com -timestamp $ts]
+        list $a [dict size $::fs::Items] [llength [sch_list]] [llength [sch_history alice@example.com]]
+    } -result {{ok {}} 0 0 0}
+
+test schedule-send-now-releases-it {send_now sends <release/>; the release's copy makes it a sent message} \
+    {*}$sch_env -body {
+        sch_ready
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "right now" \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set a [sch_call send_now -chat alice@example.com -timestamp $ts]
+        set h [sch_history alice@example.com]
+        list $a [llength $h] [dict get [lindex $h 0] content body] [llength [sch_list]]
+    } -result {{ok {}} 1 {right now} 0}
+
+test schedule-a-failed-release-shows-as-failed {an item the server failed to release (blocked) is listed failed with its reason after the headline} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body blocked \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        dict set ::fs::Items S1 status failed
+        dict set ::fs::Items S1 error blocked
+        ::fs::headline alice@example.com S1 failed
+        set row [lindex [sch_list alice@example.com] 0]
+        list [dict get $row server_status] [dict get $row error]
+    } -result {failed blocked}
+
+test schedule-a-refused-submit-fails-the-row-with-the-reason {a submit the scheduler refuses (too many) leaves the row failed with the refusal's words} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::RefuseNext [list resource-constraint [j too-many -ns urn:tacky:schedule:0] ""]
+        tacky message send -acc $acc -chat alice@example.com -body x -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set row [lindex [sch_list] 0]
+        list [dict get $row server_status] [dict get $row error] [dict get $row schedule_id]
+    } -result {failed too-many {}}
+
+test schedule-a-redirect-goes-to-the-named-scheduler {a server that passes a gateway's contacts through answers redirect, and the submit goes to the gateway it names, asked afresh} \
+    {*}$sch_env -body {
+        sch_ready
+        # The gateway did not say it schedules when this device asked.
+        sch_call supported -chat bob@tg.example
+        set ::fs::Schedulers {test.example.com 86400 tg.example 31536000}
+        set ::fs::RefuseNext [list redirect "" xmpp:tg.example]
+        tacky message send -acc $acc -chat bob@tg.example -body hi -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set tos [lmap st [$::_client conn get_written] {
+            if {[xsearch $st schedule -ns $::NS] eq ""} continue
+            xsearch $st -get @to
+        }]
+        set row [lindex [sch_list bob@tg.example] 0]
+        list $tos [dict get $row server_status] [dict get $row schedule_id]
+    } -result {{test.example.com tg.example} scheduled S1}
+
+test schedule-a-gateway-that-schedules-takes-its-own-contacts {a chat at a domain that advertises the feature is submitted to that domain, not the account's server} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 tg.example 31536000}
+        sch_ready
+        set r [lindex [sch_call supported -chat bob@tg.example] 1]
+        tacky message send -acc $acc -chat bob@tg.example -body hi -at [expr {[clock microseconds] + 30 * 86400 * 1000000}]
+        ::fs::serve
+        list [dict get $r supported] [xsearch [sch_last_submit] -get @to] \
+            [dict get [lindex [sch_list bob@tg.example] 0] server_status]
+    } -result {1 tg.example scheduled}
+
+test schedule-a-list-without-our-item-in-the-future-means-cancelled {an item another device cancelled is gone from the list here; one whose time has passed waits hidden for its copy} \
+    {*}$sch_env -body {
+        sch_ready
+        set ts1 [tacky message send -acc $acc -chat alice@example.com -body later \
+            -at [expr {[clock microseconds] + $hour}]]
+        set ts2 [tacky message send -acc $acc -chat alice@example.com -body soon \
+            -at [expr {[clock microseconds] + 20000000}]]
+        ::fs::serve
+        # Elsewhere: S1 cancelled; S2 released while this device was away
+        # (its time is moved past to say so).
+        dict unset ::fs::Items S1
+        dict unset ::fs::Items S2
+        set db [[$::_client store] db]
+        $db eval {UPDATE scheduled_message SET at_us = 1 WHERE msg LIKE '%soon%'}
+        ::fs::headline alice@example.com S1 cancelled
+        set states [$db eval {SELECT state FROM scheduled_message ORDER BY at_us}]
+        list [llength [sch_list]] $states
+    } -result {0 released}
+
+test schedule-a-file-is-uploaded-then-submitted {send_file with -at uploads the file first, then submits the message with its url, never sending it on the stream} \
+    {*}$sch_env -body {
+        sch_ready
+        set f [makeFile "picture bytes" sched.png]
+        set ::uploads {}
+        rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
+        proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+            lappend ::uploads $args
+        }
+        try {
+            set ts [tacky message send_file -acc $acc -chat alice@example.com -path $f \
+                -at [expr {[clock microseconds] + $hour}]]
+            set before [list [llength [sch_last_submit]] [dict get [lindex [sch_list] 0] server_status]]
+            set up [lindex $::uploads 0]
+            {*}[dict get $up -command] https://up.example/sched.png
+        } finally {
+            rename ::tacky_file::Snit_methodupload {}
+            rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+        }
+        ::fs::serve
+        set m [lindex [xsearch [sch_last_submit] schedule forwarded message] 0]
+        set row [lindex [sch_list] 0]
+        list $before [expr {[dict get $up -id] == $ts}] \
+            [xsearch $m body -get body] [xsearch $m x -ns jabber:x:oob url -get body] \
+            [dict get $row server_status] [dict get $row content type] [sch_written_messages]
+    } -result {{0 uploading} 1 https://up.example/sched.png https://up.example/sched.png scheduled media 0}
+
+test schedule-a-chat-with-a-resource-is-never-scheduled {a send with -at to a full JID (a secret chat, a room's private message) is refused UNSUPPORTED} \
+    {*}$sch_env -body {
+        sch_ready
+        set e [catch {tacky message send -acc $acc -chat alice@example.com/phone -body x \
+            -at [expr {[clock microseconds] + $hour}]} msg opts]
+        list $e [lrange [dict get $opts -errorcode] 0 1]
+    } -result {1 {SCHEDULE UNSUPPORTED}}
+
