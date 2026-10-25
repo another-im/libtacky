@@ -2707,6 +2707,13 @@ snit::type tacky_message {
     # starts empty and a stale row can never look in flight. Pruned as
     # rows settle.
     variable WiredNow
+    # own_id -> the aesgcm:// url of an encrypted sticker's fallback copy
+    # (PrepareStickerFallback), "" when its upload failed and the sticker
+    # goes with its name for a body; StickerPrep holds the own_ids whose
+    # upload is under way. Memory-only, as WiredNow: after a restart a
+    # sticker still pending uploads its copy again.
+    variable StickerFallbacks {}
+    variable StickerPrep {}
     # Whether the current stream has SM (the session's sm_enabled, read at
     # each <Ready>/<Resumed>), and whether there is a current stream.
     variable SmHolds 0
@@ -3390,37 +3397,55 @@ snit::type tacky_message {
         if {$location ne ""} { lappend extra [GeolocNode $location] }
         # stickers send's sticker (internal: no host sends -sticker), a dict
         # {pack ID attachment ATT}: its <sticker/> and XEP-0447 share are
-        # content, inside an OMEMO envelope with the body (StickerNodes).
+        # content, inside an OMEMO envelope with the body (StickerNodes);
+        # the row's body is its name, the wire's its fallback.
         # In a room the <sticker/> names our bare JID (StickerJid): the
         # room's occupants cannot tell whose node the pack is on.
         set sticker [expr {[info exists opts(-sticker)] ? $opts(-sticker) : ""}]
         set stickerAtts ""
         set stickerUri ""
+        # An encrypted sticker waits for its fallback's upload (below).
+        set stickerLater 0
         if {$sticker ne ""} {
-            set stickerAtts [list [dict get $sticker attachment]]
+            set stickerAtt [dict get $sticker attachment]
+            set stickerAtts [list $stickerAtt]
             set ownBare [jid bare [$client cget -jid]]
-            lappend extra {*}[StickerNodes [dict get $sticker pack] [dict get $sticker attachment] \
+            lappend extra {*}[StickerNodes [dict get $sticker pack] $stickerAtt \
                 [StickerJid $opts(-chat) $ownBare]]
             if {[dict get $sticker pack] ne ""} {
                 set stickerUri [StickerPackUri $ownBare urn:xmpp:stickers:0 [dict get $sticker pack]]
+            }
+            # The fallback a reader without XEP-0449 draws (StickerFallbackWire):
+            # in the clear the picture's own url, as body and OOB; under OMEMO
+            # an aesgcm:// copy, uploaded first (PrepareStickerFallback), with
+            # RetrySend sending the row once it is there.
+            if {$encMode eq ""} {
+                lassign [StickerFallbackWire $stickerAtt $wireBody 1] wireBody fbNodes
+                lappend extra {*}$fbNodes
+            } else {
+                set stickerLater 1
             }
         }
         set stanza ""
         set status "pending"
         set failReason ""
         set failText ""
-        try {
-            set stanza [$self BuildMessageStanza wire \
-                $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
-                $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]
-        } trap TACKY_OMEMO_NOT_READY {emsg} {
-            # Stays pending; warming kicks via encrypt side effect.
-            jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
-            jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
-            set status "failed"
-            set failReason "encrypt"
-            set failText $emsg
+        # An encrypted sticker is built later, by RetrySend once its
+        # fallback's upload has answered (below).
+        if {!$stickerLater} {
+            try {
+                set stanza [$self BuildMessageStanza wire \
+                    $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
+                    $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]
+            } trap TACKY_OMEMO_NOT_READY {emsg} {
+                # Stays pending; warming kicks via encrypt side effect.
+                jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
+            } trap TACKY_OMEMO_TERMINAL {emsg} {
+                jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
+                set status "failed"
+                set failReason "encrypt"
+                set failText $emsg
+            }
         }
 
         set msg [dict create \
@@ -3468,6 +3493,9 @@ snit::type tacky_message {
         if {$stanza ne ""} {
             $self MarkWired $oid
             $self WriteOrFail $opts(-chat) $oid $stanza
+        } elseif {$stickerLater} {
+            $self RetrySend [dict create chat_jid $opts(-chat) body $opts(-body) \
+                own_id $oid encryption $encMode reply_id "" reply_to ""]
         }
         return [dict get $dbMsg timestamp]
     }
@@ -4600,6 +4628,102 @@ snit::type tacky_message {
         }
     }
 
+    # An encrypted sticker's fallback (the user, 2026-10-25, of our
+    # stickers in Conversations showing as a bubble of their name: "the
+    # fallback should be an image I guess? or the oob?"): what a reader
+    # without XEP-0449 draws is a XEP-0454 share, an aesgcm:// url in the
+    # encrypted body, as Conversations sends its own pictures -- the
+    # sticker's own https url there would be a link to it, which no such
+    # reader draws without an OOB beside it, and an OOB in the clear would
+    # tell the server which sticker went. So the picture is uploaded again,
+    # encrypted under a key of its own, once per send: the bytes from the
+    # file module's copy when it holds one, else fetched from the sticker's
+    # url. Then the row is sent (RetrySend), its body the aesgcm:// url, or
+    # the sticker's name, as before, when no copy could be had or uploaded:
+    # a sticker is never held back for its fallback.
+    method PrepareStickerFallback {chatJid oid att} {
+        if {[dict exists $StickerPrep $oid]} return
+        set url [dict get $att url]
+        if {![regexp -nocase {^https?://} $url]} {
+            $self StickerFallbackDone $chatJid $oid "" ""
+            return
+        }
+        dict set StickerPrep $oid 1
+        # The upload's name keeps the picture's extension: the server serves
+        # the type it names, which a reader goes by before it draws it.
+        set ext [string tolower [file extension [attachment_basename $url]]]
+        if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} {
+            set ext [dict getdef {image/png .png image/webp .webp image/gif .gif
+                image/jpeg .jpg image/avif .avif} [string tolower [dict getdef $att mime ""]] .png]
+        }
+        if {[catch {
+            set dir [file join [$client cget -cache-dir] attachments sticker-out $oid]
+            file delete -force $dir
+            file mkdir $dir
+        } err]} {
+            jlog warn "sticker $oid: no room for its fallback copy ($err); sent with its name"
+            $self StickerFallbackDone $chatJid $oid "" ""
+            return
+        }
+        set path [file join $dir sticker$ext]
+        if {![catch {$client file plain_copy -url $url} held] && [file isfile $held]
+                && ![catch {file copy -force $held $path}]} {
+            $self StickerFallbackUpload $chatJid $oid $dir $path
+            return
+        }
+        set owner [$client cget -owner]
+        if {[catch {$owner transfer cget -backend} backend] || $backend ni {builtin host}} {
+            # A backend that writes no files (the browser worker's) has no
+            # copy to encrypt.
+            $self StickerFallbackDone $chatJid $oid $dir ""
+            return
+        }
+        if {[catch {
+            $owner transfer request -method GET -url $url -file $path \
+                -max-bytes 4194304 -timeout 30000 \
+                -acc [jid bare [$client cget -jid]] \
+                -command [list apply {{self chatJid oid dir path token result} {
+                    if {[dict get $result status] eq "ok"
+                            && [dict get $result code] >= 200 && [dict get $result code] <= 299
+                            && [file isfile $path] && [file size $path] > 0} {
+                        $self StickerFallbackUpload $chatJid $oid $dir $path
+                    } else {
+                        jlog warn "sticker $oid: its picture could not be fetched; sent with its name"
+                        $self StickerFallbackDone $chatJid $oid $dir ""
+                    }
+                }} $self $chatJid $oid $dir $path]
+        } err]} {
+            jlog warn "sticker $oid: its picture could not be fetched ($err); sent with its name"
+            $self StickerFallbackDone $chatJid $oid $dir ""
+        }
+    }
+
+    method StickerFallbackUpload {chatJid oid dir path} {
+        $client file upload -path $path -encrypt 1 \
+            -personal [$self IsSelfChat $chatJid] \
+            -command [mymethod StickerFallbackDone $chatJid $oid $dir] \
+            -onerror [list apply {{self chatJid oid dir why} {
+                jlog warn "sticker $oid: its encrypted copy was not uploaded ($why); sent with its name"
+                $self StickerFallbackDone $chatJid $oid $dir ""
+            }} $self $chatJid $oid $dir]
+    }
+
+    # The fallback's end: $url the aesgcm:// copy, or "" for none. The row,
+    # still pending, goes out now.
+    method StickerFallbackDone {chatJid oid dir url} {
+        if {$dir ne ""} { catch {file delete -force $dir} }
+        dict unset StickerPrep $oid
+        dict set StickerFallbacks $oid [expr {[is_aesgcm_url $url] ? $url : ""}]
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq ""} {
+            dict unset StickerFallbacks $oid
+            return
+        }
+        $self RetrySend [dict create chat_jid $chatJid body [dict get $row body] \
+            own_id $oid encryption [dict get $row encryption] \
+            reply_id [dict getdef $row reply_id ""] reply_to [dict getdef $row reply_to ""]]
+    }
+
     # Retry a still-pending message. Uses BuildMessageStanza so OMEMO
     # chats get re-encrypted against the current device_list (the
     # device_list may have changed since the original send; replaying a
@@ -4621,6 +4745,7 @@ snit::type tacky_message {
         # first), and a wired one is SM's to ack or replay.
         if {$dbRow ne "" && [dict get $dbRow server_status] ne "pending"} {
             jlog debug "RetrySend $chatJid oid=$oid: no longer pending, not sent"
+            dict unset StickerFallbacks $oid
             return
         }
         if {[$self IsWired $oid]} {
@@ -4705,11 +4830,26 @@ snit::type tacky_message {
             if {[dict getdef $dbRow location ""] ne ""} {
                 lappend extra [GeolocNode [dict get $dbRow location]]
             }
-            # A sticker's <sticker/> and share (stickers send).
+            # A sticker's <sticker/> and share (stickers send), and the
+            # fallback beside them (StickerFallbackWire): the picture's own
+            # url in the clear; under OMEMO the aesgcm:// copy, uploaded
+            # first (PrepareStickerFallback, which sends the row again once
+            # it has answered), or the name alone when that failed.
             if {$isSticker && [llength [dict get $dbRow attachments]] > 0} {
+                set stickerAtt [lindex [dict get $dbRow attachments] 0]
                 lappend extra {*}[StickerNodes [dict get $dbRow sticker_pack] \
-                    [lindex [dict get $dbRow attachments] 0] \
-                    [StickerJid $chatJid [jid bare [$client cget -jid]]]]
+                    $stickerAtt [StickerJid $chatJid [jid bare [$client cget -jid]]]]
+                if {$encMode eq ""} {
+                    lassign [StickerFallbackWire $stickerAtt $body 1] body fbNodes
+                    lappend extra {*}$fbNodes
+                } elseif {[dict exists $StickerFallbacks $oid]} {
+                    lassign [StickerFallbackWire [dict replace $stickerAtt \
+                        url [dict get $StickerFallbacks $oid]] $body 0] body fbNodes
+                    lappend extra {*}$fbNodes
+                } else {
+                    $self PrepareStickerFallback $chatJid $oid $stickerAtt
+                    return
+                }
             }
         }
 
@@ -7624,6 +7764,14 @@ snit::type tacky_message {
                 set body [string trim [reply::strip_ranges $body $sfsRanges]]
             }
         }
+        # A sticker whose body stands in for it (StickerFallbackWire: the
+        # picture's url, or under OMEMO its aesgcm:// copy's, which holds a
+        # key) is no caption: its row's body is the sticker's name, its
+        # share's <desc/>, as a sticker sent with its name for a body has.
+        if {$sticker && ([sfs_fallback_is_whole_body $msgNode]
+                || [sfs_fallback_is_whole_body $msgNode urn:xmpp:stickers:0])} {
+            set body [string trim [dict getdef [lindex $attachments 0] desc ""]]
+        }
         # XEP-0297 as a user-visible forward: the outer body is the
         # XEP-0428 fallback, the inner message is what was forwarded.
         set forward ""
@@ -8626,6 +8774,34 @@ proc StickerNodes {pack att {jid ""}} {
     list $sticker $share
 }
 
+# A sticker's fallback for a reader without XEP-0449, the standard way:
+# the body is the picture's url, and a XEP-0428 <fallback/> for both the
+# XEP-0447 share and the sticker says the whole body stands in for them, so
+# a reader of either (ours, Dino's) draws the share and not the url. In the
+# clear ($oob 1) the url is the sticker's own https one with a XEP-0066
+# <x/> beside it (its <desc/> the sticker's name): body == OOB url is what
+# Conversations, Monal, Gajim and Cheogram draw as a picture. Under OMEMO
+# ($oob 0) it is the aesgcm:// url of an encrypted copy
+# (PrepareStickerFallback), which they draw with no OOB, as their own.
+# Answers {body nodes}: $body and no nodes when $att's url is no such url.
+proc StickerFallbackWire {att body oob} {
+    set url [dict getdef $att url ""]
+    set scheme [expr {$oob ? {^https?://} : {^aesgcm://}}]
+    if {![regexp -nocase $scheme $url]} { return [list $body {}] }
+    set nodes {}
+    if {$oob} {
+        set desc [dict getdef $att desc ""]
+        lappend nodes [j x -ns jabber:x:oob {
+            j url -body $url
+            if {$desc ne ""} { j desc -body $desc }
+        }]
+    }
+    foreach fbFor {urn:xmpp:sfs:0 urn:xmpp:stickers:0} {
+        lappend nodes [j fallback -ns urn:xmpp:fallback:0 -for $fbFor { j body }]
+    }
+    return [list $url $nodes]
+}
+
 # A received message is a XEP-0449 sticker when a <sticker/> rides beside a
 # <file-sharing/> that itself made the row's attachment (not a sourceless
 # share beside an OOB or SIMS link, which would make a sticker of that
@@ -8871,10 +9047,11 @@ proc sfs_hash_key {chatJid author sfsId} {
 
 # XEP-0428 for XEP-0447: a <fallback for='urn:xmpp:sfs:0'/> whose <body/>
 # names no range says the whole body stands in for the share -- the url, for
-# a reader without XEP-0447 -- and is not text to show beside it.
-proc sfs_fallback_is_whole_body {msgNode} {
+# a reader without XEP-0447 -- and is not text to show beside it. $for names
+# another feature's fallback (urn:xmpp:stickers:0, a sticker's).
+proc sfs_fallback_is_whole_body {msgNode {for urn:xmpp:sfs:0}} {
     foreach fb [xsearch $msgNode fallback -ns urn:xmpp:fallback:0] {
-        if {[xsearch $fb -get @for] ne "urn:xmpp:sfs:0"} continue
+        if {[xsearch $fb -get @for] ne $for} continue
         foreach b [xsearch $fb body] {
             if {[xsearch $b -get @start] eq "" && [xsearch $b -get @end] eq ""} {
                 return 1

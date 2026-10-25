@@ -1065,6 +1065,19 @@ is not that hash's first 24 characters. A sticker goes out through
 `message send -sticker` (internal), its nodes as content (`extra`), so it
 rides inside the OMEMO 2 envelope and a retry rebuilds it from the row
 (`StickerNodes`, the attachment's `hashes`, dropped from served rows).
+Since 1.1.3 (2026-10-25, the user seeing our stickers in Conversations as
+bubbles of their names) its wire body is a picture for a client without
+XEP-0449 (`StickerFallbackWire`): in the clear the sticker's https url with
+an OOB `<x/>` (url == body, `<desc/>` the name), under OMEMO the aesgcm://
+url of a copy `PrepareStickerFallback` uploads encrypted per send (bytes
+from `file plain_copy`, else fetched; no OOB, since it would be cleartext),
+both marked XEP-0428 whole-body fallbacks for `urn:xmpp:sfs:0` and
+`urn:xmpp:stickers:0`. An OMEMO sticker is therefore stored unbuilt and sent
+by `RetrySend` once the upload answers (`StickerFallbacks`, memory-only:
+after a restart it uploads again); a failed fetch or upload sends it with
+the name as body, as before. The row's body stays the name, and the receive
+side puts the share's `<desc/>` back as the body of a sticker whose body
+is such a fallback.
 Since 1.0.8 (2026-10-21) a sticker row carries `sticker_pack_uri`
 (chat_message column, STICKER_COLUMNS in place): message.tcl
 `StickerPackUri` of the `<sticker/>`'s pack with its `jid` attribute

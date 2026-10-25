@@ -77,11 +77,13 @@
 #     all the same).
 # tacky stickers send -acc $acc -jid $chat -pack_id $id -sticker_id $sid
 #                                                -> the row's timestamp
-#     `message send` with the sticker: the body is its name, and beside it
-#     the <sticker pack=.../> and a XEP-0447 <file-sharing/> built from the
-#     pack's item (message.tcl StickerNodes), content that rides inside the
-#     OMEMO envelope in an encrypted chat; stored, retried and confirmed as
-#     every send is.
+#     `message send` with the sticker: the <sticker pack=.../> and a
+#     XEP-0447 <file-sharing/> built from the pack's item (message.tcl
+#     StickerNodes), content that rides inside the OMEMO envelope in an
+#     encrypted chat, and a body that is the picture for a reader without
+#     stickers (message.tcl StickerFallbackWire: the url and an OOB in the
+#     clear, an encrypted copy's aesgcm:// url under OMEMO), the row's body
+#     the sticker's name; stored, retried and confirmed as every send is.
 #
 # tacky listen stickers <PacksChanged>   ;# -acc $acc
 #

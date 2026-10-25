@@ -114,6 +114,10 @@ proc st_answer {iq {type result} {script {}}} {
 proc st_changed {} {
     llength [lsearch -all -index 1 $::_emitted <PacksChanged>]
 }
+# The stored bodies of $jid's rows, oldest first.
+proc st_bodies {jid} {
+    lmap r [$::_client message messagestore rows $jid] { dict get $r body }
+}
 proc st_latest {jid} {
     dict get [$::_client message messagestore get latest $jid] messages
 }
@@ -362,7 +366,7 @@ test stickers-image-info-reads-the-headers {PNG, WebP (lossy, lossless, extended
 
 # -- sending and receiving -------------------------------------------------------
 
-test stickers-send-puts-the-sticker-on-the-wire-and-the-row {send writes the sticker message the XEP shows -- the name as body, <sticker pack/>, and the share with media type, desc, size, dimensions, hash and url-data -- and stores it as a sticker row} \
+test stickers-send-puts-the-sticker-on-the-wire-and-the-row {send writes the sticker message the XEP shows -- <sticker pack/> and the share with media type, desc, size, dimensions, hash and url-data -- with the url as body, an OOB naming it and XEP-0428 fallbacks for the share and the sticker, and stores it as a sticker row with its name as body} \
     {*}$common -body {
         $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
         set ts [tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID \
@@ -374,10 +378,17 @@ test stickers-send-puts-the-sticker-on-the-wire-and-the-row {send writes the sti
         list [xsearch $st body -get body] [::tacky::core::xml::write [lindex [xsearch $st sticker] 0]] \
             [::tacky::core::xml::write $fs] [expr {[dict get $row timestamp] == $ts}] \
             [dict get $row sticker] [dict get $row sticker_pack] [dict get $row content caption] \
-            [dict get $att url] [dict get $att type] [dict get $att width] [dict exists $att hashes]
-    } -result [list 😘 "<sticker xmlns='urn:xmpp:stickers:0' pack='$XEP_ID'/>" \
+            [dict get $att url] [dict get $att type] [dict get $att width] [dict exists $att hashes] \
+            [lmap x [xsearch $st x -ns jabber:x:oob] {::tacky::core::xml::write $x}] \
+            [lmap f [xsearch $st fallback -ns urn:xmpp:fallback:0] {::tacky::core::xml::write $f}] \
+            [llength [xsearch $st reference]] [lindex [st_bodies alice@example.com] end]
+    } -result [list https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png "<sticker xmlns='urn:xmpp:stickers:0' pack='$XEP_ID'/>" \
         "<file-sharing xmlns='urn:xmpp:sfs:0'><file xmlns='urn:xmpp:file:metadata:0'><media-type>image/png</media-type><desc>😘</desc><size>67016</size><dimensions>512x512</dimensions><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY=</hash></file><sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png'/></sources></file-sharing>" \
-        1 1 $XEP_ID 😘 https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png image 512 0]
+        1 1 $XEP_ID 😘 https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png image 512 0 \
+        [list "<x xmlns='jabber:x:oob'><url>https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png</url><desc>😘</desc></x>"] \
+        [list "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body/></fallback>" \
+            "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:stickers:0'><body/></fallback>"] \
+        0 😘]
 
 test stickers-send-refuses-what-the-account-lacks {a pack or a sticker the account does not hold is the error, and nothing is stored or sent} \
     {*}$common -body {
@@ -388,7 +399,7 @@ test stickers-send-refuses-what-the-account-lacks {a pack or a sticker the accou
             [expr {[llength [$::_client conn get_written]] - $n}] [llength [st_latest alice@example.com]]
     } -result {1 1 0 0}
 
-test stickers-a-pending-sticker-is-resent-as-a-sticker {a sticker row still pending is retried with its <sticker/> and share, and no OOB or SIMS} \
+test stickers-a-pending-sticker-is-resent-as-a-sticker {a sticker row still pending, one stored before the fallback too, is retried with its <sticker/> and share, its url as body with the OOB and the fallbacks, and no SIMS} \
     {*}$common -body {
         $::_client message messagestore store [list [dict create \
             timestamp 100 chat_jid alice@example.com from_jid user@test.example.com/res body 😘 \
@@ -399,9 +410,12 @@ test stickers-a-pending-sticker-is-resent-as-a-sticker {a sticker row still pend
         $::_client message RetryPending
         set st [lindex [$::_client conn get_written] end]
         list [xsearch $st sticker -get @pack] [xsearch $st file-sharing file hash -get body] \
-            [xsearch $st file-sharing sources url-data -get @target] [llength [xsearch $st x]] \
-            [llength [xsearch $st reference]] [xsearch $st body -get body]
-    } -result {P1 AAAA https://h.example/k.png 0 0 😘}
+            [xsearch $st file-sharing sources url-data -get @target] \
+            [xsearch $st x -ns jabber:x:oob url -get body] [xsearch $st x -ns jabber:x:oob desc -get body] \
+            [lmap f [xsearch $st fallback -ns urn:xmpp:fallback:0] {xsearch $f -get @for}] \
+            [llength [xsearch $st reference]] [xsearch $st body -get body] \
+            [lindex [st_bodies alice@example.com] end]
+    } -result {P1 AAAA https://h.example/k.png https://h.example/k.png 😘 {urn:xmpp:sfs:0 urn:xmpp:stickers:0} 0 https://h.example/k.png 😘}
 
 test stickers-received-sticker-is-a-sticker-row {a message with <sticker/> beside a <file-sharing/> is a sticker row with its pack and the share as its attachment; a share alone, or a <sticker/> alone, is not} \
     {*}$common -body {
@@ -673,6 +687,48 @@ test stickers-a-sourceless-share-beside-oob-is-no-sticker {a <sticker/> beside a
 
 
 # -- pack URIs, previews, the catalogue and new packs (1.0.8) -------------------
+
+test stickers-a-fallback-body-is-no-caption {a sticker whose body is a XEP-0428 fallback (the url with an OOB, as ours goes out; or one marked for the sticker alone) is a sticker row whose body is its share's desc, and its attachment the share's one file; our own send read back is the same row} \
+    {*}$common -body {
+        set share {<file-sharing xmlns='urn:xmpp:sfs:0'><file xmlns='urn:xmpp:file:metadata:0'><media-type>image/png</media-type><desc>😘</desc><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>ID</hash></file><sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://download.montague.lit/ID.png'/></sources></file-sharing>}
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id f1 {
+            j body -body https://download.montague.lit/f1.png
+            j x -ns jabber:x:oob { j url -body https://download.montague.lit/f1.png; j desc -body 😘 }
+            j sticker -ns urn:xmpp:stickers:0 -pack P1
+            j #as-is [::tacky::core::xml::parse [string map {ID f1} $share]]
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:stickers:0 { j body }
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id f2 {
+            j body -body https://download.montague.lit/f2.png
+            j sticker -ns urn:xmpp:stickers:0 -pack P1
+            j #as-is [::tacky::core::xml::parse [string map {ID f2} $share]]
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:stickers:0 { j body }
+        }]
+        # Ours, as stickers send wrote it, fed back as the peer's.
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
+        tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID \
+            -sticker_id gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY=
+        set ours [lindex [$::_client conn get_written] end]
+        dict set ours attrs from alice@example.com/phone
+        dict set ours attrs id f3
+        dict unset ours attrs to
+        set ours [dict replace $ours children [lmap c [dict get $ours children] {
+            if {[dict get $c tag] eq "origin-id"} continue
+            set c
+        }]]
+        $::_client conn feed $ours
+        set rows [lmap r [st_latest alice@example.com] {
+            if {[dict get $r is_outgoing]} continue
+            set r
+        }]
+        list [st_bodies alice@example.com] [lmap r $rows {
+            list [dict get $r sticker] [dict get $r content caption] \
+                [llength [dict get $r content attachments]] \
+                [file tail [dict get [lindex [dict get $r content attachments] 0] url]]
+        }]
+    } -result {{😘 😘 😘 😘} {{1 😘 1 f1.png} {1 😘 1 f2.png} {1 😘 1 sticker_marsey_kiss.png}}}
+
 
 # A sticker message as a peer sends it: the body, the <sticker/> with
 # $attrs ({pack P jid J node N}, each optional) and the XEP-0447 share.

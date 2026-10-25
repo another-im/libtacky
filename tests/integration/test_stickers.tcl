@@ -170,6 +170,48 @@ namespace eval ::test::stickers_int {
             lassign [call stickers fetch_pack -acc $JULIET -uri [dict get $m sticker_pack_uri]] fok preview
             list $cok [dict get $m sticker_pack] [expr {[dict get $m sticker_pack_uri] eq [dict get $p uri]}] \
                 [string match "xmpp:romeo@example.local?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=*" [dict get $p uri]] \
-                $fok [expr {[dict get $preview id] eq $id}] [lmap s [dict get $preview stickers] { dict get $s name }]
-        } -result {ok * 1 1 ok 1 {rose s2}} -match glob
+                $fok [expr {[dict get $preview id] eq $id}] [lmap s [dict get $preview stickers] { dict get $s name }] \
+                [dict get $m content caption] [dict get $m encryption]
+        } -result {ok * 1 1 ok 1 {rose s2} rose {}} -match glob
+
+    # Under OMEMO the body a client without stickers reads is the aesgcm://
+    # url of a copy romeo uploads encrypted for the send (the user,
+    # 2026-10-25: Conversations showed our stickers as their names); juliet,
+    # who has stickers, gets the sticker with its pack's https url and its
+    # name, the fallback dropped.
+    test stickers-int-encrypted-sticker-goes-with-a-picture-fallback {an OMEMO sticker from romeo arrives as a sticker row with the pack's https url and its name as caption, and the readable record of his send holds the aesgcm:// body and the fallbacks} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set dir [images enc 1]
+            lassign [call stickers create_pack -acc $ROMEO -name "Sealed" \
+                -files [list [dict create path [file join $dir s1.png] name tulip]]] cok id
+            if {$cok ne "ok"} { error "create_pack: $id" }
+            set p [lindex [lmap q [tacky stickers packs -acc $ROMEO] {
+                if {[dict get $q id] ne $id} continue; set q }] 0]
+            set var [namespace current]::arrived
+            set $var ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[dict getdef $m sticker 0]} { set $var $m }
+            }} $var]]
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 1
+            set ts [tacky stickers send -acc $ROMEO -jid $JULIET -pack_id $id \
+                -sticker_id [dict get [lindex [dict get $p stickers] 0] id]]
+            wait_var $var [expr {3 * $::test::stickers_int::TIMEOUT}]
+            tacky unlisten $tag
+            set m [set $var]
+            set ours [lindex [lmap r [[tacky client $ROMEO] message messagestore rows $JULIET] {
+                if {[dict get $r timestamp] != $ts} continue; set r }] 0]
+            # The readable record, as stored (the stanza without its
+            # stream's namespace): its body and the markers beside it.
+            set raw [dict get $ours raw_xml]
+            regexp {<body>([^<]*)</body>} $raw -> rawBody
+            set url [dict get [lindex [dict get $m content attachments] 0] url]
+            list [dict get $m encryption] [dict get $m content caption] \
+                [string match "https://127.0.0.1:*/upload/*" $url] \
+                [string match "aesgcm://127.0.0.1:*/upload/*/sticker.png#*" $rawBody] \
+                [regexp -all -inline {for='urn:xmpp:[a-z]+:0'} $raw] \
+                [string match *jabber:x:oob* $raw] [dict get $ours body]
+        } -result {omemo tulip 1 1 {for='urn:xmpp:sfs:0' for='urn:xmpp:stickers:0'} 0 tulip}
 }
