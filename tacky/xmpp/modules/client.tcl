@@ -942,6 +942,12 @@ snit::type tacky_client {
         # handler for (mucsub.tcl).
         if {[$mucsub OnMessage $stanza]} return
         if {[$pubsub OnMessage $stanza]} return
+        # A Matrix gateway's room event or <sent/> (matrix.tcl): opened and
+        # handed to message, before OMEMO, whose EME notice it would be, and
+        # before calls, since a Matrix call's signalling is an event the
+        # matrix module opens and hands to the call module itself
+        # (matrixcall.tcl), never JMI on the stream.
+        if {$matrix ne "" && [$matrix OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).
@@ -949,9 +955,6 @@ snit::type tacky_client {
         # A Telegram secret chat's offline nudge (mtproto.tcl): an event,
         # never a text row.
         if {$mtproto ne "" && [$mtproto OnMessage $stanza]} return
-        # A Matrix gateway's room event or <sent/> (matrix.tcl): opened and
-        # handed to message, before OMEMO, whose EME notice it would be.
-        if {$matrix ne "" && [$matrix OnMessage $stanza]} return
         if {[$omemo OnMessage $stanza]} return
 
         $message OnMessage $stanza

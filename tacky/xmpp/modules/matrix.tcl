@@ -163,6 +163,10 @@ snit::type tacky_matrix {
     # gateway items in processing order (inbox keys), and 1 while one runs
     variable Working 0
     variable TickTimer ""
+    # The Matrix call driver (matrixcall.tcl), "" on a client with no calls.
+    variable Driver ""
+    # domain -> 1 when the gateway carries calls (urn:tacky:matrix-e2e:0#calls).
+    variable GwCalls
     # The `after` ids still to run (Later), cancelled with the module.
     variable Afters {}
 
@@ -178,8 +182,12 @@ snit::type tacky_matrix {
         set SendQ [dict create]
         set SendBusy [dict create]
         set Sas [dict create]
+        set GwCalls [dict create]
         set Crypto [expr {![catch {package require tacky::olm}]}]
         $self Load
+        if {[$client has calls]} {
+            set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]
+        }
         set ns $::tacky::xmpp::client::matrix::NS
         $client iq handler set $ns [mymethod OnIq]
         $client bus subscribe $self <Ready> [mymethod OnReady]
@@ -203,6 +211,7 @@ snit::type tacky_matrix {
     destructor {
         catch {$client iq unhandler set $::tacky::xmpp::client::matrix::NS}
         catch {$client bus unsubscribe $self}
+        if {$Driver ne ""} { catch {$Driver destroy} }
         if {$TickTimer ne ""} { after cancel $TickTimer }
         foreach id $Afters { after cancel $id }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
@@ -413,10 +422,12 @@ snit::type tacky_matrix {
 
     method OnDisco {domain stanza} {
         set has 0
+        set calls 0
         if {[xsearch $stanza -get @type] eq "result"} {
             set feat 0
             foreach f [xsearch $stanza query feature -gather @var] {
                 if {$f eq $::tacky::xmpp::client::matrix::NS} { set feat 1 }
+                if {$f eq "$::tacky::xmpp::client::matrix::NS#calls"} { set calls 1 }
             }
             set ident 0
             xsearch $stanza query identity -script n {
@@ -427,7 +438,91 @@ snit::type tacky_matrix {
             set has [expr {$feat && $ident}]
         }
         dict set Gw $domain $has
-        if {$has} { $self Start }
+        dict set GwCalls $domain [expr {$has && $calls}]
+        if {$has} {
+            $self Start
+            # The gateway's chats are callable now (or not): their rows
+            # say so.
+            foreach jid [$self ChatsOn $domain] {
+                catch {$client chatlist EmitIfChat $jid}
+            }
+        }
+    }
+
+    # The 1:1 chats on DOMAIN this device knows: the rooms' JIDs and the
+    # roster's contacts there.
+    method ChatsOn {domain} {
+        set out {}
+        dict for {j r} $JidRoom {
+            if {![catch {jid domain $j} d] && $d eq $domain} { lappend out $j }
+        }
+        catch {
+            foreach item [$client roster get] {
+                set j [dict get $item jid]
+                if {![catch {jid domain $j} d] && $d eq $domain} { lappend out $j }
+            }
+        }
+        lsort -unique $out
+    }
+
+    # Whether CHAT can be rung: a Matrix 1:1 chat whose gateway carries
+    # calls (the feature `urn:tacky:matrix-e2e:0#calls`), on a client with
+    # the call module and a media backend that carries audio calls. The
+    # chat list's `callable` (chatlist.tcl) reads it beside the peer's caps.
+    method Callable {chat} {
+        if {$Driver eq "" || ![$self Enabled] || ![$self IsMatrix $chat]} { return 0 }
+        set b [Bare $chat]
+        if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
+        if {![dict getdef $GwCalls [jid domain $b] 0]} { return 0 }
+        expr {![catch {::tacky::media capability audioCalls} a] && $a}
+    }
+
+    # The call driver's entry (calls.tcl's seam: `matrix Calls Jmi|Jingle|
+    # Refused|GatheringDone`).
+    method Calls {args} {
+        if {$Driver eq ""} { error "matrix calls: this client has no call module" }
+        $Driver {*}$args
+    }
+
+    # The peer's MXID in a DM: the room's other member when the room is
+    # known, else read off the chat's JID, which the gateway makes of the
+    # MXID (u%srv@G, the localpart XEP-0106-escaped: the design's §2.1);
+    # "" for a JID of no such shape.
+    method PeerMxid {chat} {
+        set b [Bare $chat]
+        set room [dict getdef $JidRoom $b ""]
+        if {$room ne ""} {
+            set own [$self OwnMxid]
+            foreach {m ms} [dict getdef [$self Get room/$room] members {}] {
+                if {$m ne $own} { return $m }
+            }
+        }
+        if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
+        set node $e(username)
+        set at [string last % $node]
+        if {$at < 1 || $at == [string length $node] - 1} { return "" }
+        set user [string map {{\20} { } {\22} {"} {\26} & {\27} ' {\2f} / {\3a} : {\3c} < {\3e} > {\40} @ {\5c} {\\}} \
+            [string range $node 0 $at-1]]
+        return "@$user:[string range $node $at+1 end]"
+    }
+
+    # A room event of the driver's (an m.call.* event): queued to the chat,
+    # Megolm-encrypted when the room is, the plain <event/> otherwise.
+    method SendEvent {chat etype content} {
+        $self Enqueue [Bare $chat] [dict create kind event oid [clock microseconds] \
+            type $etype content $content]
+    }
+
+    # An m.call.* event opened (plain or out of Megolm) handed to the call
+    # driver; the archive's and a decryption in place are history, not a
+    # ring.
+    method CallEvent {chat room f etype content stanza ctx} {
+        if {$Driver eq "" || $ctx in {archive inplace}} return
+        if {[string match {*\?join} $chat]} {
+            jlog debug "matrix: a call event in a room ignored (1:1 calls only)"
+            return
+        }
+        $Driver OnEvent [Bare $chat] $room [dict get $f sender] $etype $content $stanza
     }
 
     # Registration and the queue, once a gateway is known and the session up.
@@ -2204,6 +2299,10 @@ snit::type tacky_matrix {
                 if {$ctx ne "archive"} { $self SasRoom $chat $room $f $etype $content }
                 return ""
             }
+            m.call.* {
+                if {$content ne ""} { $self CallEvent $chat $room $f $etype $content $stanza $ctx }
+                return ""
+            }
         }
         return ""
     }
@@ -2347,6 +2446,10 @@ snit::type tacky_matrix {
             m.room.message {}
             m.key.verification.* {
                 if {$ctx ne "archive"} { $self SasRoom $chat $room $f $etype $c }
+                return ""
+            }
+            m.call.* {
+                if {$c ne ""} { $self CallEvent $chat $room $f $etype $c $stanza $ctx }
                 return ""
             }
             default { return "" }

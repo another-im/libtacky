@@ -18,3 +18,5 @@ package ifneeded tacky::sessionrig 0.1 [list source [file join $dir session_rig.
 package ifneeded tacky::omemov2standin 0.1 [list source [file join $dir omemo_v2_standin.tcl]]
 # A stand-in for tacky::olm (ext/olm, the Matrix crypto binding) until it is merged.
 package ifneeded tacky::matrixolmstandin 0.1 [list source [file join $dir matrix_olm_standin.tcl]]
+# The Matrix suites' fixture: the fake gateway and the scripted peer.
+package ifneeded tacky::matrixfixture 0.1 [list source [file join $dir matrix_fixture.tcl]]

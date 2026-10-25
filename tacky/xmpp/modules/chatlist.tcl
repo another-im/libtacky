@@ -545,7 +545,7 @@ snit::type tacky_chatlist {
         # A call goes to a bare JID and one of its devices answers: a room
         # has no device, and a MUC PM has a nick where the device would be.
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
-        dict set entry callable [expr {$direct ? [$client caps callable $chatJid] : 0}]
+        dict set entry callable [expr {$direct ? [$self Callable $chatJid] : 0}]
         if {$direct} { set Callable($chatJid) [dict get $entry callable] }
         # A gateway's user whose caps or gateway carry Telegram secret chats
         # (mtproto.tcl Capable): a front end offers to start one.
@@ -882,7 +882,7 @@ snit::type tacky_chatlist {
         set shown [list "" 0]
         if {[info exists Shown($bare)]} { set shown $Shown($bare) }
         set now [list [$self ShowOf $bare] [$client presence idle -jid $bare]]
-        set callable [$client caps callable $bare]
+        set callable [$self Callable $bare]
         if {$callable == $was && $now eq $shown} return
         # Kept for a JID that turns out to be no chat as well, so a
         # stranger's next presence with the same show is not looked up
@@ -890,6 +890,14 @@ snit::type tacky_chatlist {
         set Callable($bare) $callable
         set Shown($bare) $now
         $self EmitIfChat $bare
+    }
+
+    # Whether a 1:1 chat can be rung: the peer's caps carry the Jingle call
+    # features, or it is a Matrix chat whose gateway carries calls
+    # (matrix.tcl callable, matrixcall.tcl).
+    method Callable {bare} {
+        if {[$client caps callable $bare]} { return 1 }
+        expr {[$client has matrix] && ![catch {$client matrix Callable $bare} m] && $m == 1}
     }
 
     method EmitIfChat {chatJid} {
