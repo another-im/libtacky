@@ -346,3 +346,304 @@ test callstate-tiers-lock-from-call-destroys-the-call-clients \
         t storage lock
         list [t storage state] [expr {[info commands $a] eq ""}]
     } -result {locked 1}
+
+# -- Closing the main tier again (`storage close_main`, 2026-10-25) ------------
+#
+# The host drops the main tier's key when the device locks: the clients go
+# back to their call tier, and what comes meanwhile is sealed in accounts.db
+# (modules/callinbox.tcl) for the next full client to file.
+
+# What tacky_type emits, kept as {module event args...}.
+proc closetest_capture {} {
+    set ::closetest_events {}
+    catch {rename ::tacky {}}
+    proc ::tacky {verb args} {
+        if {$verb eq "emit"} { lappend ::closetest_events $args }
+    }
+}
+
+proc closetest_events {module event} {
+    set out {}
+    foreach e $::closetest_events {
+        if {[lindex $e 0] eq $module && [lindex $e 1] eq $event} {
+            lappend out [lrange $e 2 end]
+        }
+    }
+    return $out
+}
+
+proc closetest_chat {to from id body} {
+    j message -from $from -to $to/res -type chat -id $id { j body -body $body }
+}
+
+# The rows of a chat in the account's full client, as {body timestamp
+# remote_status}.
+proc closetest_rows {jid peer} {
+    set out {}
+    foreach m [[t client $jid] message messagestore rows $peer] {
+        lappend out [list [dict get $m body] [dict get $m timestamp] [dict get $m remote_status]]
+    }
+    return $out
+}
+
+# The suites' peers are strangers to the roster; the stranger rule
+# (message.tcl StrangerBlocked) would drop them before the history.
+proc closetest_open {K1 K2} {
+    t storage unlock -key $K1 -mainKey $K2
+    t setting set -key messages_from_strangers -value 1
+}
+
+# A close waiting on a call looks again at once in this suite.
+set ::tacky_storage::CLOSE_MAIN_RETRY_MS 10
+
+proc closetest_inbox {jid} {
+    ::tacky::callinbox::count [t storage store] $jid
+}
+
+test closemain-closes-the-main-tier-and-rebuilds-call-clients \
+    {close_main from unlocked drops the main key, leaves the store in call, emits <Locked> -reason main and builds every enabled account again in its call tier, connected} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set before [list [t storage state] [callstate_tiers alice@example.com bob@example.com]]
+        closetest_capture
+        set r [t storage close_main]
+        list $before $r [t storage state] [t storage status] [dict get [t storage lock_info] tier] \
+            [string length [t storage rawkey]] [expr {[t storage callkey] ne ""}] \
+            [callstate_tiers alice@example.com bob@example.com] \
+            [[t client alice@example.com] conn get_connects] \
+            [closetest_events storage <Locked>]
+    } -result {{unlocked {full full}} {closed 1 pending {}} call call call 0 1 {call call} 1 {{-reason main}}}
+
+test closemain-from-call-is-done-and-refused-elsewhere \
+    {close_main from call answers closed; on a locked store it is refused, and on a store that is not split too} \
+    {*}$tiers_env -body {
+        set locked [catch {t storage close_main} e1]
+        t storage unlock -key $K1
+        set fromCall [t storage close_main]
+        list $locked $e1 $fromCall
+    } -result {1 {storage is not unlocked} {closed 1 pending {}}}
+
+test closemain-refused-on-a-store-not-split \
+    {a store that was never split has no tier to keep: close_main is refused and nothing changes} \
+    {*}$callstate_env -body {
+        t storage encrypt -passphrase pw
+        list [catch {t storage close_main} err] $err [t storage state]
+    } -result {1 {storage is not split} unlocked}
+
+test closemain-waits-for-a-live-call \
+    {with a call ringing close_main answers pending call and closes by itself once the call has ended} \
+    {*}$tiers_env -body {
+        set ::tacky_storage::CLOSE_MAIN_RETRY_MS 10
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set sid [$a calls start -to carol@example.com]
+        set r [t storage close_main]
+        set during [list [t storage state] [t storage closeMainPending] [$a tier]]
+        $a calls hangup -sid $sid
+        after 60
+        update
+        list $r $during [t storage state] [t storage closeMainPending] \
+            [callstate_tiers alice@example.com]
+    } -result {{closed 0 pending call} {unlocked 1 full} call 0 call}
+
+test closemain-waits-for-a-transfer \
+    {a file on its way keeps the main tier open: close_main answers pending transfer} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set id [$a file NewTransfer upload https://upload.example.com/x]
+        set r [t storage close_main]
+        set st [t storage state]
+        t storage close_main -cancel 1
+        list $r $st [t storage closeMainPending]
+    } -result {{closed 0 pending transfer} unlocked 0}
+
+test closemain-cancel-and-unlock-drop-a-waiting-close \
+    {close_main -cancel 1 drops a close waiting on a call, and the store stays unlocked after the call ends} \
+    {*}$tiers_env -body {
+        set ::tacky_storage::CLOSE_MAIN_RETRY_MS 10
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set sid [$a calls start -to carol@example.com]
+        t storage close_main
+        set c [t storage close_main -cancel 1]
+        $a calls hangup -sid $sid
+        after 60
+        update
+        list $c [t storage closeMainPending] [t storage state]
+    } -result {{closed 0 pending {}} 0 unlocked}
+
+test closemain-a-message-in-the-call-tier-is-sealed-and-filed-after-the-unlock \
+    {a chat message to the call tier is sealed into accounts.db before anything acks it, unreadable there, told as notify <Sealed>, and filed into the history at its arrival once the main tier opens; the rows go} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set durables [$c conn get_durables]
+        set t0 [clock microseconds]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone m1 "sealed words"]
+        set t1 [clock microseconds]
+        # Committed in the frame that handled it: the ack (Durable) only runs
+        # from the event loop, after.
+        set rows [::tacky::callinbox::rows [t storage store] alice@example.com]
+        set acked [expr {[$c conn get_durables] - $durables}]
+        set clear [expr {[string first "sealed words" [lindex $rows 1]] >= 0}]
+        set notices [closetest_events notify <Sealed>]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        set filed [closetest_rows alice@example.com peer@example.com]
+        lassign [lindex $filed 0] body ts
+        list [expr {[llength $rows] / 2}] $acked $clear $notices \
+            [llength $filed] $body [expr {$ts >= $t0 && $ts <= $t1}] \
+            [closetest_inbox alice@example.com]
+    } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
+
+test closemain-a-receipt-in-the-call-tier-moves-the-sent-message \
+    {a delivery receipt the call tier kept marks our send delivered once the main tier opens, and tells no notice} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t message send -acc alice@example.com -chat peer@example.com -body hi
+        set oid [dict get [lindex [[t client alice@example.com] message messagestore rows peer@example.com] 0] own_id]
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -type chat -from peer@example.com/phone -to alice@example.com/res {
+            j received -ns urn:xmpp:receipts -id $oid
+        }]
+        set kept [closetest_inbox alice@example.com]
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        list $kept [closetest_events notify <Sealed>] \
+            [lindex [lindex [closetest_rows alice@example.com peer@example.com] 0] 2]
+    } -result {1 {} delivered}
+
+test closemain-our-own-sent-carbon-is-kept-but-tells-nothing \
+    {a carbon of our own send from another device is kept and filed, with no notice} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to peer@example.com -type chat -id cs1 {
+                        j body -body "from my laptop"
+                    }
+                }
+            }
+        }]
+        set kept [closetest_inbox alice@example.com]
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        list $kept [closetest_events notify <Sealed>] \
+            [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }]
+    } -result {1 {} {{from my laptop}}}
+
+test closemain-close-and-open-again-and-again \
+    {close_main and unlock -mainKey cycle: each spell's message is kept and filed, in order} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        set out {}
+        foreach n {1 2 3} {
+            lappend out [dict get [t storage close_main] closed]
+            set c [callstate_ready alice@example.com]
+            $c conn feed [closetest_chat alice@example.com peer@example.com/phone c$n "spell $n"]
+            after 2
+            t storage unlock -mainKey $K2
+            lappend out [lindex [callstate_tiers alice@example.com] 0]
+            callstate_ready alice@example.com
+        }
+        list $out [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }] \
+            [closetest_inbox alice@example.com]
+    } -result {{1 full 1 full 1 full} {{spell 1} {spell 2} {spell 3}} 0}
+
+test closemain-without-an-inbox-key-the-call-tier-drops-as-before \
+    {an account with no public key in accounts.db has its message dropped, as before the inbox, and nothing is told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        set cs [t storage store]
+        $cs commit [list [::tacky::core::storage::op_module_delete \
+            [$cs account_find alice@example.com] callinbox pub]]
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone k1 "lost"]
+        list [closetest_inbox alice@example.com] [closetest_events notify <Sealed>]
+    } -result {0 {}}
+
+test closemain-the-inbox-cap-drops-past-it \
+    {past MAX_ROWS the call tier drops as before; the rows below the cap are kept} \
+    {*}$tiers_env -body {
+        set ::tacky::callinbox::MAX_ROWS 2
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        foreach n {1 2 3} {
+            $c conn feed [closetest_chat alice@example.com peer@example.com/phone q$n "n$n"]
+        }
+        set kept [closetest_inbox alice@example.com]
+        set ::tacky::callinbox::MAX_ROWS 50000
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        list $kept [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }]
+    } -result {2 {n1 n2}}
+
+test closemain-a-row-at-or-below-the-done-mark-is-only-deleted \
+    {rows a crashed replay committed but did not delete are not filed twice} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone d1 "once"]
+        set rows [::tacky::callinbox::rows [t storage store] alice@example.com]
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        # The rows put back as if the delete had not happened.
+        set cs [t storage store]
+        set acc [$cs account_find alice@example.com]
+        $cs commit [list [::tacky::core::storage::op_module_put $acc callinbox [lindex $rows 0] [lindex $rows 1]]]
+        [t client alice@example.com] CallInboxReplay
+        list [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }] \
+            [closetest_inbox alice@example.com]
+    } -result {once 0}
+
+test closemain-what-a-sealed-message-tells \
+    {notify <Sealed> is told of a 1:1, a room's private message and a room's message with a body or an encrypted payload, and of nothing else} \
+    -body {
+        set own alice@example.com/res
+        set cases [list \
+            [j message -from Bob@Example.com/phone -type chat { j body -body hi }] {} \
+            [j message -from room@muc.example.com/Ann -type chat {
+                j body -body psst
+                j x -ns http://jabber.org/protocol/muc#user
+            }] {} \
+            [j message -from room@muc.example.com/Ann -type groupchat { j body -body all }] {} \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl { j header -sid 1; j payload -body AAAA }
+            }] {} \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1 }
+            }] {} \
+            [j message -from bob@example.com/phone -type chat { j received -ns urn:xmpp:receipts -id x }] {} \
+            [j message -from bob@example.com/phone -type chat { j composing -ns http://jabber.org/protocol/chatstates }] {} \
+            [j message -from bob@example.com/phone -type headline { j body -body ad }] {} \
+            [j message -from alice@example.com -type chat { j body -body mine }] {} \
+            [j message -from bob@example.com/phone -type chat { j body -body copy }] sent]
+        lmap {m carbon} $cases { ::tacky::callinbox::notice $m $own $carbon }
+    } -result [list \
+        {chat bob@example.com nick {} kind chat encrypted 0} \
+        {chat room@muc.example.com nick Ann kind pm encrypted 0} \
+        {chat room@muc.example.com nick Ann kind groupchat encrypted 0} \
+        {chat bob@example.com nick {} kind chat encrypted 1} \
+        {} {} {} {} {} {}]

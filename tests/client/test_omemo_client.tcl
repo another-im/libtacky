@@ -1514,3 +1514,49 @@ test omemo-client-legacy-key-exchange-is-no-notice-under-legacy {under mode lega
         ::test::omemoclient::settleClient
         list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {{} hello}
+
+# The call inbox (modules/callinbox.tcl): an OMEMO message that came while
+# the main tier was closed is kept sealed by the call tier, which has no
+# OMEMO and cannot read it; the account's next full client opens the row and
+# decrypts it then, once, through its own dispatch, and the copy the archive
+# or a resumed stream hands over again is a duplicate, not a second message
+# nor an unreadable one. accounts.db is a store of its own here.
+set ::test::omemoclient::calls [tacky_store ::omemoclient_calls]
+::omemoclient_calls account_id $::test::omemoclient::JBARE
+
+set ::test::omemoclient::inbox [tacky_env \
+    -mock conn -capture-emit 1 \
+    -backend-client {-host capulet.lit -port 5222
+                  -username juliet -password pass -resource balcony
+                  -call-store ::omemoclient_calls} \
+    -extra-setup {
+        omemo_fake_server create srv
+        omemo_client_probe create probe -client c
+        set ::R [omemo_peer $::test::omemoclient::ROMEO $::test::omemoclient::RDEV]
+    } -extra-cleanup {
+        catch {$::R destroy}
+        unset -nocomplain ::R
+        catch {probe destroy}
+        catch {srv destroy}
+    }]
+
+test omemo-client-a-sealed-message-decrypts-once-after-the-promotion \
+    {an OMEMO message the call tier kept is decrypted by the next full client and filed once; the same message coming again is a duplicate} \
+    {*}$::test::omemoclient::inbox -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        set m [::test::omemoclient::romeoSends "kept while closed"]
+        set sealed [::tacky::callinbox::seal ::omemoclient_calls \
+            $::test::omemoclient::JBARE $m [clock microseconds]]
+        set row [lindex [::tacky::callinbox::rows ::omemoclient_calls $::test::omemoclient::JBARE] 1]
+        set before [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+        c CallInboxReplay
+        ::test::omemoclient::settleClient
+        set after [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+        c conn feed $m
+        ::test::omemoclient::settleClient
+        list $sealed [expr {[string first "kept while closed" $row] >= 0}] $before $after \
+            [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
+            [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
+    } -result {{} 0 {} {{kept while closed}} {{kept while closed}} 0}

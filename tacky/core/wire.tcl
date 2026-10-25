@@ -512,6 +512,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}
+        storage/close_main      {dict {closed bool pending string}}
 
 
         conn/<State>            {dict {retry_in int attempt int}}
@@ -551,6 +552,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         chatlist/<Item>         {dict {item chat_entry}}
         notify/<Notify>         {dict {timestamp int nick string unread int mention bool}}
         notify/<Settings>       {dict {muted bool mentions bool}}
+        notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int}}
         blocking/<Changed>      {dict {list list}}
         ephemeral/<TimerChanged> {dict {seconds int}}
         polls/<Updated>         {dict {poll poll}}

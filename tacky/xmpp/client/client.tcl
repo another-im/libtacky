@@ -735,8 +735,8 @@ snit::type tacky_type {
     # roster fetch, the archive walk, OMEMO's device lists), and calls.tcl
     # ends every call on a fresh <Ready>, so there is no in-place upgrade
     # that keeps a call. A client with no call is destroyed and built full
-    # at once (its new session's archive walk catches up on what the call
-    # tier dropped); one with a call up keeps its call-tier session until
+    # at once (it files what the call tier kept sealed, modules/callinbox.tcl,
+    # and its new session's archive walk catches up on the rest); one with a call up keeps its call-tier session until
     # the last of its calls is over, and is built full then. The person
     # sees the messages of every other account at once, and those of the
     # account on the call when the call ends.
@@ -849,6 +849,52 @@ snit::type tacky_type {
         if {$jid in [$self account list -enabled 1]} { $client connect }
     }
 
+    # -- closing the main tier again ------------------------------------
+    #
+    # `storage close_main` (the user's ruling of 2026-10-25: the messages'
+    # key is dropped whenever the device locks, and asked for again at the
+    # next show): the reverse of PromoteClients. Every client goes the way
+    # `lock` takes it -- its burst committed and acked first, so what the
+    # server was told is stored is -- and once the storage module has
+    # dropped the main tier's key each account is built again in its call
+    # tier and connected (`connect`), where what comes is sealed for the
+    # next full client (modules/callinbox.tcl). Not while anything would be
+    # cut: a call, ringing ones included, on any client of either tier,
+    # or a file on its way in either direction (MainTierBusy); the storage
+    # module looks again until nothing is.
+
+    # Why the main tier cannot be closed now: `call`, `transfer`, or "" for
+    # nothing in the way. A transfer is an HTTP upload or download of the
+    # file module (its live entries) or a direct one (jinglefile's sessions,
+    # an offer not yet answered included); a call is any calls.tcl holds.
+    method MainTierBusy {} {
+        if {$account eq ""} { return "" }
+        set busy ""
+        foreach jid [$self account list] {
+            set client $self.client($jid)
+            if {[info commands $client] eq ""} continue
+            if {![catch {$client calls live_count} n] && $n > 0} { return call }
+            if {[$client tier] ne "full"} continue
+            if {![catch {$client file live_count} n] && $n > 0} { set busy transfer }
+            if {![catch {$client jinglefile live_count} n] && $n > 0} { set busy transfer }
+        }
+        return $busy
+    }
+
+    # Every client gone, its handled stanzas committed and acked first; the
+    # storage module then drops the key and calls `connect`, which builds
+    # each enabled account's client in the call tier.
+    method DemoteClients {} {
+        $self DropPromotions
+        if {$account eq ""} return
+        foreach jid [$self account list] {
+            set client $self.client($jid)
+            if {[info commands $client] eq ""} continue
+            catch {$client Durable}
+            catch {$client destroy}
+        }
+    }
+
     # Every promotion still waiting, dropped: the clients it waited on are
     # going (DisconnectAllAccounts, the destructor).
     method DropPromotions {} {
@@ -904,6 +950,11 @@ snit::type tacky_type {
                 # history, is not read.)
                 lappend extra -store-path [file join $options(-data-dir) $jid.aps] \
                     -rawkey [$storage rawkey]
+            }
+            # accounts.db, where the call tier seals what it cannot read and
+            # a full client finds it (modules/callinbox.tcl).
+            if {[$storage store] ne ""} {
+                lappend extra -call-store [$storage store]
             }
             lappend extra {*}[$self connOptions]
             # The row's endpoint comes after connOptions: an account that

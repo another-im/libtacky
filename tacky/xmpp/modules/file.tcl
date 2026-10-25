@@ -296,6 +296,13 @@ snit::type tacky_file {
         return $id
     }
 
+    # The transfers not over yet, uploads and downloads: what `storage
+    # close_main` waits for (tacky_type MainTierBusy), since closing the
+    # main tier destroys this client and every transfer with it.
+    method live_count {} {
+        return [array size Transfers]
+    }
+
     # Test seam: a field of a live transfer (the suite lands a download
     # through OnDownloaded without a network).
     method SetTransfer {id key value} { dict set Transfers($id) $key $value }

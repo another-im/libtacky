@@ -289,6 +289,12 @@ snit::type tacky_jinglefile {
         if {$s5b ne ""} { catch {$s5b destroy} }
     }
 
+    # The direct transfers not over yet, an offer still unanswered among
+    # them: what `storage close_main` waits for (tacky_type MainTierBusy).
+    method live_count {} {
+        return [dict size $Sessions]
+    }
+
     # =========================================================================
     # What this build can do
     # =========================================================================

@@ -921,13 +921,24 @@ builds call-tier clients; a later unlock with the main secret promotes them
 is what opens data.keys, and a key that opens the call tier is never
 written into data.keys (split, set_pin and set_device_key refuse it, an
 unlock's slot healing skips it; review of 2026-10-20). A call-tier
-client acks and drops every message calls does not take, for MAM to bring
-back after the promotion: what the server's archive does not keep is lost
-for good -- everything on a server without MAM, and on one that archives
-only bodies the receipts and markers for what we sent -- so a host that
-keeps a call tier up for long (a desktop in its tray) weighs that; the
-client logs at info, when it goes, how many it dropped and how many had no
-body (modules/client.tcl MessageChain). `storage info`
+client seals every message calls does not take (modules/callinbox.tcl):
+the stanza as it came, with its arrival time, box_seal'ed to the account's
+inbox key, whose public half is in accounts.db and private half in the
+.aps, written to accounts.db's module_state (callinbox/q:<seq>) before the
+ack; the next full client opens the rows after its <Ready> (the archive
+walk's anchor taken first), feeds them through HandleStanza with a
+<delay/> of their arrival from our domain, commits a done mark with the
+batch and then deletes them; `notify <Sealed>` tells who wrote, never what.
+It still acks and drops, logged and counted at info when the client goes,
+where it cannot seal: no inbox key yet (no full client since 1.1.3), the
+inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).
+`storage close_main` (since 1.1.3, the host's device lock) goes back from
+`unlocked` to `call`: tacky_type DemoteClients commits, acks and destroys
+every client, DekMain is dropped, `<Locked> -reason main`, and `connect`
+builds the call tier; it waits while MainTierBusy says call or transfer
+(calls live_count, file and jinglefile live_count), polling every 2 s,
+dropped by `-cancel 1`, unlock, lock and destroy.
+`storage info`
 adds `split`, `tier`, `mainSlots`, `mainHardware`; its `autolock` is the
 shorter of the two files' and `autolockVerified` holds only when both are
 vouched and equal. `set_pin`, `set_device_key` (which needs `-mainKey` once split),

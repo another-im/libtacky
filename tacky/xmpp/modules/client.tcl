@@ -135,6 +135,13 @@ snit::type tacky_client {
     # the call tier names a file of its own and the destructor deletes it,
     # its write-ahead log and journal with it, once the store is closed.
     option -store-throwaway -default 0 -readonly yes
+    # accounts.db, the call tier's store (tacky_storage `store`), "" where
+    # the backend has none to hand (a test's bare client). Where the call
+    # tier keeps what it cannot read, sealed (callinbox.tcl): a call-tier
+    # client writes there, a full one makes the account's inbox key, writes
+    # its public half there and files what the call tier kept
+    # (CallInboxReplay).
+    option -call-store -default "" -readonly yes
 
     # Which modules the client is built with: `full`, every one of `mods`,
     # or `call`, CALL_MODULES alone over a throwaway store (see there).
@@ -217,6 +224,12 @@ snit::type tacky_client {
     # need not keep. Said once, when the client goes (the destructor).
     variable CallTierDropped 0
     variable CallTierDroppedBare 0
+    # What the call tier sealed into the account's inbox instead (MessageChain,
+    # CallInboxKeep), said when the client goes; and the stanza as it came off
+    # the stream, a carbon in its wrapper, while the chain is on it: what is
+    # sealed, so that its replay goes through OnStanza whole.
+    variable CallTierSealed 0
+    variable ChainOriginal ""
 
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
@@ -350,6 +363,17 @@ snit::type tacky_client {
 
         # Create modules
         $self InitModules
+
+        # The account's call inbox key (callinbox.tcl), made by a full
+        # client over the account's own store: its private half there, its
+        # public half in accounts.db for the call tier to seal to. A failure
+        # costs only the sealing (the call tier drops as before) and is said.
+        if {$options(-tier) eq "full" && $options(-call-store) ne ""
+                && !$options(-store-throwaway)} {
+            if {[catch {::tacky::callinbox::ensure_key $self $options(-call-store)} err]} {
+                jlog warn "call inbox: no key made, the call tier will not keep messages: $err" -obj $self
+            }
+        }
     }
 
     method InitModules {} {
@@ -519,6 +543,11 @@ snit::type tacky_client {
             # bootstrap work SM already preserved.
             $bus publish <Resumed>
         }
+        # What the call tier kept while the main tier was shut, filed now:
+        # after <Ready>, whose archive walk has taken its anchor from the
+        # store as it was, so a gap from before the call tier is still
+        # walked; before anything the new stream brings, which is newer.
+        $self CallInboxReplay
     }
 
     method OnDisconnect {msg} {
@@ -769,6 +798,13 @@ snit::type tacky_client {
 
     method OnStanza {stanza} {
         $self DurableSoon
+        $self HandleStanza $stanza
+    }
+
+    # OnStanza's handling of one stanza, without its part in the ack
+    # contract: what CallInboxReplay feeds a sealed row through, which the
+    # session never counted.
+    method HandleStanza {stanza} {
         set tag [dict get $stanza tag]
         if {$tag in {message iq presence}} {
             set addressed [$self ingressAddresses $stanza \
@@ -785,6 +821,7 @@ snit::type tacky_client {
                 # Replace carbon wrappers with their inner forwarded
                 # message so the rest of the chain sees one shape.
                 set kind ""
+                set ChainOriginal $stanza
                 set unwrapped [$self UnwrapCarbon $stanza kind]
                 if {$unwrapped ne ""} { set stanza $unwrapped }
                 set CarbonKind $kind
@@ -796,6 +833,7 @@ snit::type tacky_client {
                     $self MessageChain $stanza
                 } finally {
                     set CarbonKind ""
+                    set ChainOriginal ""
                 }
             }
             presence {
@@ -843,34 +881,33 @@ snit::type tacky_client {
         #
         # The call tier has calls alone: JMI is all it reads. A message
         # for anything else -- a chat message, a carbon of one, the offline
-        # flush, a room's invite to its call (XEP-0482) -- has nowhere to go
-        # but the archive, which the full tier walks once the person has
-        # opened the messages (message.tcl DoCatchup), and is dropped here.
+        # flush, a receipt, a marker, a pubsub event, a room's invite to its
+        # call (XEP-0482) -- is sealed into the account's call inbox in
+        # accounts.db as it came off the stream (CallInboxKeep,
+        # callinbox.tcl) and committed before it is acked; the account's
+        # next full client opens and files it (CallInboxReplay). Nothing is
+        # read here: the key that opens a row is in the shut <jid>.aps.
         #
-        # It is acked all the same (the session's ack contract counts every
-        # stanza handled), so what the server's archive does not hold is
-        # lost for good: on a server without MAM everything, and on one that
-        # archives only messages with a body or a store hint (XEP-0313 §8,
-        # XEP-0334) the delivery receipts for what we sent (XEP-0184), chat
-        # markers and other body-less traffic -- a sent message's state then
-        # never moves past "sent". The review of 2026-10-20 weighed the ways
-        # around it and kept none: a negative priority keeps the server's
-        # bare-JID traffic away, and the JMI <propose/> to the bare JID with
-        # it (RFC 6121 §8.5.2.1.1); XEP-0198's <a h=/> counts every stanza
-        # in order, so one cannot be left unacked without holding back
-        # every one after it, the call's own signalling too. So the loss is
-        # documented (ROBOTS.md, docs/using.md) for hosts that keep a call
-        # tier up for long (a desktop started in its tray), and counted: the
-        # destructor says how many went, and how many had no body.
+        # Where it cannot be sealed -- no inbox key yet (no full client of
+        # the account has run since the inbox came), the inbox past its
+        # caps, no accounts.db handed in -- it is acked and dropped as before
+        # 2026-10-25, for the archive to bring back after the promotion:
+        # what the server's archive does not keep is then lost for good (on
+        # a server without MAM everything, on one that archives only bodies
+        # the receipts and markers for what we sent). XEP-0198's <a h=/>
+        # counts every stanza in order, so one cannot be left unacked
+        # without holding back every one after it, the call's own
+        # signalling too. Counted, and said when the client goes.
         if {$options(-tier) eq "call"} {
-            if {![$calls OnMessage $stanza]} {
-                incr CallTierDropped
-                if {[xsearch $stanza body -get node] eq ""} {
-                    incr CallTierDroppedBare
-                }
-                jlog debug "call tier: message dropped, the archive keeps it" \
-                    -obj $self
+            if {[$calls OnMessage $stanza]} return
+            set why [$self CallInboxKeep $stanza]
+            if {$why eq ""} return
+            incr CallTierDropped
+            if {[xsearch $stanza body -get node] eq ""} {
+                incr CallTierDroppedBare
             }
+            jlog debug "call tier: message dropped ($why), the archive keeps it" \
+                -obj $self
             return
         }
         if {[$mam onResultMessage $stanza]} return
@@ -889,6 +926,84 @@ snit::type tacky_client {
         if {[$omemo OnMessage $stanza]} return
 
         $message OnMessage $stanza
+    }
+
+    # The message the chain is on, in the call tier, sealed into the
+    # account's inbox (callinbox.tcl): "" when it was, or when the write
+    # failed -- then nothing more is acked on this stream (AckHeld) and the
+    # server hands it over again -- else why it could not be (nokey, full,
+    # nostore, noaccount), for MessageChain to drop it as before. A message
+    # a person would be told of is told as notify <Sealed>: who, never what.
+    method CallInboxKeep {stanza} {
+        set cs $options(-call-store)
+        if {$cs eq ""} { return nostore }
+        set original [expr {$ChainOriginal ne "" ? $ChainOriginal : $stanza}]
+        set at [clock microseconds]
+        if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at} why]} {
+            jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
+                -obj $self
+            set AckHeld 1
+            return ""
+        }
+        if {$why ne ""} { return $why }
+        incr CallTierSealed
+        set n [::tacky::callinbox::notice $stanza $options(-jid) $CarbonKind]
+        if {$n ne ""} {
+            $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
+                -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at
+        }
+        return ""
+    }
+
+    # The rows the call tier sealed for this account, opened and filed
+    # through HandleStanza in the order they came (callinbox.tcl), by a full
+    # client over the account's own store. One burst a batch: the batch's
+    # writes and the high-water mark of the rows done (callinbox/done)
+    # commit together, then the rows go from accounts.db; a row at or below
+    # the mark, left by a run that died between the two, is only deleted. A
+    # row that does not open (its key lost with a store restored from
+    # elsewhere) is logged and deleted: nothing here could ever read it, and
+    # the archive may still hold the message.
+    method CallInboxReplay {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        if {[catch {::tacky::callinbox::count $cs $options(-jid)} n] || $n == 0} return
+        set acc [$self account_id]
+        set done [$store module_get_text $acc callinbox done]
+        set domain [jid domain $options(-jid)]
+        set filed 0
+        set unread 0
+        while 1 {
+            set rows [::tacky::callinbox::rows $cs $options(-jid) 200]
+            if {![llength $rows]} break
+            set keys {}
+            $store hold
+            foreach {key env} $rows {
+                lappend keys $key
+                if {$done ne "" && [string compare $key $done] <= 0} continue
+                if {[catch {::tacky::callinbox::open_row $self $env} row]} {
+                    jlog error "call inbox: a row did not open and goes: $row" -obj $self
+                    incr unread
+                    continue
+                }
+                lassign $row at stanza
+                set stanza [::tacky::callinbox::stamped $stanza $at $domain]
+                if {[catch {$self HandleStanza $stanza} err]} {
+                    jlog error "call inbox: a kept message failed: $err" -obj $self
+                }
+                incr filed
+            }
+            set done [lindex $keys end]
+            if {[catch {
+                $store submit [list [::tacky::core::storage::op_module_put_text $acc callinbox done $done]]
+                $store settle
+            } err]} {
+                jlog error "call inbox: the batch's commit failed, kept for the next connect: $err" -obj $self
+                return
+            }
+            ::tacky::callinbox::remove $cs $options(-jid) $keys
+        }
+        jlog inform "call inbox: $filed message(s) the call tier kept filed, $unread unreadable" -obj $self
     }
 
     # Called at the top of OnStanza, before the stanza is handled: see
@@ -939,6 +1054,10 @@ snit::type tacky_client {
             catch {jlog inform "call tier: $CallTierDropped message(s) dropped,\
                 $CallTierDroppedBare without a body (receipts, markers: the\
                 server's archive may not keep them)" -obj $self}
+        }
+        if {$CallTierSealed} {
+            catch {jlog inform "call tier: $CallTierSealed message(s) kept sealed\
+                for the main tier" -obj $self}
         }
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
         if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }

@@ -95,11 +95,19 @@ keep the call tier's device key ungated. Then:
 - Never send the call tier's key as `mainKey` or `mainDeviceKey`: `split`,
   `set_pin` and `set_device_key` refuse it, and an unlock does not store it.
 - `storage info` says `split`, `tier` and the main tier's slots.
-- In `call` every message that is not a call is dropped. The account's
-  archive (MAM) brings the messages back once everything is open, but not
-  what the server does not archive: on many servers that is the delivery
-  receipts and read markers for what you sent, and on a server without MAM
-  it is everything. Keep the call tier up only as long as you need it.
+- `storage close_main` closes the main tier again, from `unlocked` to
+  `call`: for a host that drops the main tier's key when the device locks
+  and asks for it at the next show. It waits while a call is up or a file
+  is on its way (`pending` says which) and then closes by itself, unless
+  cancelled.
+- In `call` every message that is not a call is kept sealed in the account
+  list's database, to a key only the main tier holds, and filed into the
+  history when the main tier opens: receipts, markers and encrypted
+  messages too. `notify <Sealed>` says who wrote, never what; names and
+  mutes are in the closed tier, so they are yours to apply. An account
+  whose main tier has not been opened since this release has no such key
+  yet, and an inbox past 50,000 messages or 64 MiB is full: then messages
+  are dropped as before, and only the archive (MAM) brings them back.
 
 A store that was never split works as before.
 

@@ -198,6 +198,10 @@ snit::type tacky_storage {
     # tacky/xmpp/client/client.tcl's gate, computed here at construction because it has to be
     # known before tacky/xmpp/client/client.tcl reads status.
     variable Booted 0
+    # A `close_main` that found a call or a transfer in the way: the
+    # `after` that looks again (CloseMainCheck), "" while none waits.
+    variable CloseMainTimer ""
+    typevariable CLOSE_MAIN_RETRY_MS 2000
 
     constructor args {
         $self configurelist $args
@@ -216,6 +220,7 @@ snit::type tacky_storage {
     }
 
     destructor {
+        $self CancelCloseMain
         $self CloseStore
     }
 
@@ -531,6 +536,8 @@ snit::type tacky_storage {
     }
 
     method CloseStore {} {
+        # What the call inbox knew of this file (callinbox.tcl) goes with it.
+        catch {::tacky::callinbox::forget}
         if {$Store ne ""} { catch {$Store destroy} ; set Store "" }
         set Dek ""
         set DekMain ""
@@ -921,6 +928,8 @@ snit::type tacky_storage {
     # request emit one `<Unlocked> -tier main` and boot once, rather than
     # building the call-tier clients only to promote them at once.
     tackymethod unlock {args} {
+        # The person is here: a close still waiting on a call is moot.
+        $self CancelCloseMain
         if {$State eq "call"} {
             $self UnlockMain $args
             return
@@ -1127,12 +1136,96 @@ snit::type tacky_storage {
         if {$State eq "locked"} {
             error "storage is already locked"
         }
+        $self CancelCloseMain
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
         $self InstallLockedStand-in
         set State locked
         set LockedBy $reason
         $options(-owner) emit storage <Locked> -reason $reason
+    }
+
+    # Close the main tier again, leaving the call tier open: `unlocked` to
+    # `call` on a split store (the user's ruling of 2026-10-25: the
+    # messages' key is dropped whenever the device locks and asked for
+    # again at the next show). The reverse of an unlock with -mainKey from
+    # `call`, which is how the host opens it again.
+    #
+    # Every client goes first, its handled stanzas committed and acked
+    # (tacky_type DemoteClients); then DekMain is dropped, the state is
+    # `call`, `<Locked> -reason main` is emitted and every enabled account
+    # is built again in its call tier and connected, so a call still rings
+    # and what else comes is sealed for the next full client
+    # (modules/callinbox.tcl) rather than read. As with `lock`, the bytes
+    # Tcl held are released, not zeroed; SQLCipher wipes its own copy as
+    # each per-account connection closes.
+    #
+    # Not while a call is up, ringing ones included, or a file is on its
+    # way (tacky_type MainTierBusy): the reply then says which
+    # (`pending` call or transfer, `closed` 0) and the close happens by
+    # itself once nothing is in the way, looked at again every
+    # CLOSE_MAIN_RETRY_MS while the store stays unlocked. `-cancel 1`
+    # drops a close that waits, as any unlock, `lock` and `destroy` do. From
+    # `call` it is done already. Refused on a store that is not split,
+    # which has no tier to keep, and on one that is not unlocked.
+    tackymethod close_main {args} {
+        if {[dict exists $args -cancel] && [string is true -strict [dict get $args -cancel]]} {
+            $self CancelCloseMain
+            return [dict create closed [expr {$State eq "call"}] pending ""]
+        }
+        if {$State eq "call"} {
+            $self CancelCloseMain
+            return [dict create closed 1 pending ""]
+        }
+        if {$State ne "unlocked"} {
+            error "storage is not unlocked"
+        }
+        if {![$self IsSplit]} {
+            error "storage is not split"
+        }
+        return [$self TryCloseMain]
+    }
+
+    method TryCloseMain {} {
+        set busy [$options(-owner) MainTierBusy]
+        if {$busy ne ""} {
+            if {$CloseMainTimer eq ""} {
+                set CloseMainTimer [after $CLOSE_MAIN_RETRY_MS [mymethod CloseMainCheck]]
+            }
+            return [dict create closed 0 pending $busy]
+        }
+        $self CancelCloseMain
+        $self CloseMain
+        return [dict create closed 1 pending ""]
+    }
+
+    method CloseMainCheck {} {
+        set CloseMainTimer ""
+        if {$State ne "unlocked" || ![$self IsSplit]} return
+        if {[catch {$self TryCloseMain} err]} {
+            jlog error "storage: the main tier was not closed: $err"
+        }
+    }
+
+    method CancelCloseMain {} {
+        if {$CloseMainTimer ne ""} {
+            after cancel $CloseMainTimer
+            set CloseMainTimer ""
+        }
+    }
+
+    # Whether a close waits on a call or a transfer (the tests).
+    method closeMainPending {} {
+        expr {$CloseMainTimer ne ""}
+    }
+
+    method CloseMain {} {
+        $options(-owner) DemoteClients
+        set DekMain ""
+        set State call
+        set LockedBy ""
+        $options(-owner) emit storage <Locked> -reason main
+        $options(-owner) connect
     }
 
     # Destroy the store: the installation-wide database, every per-account
@@ -1167,6 +1260,7 @@ snit::type tacky_storage {
         if {$State eq "plaintext"} {
             error "storage is plaintext"
         }
+        $self CancelCloseMain
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
         if {$options(-config-dir) ne ""} {

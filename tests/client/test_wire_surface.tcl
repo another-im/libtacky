@@ -283,6 +283,7 @@ proc isArgs {module method} {
         stickers/send               { return [list acc $A jid $P pack_id pack1 sticker_id s1] }
         storage/cancel_pending      { return {} }
         storage/clear_device_key    { return {} }
+        storage/close_main          { return {} }
         storage/clear_pin           { return {} }
         storage/decrypt             { return {} }
         storage/destroy             { return {} }
@@ -485,7 +486,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 409 answered}
+    } -result {all 410 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

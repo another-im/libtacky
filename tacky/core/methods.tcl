@@ -197,10 +197,10 @@ namespace eval ::tacky::core::wire {
             remove remove_pack send
         }
         storage {
-            cancel_pending clear_device_key clear_pin decrypt destroy encrypt
-            export import info inspect_backup lock request_decrypt
-            request_encrypt set_autolock set_device_key set_passphrase set_pin
-            split status unlock
+            cancel_pending clear_device_key clear_pin close_main decrypt
+            destroy encrypt export import info inspect_backup lock
+            request_decrypt request_encrypt set_autolock set_device_key
+            set_passphrase set_pin split status unlock
         }
         stories {
             delete list mark_viewed publish
@@ -767,6 +767,7 @@ namespace eval ::tacky::core::wire {
         stickers/add_files {paths list}
         stickers/catalogue {refresh bool}
         stickers/create_pack {files list_dict}
+        storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
         stories/publish {expires int}
