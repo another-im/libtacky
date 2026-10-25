@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr payment microblog
+        stickers stories spaces otr mtproto payment microblog
     }
     variable _modules $mods
     foreach mod $mods {
@@ -386,9 +386,26 @@ snit::type tacky_client {
                 set mod
             }]
         }
+        # Telegram secret chats keep their key and counters in the store
+        # for weeks: the browser worker (-transfer memory), whose store a
+        # reload loses, gets no module (modules/mtproto.tcl).
+        if {![catch {$options(-owner) cget -transfer} transfer] && $transfer eq "memory"} {
+            set _modules [lsearch -all -inline -not -exact $_modules mtproto]
+        }
         foreach mod $_modules {
             install $mod using tacky_$mod $self.$mod -client $self
         }
+    }
+
+    # Which module keeps the chat JID as a private chat of its own -- `otr`
+    # (an OTR v3 secret chat, keyed by the peer's full JID) or `mtproto` (a
+    # Telegram secret chat, <peer>@D/e2e-<id>) -- or "" for an ordinary
+    # chat. Every place that would read a JID with a resource as a room's
+    # PM, or would sync, back up, index or preview a chat, asks this.
+    method privateChat {jid} {
+        if {![catch {$otr isSecretChat $jid} s] && $s} { return otr }
+        if {$mtproto ne "" && ![catch {$mtproto Claims $jid} s] && $s} { return mtproto }
+        return ""
     }
 
     # Whether this client is built with module MOD (`message`, `omemo`, ...):
@@ -877,6 +894,7 @@ snit::type tacky_client {
         #   pubsub:  XEP-0060 event stanzas → per-node handler
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   otr:     an OTR body (secret chats, otr.tcl) → its session
+        #   mtproto: a Telegram secret chat's nudge (mtproto.tcl) → <Nudge>
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -926,6 +944,9 @@ snit::type tacky_client {
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).
         if {[$otr OnMessage $stanza]} return
+        # A Telegram secret chat's offline nudge (mtproto.tcl): an event,
+        # never a text row.
+        if {$mtproto ne "" && [$mtproto OnMessage $stanza]} return
         if {[$omemo OnMessage $stanza]} return
 
         $message OnMessage $stanza

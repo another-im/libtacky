@@ -54,6 +54,13 @@ catch {package require tacky::crypto}
 # as the backend's -transfer says. Everything else -- which URL, when, the gates,
 # the XEP-0454 key, decryption, the rows, progress -- stays here.
 #
+# A Telegram secret chat's file (mtproto.tcl) is `mtproto:<id>/<name>`: the
+# ciphertext stays on Telegram until the user opens it (never fetched
+# automatically: -auto ends it idle, mtproto-lazy), then the gateway is asked
+# for an https url of it on the account's own upload service, the bytes
+# are fetched as any download's and AES-256-IGE decrypted as they land; the
+# file is kept decrypted (the on-the-fly mode of GCM files does not apply).
+#
 # XEP-0454 (OMEMO media): `upload -encrypt 1` AES-256-GCMs the file, PUTs the
 # ciphertext, and returns an aesgcm:// URL carrying the key/iv in its fragment;
 # `download` recognises that scheme and fetches the https:// form.
@@ -774,6 +781,31 @@ snit::type tacky_file {
             return
         }
 
+        # A Telegram secret chat's file (`mtproto:<id>/<name>`,
+        # mtproto.tcl): the cached plaintext, else fetched only when the
+        # user asks (never automatically), the gateway asked for the
+        # ciphertext's url first (FetchMtproto).
+        if {[string match -nocase mtproto:* $url]} {
+            set full [$self AttachPath $url]
+            if {[file isfile $full]} {
+                $self ServeCached $srcKey $full $cmd $err
+                return
+            }
+            set id [$self NewTransfer download $srcKey]
+            $self AddWaiter $id $cmd $err
+            if {$opts(-auto)} {
+                $self Terminal $id idle mtproto-lazy
+                return
+            }
+            set DownloadByUrl($srcKey) $id
+            dict set Transfers($id) tmpfile $full.part
+            $self EmitUpdate $id
+            if {[catch {$client mtproto FetchFile $url [mymethod OnMtprotoSource $id $full]} why]} {
+                $self Terminal $id failed "download: $why"
+            }
+            return
+        }
+
         # Past the local file a url is the only source left, including for a
         # send whose file has since been deleted. One we cannot fetch ends here.
         if {![is_remote_attachment_url $url]} {
@@ -860,6 +892,27 @@ snit::type tacky_file {
         }
     }
 
+    # The gateway's answer for a Telegram secret chat's file: the https url
+    # of its ciphertext (fetched as any download, under the user's gates),
+    # with the key and iv OnDownloaded decrypts it with (AES-256-IGE,
+    # mtproto.tcl DecryptFile) and the size it is cut to; a sticker or GIF
+    # of Telegram's own (kind document) is plaintext.
+    method OnMtprotoSource {id full verdict answer} {
+        if {![info exists Transfers($id)]} return
+        if {$verdict ne "ok"} {
+            $self Terminal $id failed $answer
+            return
+        }
+        dict set Transfers($id) fetchurl [dict get $answer url]
+        if {[dict get $answer kind] eq "encrypted"} {
+            dict set Transfers($id) igekey [dict get $answer key]
+            dict set Transfers($id) igeiv [dict get $answer iv]
+            dict set Transfers($id) igesize [dict get $answer size]
+        }
+        file mkdir [file dirname $full]
+        $self StartFetch $id $full
+    }
+
     # The user asked for a file an automatic fetch is already getting: the
     # fetch becomes the user's, with no size cap and no foreign-host rule
     # (the audit of 2026-10-08, N13). The backend was given those gates with
@@ -933,6 +986,30 @@ snit::type tacky_file {
         # An OMEMO share is read whole once, as the decrypt needs it; a plain
         # one is hashed from the file in pieces, and with no hash to check it
         # by is not read at all: a user's download has no size cap.
+        # A Telegram secret chat's file: its key's fingerprint was checked
+        # before the fetch, so it is decrypted while it lands, kept
+        # decrypted (no key row: the key stays in mtproto_file), cut to the
+        # plaintext's size.
+        if {[dict getdef $Transfers($id) igekey ""] ne ""} {
+            if {[catch {$client mtproto DecryptFile $full.part $full \
+                    [dict get $Transfers($id) igekey] [dict get $Transfers($id) igeiv] \
+                    [dict get $Transfers($id) igesize]} why]} {
+                $self Terminal $id failed "decrypt: $why"
+                return
+            }
+            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 1
+            $self Finish $id $full
+            return
+        }
+        if {[string match -nocase mtproto:* [dict get $Transfers($id) url]]} {
+            if {[catch {file rename -force -- $full.part $full} why]} {
+                $self Terminal $id failed "at rest: $why"
+                return
+            }
+            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 0
+            $self Finish $id $full
+            return
+        }
         set mediakey [dict get $Transfers($id) mediakey]
         set url [dict get $Transfers($id) url]
         set from [dict get $Transfers($id) from]
@@ -2375,7 +2452,8 @@ proc is_remote_attachment_url {url} {
 # A url that names a cached copy by hash: a remote one, or a direct
 # transfer's `p2p:` one (jinglefile.tcl), which is only ever on disk.
 proc is_cached_attachment_url {url} {
-    return [expr {[is_remote_attachment_url $url] || [is_p2p_url $url]}]
+    return [expr {[is_remote_attachment_url $url] || [is_p2p_url $url]
+        || [string match -nocase mtproto:* $url]}]
 }
 
 # Build an aesgcm:// URL from the https:// GET URL plus raw iv/key bytes.

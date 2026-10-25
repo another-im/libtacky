@@ -130,6 +130,10 @@ namespace eval ::tacky::core::wire {
         mood {
             clear get list set
         }
+        mtproto {
+            accept chats clear_history decline end fingerprint forget pull
+            set_ttl start state
+        }
         muc {
             accept_invite affiliation answer_voice_request cancel_config
             create_instant create_invite_link decline decline_invite
@@ -450,6 +454,17 @@ namespace eval ::tacky::core::wire {
         mood/get {acc jid}
         mood/list {acc}
         mood/set {acc}
+        mtproto/accept {acc chat}
+        mtproto/chats {acc}
+        mtproto/clear_history {acc chat}
+        mtproto/decline {acc chat}
+        mtproto/end {acc chat}
+        mtproto/fingerprint {acc chat}
+        mtproto/forget {acc chat}
+        mtproto/pull {acc chat event}
+        mtproto/set_ttl {acc chat seconds}
+        mtproto/start {acc jid}
+        mtproto/state {acc chat}
         muc/accept_invite {acc chat timestamp}
         muc/affiliation {acc affiliation jid target}
         muc/answer_voice_request {acc allow jid nick}
@@ -736,6 +751,7 @@ namespace eval ::tacky::core::wire {
         microblog/posts {max int}
         microblog/publish {categories list comments bool links list}
         mood/set {expires int}
+        mtproto/set_ttl {seconds int}
         muc/accept_invite {timestamp int}
         muc/answer_voice_request {allow bool}
         muc/create_invite_link {expires int reusable bool}

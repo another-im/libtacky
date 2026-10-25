@@ -626,8 +626,9 @@ snit::type tacky_message {
             set chatJid [dict get $msg chat_jid]
             if {[$self IsWired [dict get $msg own_id]]} continue
             if {[NeverLeft $msg]} continue
-            # A secret chat's: never archived (otr.tcl), nothing to look for.
-            if {[dict getdef $msg encryption ""] eq "otr"} continue
+            # A secret chat's: never archived (otr.tcl, mtproto.tcl), nothing
+            # to look for.
+            if {[dict getdef $msg encryption ""] in {otr mtproto}} continue
             if {$roomChatJid ne ""} {
                 if {$chatJid ne $roomChatJid} continue
             } elseif {[string match {*\?join} $chatJid]} {
@@ -1601,6 +1602,11 @@ snit::type tacky_message {
         }
         if {![$self ChatStatesEnabled]} return
         if {$opts(-chat) eq ""} return
+        # A Telegram secret chat types through its gateway (mtproto.tcl);
+        # an OTR one sends no chat state at all.
+        if {[$self PrivateChat $opts(-chat)] eq "mtproto"} {
+            return [$client mtproto ChatState $opts(-chat) $opts(-state)]
+        }
         if {[$self SecretChat $opts(-chat)]} return
         set state $opts(-state)
         if {[IsRoomChatJid $opts(-chat)]} {
@@ -3337,7 +3343,8 @@ snit::type tacky_message {
     tackymethod send {args} {
         array set opts {-mentions {}}
         array set opts $args
-        if {[$self SecretChat $opts(-chat)]} { return [$client otr Send {*}[array get opts]] }
+        set private [$self PrivateChat $opts(-chat)]
+        if {$private ne ""} { return [$client $private Send {*}[array get opts]] }
         set opts(-body) [XmlText $opts(-body)]
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
@@ -3554,6 +3561,10 @@ snit::type tacky_message {
             -thread "" -thread_parent ""}
         array set opts $args
         set chatJid $opts(-chat)
+        # A Telegram secret chat carries files, encrypted its own way.
+        if {[$self PrivateChat $chatJid] eq "mtproto"} {
+            return [$client mtproto SendFile {*}[array get opts]]
+        }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
@@ -4331,6 +4342,9 @@ snit::type tacky_message {
     tackymethod retry_upload {args} {
         array set opts $args
         set chatJid $opts(-chat)
+        if {[$self PrivateChat $chatJid] eq "mtproto"} {
+            return [$client mtproto RetryUpload $chatJid $opts(-timestamp)]
+        }
         $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
         set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
@@ -4595,7 +4609,8 @@ snit::type tacky_message {
     # even if the per-chat toggle was flipped off in the meantime.
     method RetrySend {msg} {
         set chatJid [dict get $msg chat_jid]
-        if {[$self SecretChat $chatJid]} { return [$client otr Resend $msg] }
+        set private [$self PrivateChat $chatJid]
+        if {$private ne ""} { return [$client $private Resend $msg] }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -4935,7 +4950,9 @@ snit::type tacky_message {
     # marker, only the read point.
     tackymethod mark_displayed {args} {
         array set opts $args
-        if {[$self SecretChat $opts(-chat)]} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
+        set private [$self PrivateChat $opts(-chat)]
+        if {$private eq "mtproto"} { return [$client mtproto Displayed $opts(-chat) $opts(-timestamp)] }
+        if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
         if {[IsRoomChatJid $opts(-chat)]} {
@@ -5232,7 +5249,9 @@ snit::type tacky_message {
     tackymethod edit {args} {
         array set opts $args
         set chatJid $opts(-chat)
-        if {[$self SecretChat $chatJid]} { return [$client otr Edit {*}$args] }
+        set private [$self PrivateChat $chatJid]
+        if {$private eq "mtproto"} { $client mtproto RefuseWrite edit }
+        if {$private ne ""} { return [$client $private Edit {*}$args] }
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         if {$targetId eq ""} return
         set newBody [XmlText $opts(-body)]
@@ -5561,7 +5580,8 @@ snit::type tacky_message {
     tackymethod retract {args} {
         array set opts $args
         set chatJid $opts(-chat)
-        if {[$self SecretChat $chatJid]} { return [$client otr Retract {*}$args] }
+        set private [$self PrivateChat $chatJid]
+        if {$private ne ""} { return [$client $private Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -7367,22 +7387,41 @@ snit::type tacky_message {
     # goes out for one (the read point stays on this device), and an OTR
     # body in the archive is a secret chat's, never stored here (Classify).
 
-    method SecretChat {chatJid} {
-        if {![catch {$client otr isSecretChat $chatJid} s] && $s} { return 1 }
+    #
+    # A Telegram secret chat (mtproto.tcl, since 1.1.3) is a private chat
+    # too, keyed <peer>@D/e2e-<id>: `send`, a retry, `send_file` (its own
+    # encrypted files), `retract`, `mark_displayed` (the read to the peer,
+    # the self-destruct timers) and `chat_state` (typing) go to it, and
+    # `edit`, reactions, forwards and albums are refused {MTPROTO REFUSED
+    # <what>}. PrivateChat names the module, `client privateChat`'s answer.
+
+    method PrivateChat {chatJid} {
+        set private [$client privateChat $chatJid]
+        if {$private ne ""} { return $private }
         # Defence in depth: a chat keyed by a full JID that holds a secret
-        # chat's rows is one even should otr.tcl not know it (any more), so
-        # its writes still go there and are refused (RefuseOutside), never
-        # the ordinary path's cleartext. A room's chat is none.
-        if {[string first / $chatJid] < 0 || [string match {*\?join} $chatJid]} { return 0 }
-        $messagestore hasEncryption $chatJid otr
+        # chat's rows is one even should its module not know it (any more),
+        # so its writes still go there and are refused (RefuseOutside,
+        # NotReady), never the ordinary path's cleartext. A room's chat is
+        # none.
+        if {[string first / $chatJid] < 0 || [string match {*\?join} $chatJid]} { return "" }
+        foreach enc {otr mtproto} {
+            if {[$messagestore hasEncryption $chatJid $enc]} { return $enc }
+        }
+        return ""
+    }
+
+    method SecretChat {chatJid} {
+        expr {[$self PrivateChat $chatJid] ne ""}
     }
 
     method RefuseSecret {chatJid what} {
-        if {[$self SecretChat $chatJid]} { $client otr RefuseWrite $what }
+        set private [$self PrivateChat $chatJid]
+        if {$private ne ""} { $client $private RefuseWrite $what }
     }
 
     method SecretArchived {msgNode} {
-        expr {![catch {$client otr claimsArchived $msgNode} s] && $s}
+        if {![catch {$client otr claimsArchived $msgNode} s] && $s} { return 1 }
+        expr {![catch {$client mtproto claimsArchived $msgNode} s] && $s}
     }
 
     method SecretRead {chatJid ts} {

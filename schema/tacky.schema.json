@@ -309,9 +309,13 @@
         "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
-        "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is the peer's full JID, its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here) and goes away (<Remove>) with `otr forget` or `otr decline`."},
+        "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), `mtproto` (since 1.1.3) for a Telegram secret chat (module `mtproto`, jid <peer>@<gateway>/e2e-<id>, the same shape otherwise: peer, its own history, mute and pin, this device's alone; `mtproto_state`, `mtproto_owner`, `mtproto_ttl`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is the peer's full JID, its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here) and goes away (<Remove>) with `otr forget` or `otr decline`."},
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
+        "mtproto_capable": {"type": "bool", "doc": "Since 1.1.3. A 1:1 contact who is a gateway's user and whose caps or gateway carry urn:tacky:mtproto-e2e:0: a front end offers \"Start Telegram secret chat\" (`mtproto start`)."},
+        "mtproto_owner": {"type": "string", "doc": "Since 1.1.3. A kind `mtproto` row: the resource of the device that owns the chat (this one)."},
+        "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
+        "mtproto_ttl": {"type": "int", "doc": "Since 1.1.3. A kind `mtproto` row: the self-destruct timer in seconds, 0 for none."},
         "muted_until": {"type": "string"},
         "name": {"type": "string", "doc": "The room's bookmark name; for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark. A MUC PM's (`pm`): the occupant's nick in `room`."},
@@ -809,10 +813,10 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of a Telegram secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is Telegram's random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "Reserved (XEP-0466 ephemeral messages, module `ephemeral`): when the row disappears, here and on the peer's side; unset today. At that time it is deleted and announced as `message <Expired>`."},
-        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
+        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (a Telegram secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here."},
         "forward_chat": {"type": "jid", "doc": "On a forward of ours, the chat the original is kept in on this device, for a view to go back to it; absent on a forward received."},
         "forward_date": {"type": "int"},
@@ -965,6 +969,50 @@
       "doc": "A XEP-0107 (version 1.2) mood value. `undefined` is the XEP's value for a mood its list does not name, which a text alone goes out as.",
       "kind": "enum",
       "values": ["afraid", "amazed", "amorous", "angry", "annoyed", "anxious", "aroused", "ashamed", "bored", "brave", "calm", "cautious", "cold", "confident", "confused", "contemplative", "contented", "cranky", "crazy", "creative", "curious", "dejected", "depressed", "disappointed", "disgusted", "dismayed", "distracted", "embarrassed", "envious", "excited", "flirtatious", "frustrated", "grateful", "grieving", "grumpy", "guilty", "happy", "hopeful", "hot", "humbled", "humiliated", "hungry", "hurt", "impressed", "in_awe", "in_love", "indignant", "interested", "intoxicated", "invincible", "jealous", "lonely", "lost", "lucky", "mean", "moody", "nervous", "neutral", "offended", "outraged", "playful", "proud", "relaxed", "relieved", "remorseful", "restless", "sad", "sarcastic", "satisfied", "serious", "shocked", "shy", "sick", "sleepy", "spontaneous", "stressed", "strong", "surprised", "thankful", "thirsty", "tired", "undefined", "weak", "worried"]
+    },
+    "MtprotoChatInfo": {
+      "doc": "One Telegram secret chat of the account (`mtproto chats`).",
+      "kind": "object",
+      "fields": {
+        "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
+        "mine": {"type": "bool", "required": true, "doc": "Whether this device holds it."},
+        "owner": {"type": "string", "required": true, "doc": "The owning device's resource."},
+        "peer": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+        "state": {"type": "MtprotoChatState", "required": true, "doc": "`elsewhere` for one another device owns."}
+      }
+    },
+    "MtprotoChatState": {
+      "doc": "Where a Telegram secret chat stands: `requested` (we asked; the peer's app has not accepted), `offered` (the peer's app asked: `mtproto accept` or `decline` is wanted), `ready`, `ended` (discarded by either side: no key, the history kept unless deleted) or `elsewhere` (another device of the account owns it: listed by `mtproto chats`, no row here).",
+      "kind": "enum",
+      "values": ["requested", "offered", "ready", "ended", "elsewhere"]
+    },
+    "MtprotoKey": {
+      "doc": "A secret chat's key as Telegram's apps show it for comparison (`mtproto fingerprint`): all from the original key's 36-byte hash, which re-keying never changes.",
+      "kind": "object",
+      "fields": {
+        "emoji": {"type": "list<string>", "required": true, "doc": "Five emoji from Telegram for Android's emojiSecret table."},
+        "hex": {"type": "string", "required": true, "doc": "The first 32 bytes as hex: four lines of eight bytes, a space after every four."},
+        "identicon": {"type": "base64", "required": true, "doc": "The 36 bytes the picture is drawn from: a 12x12 grid, 2 bits a cell read LSB first ((byte[bit/8] >> (bit%8)) & 3), colours by value #ffffff, #d5e6f3, #2d5775, #2f99c9."},
+        "key_hash": {"type": "base64", "required": true, "doc": "The 36-byte hash."}
+      }
+    },
+    "MtprotoState": {
+      "doc": "A Telegram secret chat's state (`mtproto state`; mtproto <State> carries the same).",
+      "kind": "object",
+      "fields": {
+        "created": {"type": "timestamp_s", "required": true, "doc": "When this device started or took the chat; 0 for one owned elsewhere."},
+        "emoji": {"type": "list<string>", "required": true, "doc": "The original key's five emoji (Telegram's emojiSecret table); empty before the key."},
+        "hex": {"type": "string", "required": true, "doc": "The original key's hash, its first 32 bytes as hex in four lines of eight, two groups of four, as Telegram's apps show it; empty before the key."},
+        "key_hash": {"type": "base64", "required": true, "doc": "The original key's 36-byte hash (SHA-1 then SHA-256 of the key, cut); empty before the key."},
+        "layer": {"type": "int", "required": true, "doc": "The end-to-end layer written to the peer (the smaller of ours, 144, and the peer's); 0 before the key."},
+        "owner": {"type": "string", "required": true, "doc": "The resource of the device that owns the chat."},
+        "peer_layer": {"type": "int", "required": true, "doc": "The layer the peer announced (46 until it says)."},
+        "reason": {"type": "string", "required": true, "doc": "Why it ended (mtproto <State>'s reason); empty otherwise."},
+        "rekeyed_at": {"type": "timestamp_s", "required": true, "doc": "When a re-key last completed here, 0 for never."},
+        "role": {"type": "string", "required": true, "doc": "`creator` (we asked) or `recipient`; empty for one owned elsewhere."},
+        "state": {"type": "MtprotoChatState", "required": true, "doc": "Where the chat stands."},
+        "ttl": {"type": "int", "required": true, "doc": "The self-destruct timer, seconds; 0 for none."}
+      }
     },
     "MucHistory": {
       "doc": "How much of a room's history to ask for on joining (XEP-0045 §7.2.13); every field is optional, and the room applies all that are given.",
@@ -5914,7 +5962,7 @@
         },
         "send": {
           "kind": "request",
-          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing). Since 1.1.0-beta1 a secret chat's jid (ChatEntry kind `secret`) sends through its OTR session (module `otr`): refused with errorcode {OTR NOT_ENCRYPTED} and the row stored failed (fail_reason `otr`) unless it is encrypted; `edit` and `retract` go the same way, and what OTR cannot carry is refused with {OTR REFUSED secret}.",
+          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing). Since 1.1.0-beta1 a secret chat's jid (ChatEntry kind `secret`) sends through its OTR session (module `otr`): refused with errorcode {OTR NOT_ENCRYPTED} and the row stored failed (fail_reason `otr`) unless it is encrypted; `edit` and `retract` go the same way, and what OTR cannot carry is refused with {OTR REFUSED secret}. Since 1.1.3 a Telegram secret chat's jid (ChatEntry kind `mtproto`) sends through the module `mtproto`: the row is stored first and failed (fail_reason `mtproto`, errorcode {MTPROTO NOT_READY}) unless the chat is ready and this device's; an edit and what Telegram's secret chats do not carry are refused {MTPROTO REFUSED <what>}.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6158,7 +6206,7 @@
           }
         },
         "Removed": {
-          "doc": "A row left the chat's history without a tombstone: the day's unreadable run (Message.unreadable `run`) moved to the stamp of a newer message that joined it, which comes next as `<New>`, or a placeholder row folded into that run. A view drops the row at `timestamp`.",
+          "doc": "A row left the chat's history without a tombstone: the day's unreadable run (Message.unreadable `run`) moved to the stamp of a newer message that joined it, which comes next as `<New>`, or a placeholder row folded into that run. A view drops the row at `timestamp`. Since 1.1.3 also a Telegram secret chat's message deleted outright: by the peer (DeleteMessages), by `message retract`, or when its self-destruct timer ran out.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -6412,6 +6460,204 @@
             "specific": {"type": "string", "doc": "Since 1.1.0-beta1: the specific mood, '' for none."},
             "specific_ns": {"type": "string", "doc": "Since 1.1.0-beta1: its namespace, '' for none."},
             "text": {"type": "string", "doc": "Its text, '' for none."}
+          }
+        }
+      }
+    },
+    "mtproto": {
+      "doc": "Telegram secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over urn:tacky:mtproto-e2e:0 (docs/protocol/mtproto-e2e-0.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>@<gateway>/e2e-<chat id>, a resource of the contact, `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message on both sides, `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. The browser build has no module.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/mtproto.tcl"],
+      "methods": {
+        "accept": {
+          "kind": "request",
+          "doc": "Accept a pending offer (mtproto <Request>, state `offered`): the gateway's DH parameters fetched and checked, the creator's g_a checked, our half sent. Answers the chat's jid once the gateway took it; the chat goes `ready` (mtproto <State>).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "jid",
+          "notes": "Errorcode {MTPROTO NO_REQUEST} when no offer is pending; {MTPROTO REFUSED disabled}. A refusal of the gateway answers its text: another device of the account accepted first (the chat becomes `elsewhere`), or the offer is gone."
+        },
+        "chats": {
+          "kind": "request",
+          "doc": "This device's secret chats and, from the gateways' lists, the ones another device of the account owns.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<MtprotoChatInfo>"
+        },
+        "clear_history": {
+          "kind": "request",
+          "doc": "Clear the chat's history on both sides (Telegram's FlushHistory): every row here deleted (message <Cleared>) and the peer's app told to do the same.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MTPROTO NOT_READY} unless the chat is ready."
+        },
+        "decline": {
+          "kind": "request",
+          "doc": "Decline a pending offer: the chat is discarded on Telegram and its row goes (chatlist <Remove>).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MTPROTO NO_REQUEST} when no offer is pending."
+        },
+        "end": {
+          "kind": "request",
+          "doc": "End the chat (Telegram's discard without deleting history): the peer is told, the key is forgotten here and the row stays, state `ended`, with its history. A chat another device owns (`elsewhere`) may be ended from any device of the account. Replies `ended`.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "string"
+        },
+        "fingerprint": {
+          "kind": "request",
+          "doc": "The chat's key as Telegram shows it for comparison with the peer's app: the original key's hash (the picture, the hex and the emoji stay those of the first key for the chat's life, whatever re-keying follows).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "MtprotoKey",
+          "notes": "Errorcode {MTPROTO NO_KEY} before the key is agreed."
+        },
+        "forget": {
+          "kind": "request",
+          "doc": "End the chat with its history deleted on both sides, then every row, file and the chat's state deleted from this device (message <Cleared>, chatlist <Remove>).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "string"
+        },
+        "pull": {
+          "kind": "request",
+          "doc": "Re-emit a secret chat's mtproto <State>.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."},
+            "event": {"type": "string", "required": true, "doc": "The event to re-emit, `State`."}
+          },
+          "reply": "string"
+        },
+        "rekey": {
+          "kind": "request",
+          "doc": "Start a re-key now (Telegram's RequestKey), as the engine does by itself after 100 messages or a week: for the test suites and the interoperability plan.",
+          "since": "1.1.3",
+          "internal": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "string"
+        },
+        "set_ttl": {
+          "kind": "request",
+          "doc": "Set the chat's self-destruct timer (Telegram's SetMessageTTL): every message sent from now on is deleted on both sides that many seconds after it was read; 0 turns it off. A notice row (content `mtproto_ttl`) records it here and at the peer. Telegram's apps offer 0, 5, 10, 30, 60, 3600, 86400 and 604800.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."},
+            "seconds": {"type": "int", "required": true, "doc": "Seconds after the read; 0 for none."}
+          },
+          "reply": "int",
+          "notes": "Errorcode {MTPROTO NOT_READY} unless the chat is ready."
+        },
+        "start": {
+          "kind": "request",
+          "doc": "Start a secret chat with a contact who is a gateway's user (ChatEntry.mtproto_capable): the gateway's DH parameters fetched and checked, our half sent as a request. Answers the chat's jid once the gateway took the request; the chat is `requested` until the peer's app accepts it, then `ready` (mtproto <State>).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID, <peer>@<gateway>."}
+          },
+          "reply": "jid",
+          "notes": "Errorcode {MTPROTO REFUSED unsupported} when the contact is no gateway's user, {MTPROTO REFUSED disabled} under mtproto_enabled 0; a gateway that does not relay secret chats, refuses the request or sends parameters that fail the checks answers its text."
+        },
+        "state": {
+          "kind": "request",
+          "doc": "Where a secret chat stands.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
+          },
+          "reply": "MtprotoState",
+          "notes": "Errorcode {MTPROTO NO_CHAT} for a chat neither this device nor the gateways' lists know."
+        }
+      },
+      "events": {
+        "Error": {
+          "doc": "Something went wrong in a secret chat: the key exchange failed, a message could not be fetched, or the chat was aborted (a sequence gap not filled, a layer below 73).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
+            "text": {"type": "string", "required": true, "doc": "What went wrong, for the user."}
+          }
+        },
+        "Nudge": {
+          "doc": "The gateway says a message waits in a secret chat for its owner device (the offline nudge: an ordinary message with a body for other clients, which is not stored as a row here). Show \"New message in your Telegram secret chat\" for the chat, with no preview.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."}
+          }
+        },
+        "Request": {
+          "doc": "The contact's Telegram app asked for a secret chat: a row of kind `mtproto`, state `offered`, is in the chat list until `mtproto accept` or `decline`. Offers are bounded: three per contact and 32 in all, the oldest dropped here.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
+            "date": {"type": "timestamp_s", "required": true, "doc": "When the peer asked, Telegram's clock."},
+            "name": {"type": "string", "required": true, "doc": "The contact's name as the chat list gives it, empty when none."},
+            "peer": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+          }
+        },
+        "Screenshot": {
+          "doc": "The peer's app took a screenshot of the chat (a notice row, content `mtproto_screenshot`, is stored too).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
+            "ids": {"type": "list<string>", "required": true, "doc": "The random_ids (Message.origin_id) of the messages on the screen, as the peer's app named them."}
+          }
+        },
+        "State": {
+          "doc": "A secret chat's state changed (also on `start`, `accept`, `set_ttl` and a re-key); pullable with `mtproto pull`. mtproto state carries the same fields.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
+            "emoji": {"type": "list<string>", "required": true, "doc": "The key's five emoji; empty before the key."},
+            "key_hash": {"type": "base64", "required": true, "doc": "The original key's 36-byte hash; empty before the key."},
+            "layer": {"type": "int", "required": true, "doc": "The layer written to the peer; 0 before the key."},
+            "owner": {"type": "string", "required": true, "doc": "The resource of the device that owns the chat."},
+            "reason": {"type": "string", "required": true, "doc": "On `ended`: `peer` (the peer's app discarded it), `owner` (we did), `gateway` (the gateway no longer has it), `queue` (the gateway's limit for a device away too long), `key` (the key exchange failed), or an abort's `seq`, `layer`, `gap`, `resend`, `dh`, `fingerprint`; empty otherwise."},
+            "state": {"type": "MtprotoChatState", "required": true, "doc": "Where the chat stands."},
+            "ttl": {"type": "int", "required": true, "doc": "The self-destruct timer in seconds, 0 for none."}
+          }
+        },
+        "Typing": {
+          "doc": "The peer is typing in the chat (Telegram's setEncryptedTyping, relayed by the gateway; it lasts a few seconds unless repeated).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."}
           }
         }
       }
@@ -8816,7 +9062,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`1` or unset, since 1.0.0-rc1): every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`); setting it to anything else deletes all that was kept. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, call propose, file offer, captcha, mediated invite) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies. The archive catch-up applies the same rule. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`1` or unset, since 1.0.0-rc1): every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`); setting it to anything else deletes all that was kept. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): Telegram secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, call propose, file offer, captcha, mediated invite) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies. The archive catch-up applies the same rule. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
       "methods": {

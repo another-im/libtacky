@@ -82,7 +82,7 @@ snit::type tacky_author {
     }
 
     method Secret {chatJid} {
-        expr {![catch {$client otr isSecretChat $chatJid} s] && $s}
+        expr {[$client privateChat $chatJid] ne ""}
     }
 
     method Build {chatJid} {
