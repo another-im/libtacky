@@ -568,6 +568,44 @@ chat's key and counters). `tests/client/test_mtproto.tcl` runs two real
 engines through a fake gateway; `tests/integration/test_mtproto_gateway.tcl`
 runs one on the rig against a component whose Telegram user is the engine.
 
+**Matrix end-to-end encryption (2026-10-25, since 1.1.3).** The user: "let's
+start the Matrix plan which involves fork of mod_matrix_gw, olm/megolm rust
+library include", then "just go" (every recommendation of the design taken:
+DMs and rooms together, own devices verified through the OMEMO device link
+and sealed seeds, new DMs encrypted, keys shared with unverified devices as
+Element does, no key backup in v1, text, replies, edits and redactions only).
+Three layers: `tacky-olm` (`tacky::olm`, above), `tacky/xmpp/matrix.tcl`
+(`tacky::xmpp::matrix`: its own typed JSON reader and canonical writer --
+a value keeps its JSON type, which signatures need --, signing, device keys,
+cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
+the SAS machine for both roles and both transports; no XMPP, no clock) and
+`tacky/xmpp/modules/matrix.tcl`, the chats: the wire is
+`urn:tacky:matrix-e2e:0` (docs/protocol/matrix-e2e-0.md) with a gateway
+whose disco#info has the feature and `gateway/matrix`. Unlike OTR and
+MTProto a Matrix chat is no private chat (`client privateChat` answers ""):
+room events ride on messages, so carbons and the archive serve our other
+devices, which get every room key. The opened event becomes an ordinary
+plaintext node (`matrix_decrypted`, its event id as origin-id) handed to
+message.tcl from the message chain (before OMEMO), from muc.tcl's room path
+and from Classify for the archive, so replies, XEP-0308 corrections and
+dedup are the store's own; omemo.tcl leaves such a node alone. A missing
+room key makes a placeholder (`unreadable` `matrix_key`, the event kept in
+raw_xml) decrypted in place by `messagestore matrixOpened` when the key
+comes; nothing is deleted (redactions retract). A Matrix event id is never
+taken for a duplicate by content (messagestore IsDuplicate). State is
+module_state rows of module `matrix` (the main tier), loaded at start and
+written through; gateway items are stored before their iq is answered and
+worked through at once. The cross-signing seeds and the verified users are
+two pte_seal lists (`urn:tacky:matrix-secrets:0`,
+`urn:tacky:matrix-verified:0`, `-signer verified`) instead of the design's
+one node with two items: the list machinery is what pte_seal offers. Inert
+without `tacky::olm` (the browser build). `tests/client/test_matrix.tcl`
+runs two devices against a fake gateway whose Matrix user is scripted over
+`tacky::olm` and the protocol package; `test_matrix_protocol.tcl` holds the
+libolm vectors (which caught the SAS emoji read six bits low);
+`tests/client/matrix_olm_standin.tcl` stands in for `tacky::olm` when no
+binding loads.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt

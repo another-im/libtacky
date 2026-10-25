@@ -1,0 +1,241 @@
+# urn:tacky:matrix-e2e:0 — Matrix end-to-end encryption through a gateway
+
+Status: Implemented, the device side (since 1.1.3). Code:
+`tacky/xmpp/modules/matrix.tcl` (the device), `tacky/xmpp/matrix.tcl` (the
+protocol, no XMPP), `tacky::olm` (Olm, Megolm, SAS and Ed25519 over
+vodozemac, `ext/olm`). A gateway that speaks this extension is any XMPP
+service that federates with Matrix for the users of its server; libtacky
+names none.
+
+A Matrix user `@u:srv` and a Matrix room are reached through a gateway `G`
+that is a Matrix homeserver for the XMPP server's users: each XMPP account
+is one Matrix user (`@<localpart>:<server name>`), and each device of the
+account (its stable resource) is one Matrix device. Every private key --
+the device's Olm account and sessions, the Megolm sessions, the account's
+cross-signing seeds -- lives on the device. The gateway stores public keys
+(device keys, one-time and fallback keys, cross-signing keys) and relays
+ciphertext: to-device messages and `m.room.encrypted` room events. It sees
+what a Matrix homeserver sees (membership, who sends what size when, which
+devices exist and which got a key) and cannot read or forge content.
+
+The Matrix side is spec.matrix.org v1.19 (the client-server API's
+"End-to-End Encryption" module; the server-server API for the gateway):
+`m.olm.v1.curve25519-aes-sha2`, `m.megolm.v1.aes-sha2`, cross-signing,
+`m.sas.v1`. This document is only the XMPP between the device and `G`.
+
+## Addresses
+
+- `G`, the gateway's service JID. A Matrix user `@u:srv` is `u%srv@G`
+  (XEP-0106 escaping of the localpart); a room is `!opaque%srv@G` or
+  `#alias%srv@G`, a MUC room; a DM with `@u:srv` is the 1:1 chat with
+  `u%srv@G` (its Matrix room id is an attribute of every event).
+- The account's own Matrix user id is told by `G` at registration
+  (`<device/>` below); the device never derives it.
+- A device is its full JID and the Matrix `device_id` it registers: ten
+  upper-case letters drawn once per account per installation and kept in
+  the account's store. `G` binds `(user, device_id)` to the resource.
+
+## Discovery
+
+- `G`, every `u%srv@G` and every room JID advertise
+  `urn:tacky:matrix-e2e:0` in disco#info, beside the identity
+  `gateway/matrix`. A chat is a Matrix chat when its domain has both. The
+  device asks the disco#info of the roster's transports, of its server's
+  disco#items and of any domain an `<event/>` comes from.
+- The device advertises `urn:tacky:matrix-e2e:0` in its XEP-0115 caps while
+  the installation setting `matrix_e2e_enabled` is not `0`.
+
+## Transport
+
+- Room events ride on `<message>`, both ways: a Megolm event is readable
+  by every device of the account that holds the room key (the sender shares
+  it with all of them), so carbons (XEP-0280), the account's archive
+  (XEP-0313) and push serve as for any message.
+- What is addressed to one device rides on `<iq>`: the device's uploads and
+  queries, and the gateway's per-device queue (to-device messages, device
+  list changes, key counts). An iq to an unavailable full JID fails at once,
+  so the gateway keeps its copy until the device's `result`.
+- JSON crosses as an element's character data (XML-escaped), the Matrix
+  object as it is. Every signature in Matrix is over canonical JSON, which
+  the verifier recomputes, so neither side's re-encoding matters.
+
+## Device to gateway (iq to G unless said)
+
+| iq | child | result | errors |
+|---|---|---|---|
+| set | `<device id='DEVID' name='…' replaces='OLDID'?/>` | `<device id user stream_id/>` | `conflict` + `<bound-elsewhere resource/>`, `not-allowed` |
+| set | `<keys-upload><device-keys>JSON</device-keys>?<one-time-keys>JSON</one-time-keys>?<fallback-keys>JSON</fallback-keys>?</keys-upload>` | `<keys-upload><count algorithm='signed_curve25519'>N</count></keys-upload>` | `not-acceptable` + `<bad-signature/>`, `not-authorized` |
+| set | `<signing-keys><master>JSON</master><self-signing>JSON</self-signing></signing-keys>` | empty | `not-acceptable` + `<bad-signature/>` |
+| get | `<keys-query><user id/>…</keys-query>` (at most 50) | `<keys-query><user id stream_id fresh='1\|0'>JSON {device_keys, master_key?, self_signing_key?}</user>…</keys-query>` | `resource-constraint` |
+| get | `<keys-claim><key user device algorithm='signed_curve25519'/>…</keys-claim>` | `<keys-claim><key user device algorithm id fallback='0\|1'>JSON KeyObject</key>…<missing user device/>…</keys-claim>` | |
+| set | `<to-device type txn><user id><device id>JSON</device>…</user>…</to-device>` | empty | `not-acceptable` + `<too-large/>` |
+| get | `<room-info/>` to the chat | `<room-info id version encryption? rotation_period_ms rotation_period_msgs direct power><member id membership/>…</room-info>` | `item-not-found` (a DM not created) |
+| set | `<encryption algorithm='m.megolm.v1.aes-sha2'/>` to the chat | `<room-info/>` as above | `forbidden`, `not-acceptable` |
+| set | `<redact event='$id' reason?/>` to the chat | `<sent event='$newid'/>` | `forbidden`, `item-not-found` |
+| get | `<event-id id='XMPP-ID'/>` | `<event-id event room/>` | `item-not-found` |
+| set | `<resume/>` | `<resume device queued count/>` | `not-authorized` |
+
+`fresh` is 0 when the gateway served a copy it could not refresh. An
+`<encryption/>` on a DM that does not exist creates it with
+`m.room.encryption` among its first events. What the device does with them:
+
+- At the first connect with a gateway: `<device/>`, then the device keys
+  (self-signed, and signed by the account's self-signing key once
+  cross-signing exists), 50 one-time keys and a fallback key, then
+  `<resume/>`. One-time keys are topped up to 50 whenever the gateway's
+  count (the upload's `<count/>`, `<resume/>`'s `count`, `<keys-count/>`)
+  falls under 25.
+- A `conflict` `<bound-elsewhere/>` draws a new device id; a
+  `<device-deleted/>` or a reinstall starts the device over (its sessions
+  are lost, as Matrix has it).
+- `<keys-query/>` for every member of a room before a send when its copy is
+  an hour old, on `<devices-changed/>`, and for an unknown sender of an Olm
+  message. Device keys are taken only when their own signature verifies
+  under their Ed25519 key and their `user_id` and `device_id` are the ones
+  asked; a device whose Ed25519 key changed under its id is blocked until
+  the user decides.
+
+## Room events (message stanzas, both ways)
+
+Device to gateway, a Megolm event:
+
+```xml
+<message type='chat' to='bob%matrix.org@G' id='a1b2'>
+  <body>Encrypted message (Matrix)</body>
+  <encryption xmlns='urn:xmpp:eme:0' namespace='urn:tacky:matrix-e2e:0' name='Matrix'/>
+  <event xmlns='urn:tacky:matrix-e2e:0' type='m.room.encrypted'>{"algorithm":"m.megolm.v1.aes-sha2",…}</event>
+  <origin-id xmlns='urn:xmpp:sid:0' id='a1b2'/>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+```
+
+`type='groupchat'` to the room JID for a room. The gateway answers the
+sender's full JID with `<message><sent xmlns='urn:tacky:matrix-e2e:0' id='a1b2'
+event='$evid' room='!…'/><no-store xmlns='urn:xmpp:hints'/></message>`, or an
+error stanza (`not-acceptable` + `<not-encrypted/>` for a plain body into an
+encrypted room). The `<body>` is a fallback for other clients of the
+account. The Megolm plaintext is `{type: m.room.message, content: {msgtype:
+m.text, body, m.relates_to?, "net.process-one.xmpp-id": id}, room_id}`; an
+edit's content carries `m.new_content` and `m.relates_to` `m.replace`, and
+`org.tacky.replaces_xmpp_id`, the XMPP id of the message it replaces, which
+is how our other devices (which saw our send as a carbon and do not know
+its event id) find it.
+
+Gateway to device:
+
+```xml
+<message type='chat' from='bob%matrix.org@G' to='ann@example.org'>
+  <body>Encrypted message (Matrix)</body>
+  <encryption xmlns='urn:xmpp:eme:0' namespace='urn:tacky:matrix-e2e:0' name='Matrix'/>
+  <event xmlns='urn:tacky:matrix-e2e:0' type='m.room.encrypted' id='$evid' room='!…' sender='@bob:matrix.org' ts='…'>{…}</event>
+  <x xmlns='p1:matrix' room_id='!…'/>
+</message>
+```
+
+For a room, `type='groupchat'` from `room@G/<user:server>`. The forwarded
+set: `m.room.encrypted`, `m.room.redaction` (`redacts` attribute),
+`m.room.encryption`, `m.room.member` in DMs, `m.room.message` of `msgtype
+m.key.verification.request`, `m.key.verification.*`. A plain `m.text`
+keeps the gateway's `<body>` mapping with an empty `<event
+type='m.room.message' id room sender ts/>`, so a redaction or an edit can
+name it.
+
+On the device:
+
+- An event's id is the row's origin-id: a redaction, an edit and a reply
+  find a peer's message by it; our own send's id, from `<sent/>`, is an
+  alias of our row. Two rows with different event ids are never taken for
+  one.
+- A Megolm event is decrypted with the inbound session of its
+  `session_id` in its room, the plaintext's `room_id` checked against the
+  room, and its sender is the device whose Olm session brought the room key
+  (the trusted-session rule; the event's `sender_key` and `device_id` are
+  not trusted). A sender the gateway names otherwise is refused, and a
+  Megolm index seen under another event id is a replay and dropped. The row
+  is `Message.encryption` `matrix`, `sender_fp` the sending device's
+  Ed25519 key. Replies are read as XEP-0461, `m.replace` as an XEP-0308
+  correction (the store keeps the prior form), other msgtypes as text
+  naming them.
+- An event whose room key is not here is a placeholder row
+  (`Message.unreadable` `matrix_key`, the event kept in the row's stanza)
+  and an `m.room_key_request` goes to our own verified devices (at most
+  once per session per ten minutes). When the key comes -- `m.room_key`, or
+  `m.forwarded_room_key` from an own verified device -- every placeholder of
+  that session is decrypted in place (message `<Edited>`); an
+  `m.room_key.withheld` puts its reason in the placeholder's text. Nothing
+  is deleted.
+- `m.room.redaction` retracts the row it names; what it said is kept as a
+  revision. Our own retraction is `<redact/>` to the chat, then the row is
+  retracted here the same way.
+
+## Gateway to device (iq set from G to the device's full JID)
+
+One durable queue per device in the gateway, delivered in order after
+`<resume/>`, one item in flight. Every item carries `seq`; the device answers
+`result` for a seq it already took.
+
+| child | meaning |
+|---|---|
+| `<to-device seq type sender message_id>JSON content</to-device>` | one to-device message for this device (or `*`) |
+| `<devices-changed seq><user id stream_id/>…</devices-changed>` | these users' devices or cross-signing keys changed: asked again |
+| `<keys-count seq algorithm count fallback_used?/>` | the one-time keys left after a claim; `fallback_used='1'` when a peer got the fallback key, which the device then replaces (keeping the old one a day) |
+| `<device-deleted seq id/>` | this device id was replaced: the device starts over |
+
+The device stores an item before it answers `result` and works it through
+right after, in order, so a room key queued before the event it opens is
+there when the event comes. An item naming another device id is answered
+`not-acceptable` + `<not-mine/>`; with `matrix_e2e_enabled` at 0 every item is
+answered `service-unavailable`.
+
+To-device Olm messages are opened with the session of their `sender_key`
+(several are tried, the newest first) or, for a pre-key message, a new
+inbound session (the Olm account and the session written in one
+transaction); the plaintext's `sender`, `recipient`, `keys.ed25519` and
+`recipient_keys.ed25519` are checked, and a message that opens nowhere
+makes a new session announced with `m.dummy`. A key request is answered
+with the key exported at its first index only to an own device the user
+verified, and withheld `m.unauthorised` to any other.
+
+## Sending
+
+The row is stored first (pending). For an encrypted room: the members'
+device keys (asked when an hour old), our outbound Megolm session (rotated
+when its age or message count reaches the room's `m.room.encryption`
+values, 7 days and 100 by default, and when a member leaves, a device we
+shared it with is gone, or the user blocks a device), the room key
+Olm-encrypted in one `<to-device type='m.room.encrypted'/>` to every device
+of every member that has not had it -- our own other devices included --
+claiming one-time keys for devices we have no session with; a blocked
+device gets `m.room_key.withheld` `m.blacklisted`, one without keys
+`m.no_olm`. Then the Megolm `<event/>`; the row is sent on `<sent/>`. An
+unencrypted room keeps the gateway's plain mapping; a new DM is created
+encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
+
+## Verification and cross-signing
+
+- `m.sas.v1` both ways: to-device to one device (`transaction_id`), or in
+  the DM as room events related to the request's event id (Megolm when the
+  DM is encrypted). Seven emoji of the spec's table and three decimals;
+  `hkdf-hmac-sha256.v2` MACs (or `org.matrix.msc3783.hkdf-hmac-sha256`, its
+  older name; the original `hkdf-hmac-sha256` is not offered). A done verification marks the MACed device
+  verified and, when the peer's master key was MACed, the user verified
+  and every device of theirs that chains to it.
+- The account's master, self-signing and user-signing keys are made once,
+  by the first device that finds no master key on the gateway, which
+  uploads master and self-signing (`<signing-keys/>`). The seeds travel to
+  the account's other devices sealed (pte_seal's `urn:tacky:sealed:1`),
+  as one item of the private node `urn:tacky:matrix-secrets:0` read only
+  when signed by an own device the user verified; a device that reads them
+  signs its own device keys and uploads them again, so a Matrix peer sees
+  every device of ours cross-signed under one master key without a
+  verification between our own devices. The master keys we verified, with
+  our user-signing key's signatures, are synced the same way on
+  `urn:tacky:matrix-verified:0`. Both nodes are whitelist PEP nodes; their
+  namespaces are ours (no XEP covers them).
+
+## Not here
+
+Key backup (Matrix's `m.megolm_backup.v1`), files and media, reactions and
+read receipts inside encrypted rooms. A new device reads history from
+before it existed only when an older device of the account answers its key
+requests.

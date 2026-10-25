@@ -51,6 +51,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `urn:tacky:mtproto-e2e:0` | Telegram secret chats relayed by a gateway: the DH halves and MTProto 2.0 ciphertext between Telegram and the one device that owns a chat, iq by iq; the offline nudge; files by XEP-0363 | Implemented (the device side) | v1.1.3 | [mtproto-e2e-0.md](mtproto-e2e-0.md) |
+| `urn:tacky:matrix-e2e:0` | Matrix end-to-end encryption through a gateway: device registration and keys by iq, the gateway's per-device queue (to-device, device-list changes, key counts), Megolm room events on messages, redactions; the account's cross-signing seeds sealed on `urn:tacky:matrix-secrets:0`, verified users on `urn:tacky:matrix-verified:0` | Implemented (the device side) | v1.1.3 | [matrix-e2e-0.md](matrix-e2e-0.md) |
 
 ## Presence, services and files
 
