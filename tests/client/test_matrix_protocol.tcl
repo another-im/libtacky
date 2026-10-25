@@ -28,7 +28,9 @@ foreach p {jparse jtext jget jval jhas jput jdel jobj jarr jstr jint jbool jkind
            fallback_key_json check_key_object xsign_new xsign_keys xsign_public sign_device_keys
            sign_master check_csk check_chain olm_wrap olm_check olm_event olm_body megolm_wrap
            megolm_check megolm_event megolm_body room_key forwarded_room_key room_key_request
-           withheld needs_rotation b64 unb64 device_id txn_id} {
+           withheld needs_rotation b64 unb64 device_id txn_id
+           encrypt_file decrypt_file media_url media_parse media_content media_of
+           encrypted_file} {
     interp alias {} ::t::$p {} ::tacky::xmpp::matrix::$p
 }
 interp alias {} ::t::sas {} ::tacky::xmpp::matrix::sas
@@ -43,6 +45,200 @@ proc ::t::code {script} {
 }
 
 proc ::t::canon {text} { jtext [jparse $text] }
+
+# ---- media: EncryptedFile and the media contents --------------------------------
+
+proc ::t::mediaFixture {} {
+    set out [dict create]
+    set fd [open [file join $::t::fixtures media.txt]]
+    fconfigure $fd -encoding utf-8
+    foreach line [split [read $fd] \n] {
+        if {[regexp {^([a-z0-9]+)=(.*)$} $line -> k v]} { dict set out $k $v }
+    }
+    close $fd
+    return $out
+}
+
+proc ::t::flipByte {bytes i} {
+    scan [string index $bytes $i] %c c
+    string replace $bytes $i $i [format %c [expr {$c ^ 1}]]
+}
+
+test matrix-protocol-decrypt-file-reads-the-independent-vector \
+    {Python's cryptography encrypted 1000 bytes as matrix-js-sdk writes the EncryptedFile (k base64url): decrypt_file gives them back, media_url carries iv, key and hash} -body {
+    set f [::t::mediaFixture]
+    set t [::t::jparse [dict get $f file]]
+    set ct [binary decode hex [dict get $f ciphertext]]
+    list [expr {[::t::decrypt_file $t $ct] eq [binary decode hex [dict get $f plaintext]]}] \
+        [::t::b64 [::tacky::crypto::digest sha-256 $ct]] [dict get $f sha256] \
+        [expr {[::t::media_url [dict get $f mxc] $t] eq "[dict get $f mxc]#[dict get $f iv][dict get $f key][binary encode hex [::t::unb64 [dict get $f sha256]]]"}]
+} -result [list 1 LHStlOZMm/owm80hYbdinlp/qf5n9FVDLR2lwBnmwcg LHStlOZMm/owm80hYbdinlp/qf5n9FVDLR2lwBnmwcg 1]
+
+test matrix-protocol-encrypt-file-writes-the-specs-object \
+    {encrypt_file: AES-256-CTR under a fresh key, k base64url unpadded, an IV whose low 8 bytes are zero, the hash of the ciphertext, v2, no url; decrypt_file round trips it, the empty file too} -body {
+    set plain [::tacky::crypto::random 3000]
+    set r [::t::encrypt_file $plain]
+    set t [dict get $r file]
+    set ct [dict get $r ciphertext]
+    set iv [::t::unb64 [::t::jval $t iv]]
+    set k [::t::jval $t key k]
+    set e [::t::encrypt_file ""]
+    list [lsort [::t::jkeys $t]] [::t::jtext [::t::jdel [::t::jdel [::t::jdel $t key k] iv] hashes]] \
+        [expr {[::t::unb64 [::t::jval $t hashes sha256]] eq [::tacky::crypto::digest sha-256 $ct]}] \
+        [regexp {^[A-Za-z0-9_-]{43}$} $k] [string length $iv] [string range $iv 8 end] \
+        [string length $ct] [expr {$ct ne $plain}] \
+        [expr {[::t::decrypt_file $t $ct] eq $plain}] \
+        [expr {[::t::jval [dict get [::t::encrypt_file $plain] file] key k] ne $k}] \
+        [::t::decrypt_file [dict get $e file] [dict get $e ciphertext]] [string length [dict get $e ciphertext]]
+} -result [list {hashes iv key v} \
+    {{"key":{"alg":"A256CTR","ext":true,"key_ops":["encrypt","decrypt"],"kty":"oct"},"v":"v2"}} \
+    1 1 16 [string repeat \x00 8] 3000 1 1 1 {} 0]
+
+test matrix-protocol-decrypt-file-checks-the-hash-first \
+    {a flipped ciphertext byte, a hash of other bytes, or a ciphertext cut short is {MATRIX FILE_HASH}, even under a key decrypt_file would refuse; a missing or malformed hash is FILE_KEY} -body {
+    set f [::t::mediaFixture]
+    set t [::t::jparse [dict get $f file]]
+    set ct [binary decode hex [dict get $f ciphertext]]
+    list [::t::code {::t::decrypt_file $t [::t::flipByte $ct 500]}] \
+        [::t::code {::t::decrypt_file $t [string range $ct 0 end-1]}] \
+        [::t::code {::t::decrypt_file [::t::jput $t hashes sha256 [::t::jstr [::t::b64 [::tacky::crypto::digest sha-256 x]]]] $ct}] \
+        [::t::code {::t::decrypt_file [::t::jput $t key alg [::t::jstr A128CTR]] [::t::flipByte $ct 0]}] \
+        [::t::code {::t::decrypt_file [::t::jdel $t hashes] $ct}] \
+        [::t::code {::t::decrypt_file [::t::jput $t hashes sha256 [::t::jstr abc]] $ct}] \
+        [::t::code {::t::decrypt_file [::t::jput $t hashes sha256 [::t::jint 1]] $ct}]
+} -result {{MATRIX FILE_HASH} {MATRIX FILE_HASH} {MATRIX FILE_HASH} {MATRIX FILE_HASH} {MATRIX FILE_KEY} {MATRIX FILE_KEY} {MATRIX FILE_KEY}}
+
+test matrix-protocol-decrypt-file-refuses-what-is-no-a256ctr-key \
+    {with the right hash: alg, kty, v (v1 too, and none), k not 32 bytes or no base64, iv not 16 bytes are {MATRIX FILE_KEY}; k padded or in the standard alphabet, and iv padded, still decrypt} -body {
+    set f [::t::mediaFixture]
+    set t [::t::jparse [dict get $f file]]
+    set ct [binary decode hex [dict get $f ciphertext]]
+    set plain [binary decode hex [dict get $f plaintext]]
+    set key [binary decode hex [dict get $f key]]
+    set refused [lmap bad [list \
+            [::t::jput $t key alg [::t::jstr A256GCM]] \
+            [::t::jput $t key kty [::t::jstr RSA]] \
+            [::t::jput $t v [::t::jstr v1]] \
+            [::t::jdel $t v] \
+            [::t::jput $t key k [::t::jstr [::t::b64 [string range $key 0 15]]]] \
+            [::t::jput $t key k [::t::jstr "not*base64"]] \
+            [::t::jdel $t key k] \
+            [::t::jput $t iv [::t::jstr [::t::b64 [string range [binary decode hex [dict get $f iv]] 0 11]]]] \
+            [::t::jdel $t iv] \
+            [::t::jput $t key [::t::jstr x]]] {
+        ::t::code {::t::decrypt_file $bad $ct}
+    }]
+    list [lsort -unique $refused] [llength $refused] \
+        [expr {[::t::decrypt_file [::t::jput $t key k [::t::jstr [binary encode base64 $key]]] $ct] eq $plain}] \
+        [expr {[::t::decrypt_file [::t::jput $t iv [::t::jstr [binary encode base64 [binary decode hex [dict get $f iv]]]]] $ct] eq $plain}]
+} -result {{{MATRIX FILE_KEY}} 10 1 1}
+
+test matrix-protocol-media-url-and-parse-round-trip \
+    {media_url gives the mxc alone or mxc#<160 lower-case hex digits>, media_parse the raw iv, key and hash back; a plain mxc parses with three empty fields} -body {
+    set r [::t::encrypt_file hello]
+    set t [::t::jput [dict get $r file] url [::t::jstr mxc://example.org/abc]]
+    set u [::t::media_url mxc://example.org/abc $t]
+    set p [::t::media_parse $u]
+    list [::t::media_url mxc://matrix.example.org:8448/A_b-9] \
+        [regexp {^mxc://example.org/abc#[0-9a-f]{160}$} $u] \
+        [dict get $p mxc] [string length [dict get $p key]] \
+        [expr {[dict get $p key] eq [::t::unb64 [string map {- + _ /} [::t::jval $t key k]]]}] \
+        [expr {[dict get $p iv] eq [::t::unb64 [::t::jval $t iv]]}] \
+        [expr {[dict get $p sha256] eq [::tacky::crypto::digest sha-256 [dict get $r ciphertext]]}] \
+        [::t::media_parse {mxc://[2001:db8::1]:8448/abc}]
+} -result {mxc://matrix.example.org:8448/A_b-9 1 mxc://example.org/abc 32 1 1 1 {mxc {mxc://[2001:db8::1]:8448/abc} key {} iv {} sha256 {}}}
+
+test matrix-protocol-media-parse-refuses-what-is-no-media-url \
+    {"" for another scheme, an aesgcm:// twin, a bad server or media id, an empty, short, long or non-hex fragment; media_url refuses no mxc and a bad EncryptedFile} -body {
+    set hex [string repeat 0a 80]
+    list [lmap u [list https://example.org/x aesgcm://example.org/x#$hex mxc://example.org mxc://example.org/ \
+            mxc://example.org/a/b mxc://exa_mple.org/a mxc://example.org/a.b mxc://example.org/a?x=1 \
+            {mxc://example.org/a#} mxc://example.org/a#[string range $hex 1 end] mxc://example.org/a#${hex}00 \
+            mxc://example.org/a#[string replace $hex 0 0 g] {mxc://example.org/a#x#y} {}] {
+        ::t::media_parse $u
+    }] [::t::code {::t::media_url https://example.org/a}] \
+        [::t::code {::t::media_url mxc://example.org/a [::t::jobj v [::t::jstr v2]]}] \
+        [dict get [::t::media_parse mxc://example.org/a#[string toupper $hex]] mxc]
+} -result [list [lrepeat 14 {}] {MATRIX MEDIA mxc} {MATRIX FILE_KEY} mxc://example.org/a]
+
+test matrix-protocol-encrypted-file-rebuilds-what-media-parse-gives \
+    {encrypted_file over media_parse's fields is a T decrypt_file takes and media_url turns back into the same URL; written as encrypt_file writes it (k base64url), url left out for an empty MXC} -body {
+    set r [::t::encrypt_file "a file's bytes"]
+    set t [::t::jput [dict get $r file] url [::t::jstr mxc://example.org/abc]]
+    set u [::t::media_url mxc://example.org/abc $t]
+    set p [::t::media_parse $u]
+    set t2 [::t::encrypted_file [dict get $p mxc] [dict get $p key] [dict get $p iv] [dict get $p sha256]]
+    set f [::t::mediaFixture]
+    set t3 [::t::encrypted_file "" [binary decode hex [dict get $f key]] [binary decode hex [dict get $f iv]] \
+        [::t::unb64 [dict get $f sha256]]]
+    list [::t::decrypt_file $t2 [dict get $r ciphertext]] [expr {[::t::media_url mxc://example.org/abc $t2] eq $u}] \
+        [expr {[::t::jtext $t2] eq [::t::jtext $t]}] \
+        [expr {[::t::jtext $t3] eq [::t::jtext [::t::jdel [::t::jparse [dict get $f file]] url]]}]
+} -result {{a file's bytes} 1 1 1}
+
+proc ::t::encFile {mxc bytes} {
+    set r [::t::encrypt_file $bytes]
+    ::t::jput [dict get $r file] url [::t::jstr $mxc]
+}
+
+test matrix-protocol-media-content-image-with-a-thumbnail-both-ways \
+    {an encrypted image with an encrypted thumbnail: m.image, file and info.thumbnail_file, thumbnail_info; media_of reads it back with both URLs in the fragment form} -body {
+    set img [::t::encFile mxc://example.org/img hello]
+    set th [::t::encFile mxc://example.org/th thumb]
+    set c [::t::media_content image cat.jpg image/jpeg 12345 800 600 0 $img \
+        [dict create src $th w 320 h 240 mime image/jpeg size 999]]
+    set m [::t::media_of $c]
+    list [lsort [::t::jkeys $c]] [::t::jval $c msgtype] [::t::jval $c body] [::t::jval $c filename] \
+        [::t::jtext [::t::jdel [::t::jdel $c info thumbnail_file] file]] \
+        [expr {[::t::jget $c file] eq $img}] [expr {[::t::jget $c info thumbnail_file] eq $th}] \
+        [dict remove $m url thumb_url] \
+        [expr {[dict get $m url] eq [::t::media_url mxc://example.org/img $img]}] \
+        [expr {[dict get $m thumb_url] eq [::t::media_url mxc://example.org/th $th]}]
+} -result [list {body file filename info msgtype} m.image cat.jpg cat.jpg \
+    {{"body":"cat.jpg","filename":"cat.jpg","info":{"h":600,"mimetype":"image/jpeg","size":12345,"thumbnail_info":{"h":240,"mimetype":"image/jpeg","size":999,"w":320},"w":800},"msgtype":"m.image"}} \
+    1 1 {kind image name cat.jpg mime image/jpeg size 12345 width 800 height 600 duration {}} 1 1]
+
+test matrix-protocol-media-content-plain-file-audio-and-video \
+    {a plain file (url), an audio with its duration and a video by MIME under KIND file, each read back by media_of; a plain thumbnail_url} -body {
+    set f [::t::media_content file report.pdf application/pdf 4096 0 0 0 mxc://example.org/pdf]
+    set a [::t::media_content file voice.ogg audio/ogg 2048 0 0 7300 [::t::encFile mxc://example.org/ogg x]]
+    set v [::t::media_content file clip.mp4 video/mp4 99999 1280 720 15000 mxc://example.org/mp4 \
+        [dict create src mxc://example.org/mp4t w 128 h 72 mime image/jpeg size 100]]
+    list [::t::jtext $f] [::t::jval $a msgtype] [::t::jtext [::t::jget $a info]] [::t::jval $v msgtype] \
+        [::t::jval $v info thumbnail_url] \
+        [::t::media_of $f] [dict remove [::t::media_of $a] url] [::t::media_of $v] \
+        [::t::jval [::t::media_content image a.png image/png "" 0 0 0 mxc://e.org/a] msgtype] \
+        [::t::jval [::t::media_content file a.svg image/svg+xml 1 0 0 0 mxc://e.org/a] msgtype] \
+        [::t::jtext [::t::jget [::t::media_content video v.webm "" "" -1 0 0 mxc://e.org/a] info]]
+} -result [list \
+    {{"body":"report.pdf","filename":"report.pdf","info":{"mimetype":"application/pdf","size":4096},"msgtype":"m.file","url":"mxc://example.org/pdf"}} \
+    m.audio {{"duration":7300,"mimetype":"audio/ogg","size":2048}} m.video mxc://example.org/mp4t \
+    {kind file name report.pdf mime application/pdf size 4096 width {} height {} duration {} url mxc://example.org/pdf thumb_url {}} \
+    {kind audio name voice.ogg mime audio/ogg size 2048 width {} height {} duration 7300 thumb_url {}} \
+    {kind video name clip.mp4 mime video/mp4 size 99999 width 1280 height 720 duration 15000 url mxc://example.org/mp4 thumb_url mxc://example.org/mp4t} \
+    m.image m.image {{}}]
+
+test matrix-protocol-media-content-refuses-a-bad-source \
+    {SRC neither an mxc nor an EncryptedFile with an mxc url is {MATRIX MEDIA src}, a malformed EncryptedFile {MATRIX FILE_KEY}} -body {
+    list [::t::code {::t::media_content file a b 1 0 0 0 https://example.org/a}] \
+        [::t::code {::t::media_content file a b 1 0 0 0 [dict get [::t::encrypt_file x] file]}] \
+        [::t::code {::t::media_content file a b 1 0 0 0 [::t::jput [::t::encFile mxc://e.org/a x] v [::t::jstr v1]]}] \
+        [::t::code {::t::media_content file a b 1 0 0 0 mxc://e.org/a [dict create src nope]}]
+} -result {{MATRIX MEDIA src} {MATRIX MEDIA src} {MATRIX FILE_KEY} {MATRIX MEDIA src}}
+
+test matrix-protocol-media-of-reads-other-clients-and-refuses-no-media \
+    {media_of: Element's content (no filename, float w/h), body as the name; "" for m.text, an image with neither url nor file, a malformed file, a bad mxc, no object; a bad thumbnail only loses thumb_url} -body {
+    set el [::t::jparse {{"msgtype":"m.image","body":"IMG_1.png","url":"mxc://matrix.org/AbC","info":{"mimetype":"image/png","size":5,"w":10.0,"h":20.4,"thumbnail_url":"https://x/y"}}}]
+    set t [::t::encFile mxc://example.org/x hi]
+    list [::t::media_of $el] \
+        [::t::media_of [::t::jparse {{"msgtype":"m.text","body":"hi","url":"mxc://a.org/b"}}]] \
+        [::t::media_of [::t::jparse {{"msgtype":"m.image","body":"x.png"}}]] \
+        [::t::media_of [::t::jobj msgtype [::t::jstr m.file] body [::t::jstr x] file [::t::jput $t key alg [::t::jstr A128CTR]]]] \
+        [::t::media_of [::t::jobj msgtype [::t::jstr m.file] body [::t::jstr x] file [::t::jdel $t url]]] \
+        [::t::media_of [::t::jparse {{"msgtype":"m.file","body":"x","url":"http://a.org/b"}}]] \
+        [::t::media_of [::t::jparse {{"msgtype":"m.file","body":"x","url":5}}]] \
+        [::t::media_of [::t::jparse {[1]}]] [::t::media_of garbage]
+} -result [list {kind image name IMG_1.png mime image/png size 5 width 10 height 20 duration {} url mxc://matrix.org/AbC thumb_url {}} {} {} {} {} {} {} {} {}]
 
 # ---- canonical JSON ------------------------------------------------------------
 

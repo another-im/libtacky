@@ -119,6 +119,45 @@
 #          -> why an outbound session is due for rotation (age, count,
 #          members) or "": STATE a dict {created MS count N members_changed 0|1}
 #
+# Media (an EncryptedFile, the spec's "Sending encrypted attachments":
+# AES-256-CTR under a 32-byte key and a 16-byte IV whose low 64 bits are
+# zero, the SHA-256 of the ciphertext beside it; and the m.image, m.video,
+# m.audio and m.file contents):
+#
+#   ::tacky::xmpp::matrix::encrypt_file BYTES -> {ciphertext BYTES file T}, T
+#          the EncryptedFile without its url (a fresh key, k base64url
+#          unpadded; iv 8 random bytes and 8 zero ones; hashes.sha256; v2):
+#          the caller uploads the ciphertext and sets url on T
+#   ::tacky::xmpp::matrix::encrypted_file MXC KEY IV SHA256 -> T, the
+#          EncryptedFile of those raw bytes as encrypt_file writes it, with
+#          url MXC unless MXC is "": what media_parse gives, made whole again
+#   ::tacky::xmpp::matrix::decrypt_file T BYTES -> the plaintext; the hash is
+#          checked first, in constant time: {MATRIX FILE_HASH} when it does
+#          not match; {MATRIX FILE_KEY} for hashes.sha256 missing, v not
+#          v2, alg not A256CTR, kty not oct, k not 32 bytes (base64 of
+#          either alphabet, padded or not), iv not 16 bytes
+#   ::tacky::xmpp::matrix::media_url MXC ?T? -> the attachment URL a row
+#          carries: MXC for plain media, else
+#          MXC#<hex iv (32)><hex key (64)><hex sha256 (64)>, lower case;
+#          {MATRIX MEDIA mxc} for no mxc://<server-name>/<media-id>,
+#          {MATRIX FILE_KEY} as decrypt_file has it
+#   ::tacky::xmpp::matrix::media_parse URL -> {mxc MXC key BYTES iv BYTES
+#          sha256 BYTES} (the three "" for plain media), or "" for what is no
+#          such URL (no mxc, a fragment not 160 hex digits)
+#   ::tacky::xmpp::matrix::media_content KIND NAME MIME SIZE W H DURATION SRC
+#          ?THUMB? -> the content: msgtype m.image, m.video or m.audio for
+#          that KIND, for KIND file by MIME's type (image/, video/, audio/),
+#          else m.file; body and filename NAME; url when SRC is an mxc, file
+#          when SRC is an EncryptedFile T with its url; info {mimetype size,
+#          w h duration (ms) when above 0}; THUMB a dict {src MXC|T w h mime
+#          size} -> info.thumbnail_url or thumbnail_file and thumbnail_info.
+#          {MATRIX MEDIA src} for a SRC that is neither
+#   ::tacky::xmpp::matrix::media_of CONTENT -> {kind name mime size width
+#          height duration url thumb_url} of an m.image, m.video, m.audio or
+#          m.file content with url or a well-formed file (url and thumb_url
+#          as media_url gives them, thumb_url "" without one; name filename,
+#          else body; the numbers "" when absent), "" for any other content
+#
 # SAS verification (m.sas.v1, both roles, to-device or in a room):
 #
 #   ::tacky::xmpp::matrix::sas new ROLE TRANSPORT TXN US THEM NOW -> a state:
@@ -825,6 +864,192 @@ proc ::tacky::xmpp::matrix::needs_rotation {state now periodMs periodMsgs} {
     if {$periodMsgs ne "" && $periodMsgs > 0 && [dict getdef $state count 0] >= $periodMsgs} { return count }
     if {$periodMs ne "" && $periodMs > 0 && $now - [dict getdef $state created $now] >= $periodMs} { return age }
     return ""
+}
+
+# =========================================================================
+# Media: EncryptedFile (AES-256-CTR, SHA-256) and the m.room.message media
+# contents
+# =========================================================================
+
+# Base64 in either alphabet (standard or URL-safe), padded or not, the way
+# a JWK's `k` reaches us from the clients that write it.
+proc ::tacky::xmpp::matrix::Unb64Any {text} {
+    unb64 [string map {- + _ /} $text]
+}
+
+proc ::tacky::xmpp::matrix::B64Url {bytes} {
+    string map {+ - / _} [b64 $bytes]
+}
+
+# The text of the string at a path of T, "" when absent or no string.
+proc ::tacky::xmpp::matrix::JStr {t args} {
+    set x [jget $t {*}$args]
+    if {[llength $x] == 2 && [lindex $x 0] eq "s"} { return [lindex $x 1] }
+    return ""
+}
+
+# A non-negative integer at a path of T (a number with a fraction rounded,
+# as some clients write w, h and duration), "" when absent or no number.
+proc ::tacky::xmpp::matrix::JCount {t args} {
+    set x [jget $t {*}$args]
+    if {[llength $x] != 2 || [lindex $x 0] ne "n"} { return "" }
+    set v [lindex $x 1]
+    if {[string is entier -strict $v]} {
+    } elseif {[string is double -strict $v] && abs($v) < 2**53} {
+        set v [expr {round($v)}]
+    } else {
+        return ""
+    }
+    expr {$v >= 0 ? wide($v) : ""}
+}
+
+proc ::tacky::xmpp::matrix::MxcOk {mxc} {
+    regexp {^mxc://(?:[A-Za-z0-9.-]{1,255}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?/[A-Za-z0-9_-]{1,255}$} $mxc
+}
+
+# The hash an EncryptedFile names: its 32 bytes, or {MATRIX FILE_KEY}.
+proc ::tacky::xmpp::matrix::FileHash {t} {
+    if {[catch {Unb64Any [JStr $t hashes sha256]} sha] || [string length $sha] != 32} {
+        Fail FILE_KEY "the file's hashes.sha256 is missing or not 32 bytes"
+    }
+    return $sha
+}
+
+# {key BYTES iv BYTES sha256 BYTES} of an EncryptedFile (without its url),
+# or {MATRIX FILE_KEY} for one this package will not decrypt.
+proc ::tacky::xmpp::matrix::FileParts {t} {
+    if {[jkind $t] ne "object" || [jkind [jget $t key]] ne "object"} {
+        Fail FILE_KEY "no EncryptedFile object"
+    }
+    if {[JStr $t v] ne "v2"} { Fail FILE_KEY "the file's v is not v2" }
+    if {[JStr $t key alg] ne "A256CTR"} { Fail FILE_KEY "the key's alg is not A256CTR" }
+    if {[JStr $t key kty] ne "oct"} { Fail FILE_KEY "the key's kty is not oct" }
+    if {[catch {Unb64Any [JStr $t key k]} key] || [string length $key] != 32} {
+        Fail FILE_KEY "the key's k is not 32 bytes"
+    }
+    if {[catch {Unb64Any [JStr $t iv]} iv] || [string length $iv] != 16} {
+        Fail FILE_KEY "the file's iv is not 16 bytes"
+    }
+    dict create key $key iv $iv sha256 [FileHash $t]
+}
+
+proc ::tacky::xmpp::matrix::encrypt_file {bytes} {
+    set key [::tacky::crypto::random 32]
+    # The low 64 bits zero, as every client draws it: the counter never
+    # wraps into the random half within the 2^64 blocks of a file.
+    set iv [::tacky::crypto::random 8][string repeat \x00 8]
+    set ct [::tacky::crypto::aes_ctr $key $iv $bytes]
+    dict create ciphertext $ct \
+        file [encrypted_file "" $key $iv [::tacky::crypto::digest sha-256 $ct]]
+}
+
+proc ::tacky::xmpp::matrix::encrypted_file {mxc key iv sha256} {
+    set t [jobj \
+        key [jobj kty [jstr oct] key_ops [StrArr {encrypt decrypt}] alg [jstr A256CTR] \
+                  k [jstr [B64Url $key]] ext [jbool 1]] \
+        iv [jstr [b64 $iv]] \
+        hashes [jobj sha256 [jstr [b64 $sha256]]] \
+        v [jstr v2]]
+    if {$mxc ne ""} { set t [jput $t url [jstr $mxc]] }
+    return $t
+}
+
+proc ::tacky::xmpp::matrix::decrypt_file {t bytes} {
+    # The hash first, before anything is decrypted.
+    set want [FileHash $t]
+    if {![::tacky::crypto::equal [::tacky::crypto::digest sha-256 $bytes] $want]} {
+        Fail FILE_HASH "the file's SHA-256 does not match"
+    }
+    set p [FileParts $t]
+    ::tacky::crypto::aes_ctr [dict get $p key] [dict get $p iv] $bytes
+}
+
+proc ::tacky::xmpp::matrix::media_url {mxc {t ""}} {
+    if {![MxcOk $mxc]} { Fail MEDIA mxc "not an mxc URI" }
+    if {$t eq ""} { return $mxc }
+    set p [FileParts $t]
+    return $mxc#[binary encode hex [dict get $p iv]][binary encode hex [dict get $p key]][binary encode hex [dict get $p sha256]]
+}
+
+proc ::tacky::xmpp::matrix::media_parse {url} {
+    if {![regexp {^([^#]*)(#(.*))?$} $url -> mxc hash frag] || ![MxcOk $mxc]} { return "" }
+    if {$hash eq ""} { return [dict create mxc $mxc key "" iv "" sha256 ""] }
+    if {![regexp {^[0-9a-fA-F]{160}$} $frag]} { return "" }
+    set b [binary decode hex $frag]
+    dict create mxc $mxc key [string range $b 16 47] iv [string range $b 0 15] \
+        sha256 [string range $b 48 79]
+}
+
+# The source of a media content: {url MXC} for a string, {file T} for an
+# EncryptedFile whose url the caller set; {MATRIX MEDIA src} otherwise.
+proc ::tacky::xmpp::matrix::MediaSrc {src} {
+    if {[jkind $src] eq "object"} {
+        if {![MxcOk [JStr $src url]]} { Fail MEDIA src "the EncryptedFile has no mxc url" }
+        FileParts $src
+        return [list file $src]
+    }
+    if {![MxcOk $src]} { Fail MEDIA src "not an mxc URI" }
+    list url [jstr $src]
+}
+
+proc ::tacky::xmpp::matrix::media_content {kind name mime size w h duration src {thumb ""}} {
+    set msgtype m.file
+    switch -- $kind {
+        image { set msgtype m.image }
+        video { set msgtype m.video }
+        audio { set msgtype m.audio }
+        default {
+            switch -glob -- [string tolower $mime] {
+                image/* { set msgtype m.image }
+                video/* { set msgtype m.video }
+                audio/* { set msgtype m.audio }
+            }
+        }
+    }
+    set info [jobj]
+    if {$mime ne ""} { set info [jput $info mimetype [jstr $mime]] }
+    if {[string is entier -strict $size] && $size >= 0} { set info [jput $info size [jint $size]] }
+    foreach {k v} [list w $w h $h duration $duration] {
+        if {[string is entier -strict $v] && $v > 0} { set info [jput $info $k [jint $v]] }
+    }
+    if {$thumb ne ""} {
+        lassign [MediaSrc [dict get $thumb src]] how value
+        set info [jput $info thumbnail_[expr {$how eq "file" ? "file" : "url"}] $value]
+        set ti [jobj]
+        if {[dict getdef $thumb mime ""] ne ""} { set ti [jput $ti mimetype [jstr [dict get $thumb mime]]] }
+        foreach {k v} [list size [dict getdef $thumb size ""] w [dict getdef $thumb w ""] h [dict getdef $thumb h ""]] {
+            if {[string is entier -strict $v] && $v > 0} { set ti [jput $ti $k [jint $v]] }
+        }
+        set info [jput $info thumbnail_info $ti]
+    }
+    lassign [MediaSrc $src] how value
+    jobj msgtype [jstr $msgtype] body [jstr $name] filename [jstr $name] $how $value info $info
+}
+
+# The attachment URL of a content's media at url/file (or thumbnail_url/
+# thumbnail_file under info), "" when there is none or it is malformed.
+proc ::tacky::xmpp::matrix::MediaUrlOf {t urlKey fileKey} {
+    set f [jget $t {*}$fileKey]
+    if {$f ne ""} {
+        if {[catch {media_url [JStr $f url] $f} url]} { return "" }
+        return $url
+    }
+    set u [JStr $t {*}$urlKey]
+    expr {[MxcOk $u] ? $u : ""}
+}
+
+proc ::tacky::xmpp::matrix::media_of {content} {
+    if {[jkind $content] ne "object"} { return "" }
+    set kind [dict getdef {m.image image m.video video m.audio audio m.file file} [JStr $content msgtype] ""]
+    if {$kind eq ""} { return "" }
+    set url [MediaUrlOf $content url file]
+    if {$url eq ""} { return "" }
+    set name [JStr $content filename]
+    if {$name eq ""} { set name [JStr $content body] }
+    dict create kind $kind name $name mime [JStr $content info mimetype] \
+        size [JCount $content info size] width [JCount $content info w] \
+        height [JCount $content info h] duration [JCount $content info duration] \
+        url $url thumb_url [MediaUrlOf $content {info thumbnail_url} {info thumbnail_file}]
 }
 
 # =========================================================================
