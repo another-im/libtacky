@@ -49,7 +49,7 @@
 #   OnMessage STANZA        1 for the gateway's offline nudge (§2.6), claimed
 #   claimsArchived NODE     1 for an archived nudge
 #   Send / SendFile / Resend / Retract / Displayed / ChatState / RefuseWrite
-#   FetchFile URL CMD / DecryptFile PART FULL KEY IV SIZE   (file.tcl, mtproto: urls)
+#   FetchFile URL CMD / OpenFile PART KEY IV SIZE   (file.tcl, mtproto: urls)
 #   OnSetting KEY VALUE     mtproto_enabled
 #
 # Storage (tacky/core/storage.tcl): mtproto_chat, one row per chat with the
@@ -81,8 +81,13 @@
 #      its <file/> again, so the gateway uploads it anew (SendAll); a re-key
 #      of ours unanswered for REKEY_TIMEOUT is aborted (RekeyTimeout).
 #   8. Incoming files are fetched only when the user opens them (file.tcl,
-#      `mtproto:` urls), the key's fingerprint checked first, decrypted as
-#      they land and kept decrypted.
+#      `mtproto:` urls), the key's fingerprint checked first, opened as they
+#      land (AES-256-IGE, in memory) and kept at rest as any OMEMO file is
+#      (file.tcl): by default sealed again under AES-256-GCM with a key of
+#      their own in the store's attachment_key, so a locked store is an
+#      unreadable file; plaintext only under keep_attachments_decrypted
+#      (the user's ruling of 2026-10-26; until then they were kept
+#      decrypted). No plaintext is written on the way.
 #   9. Not in the browser build (client.tcl InitModules): its store does not
 #      outlive a reload, and a chat's key and counters must.
 #  10. No row of a chat is ever deleted here (the user's rule, 2026-10-25):
@@ -1932,43 +1937,32 @@ snit::type tacky_mtproto {
             size [dict get $f plain_size] kind [dict get $f kind]]
     }
 
-    # The downloaded ciphertext at PART decrypted to FULL, streamed, and cut
-    # to the plaintext's size.
-    method DecryptFile {part full key iv size} {
-        try {
-            $self DecryptTo $part $full.dec $key $iv $size
-        } on error {msg opts} {
-            # No partial plaintext is left behind (AUDIT 2026-10-25 #7).
-            catch {file delete -- $full.dec}
-            return -options $opts $msg
-        }
-        file rename -force -- $full.dec $full
-        file delete -- $part
+    # The plaintext size the reference of an mtproto: url records, or "".
+    method PlainSize {url} {
+        set f ""
+        catch {set f [$store mtproto_file $accountId $url]}
+        if {$f eq ""} { return "" }
+        dict get $f plain_size
     }
 
-    method DecryptTo {part dec key iv size} {
+    # The plaintext of the downloaded ciphertext at PART, in memory (AES-256-
+    # IGE, cut to the plaintext's size): file.tcl keeps it at rest as the
+    # mode says, sealed under GCM by default, so nothing decrypted is
+    # written here (AUDIT 2026-10-25 #7, the user's ruling of 2026-10-26).
+    method OpenFile {part key iv size} {
+        set fh [open $part rb]
+        try { set ct [read $fh] } finally { close $fh }
+        if {[string length $ct] % 16} {
+            error "the ciphertext is not a multiple of 16 bytes"
+        }
+        if {[string length $ct] < $size} { error "the file is shorter than its size" }
         set h [::tacky::crypto::mtproto::ige_new $key $iv decrypt]
-        set in [open $part rb]
-        set out [open $dec wb]
         try {
-            set left $size
-            while {$left > 0} {
-                set chunk [read $in $::tacky::xmpp::client::mtproto::CHUNK]
-                if {$chunk eq ""} break
-                if {[string length $chunk] % 16} {
-                    error "the ciphertext is not a multiple of 16 bytes"
-                }
-                set plain [::tacky::crypto::mtproto::ige_update $h $chunk]
-                if {[string length $plain] > $left} { set plain [string range $plain 0 $left-1] }
-                puts -nonewline $out $plain
-                incr left -[string length $plain]
-            }
-            if {$left > 0} { error "the file is shorter than its size" }
+            set plain [::tacky::crypto::mtproto::ige_update $h $ct]
         } finally {
-            close $in
-            close $out
             ::tacky::crypto::mtproto::ige_free $h
         }
+        string range $plain 0 [expr {$size - 1}]
     }
 
     # =====================================================================

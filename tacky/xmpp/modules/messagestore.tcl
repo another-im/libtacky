@@ -2373,7 +2373,7 @@ snit::type tacky_messagestore {
     # (file.tcl's at-rest walk), and nothing else of the rows.
     method omemoAttachmentLists {} {
         $db eval {SELECT attachments FROM chat_message WHERE account_id=$account
-            AND attachments LIKE '%aesgcm:%'}
+            AND (attachments LIKE '%aesgcm:%' OR attachments LIKE '%mtproto:%')}
     }
 
     # Whether a chat holds any row stamped with $encryption (message.tcl

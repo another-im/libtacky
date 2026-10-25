@@ -198,8 +198,13 @@ ciphertext only:
   gateway copies the ciphertext into a slot of the user's upload service
   and answers its url (https, or http as the service gives it: the same
   service the account's own files use), and the device downloads it,
-  decrypts it as it lands and cuts it to the plaintext's size (mtproto.tcl
-  `FetchFile`, `DecryptFile`; file.tcl `OnMtprotoSource`).
+  opens it in memory as it lands and cuts it to the plaintext's size
+  (mtproto.tcl `FetchFile`, `OpenFile`; file.tcl `OnMtprotoSource`). At rest
+  it is kept as an OMEMO file is: by default sealed again under AES-256-GCM
+  with a key of its own in the account's store, so a locked store is an
+  unreadable file, and plaintext only when the user keeps attachments
+  decrypted (`keep_attachments_decrypted`); nothing decrypted is written on
+  the way (file.tcl `KeepMtproto`).
 
 ## Nothing is deleted on the device
 

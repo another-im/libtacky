@@ -741,7 +741,7 @@ test mtproto-a-file-goes-encrypted-and-is-fetched-when-opened \
         set ::mtg::got ""
         d file download -url [dict get $att url] -command {set ::mtg::got}
         ::mtg::pump
-        set fh [open $::mtg::got rb]; set back [read $fh]; close $fh
+        set back [d file read -url [dict get $att url]]
         lappend out [llength [::mtg::sent d file]] [expr {$back eq $bytes}]
     } -result [list 1 0 {} {} 1 4200 0 {} 0 1 1]
 
@@ -1171,7 +1171,7 @@ proc ::mtg::fileReceived {cjid name} {
     set ::mtg::got ""
     d file download -url $url -command {set ::mtg::got}
     ::mtg::pump
-    list $rjid $url $::mtg::got
+    list $rjid $url [d file AttachPath $url]
 }
 
 test mtproto-a-retraction-with-history-off-drops-the-downloaded-file \
@@ -1211,13 +1211,63 @@ test mtproto-a-cleared-chat-with-history-off-drops-its-files-and-keys \
     -result {1 1 0 0 {} 0 0 {}}
 
 test mtproto-a-failed-decrypt-leaves-no-partial-plaintext \
-    {AUDIT 2026-10-25 #7: a ciphertext that does not decrypt (not whole blocks) raises and leaves neither the plaintext nor its .dec} \
+    {AUDIT 2026-10-25 #7: a downloaded ciphertext that does not decrypt (not whole blocks) fails the download and leaves nothing of the file on disk: no plaintext, no .dec, no .part, no key row} \
     {*}$::mtg::common -body {
-        set part [::mtg::mkfile x.part [string repeat c 40]]
-        set full [file join $::mtg::dir x.bin]
-        list [catch {d mtproto DecryptFile $part $full [string repeat k 32] [string repeat i 32] 40}] \
-            [file exists $full.dec] [file exists $full]
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send_file -chat $cjid -path [::mtg::mkfile x.bin [string repeat x 100]]
+        ::mtg::pump
+        set url [dict get [lindex [dict get [lindex [::mtg::rows d $rjid] end] attachments] 0] url]
+        foreach u [array names ::mtg::Blobs] { append ::mtg::Blobs($u) "abc" }
+        set ::mtg::err ""
+        d file download -url $url -command {set ::mtg::got} -onerror {set ::mtg::err}
+        ::mtg::pump
+        set full [d file AttachPath $url]
+        list [string match decrypt:* $::mtg::err] \
+            [llength [glob -nocomplain [file rootname $full]*]] \
+            [llength [d file AttachKeyRow [d file UrlHash $url]]]
     } -result {1 0 0}
+
+test mtproto-a-file-at-rest-is-sealed-and-opens \
+    {AUDIT 2026-10-25 #7, the user's ruling of 2026-10-26: by default a Telegram secret chat's downloaded file is AES-256-GCM ciphertext at rest under a key row of its own (the download names no local path, encrypted 1), read opens it; with the store locked it cannot be read; with keep_attachments_decrypted 1 it is plaintext and turning the setting back seals it again} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set bytes [string repeat "secret photo " 50]
+        c message send_file -chat $cjid -path [::mtg::mkfile p.bin $bytes]
+        ::mtg::pump
+        set url [dict get [lindex [dict get [lindex [::mtg::rows d $rjid] end] attachments] 0] url]
+        set ::mtg::got none
+        d file download -url $url -command {set ::mtg::got}
+        ::mtg::pump
+        set full [d file AttachPath $url]
+        set fh [open $full rb]; set disk [read $fh]; close $fh
+        set desc [d file describe -url $url]
+        set out [list $::mtg::got [dict get $desc encrypted] [string first "secret photo" $disk] \
+            [llength [d file AttachKeyRow [d file UrlHash $url]]] [expr {[d file read -url $url] eq $bytes}]]
+        # The key is the store's alone: the bytes on disk open under no other
+        # (a locked store is an unreadable file); a file whose key row is
+        # gone is not sealed a second time, and opens again with its row.
+        lappend out [catch {::tacky::omemo::media_decrypt [string repeat \x00 32] [string repeat \x00 12] $disk}]
+        set row [d file AttachKeyRow [d file UrlHash $url]]
+        d file DropAttachKey [d file UrlHash $url]
+        d file ReadCacheClear
+        catch {d file read -url $url}
+        set fh [open $full rb]; set again [read $fh]; close $fh
+        d file StoreAttachKey [d file UrlHash $url] {*}$row
+        lappend out [expr {$again eq $disk}] [expr {[d file read -url $url] eq $bytes}]
+        [c cget -owner] setting set -key keep_attachments_decrypted -value 1
+        d file OnSetting keep_attachments_decrypted 1
+        while {[d file Sweeping]} { update }
+        set fh [open $full rb]; set disk [read $fh]; close $fh
+        lappend out [expr {$disk eq $bytes}] [llength [d file AttachKeyRow [d file UrlHash $url]]]
+        [c cget -owner] setting set -key keep_attachments_decrypted -value 0
+        d file OnSetting keep_attachments_decrypted 0
+        while {[d file Sweeping]} { update }
+        set fh [open $full rb]; set disk [read $fh]; close $fh
+        lappend out [string first "secret photo" $disk] [expr {[d file read -url $url] eq $bytes}]
+    } -cleanup [concat {catch {[c cget -owner] setting set -key keep_attachments_decrypted -value ""};} [dict get $::mtg::common -cleanup]] \
+    -result {{} 1 -1 2 1 1 1 1 1 0 -1 1}
 
 test mtproto-chats-that-cannot-be-read-are-never-answered-not-owner \
     {AUDIT 2026-10-25 #15: while the chats cannot be read from the store a gateway delivery is answered service-unavailable (kept and retried), never <not-owner/>; once the store reads again the redelivery is stored} \

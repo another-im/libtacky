@@ -58,8 +58,14 @@ catch {package require tacky::crypto}
 # ciphertext stays on Telegram until the user opens it (never fetched
 # automatically: -auto ends it idle, mtproto-lazy), then the gateway is asked
 # for an https url of it on the account's own upload service, the bytes
-# are fetched as any download's and AES-256-IGE decrypted as they land; the
-# file is kept decrypted (the on-the-fly mode of GCM files does not apply).
+# are fetched as any download's and AES-256-IGE opened in memory as they
+# land, and the file is kept at rest as an OMEMO one is (KeepMtproto): on
+# the fly (the default) sealed again under AES-256-GCM with a fresh key and
+# iv of its own in attachment_key, so a locked store is an unreadable file;
+# keeping decrypted, plaintext. Its url carries no key, so a plaintext one
+# is sealed under a fresh key too (Seal), and the mode's sweeps take it as
+# they take an aesgcm:// file. Nothing decrypted is written on the way, and
+# a failure leaves nothing (the .part is the ciphertext, deleted).
 #
 # XEP-0454 (OMEMO media): `upload -encrypt 1` AES-256-GCMs the file, PUTs the
 # ciphertext, and returns an aesgcm:// URL carrying the key/iv in its fragment;
@@ -895,7 +901,7 @@ snit::type tacky_file {
     # The gateway's answer for a Telegram secret chat's file: the https url
     # of its ciphertext (fetched as any download, under the user's gates),
     # with the key and iv OnDownloaded decrypts it with (AES-256-IGE,
-    # mtproto.tcl DecryptFile) and the size it is cut to; a sticker or GIF
+    # mtproto.tcl OpenFile) and the size it is cut to; a sticker or GIF
     # of Telegram's own (kind document) is plaintext.
     method OnMtprotoSource {id full verdict answer} {
         if {![info exists Transfers($id)]} return
@@ -987,26 +993,29 @@ snit::type tacky_file {
         # one is hashed from the file in pieces, and with no hash to check it
         # by is not read at all: a user's download has no size cap.
         # A Telegram secret chat's file: its key's fingerprint was checked
-        # before the fetch, so it is decrypted while it lands, kept
-        # decrypted (no key row: the key stays in mtproto_file), cut to the
-        # plaintext's size.
-        if {[dict getdef $Transfers($id) igekey ""] ne ""} {
-            if {[catch {$client mtproto DecryptFile $full.part $full \
-                    [dict get $Transfers($id) igekey] [dict get $Transfers($id) igeiv] \
-                    [dict get $Transfers($id) igesize]} why]} {
-                $self Terminal $id failed "decrypt: $why"
-                return
-            }
-            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 1
-            $self Finish $id $full
-            return
-        }
+        # before the fetch; it is opened in memory and kept at rest as the
+        # mode says (KeepMtproto), cut to the plaintext's size. A document
+        # of Telegram's own (a sticker, a GIF) is plaintext already and is
+        # kept the same way.
         if {[string match -nocase mtproto:* [dict get $Transfers($id) url]]} {
-            if {[catch {file rename -force -- $full.part $full} why]} {
-                $self Terminal $id failed "at rest: $why"
+            set ige [expr {[dict getdef $Transfers($id) igekey ""] ne ""}]
+            if {[catch {
+                if {$ige} {
+                    set plain [$client mtproto OpenFile $full.part \
+                        [dict get $Transfers($id) igekey] [dict get $Transfers($id) igeiv] \
+                        [dict get $Transfers($id) igesize]]
+                } else {
+                    set plain [read_file $full.part]
+                }
+                $self KeepMtproto [dict get $Transfers($id) url] $full $plain
+                file delete -- $full.part
+            } why]} {
+                unset -nocomplain plain
+                $self Terminal $id failed [expr {$ige ? "decrypt: $why" : "at rest: $why"}]
                 return
             }
-            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 0
+            unset plain
+            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] $ige
             $self Finish $id $full
             return
         }
@@ -1228,7 +1237,7 @@ snit::type tacky_file {
             if {$row ne {}} { $self Unseal $hash $full $row $url }
             return
         }
-        if {![is_aesgcm_url $url]} return
+        if {![is_aesgcm_url $url] && ![string match -nocase mtproto:* $url]} return
         set hash [$self UrlHash $url]
         set row [$self AttachKeyRow $hash]
         if {[$self OnTheFly]} {
@@ -1249,6 +1258,30 @@ snit::type tacky_file {
     # second layer would lose it for both. A url with no usable key is left
     # alone.
     method Seal {hash full url} {
+        # A Telegram secret chat's file: its url carries no key, so a
+        # plaintext one is sealed under a fresh key (KeepMtproto), unless
+        # another account's row opens it already.
+        if {[string match -nocase mtproto:* $url]} {
+            set data [read_file $full]
+            # Only a plaintext: one of the reference's plaintext size. A
+            # sealed file whose key row is gone is ciphertext of another
+            # size (the tag), and sealing it again would lose it: left.
+            if {![catch {$client mtproto PlainSize $url} want] && $want ne ""
+                    && [string length $data] != $want} {
+                unset data
+                jlog warn "attachment seal: a Telegram secret chat's file is no plaintext and has no key: left"
+                return
+            }
+            set theirs [$self SealedByAnother $hash $data {}]
+            if {$theirs ne {}} {
+                $self StoreAttachKey $hash {*}$theirs
+                $self ReadCacheDrop $hash
+            } else {
+                $self KeepMtproto $url $full $data
+            }
+            unset data
+            return
+        }
         set parsed [aesgcm_parse $url]
         if {$parsed eq ""} return
         lassign $parsed - iv key
@@ -1276,6 +1309,24 @@ snit::type tacky_file {
             $self RecordVerified $hash 1
         }
         $self ReadCacheDrop $hash
+    }
+
+    # A Telegram secret chat's plaintext kept at $full as the mode says: on
+    # the fly sealed under AES-256-GCM with a fresh key and iv, recorded as
+    # its attachment_key first (a crash between leaves a row and no file,
+    # never a sealed file without its row); keeping decrypted, plaintext.
+    method KeepMtproto {url full plain} {
+        set hash [$self UrlHash $url]
+        $self ReadCacheDrop $hash
+        if {![$self OnTheFly]} {
+            $self DropAttachKey $hash
+            write_file_atomic $full $plain
+            return
+        }
+        set key [::tacky::crypto::random 32]
+        set iv [::tacky::crypto::random 12]
+        $self StoreAttachKey $hash $iv $key
+        write_file_atomic $full [::tacky::omemo::media_encrypt_with $key $iv $plain]
     }
 
     # Another account's key row for $hash that opens $data, or {}.
@@ -1484,7 +1535,9 @@ snit::type tacky_file {
             foreach att $atts {
                 if {![dict exists $att url]} continue
                 set url [dict get $att url]
-                if {[is_aesgcm_url $url]} { dict set out [$self UrlHash $url] $url }
+                if {[is_aesgcm_url $url] || [string match -nocase mtproto:* $url]} {
+                    dict set out [$self UrlHash $url] $url
+                }
             }
         }
         return $out
