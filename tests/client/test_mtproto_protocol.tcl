@@ -311,18 +311,28 @@ test mtproto-protocol-a-falling-in-seq-no-aborts \
     ::t::kinds $r b
 } -result {abort:seq}
 
-test mtproto-protocol-a-second-hole-aborts \
-    {while one hole is open, a message that leaves another hole aborts with gap} -body {
+test mtproto-protocol-a-second-hole-is-asked-for-too \
+    {AUDIT 2026-10-25 #10: while one hole is open, a message that leaves another hole is held and the new hole asked for with a Resend of its own; once both are filled everything drains in order and no hole is left} -body {
     ::t::ready
     set m [lmap i {0 1 2 3 4 5} {::t::text a m$i}]
-    set r [::tacky::xmpp::mtproto::receive $::t::S(b) [dict get [lindex $m 1] data] $::t::NOW]
-    lassign $r ::t::S(b) items1
-    lassign [::tacky::xmpp::mtproto::receive $::t::S(b) [dict get [lindex $m 2] data] $::t::NOW] ::t::S(b) items2
-    lassign [::tacky::xmpp::mtproto::receive $::t::S(b) [dict get [lindex $m 4] data] $::t::NOW] ::t::S(b) items3
-    list [lmap i $items1 {dict get $i kind}] [llength [dict get [lindex $items1 0] send]] \
-        [lmap i $items2 {dict get $i kind}] [llength [dict get [lindex $items2 0] send]] \
-        [lmap i $items3 {set _ [dict get $i kind]/[dict get $i reason]}] [::t::d b state]
-} -result {held 1 held 0 abort/gap ended}
+    set ask {}
+    set kinds {}
+    foreach n {1 2 4} {
+        lassign [::tacky::xmpp::mtproto::receive $::t::S(b) [dict get [lindex $m $n] data] $::t::NOW] ::t::S(b) items
+        foreach it $items {
+            lappend kinds [dict get $it kind]
+            foreach body [dict get $it send] {
+                set e [::t::env b $body]
+                lappend ask [list [dict get $e message action start_seq_no] [dict get $e message action end_seq_no]]
+            }
+        }
+    }
+    set expect [list [list [dict get [lindex $m 0] seq_out] [dict get [lindex $m 0] seq_out]] \
+        [list [dict get [lindex $m 3] seq_out] [dict get [lindex $m 3] seq_out]]]
+    set filled [::t::pump a b [list [lindex $m 0] [lindex $m 3] [lindex $m 5]]]
+    list $kinds [expr {$ask eq $expect}] [::t::texts $filled b] [::t::d b state] \
+        [dict get $::t::S(b) gap_since] [llength [dict get $::t::S(b) held]]
+} -result {{held held held} 1 {m0 m1 m2 m3 m4 m5} ready 0 0}
 
 test mtproto-protocol-the-gap-timer-aborts-after-120-seconds \
     {a hole nobody fills: tick at 119 s does nothing, at 120 s it aborts with gap} -body {

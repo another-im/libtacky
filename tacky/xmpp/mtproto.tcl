@@ -1166,15 +1166,28 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
             lassign [Service $st [dict create _ decryptedMessageActionResend \
                 start_seq_no $expected end_seq_no [expr {$out - 2}]]] st body
             lappend send $body
-        } else {
+        } elseif {$out - 2 > [dict get $st gap_end]} {
+            # Another hole past the ones asked for: each run of missing
+            # numbers is asked for with a Resend of its own, as
+            # /api/end-to-end/seq_no's waiting queue and Telegram's apps
+            # do, under HELD_MAX and the gap timer's bound (AUDIT
+            # 2026-10-25 #10). A hole already asked for is not asked again.
             set have {}
             foreach h $held { dict set have [dict get $h seq_out] 1 }
-            for {set k [expr {[dict get $st gap_end] + 2}]} {$k < $out} {incr k 2} {
-                if {![dict exists $have $k]} {
-                    Abort st items gap
-                    return [list $st $items]
+            set from ""
+            for {set k [expr {[dict get $st gap_end] + 2}]} {$k <= $out} {incr k 2} {
+                if {$k < $out && ![dict exists $have $k]} {
+                    if {$from eq ""} { set from $k }
+                    continue
+                }
+                if {$from ne ""} {
+                    lassign [Service $st [dict create _ decryptedMessageActionResend \
+                        start_seq_no $from end_seq_no [expr {$k - 2}]]] st body
+                    lappend send $body
+                    set from ""
                 }
             }
+            dict set st gap_end [expr {$out - 2}]
         }
         # "interpreted immediately regardless of seq_no ordering"
         set done 0
