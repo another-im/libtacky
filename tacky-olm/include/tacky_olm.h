@@ -275,14 +275,15 @@ void tacky_olm_keypair_free(tacky_olm_keypair_t *k);
 int tacky_olm_sas_new(tacky_olm_sas_t **out);
 
 /* Our ephemeral public key, for m.key.verification.key (and the
- * commitment), 43 base64 characters; before and after establish alike. */
+ * commitment), 43 base64 characters; before and after establish alike, but
+ * TACKY_OLM_E_STATE once a key of small order spent the SAS. */
 int tacky_olm_sas_public_key(const tacky_olm_sas_t *s, char out[43]);
 
 /* The key agreement with the peer's ephemeral key (base64). Once:
  * TACKY_OLM_E_STATE the second time. A key that does not decode is
  * TACKY_OLM_E_ENCODING and leaves the SAS as it was; one of small order is
- * TACKY_OLM_E_CRYPTO and spends it (every later call TACKY_OLM_E_STATE but
- * public_key's): cancel the verification (m.key_mismatch). */
+ * TACKY_OLM_E_CRYPTO and spends it (every later call TACKY_OLM_E_STATE,
+ * public_key's too): cancel the verification (m.key_mismatch). */
 int tacky_olm_sas_establish(tacky_olm_sas_t *s, const char *their_key_b64);
 
 /* The six SAS bytes for an info string (UTF-8: MATRIX_KEY_VERIFICATION_SAS|...),
