@@ -6,7 +6,8 @@
 Each target's corpus is <home>/fuzz/corpus/<target>/, its home the crate or
 library the target is in (fuzz.mk's fuzz-home). The seeds come from the
 test fixtures where there are some (tacky-omemo/tests/fixtures: the OMEMO
-0.3 and OMEMO 2 stores, sessions and messages) and are written out here
+0.3 and OMEMO 2 stores, sessions and messages; tacky-olm/tests/fixtures:
+libolm's Olm and Megolm messages, keys and signatures, and the pickles) and are written out here
 where there are none (streams, SDP, RTP, frames), each in the input format
 its target's harness documents. keyring_file's seeds are the library's
 own files, written by the ignored `seeds` test of tacky-keyring/fuzz
@@ -322,10 +323,45 @@ def media():
     put("tacky-media", "rtcmv_frame_reader", "odd-size", b"\x01" + struct.pack("<H", 20) + frame_bytes(3, 5, 1, 7))
 
 
+# ---- tacky-olm: [selector] then the input (tacky-olm/fuzz/src/lib.rs) -------
+
+def olm_vectors():
+    out = {}
+    with open(os.path.join(ROOT, "tacky-olm", "tests", "fixtures", "vectors.txt")) as f:
+        for line in f:
+            kind, name, *fields = line.split()
+            out[(kind, name)] = dict(x.split("=", 1) for x in fields)
+    return out
+
+
+def olm():
+    v = olm_vectors()
+    with open(os.path.join(ROOT, "tacky-olm", "tests", "fixtures", "pickles.txt")) as f:
+        pickles = dict(line.split() for line in f)
+    t = "olm"
+    for i in range(3):
+        put("tacky-olm", t, f"megolm-m{i}", b"\x00" + v[("megolm", f"m{i}")]["ciphertext"].encode())
+    put("tacky-olm", t, "prekey-a1", b"\x01" + v[("olm", "a1")]["body"].encode())
+    put("tacky-olm", t, "prekey-c1", b"\x01" + v[("olm", "c1")]["body"].encode())
+    put("tacky-olm", t, "normal-b1", b"\x02" + v[("olm", "b1")]["body"].encode())
+    put("tacky-olm", t, "normal-a4", b"\x02" + v[("olm", "a4")]["body"].encode())
+    selector = {"account": 3, "session": 4, "megolm": 5}
+    for name, hexed in sorted(pickles.items()):
+        put("tacky-olm", t, f"pickle-{name}", bytes([selector[name.split("_")[0]]]) + bytes.fromhex(hexed))
+    put("tacky-olm", t, "sas-key", b"\x07" + v[("sas", "keys")]["a"].encode())
+    put("tacky-olm", t, "sas-key-zero", b"\x07" + b"A" * 43)
+    put("tacky-olm", t, "megolm-export3", b"\x08" + v[("megolm", "export3")]["key"].encode())
+    put("tacky-olm", t, "megolm-key0", b"\x08" + v[("megolm", "key0")]["key"].encode())
+    signed = v[("signed", "device_keys")]
+    put("tacky-olm", t, "verify-device-keys", b"\x09" + signed["key"].encode() + b"\x00"
+        + bytes.fromhex(signed["json"]) + b"\x00" + signed["signature"].encode())
+
+
 def main():
     omemo()
     core()
     keyring_crypto()
+    olm()
     media()
     return 0
 
