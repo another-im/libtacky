@@ -393,6 +393,31 @@ test mtproto-protocol-an-unknown-message-type-is-dropped-but-counted \
     list [::t::kinds $r b] [::t::texts $r b]
 } -result {{dropped:unknown message} after}
 
+# A body of `side` whose envelope's TL is patched by `map` (string map over
+# the encoded bytes) before it is sealed.
+proc ::t::forgeRaw {side in out msg map {randomBytes 15}} {
+    variable S
+    set st $S($side)
+    set x [expr {[dict get $st role] eq "creator" ? 0 : 8}]
+    set tl [string map $map [::tacky::xmpp::mtproto::tl::encode [dict create _ decryptedMessageLayer \
+        random_bytes [::tacky::crypto::random $randomBytes] layer 144 in_seq_no $in out_seq_no $out message $msg]]]
+    dict create data [binary format w [dict get $st fp]][::tacky::crypto::mtproto::seal [dict get $st key] $x $tl] \
+        random_id [dict get $msg random_id] seq_out $out service 0
+}
+
+test mtproto-protocol-a-message-that-does-not-parse-still-takes-its-seq \
+    {AUDIT 2026-10-25 #9: a message with an entity of a constructor we do not know (not at the tail) is dropped (parse) yet takes its seq number: the next message is no hole, nothing is held, no Resend goes out, and the gap timer has nothing to abort} -body {
+    ::t::ready
+    set bold [binary format iu 0xbd610bc9]
+    set m1 [::t::forgeRaw a 2 3 [dict create _ decryptedMessage random_id 91 ttl 0 message x \
+        entities [list [dict create _ messageEntityBold offset 0 length 1]] reply_to_random_id 5] \
+        [list $bold [binary format iu 0x12345678]]]
+    set m2 [::t::forge a 2 5 [dict create _ decryptedMessage random_id 92 ttl 0 message after]]
+    set r [::t::pump a b [list $m1 $m2]]
+    lassign [::tacky::xmpp::mtproto::tick $::t::S(b) [expr {$::t::NOW + 200}]] ::t::S(b) later
+    list [::t::kinds $r b] [::t::texts $r b] [::t::actions $r a] [::t::d b state] [llength $later]
+} -result {{dropped:parse message} after {} ready 0}
+
 test mtproto-protocol-resend-reseals-what-is-kept \
     {resend re-seals stored envelopes (same seq, random_id and plaintext) under the current key; a range no longer kept or of the wrong parity is {MTPROTO RESEND}} -body {
     ::t::ready

@@ -46,6 +46,8 @@
 #                      requests, AcceptKey, CommitKey, AbortKey, Noop,
 #                      NotifyLayer, a re-key's RequestKey, a resend's copies)
 #            reason    dropped: state key crypto parse unknown duplicate
+#                      (a message that did not parse still uses its seq
+#                      number)
 #                      ended; abort: seq layer gap resend dh fingerprint
 #          An abort leaves the state `ended`; the caller discards the chat.
 #   ::tacky::xmpp::mtproto::tick STATE NOW
@@ -79,6 +81,11 @@
 #          nothing follows it decodes as {_ unknown id N raw BYTES} (at the
 #          top, or a new media type ending a message); elsewhere, or past a
 #          bound (nesting 8, vectors 1024, strings 1 MiB), {MTPROTO PARSE}.
+#   ::tacky::xmpp::mtproto::tl::decodeLayer BYTES -> a decryptedMessageLayer
+#          as decode reads it, except that a `message` that does not decode
+#          (or leaves bytes over) is {_ unknown id N raw BYTES why parse}:
+#          the envelope's seq numbers are read whatever its message says.
+#          {MTPROTO PARSE} only for the envelope itself.
 #
 # A body (each element of bodies, datas and an item's send) is a dict
 # {data DATA random_id ID seq_out N service 0|1}: `data` goes to the peer as
@@ -408,6 +415,51 @@ proc ::tacky::xmpp::mtproto::tl::decode {bytes} {
         set AT 0
     }
     return $obj
+}
+
+# The envelope's header fields read as decode reads them; its last field,
+# the message, on its own: one that does not decode is {_ unknown ...},
+# so a peer's message of a constructor we cannot read (a newer layer's
+# entity, a media before a field we would read) costs that message, not
+# the chat (AUDIT 2026-10-25 #9).
+proc ::tacky::xmpp::mtproto::tl::decodeLayer {bytes} {
+    variable B
+    variable AT
+    variable C
+    variable ID
+    set B $bytes
+    set AT 0
+    try {
+        set id [ReadU32]
+        if {![info exists ID($id)] || $ID($id) ne "decryptedMessageLayer"} {
+            Parse [format "not a decryptedMessageLayer: %08x" $id]
+        }
+        set fields [dict get $C(decryptedMessageLayer) fields]
+        set out [dict create _ decryptedMessageLayer]
+        foreach f [lrange $fields 0 end-1] {
+            lassign $f fname ftype
+            dict set out $fname [ReadValue $ftype 1 0]
+        }
+        lassign [lindex $fields end] fname ftype
+        set at $AT
+        if {[catch {
+            set msg [ReadValue $ftype 1 1]
+            if {$AT != [string length $B]} { Parse "trailing bytes" }
+        } err opts]} {
+            if {[lrange [dict get $opts -errorcode] 0 1] ne {MTPROTO PARSE}} {
+                return -options $opts $err
+            }
+            set raw [string range $B $at end]
+            set mid 0
+            if {[string length $raw] >= 4} { binary scan $raw iu mid }
+            set msg [dict create _ unknown id $mid raw $raw why parse]
+        }
+        dict set out $fname $msg
+    } finally {
+        set B ""
+        set AT 0
+    }
+    return $out
 }
 
 proc ::tacky::xmpp::mtproto::tl::Int {v bits what} {
@@ -1056,7 +1108,7 @@ proc ::tacky::xmpp::mtproto::receive {st data {now ""}} {
             [string range $data 8 23] [string range $data 24 end]} tl]} {
         return [list $st [list [dict create kind dropped reason crypto send {}]]]
     }
-    if {[catch {tl::decode $tl} env] || [dict get $env _] ne "decryptedMessageLayer"} {
+    if {[catch {tl::decodeLayer $tl} env]} {
         return [list $st [list [dict create kind dropped reason parse send {}]]]
     }
     # The accepter switches at the first message under the new key.
@@ -1193,7 +1245,8 @@ proc ::tacky::xmpp::mtproto::Process {st env done now itemsVar} {
     dict set st seq_in_expected [expr {$out + 2}]
     set msg [dict get $env message]
     if {[dict get $msg _] eq "unknown"} {
-        lappend items [dict create kind dropped reason unknown seq_in $out send {}]
+        lappend items [dict create kind dropped reason [dict getdef $msg why unknown] \
+            seq_in $out send {}]
         return $st
     }
     set rid [dict get $msg random_id]
