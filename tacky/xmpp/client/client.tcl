@@ -1054,7 +1054,8 @@ snit::type tacky_type {
     # An installation-wide setting was written (tacky_setting -onchange): the
     # one that names a file this process holds open state for is re-read,
     # the file modules react to `keep_attachments_decrypted` by sweeping
-    # their files (modules/file.tcl), `otr_enabled` turned to 0 ends the secret
+    # their files (modules/file.tcl), `preserve_history` turned off purges
+    # the messages' kept history, `otr_enabled` turned to 0 ends the secret
     # chats' sessions, `mtproto_enabled` advertises Telegram secret chats or
     # withdraws them, and the sessions take a new
     # `xml_console_backlog` -- the clients that exist; one built later
@@ -1084,9 +1085,15 @@ snit::type tacky_type {
                 catch {$client serverinfo backlog $value}
             }
         }
-        # `preserve_history` is read by nothing since 1.1.3: a message's
-        # earlier forms are always kept and never purged (messagestore
-        # "Revisions"); writing it is harmless.
+        # `preserve_history` off (`0`; unset or anything else is on): what
+        # it kept goes, from every account's store (messagestore
+        # "Revisions"); a client built later sweeps its own as it starts.
+        # On again, the next patch or clear keeps from then.
+        if {$key eq "preserve_history" && $value eq "0"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client message PurgeKept}
+            }
+        }
         if {$key eq "tls_ca_file"} {
             $self ApplyTlsCa
             # Every client built so far: its conn holds the list it was made

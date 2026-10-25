@@ -271,6 +271,8 @@ snit::type tacky_message {
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
+    # The constructor's `preserve_history` sweep (SweepKept), pending.
+    variable SweepTimer ""
 
     constructor {args} {
         $self configurelist $args
@@ -352,12 +354,17 @@ snit::type tacky_message {
         # A direct offer from a previous run that never completed is over:
         # its session died with the process (JINGLE-FT.md §9, stream T).
         $messagestore failStaleP2pOffers
+        # What the account kept before `preserve_history` was turned off
+        # while this client did not exist goes as it starts: deferred, as
+        # the file module that drops the files is installed after this one.
+        set SweepTimer [after idle [mymethod SweepKept]]
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:mds:displayed:0}
         if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
+        if {$SweepTimer ne ""} { after cancel $SweepTimer }
         if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
@@ -5317,8 +5324,9 @@ snit::type tacky_message {
     # Clear one chat's history from view -- or, with no -chat, every chat's
     # of the account: the messages and call logs move to the store's
     # message_archive (messagestore clearChat), the holes and the read
-    # watermark go. Nothing is deleted (since 1.1.3): a message's revisions
-    # and reactions stay with the archived row. Local only: nothing is
+    # watermark go. With `preserve_history` on (the default since 1.1.3)
+    # nothing is deleted: a message's revisions and reactions stay with the
+    # archived row; off, the rows are deleted with them. Local only: nothing is
     # retracted and the archive on the server is not asked to forget
     # anything, so the next catch-up refills what the server still has.
     # Answers the number of rows that left the chat; emits message <Cleared>
@@ -5790,13 +5798,54 @@ snit::type tacky_message {
     }
 
     # Retract the row at $targetTs (messagestore applyRetractAt): it reads
-    # as retracted, and what it said -- its text and its files -- is kept as
-    # its revisions (since 1.1.3 a message is never deleted). The files we
-    # hold of it stay too: the downloaded copy, its key and thumbnail are
-    # what `message revisions` still shows. Answers the row's timestamp, or
-    # "" when nothing was stored under it.
+    # as retracted. With `preserve_history` on (the default) what it said --
+    # its text and its files -- is kept as its revisions, and the files we
+    # hold of it stay: the downloaded copy, its key and thumbnail are what
+    # `message revisions` still shows. Off, nothing is kept and what of its
+    # files we hold goes (file uncache): the downloaded copy, its OMEMO key
+    # row, its thumbnail and hash records, so a retracted picture is not
+    # still on disk and readable with its key. Only hash-derived paths under
+    # our own roots go; a file of ours we sent from stays where it is.
+    # Answers the row's timestamp, or "" when nothing was stored under it.
     method Retract {chatJid targetTs {ts ""}} {
-        $messagestore applyRetractAt $chatJid $targetTs $ts
+        if {[$messagestore preserving]} {
+            return [$messagestore applyRetractAt $chatJid $targetTs $ts]
+        }
+        set row [$messagestore rowAt $chatJid $targetTs]
+        set targetTs [$messagestore applyRetractAt $chatJid $targetTs $ts]
+        if {$targetTs eq "" || $row eq ""} { return $targetTs }
+        set urls {}
+        foreach att [dict getdef $row attachments {}] {
+            set url [dict getdef $att url ""]
+            if {$url ne ""} { lappend urls $url }
+        }
+        $self UncacheUrls [lsort -unique $urls]
+        return $targetTs
+    }
+
+    # Drop the downloaded copies of $urls (file uncache), each on its own.
+    method UncacheUrls {urls} {
+        foreach url $urls {
+            if {[catch {$client file uncache -url $url} err]} {
+                jlog warn "message: a retracted row's file was not dropped: $err"
+            }
+        }
+    }
+
+    # `preserve_history` turned off (client.tcl SettingChanged), or found
+    # off as this client starts (the constructor's sweep): every revision
+    # and archived row of the account goes, with the files only they still
+    # named (messagestore purgeKept). Answers the count of files dropped.
+    method PurgeKept {} {
+        set urls [$messagestore purgeKept]
+        $self UncacheUrls $urls
+        llength $urls
+    }
+
+    # The constructor's sweep, once every module (file among them) is in.
+    method SweepKept {} {
+        set SweepTimer ""
+        if {![$messagestore preserving]} { $self PurgeKept }
     }
 
     # moderate -chat $chatJid -timestamp $targetTs ?-reason $text?

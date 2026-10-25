@@ -181,6 +181,61 @@ test media-retraction-keeps-the-downloaded-file-and-its-key \
         }]
     } -result {{{1 2} {1 2}} {{original https://x/b.mp4} {retract {}}}}
 
+# Downloaded copies of b.mp4 (row 3000000) and a.jpg (row 1000000), each
+# with its OMEMO key row; answers the {exists keyrows} pair of each.
+proc mm_fake_downloads {} {
+    set fs [list $::_client file]
+    foreach url {https://x/b.mp4 https://x/a.jpg} {
+        set full [{*}$fs AttachPath $url]
+        file mkdir [file dirname $full]
+        close [open $full w]
+        {*}$fs StoreAttachKey [{*}$fs UrlHash $url] [string repeat \x01 12] [string repeat \x02 32]
+    }
+}
+proc mm_download_state {} {
+    set fs [list $::_client file]
+    lmap url {https://x/b.mp4 https://x/a.jpg} {
+        list [file exists [{*}$fs AttachPath $url]] [llength [{*}$fs AttachKeyRow [{*}$fs UrlHash $url]]]
+    }
+}
+
+test media-retraction-with-history-off-drops-the-downloaded-file-and-its-key \
+    {preserve_history 0: a retraction from the sender deletes the attachment's downloaded copy and its key row, keeps no form; another row's download stays} \
+    {*}$mm_common -body {
+        tacky setting set -key preserve_history -value 0
+        mm_seed
+        mm_fake_downloads
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id s3000000
+        }]
+        set ts [$::_client message messagestore resolveTargetTs alice@example.com s3000000]
+        list [mm_download_state] [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+    } -result {{{0 0} {1 2}} {}}
+
+test media-history-turned-off-drops-the-kept-files \
+    {a retracted message's file kept while preserve_history was on goes when it is turned off; a live row's stays} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_fake_downloads
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id s3000000
+        }]
+        set before [mm_download_state]
+        tacky setting set -key preserve_history -value 0
+        list $before [mm_download_state]
+    } -result {{{1 2} {1 2}} {{0 0} {1 2}}}
+
+test media-history-purge-keeps-a-file-a-live-row-shows \
+    {the purge leaves a retracted row's file that another, live row still carries} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_store [list [mm_msg 9000000 attachments [list [mm_att https://x/b.mp4 video/mp4]]]]
+        mm_fake_downloads
+        $::_client message messagestore applyRetract alice@example.com s3000000
+        tacky setting set -key preserve_history -value 0
+        mm_download_state
+    } -result {{1 2} {1 2}}
+
 test media-page-rows-are-message-dicts-with-facts \
     {each row is the message dict a bubble draws, its attachments carrying the file module's facts and the body's links} \
     {*}$mm_common -body {

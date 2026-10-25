@@ -6593,8 +6593,9 @@ test message-retract-own-carries-the-store-hint \
     } -result {1 urn:xmpp:message-retract:1 1}
 
 # --- Kept history (message revisions) --------------------------------------
-# A message is never deleted (since 1.1.3): every correction and retraction
-# keeps what the message said, and `preserve_history` is read by nothing.
+# `preserve_history` is the master switch (since 1.1.3 on by default, unset
+# is on): on, every correction and retraction keeps what the message said and
+# clear_history archives; `0`, nothing is kept and turning it off purges.
 
 # A peer message m1 "helo", corrected to "hello", then retracted.
 proc msg_edit_then_retract {} {
@@ -6659,30 +6660,140 @@ test message-revisions-every-correction-in-order \
             }]
     } -result {b {a c b}}
 
-test message-revisions-ignore-preserve-history \
-    {preserve_history at 0, set before or after, keeps every form and purges nothing} \
+test message-history-on-by-default \
+    {with preserve_history unset the switch reads on, and so does any value but 0} \
+    {*}$msg_common -body {
+        set ms [list $::_client message messagestore]
+        set out [{*}$ms preserving]
+        foreach v {1 0 yes} {
+            tacky setting set -key preserve_history -value $v
+            lappend out [{*}$ms preserving]
+        }
+        set out
+    } -result {1 1 0 1}
+
+test message-history-off-overwrites-and-wipes \
+    {preserve_history 0: a correction overwrites, a retraction leaves the tombstone alone, nothing is kept} \
     {*}$msg_common -body {
         tacky setting set -key preserve_history -value 0
         set ts [msg_edit_then_retract]
-        tacky setting set -key preserve_history -value 1
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m retracted] [dict getdef $m content ""] [dict exists $m has_history] \
+            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+    } -result {1 {} 0 {}}
+
+test message-history-off-edit-keeps-nothing \
+    {preserve_history 0: our own correction replaces the text and keeps no form} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 0
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict getdef [dict getdef $m content {}] body ""] [dict exists $m has_history] \
+            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+    } -result {hello 0 {}}
+
+test message-history-turned-off-purges \
+    {turning preserve_history off deletes every kept form and archived row; the row no longer has a history} \
+    {*}$msg_common -body {
+        set ts [msg_edit_then_retract]
+        msg_store [list [msg_msg timestamp 7100000 chat_jid bob@example.com from_jid bob@example.com body gone]]
+        tacky message clear_history -acc $acc -chat bob@example.com
+        set before [list [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]] \
+            [llength [$::_client message messagestore archived]]]
         tacky setting set -key preserve_history -value 0
         set m [lindex [msg_store_latest alice@example.com] 0]
-        list [tacky setting get -key preserve_history] [dict get $m has_history] \
+        list $before [dict exists $m has_history] \
+            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] \
+            [$::_client message messagestore archived]
+    } -result {{3 1} 0 {} {}}
+
+test message-history-turned-off-purges-every-account \
+    {turning preserve_history off purges the kept history of every loaded account's store} \
+    {*}$msg_common -body {
+        set ts [msg_edit_then_retract]
+        tacky account add -acc bob@test.example.com
+        set c2 [tacky client bob@test.example.com]
+        set ms2 [list $c2 message messagestore]
+        {*}$ms2 store [list [msg_msg timestamp 8100000 body one]]
+        {*}$ms2 applyEditAt alice@example.com 8100000 two "" 8200000 {encryption "" sender_fp ""}
+        {*}$ms2 store [list [msg_msg timestamp 8300000 chat_jid bob@example.com from_jid bob@example.com]]
+        {*}$ms2 clearChat bob@example.com
+        set before [list [llength [{*}$ms2 revisions alice@example.com 8100000]] [llength [{*}$ms2 archived]]]
+        tacky setting set -key preserve_history -value 0
+        list $before [llength [{*}$ms2 revisions alice@example.com 8100000]] [llength [{*}$ms2 archived]] \
             [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
-    } -result {0 1 3}
+    } -result {{2 1} 0 0 0}
+
+test message-history-swept-as-a-client-starts \
+    {a client started while preserve_history is off (turned off with no client there to purge) sweeps its account's kept history once every module is in} \
+    {*}[tacky_env -mock conn -account $acc -extra-cleanup {catch {::_ph2 destroy}}] -body {
+        set ts [msg_edit_then_retract]
+        tacky message clear_history -acc $acc -chat alice@example.com
+        # Off, written straight to the store so no client purges.
+        [tacky storage store] commit [list \
+            [::tacky::core::storage::op_app_put setting preserve_history 0]]
+        set ms [list $::_client message messagestore]
+        set before [list [llength [{*}$ms revisions alice@example.com $ts]] [llength [{*}$ms archived]]]
+        tacky_client ::_ph2 -store [$::_client store] \
+            -host test.example.com -port 5222 -username user -password pass -resource res \
+            -data-dir [$::_client cget -data-dir] -cache-dir [$::_client cget -cache-dir] \
+            -owner [$::_client cget -owner]
+        set built [list [llength [{*}$ms revisions alice@example.com $ts]] [llength [{*}$ms archived]]]
+        update idletasks
+        list $before $built [llength [{*}$ms revisions alice@example.com $ts]] [llength [{*}$ms archived]]
+    } -result {{3 1} {3 1} 0 0}
+
+test message-history-on-off-on \
+    {kept while on, purged when turned off, and kept again from the moment it is back on} \
+    {*}$msg_common -body {
+        set ts [msg_edit_then_retract]
+        set a [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+        tacky setting set -key preserve_history -value 0
+        set b [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id n1 {
+            j origin-id -ns urn:xmpp:sid:0 -id n1
+            j body -body "one"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id n2 {
+            j replace -ns urn:xmpp:message-correct:0 -id n1
+            j body -body "two"
+        }]
+        tacky setting set -key preserve_history -value 1
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id n3 {
+            j replace -ns urn:xmpp:message-correct:0 -id n1
+            j body -body "three"
+        }]
+        set ts2 [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
+        list $a $b [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts2] {
+            list [dict get $r kind] [dict get $r body]
+        }] [llength [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]]
+    } -result {3 0 {{edit two} {edit three}} 0}
 
 test message-revisions-survive-a-new-store-object \
-    {a messagestore built over the account's store with preserve_history at 0 sweeps nothing, as the constructor once did} \
+    {a messagestore built over the account's store sweeps nothing itself: the sweep is the message module's} \
     {*}$msg_common -body {
-        tacky setting set -key preserve_history -value 0
         set ts [msg_edit_then_retract]
-        set ms $::_client.message.messagestore
         set other [tacky_messagestore %AUTO% -store [$::_client message messagestore cget -store] \
             -account [$::_client message messagestore cget -account] -client $::_client]
         set n [llength [$other revisions alice@example.com $ts]]
         $other destroy
         set n
     } -result {3}
+
+test message-clearhistory-off-deletes \
+    {preserve_history 0: clear_history deletes the chat's rows and their revisions, archiving nothing} \
+    {*}$msg_common -body {
+        set ts [msg_edit_then_retract]
+        tacky setting set -key preserve_history -value 0
+        msg_store [list [msg_msg timestamp 7100000 body more]]
+        set n [tacky message clear_history -acc $acc -chat alice@example.com]
+        list $n [$::_client message messagestore count alice@example.com] \
+            [$::_client message messagestore archived] \
+            [$::_client message messagestore revisions alice@example.com $ts]
+    } -result {2 0 {} {}}
 
 test message-revisions-stay-through-clear-history \
     {clearing a chat's history archives its rows and keeps their kept forms} \

@@ -1421,6 +1421,7 @@ snit::type tacky_messagestore {
         set senderFp [dict get $stamp sender_fp]
         set profiles [dict getdef $stamp omemo_profiles ""]
         set out ""
+        set preserve [$self preserving]
         $db transaction {
             lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
@@ -1429,8 +1430,9 @@ snit::type tacky_messagestore {
             if {$retracted eq ""} { return "" }
             # Kept even when it loses to a newer one already applied: an
             # archive walked backwards brings the newest correction first,
-            # and the older ones are still part of what was said.
-            if {$retracted == 0 || [$self HasRevisions $chatJid $targetTs]} {
+            # and the older ones are still part of what was said. With
+            # `preserve_history` off the correction overwrites, keeping none.
+            if {$preserve && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
                 $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
             }
             if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
@@ -1457,17 +1459,21 @@ snit::type tacky_messagestore {
         set targetTs [Int $targetTs]
         set ts [expr {$ts eq "" ? [clock microseconds] : [Int $ts]}]
         set out ""
+        set preserve [$self preserving]
         $db transaction {
             # What the row said goes to its revisions first (KeepRevision),
-            # the retraction after it: nothing a message said is ever lost.
-            if {[$db exists {SELECT 1 FROM chat_message
+            # the retraction after it: with `preserve_history` on (the
+            # default) nothing a message said is lost. Off, the tombstone
+            # below is all that is left.
+            if {$preserve && [$db exists {SELECT 1 FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                       AND kind='message' AND retracted=0}]} {
                 $self KeepRevision $chatJid $targetTs retract $ts "" "" ""
             }
             # The row itself keeps nothing of what was said: not the text,
             # not the stanza it came in, not its files or mentions. Those
-            # are its revisions now; `retracted` is what the row shows,
+            # are its revisions now (or gone, with the setting off);
+            # `retracted` is what the row shows,
             # with the header a view redraws it by.
             $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
                     attachments='', media='', forward='', mentions=''
@@ -1479,12 +1485,56 @@ snit::type tacky_messagestore {
     }
 
     # --- Revisions --------------------------------------------------------
-    # A message is never deleted (since 1.1.3): a correction or retraction
-    # does not lose what the message said before it. Each form is a row of
-    # message_revision (storage.tcl REVISION_SQL), the first one the form
-    # the row had when the first patch came. Nothing removes them: the
-    # installation setting `preserve_history` that once switched this off
-    # (and purged what was kept) is read by nothing any more.
+    # The installation setting `preserve_history` is the master switch
+    # (since 1.1.3 on by default, unset is on). On, a message is never
+    # deleted: a correction or retraction does not lose what the message
+    # said before it, each form a row of message_revision (storage.tcl
+    # REVISION_SQL), the first one the form the row had when the first patch
+    # came, and clearChat archives rows (message_archive). Off (`0`), a
+    # correction overwrites, a retraction leaves only the tombstone (and
+    # message.tcl Retract drops its files), clearChat deletes, and turning
+    # it off purges what was kept (purgeKept, from client.tcl SettingChanged
+    # for the clients that exist and message.tcl's constructor sweep for one
+    # built later).
+
+    # Whether `preserve_history` is on: anything but `0`; with no client
+    # (a store opened on its own) always.
+    method preserving {} {
+        if {$options(-client) eq ""} { return 1 }
+        expr {[tacky_setting_get $options(-client) preserve_history 1] ne "0"}
+    }
+
+    # Delete everything the switch kept for the account: every message's
+    # revisions and every row clearChat archived. Answers the urls of the
+    # files only a kept form still named -- those of a retracted message
+    # (or one archived), which `preserve_history` on keeps on the device --
+    # for message.tcl PurgeKept to uncache; a url a live row still shows is
+    # left out. A cheap no-op on a store with nothing kept.
+    method purgeKept {} {
+        set urls {}
+        $db transaction {
+            set cand {}
+            $db eval {SELECT r.attachments AS atts FROM message_revision r
+                WHERE r.account_id=$account AND r.attachments != ''
+                  AND NOT EXISTS (SELECT 1 FROM chat_message m
+                      WHERE m.account_id=r.account_id AND m.chat_jid=r.chat_jid
+                        AND m.timestamp=r.target_ts AND m.retracted=0)} {
+                foreach a $atts {
+                    set u [dict getdef $a url ""]
+                    if {$u ne ""} { dict set cand $u 1 }
+                }
+            }
+            foreach u [dict keys $cand] {
+                if {![$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+                        AND retracted=0 AND instr(attachments, $u) > 0}]} {
+                    lappend urls $u
+                }
+            }
+            $db eval {DELETE FROM message_revision WHERE account_id=$account}
+            $db eval {DELETE FROM message_archive WHERE account_id=$account}
+        }
+        return $urls
+    }
 
     # Record the form $kind at $ts of the row at $targetTs, after the form
     # the row holds now when it has no revision yet. Inside the caller's
@@ -1888,8 +1938,9 @@ snit::type tacky_messagestore {
         return [expr {$n > 0}]
     }
 
-    # Clear one chat's history from view, or every chat's with "": its
-    # messages (and call logs, invites, notices: every row of kind
+    # Clear one chat's history from view, or every chat's with "". With
+    # `preserve_history` off it is deleted (ClearDelete). On (the default),
+    # its messages (and call logs, invites, notices: every row of kind
     # `message`) move to message_archive, each as the column dict it was,
     # and its holes, the read watermark, the archive cursor mark and the
     # unreadable ids a run counted go. Nothing a message said is deleted
@@ -1899,6 +1950,7 @@ snit::type tacky_messagestore {
     # row count that left the chat. The full-text index follows through
     # the delete trigger, so an archived row is not found by search.
     method clearChat {{chatJid ""}} {
+        if {![$self preserving]} { return [$self ClearDelete $chatJid] }
         set n 0
         set now [clock microseconds]
         $db transaction {
@@ -1926,6 +1978,29 @@ snit::type tacky_messagestore {
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
+        }
+        return $n
+    }
+
+    # clearChat with `preserve_history` off: one chat's rows (messages,
+    # holes, call logs, their reactions, patches, aliases and revisions,
+    # the read watermark), or every chat's with "", deleted. The
+    # notification policy stays: a muted chat emptied is still muted. The
+    # full-text index follows through the delete trigger; the WebXDC tables
+    # are cleared too. Returns the row count.
+    method ClearDelete {chatJid} {
+        set n 0
+        $db transaction {
+            $db eval {DELETE FROM chat_message WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            set n [$db changes]
+            foreach table {message_reaction message_patch message_alias chat_archive_mark
+                    chat_unreadable_msg message_revision message_archive chat_own_read
+                    webxdc_update webxdc_instance} {
+                $db eval "DELETE FROM $table WHERE account_id=\$account
+                    AND (\$chatJid = '' OR chat_jid=\$chatJid)"
+            }
+            set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
         }
         return $n
     }
