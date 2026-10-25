@@ -1342,3 +1342,16 @@ test matrix-a-thousand-events-with-rotations-and-late-keys \
         }
         return $out
     } -result {1000 1 0 1000 1 0}
+
+test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
+    {a file, a reaction and a forward into an encrypted Matrix chat are refused {MATRIX REFUSED <what>}, nothing sent in clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "x"]
+        ::mxg::pump
+        set f [makeFile hello matrix-file.txt]
+        set n [llength [lsearch -all -index 0 $::mxg::Events message]]
+        list [::mxg::code {c message send_file -chat $::mxg::BOBJID -path $f}] \
+            [::mxg::code {c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍}] \
+            [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}]
+    } -result {{MATRIX REFUSED file} {MATRIX REFUSED reaction} 1}

@@ -7681,6 +7681,10 @@ snit::type tacky_message {
     method RefuseSecret {chatJid what} {
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { $client $private RefuseWrite $what }
+        # An encrypted Matrix chat carries text, replies, edits and
+        # retractions in this version (matrix.tcl): a file, a reaction or a
+        # forward is refused rather than sent beside the Megolm events.
+        if {[$self MatrixRoutes $chatJid]} { $client matrix RefuseWrite $what }
     }
 
     method SecretArchived {msgNode} {

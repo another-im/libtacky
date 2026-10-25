@@ -1549,8 +1549,11 @@ snit::type tacky_matrix {
         return $ts
     }
 
+    # message.tcl's words for what it refuses, as the errorcode's last word.
     method RefuseWrite {what} {
-        return -code error -errorcode [list MATRIX REFUSED $what] \
+        set word [dict getdef {"a reaction" reaction "an album" album forwarding forward
+            "a file" file} $what $what]
+        return -code error -errorcode [list MATRIX REFUSED $word] \
             "$what is not available in an encrypted Matrix chat yet"
     }
 
