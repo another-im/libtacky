@@ -1,0 +1,113 @@
+# Silent messages (`urn:tacky:silent:0`)
+
+| | |
+|---|---|
+| **Namespace** | `urn:tacky:silent:0` (an element on a `<message/>`) |
+| **Status** | Implemented |
+| **Since** | v1.1.4 |
+| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `IsSilent`, the sends' `silent` argument, Classify), `tacky/xmpp/modules/messagestore.tcl` (the `silent` column), `tacky/xmpp/modules/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/modules/mtproto.tcl` (a Telegram secret chat's flag) |
+| **Disco feature** | `urn:tacky:silent:0` (`caps.tcl`): this client reads the marker |
+| **Depends on** | RFC 6121; read beside XEP-0334's proposed `<no-notify/>` |
+
+## 1. Purpose and requirements
+
+The sender asks that a message reach the recipient quietly: delivered,
+stored, unread and counted like any other, but announced with no sound, no
+vibration and no banner (a notification in the tray or notification centre
+still lands, so it is found later). "Tell my friend at night" without
+waking them. Telegram's `silent` flag is the model, and a gateway to
+Telegram maps the two onto each other.
+
+Requirements:
+
+- A client that does not know the marker shows and alerts a normal message;
+  nothing breaks and no fallback text is needed.
+- The marker is visible to the servers on the way (the user's and the
+  recipient's), so the recipient's push service can post the notification
+  quietly. That the message was sent quietly is the only thing it tells
+  them.
+- Silent never makes anything louder: a muted chat stays muted.
+
+## 2. Version history
+
+- v1.1.4: first version.
+
+XEP-0334's `<no-notify xmlns='urn:xmpp:hints'/>` was proposed on standards@
+(2026-02) with the same meaning but has no ProtoXEP or namespace yet. It is
+read as this marker (§5) and never written.
+
+## 3. Wire format
+
+An empty element, a direct child of the `<message/>` (`message.tcl
+SilentEl`):
+
+```xml
+<message to='bob@example.net' type='chat' id='5f1c'>
+  <origin-id xmlns='urn:xmpp:sid:0' id='5f1c'/>
+  <silent xmlns='urn:tacky:silent:0'/>
+  <body>Call me when you're up</body>
+</message>
+```
+
+- It is always outside any encryption: next to an OMEMO `<encrypted/>`
+  (never inside the XEP-0420 envelope), next to an OTR body, and on every
+  message of a send that goes out as several (an album's, a fallback's).
+- It carries no attributes and no content; anything inside is ignored.
+- Any message type (`chat`, `normal`, `groupchat`) may carry it.
+
+## 4. Processing
+
+Sender:
+
+- Every send of the `message` module (`send`, `send_file`, `send_album`,
+  `send_contact`, `send_location`) and `stickers send` take `silent: bool`.
+  The row records it (`chat_message.silent`), and a retry of the row sends
+  it again.
+- A scheduled message (`urn:tacky:schedule:0`) carries it inside the
+  forwarded message it submits; the scheduler releases it as submitted.
+- A Telegram secret chat (`urn:tacky:mtproto-e2e:0`) has no stanza to
+  carry it: the flag is the `<send silent='true'/>` attribute there and the
+  `silent` flag of the sealed `decryptedMessage`.
+
+Receiver (`message.tcl` Classify):
+
+- A message with `<silent xmlns='urn:tacky:silent:0'/>` or `<no-notify
+  xmlns='urn:xmpp:hints'/>` as a direct child is silent. One inside the
+  encryption (a sender who put it there) is not read: it was meant for the
+  servers too.
+- A silent message is stored and shown like any other, with
+  `Message.silent` true. Its notification (`notify <Notify>`, and the
+  `Sealed` event while the main tier is closed) carries `silent: true`, and
+  the host posts it with no sound, no vibration and no heads-up where the
+  platform separates those.
+- A mention in a silent message is still a mention (counted, highlighted)
+  and still quiet. A chat the user muted stays muted.
+- Carbons and the archive keep the element, so the user's other devices and
+  a catch-up see the flag; a catch-up never sounds anyway.
+
+Rooms: the marker passes through a MUC service untouched and every
+occupant's client treats it as above.
+
+## 5. Push
+
+A server that pushes (XEP-0357) still pushes a silent message: a device
+that got no push would have no notification and no badge until the app is
+opened. The app server and the device decide how quiet it is. Ours
+(anotherim-server's `mod_apush`) adds `"silent": true` to the sealed
+summary; nothing in the clear changes.
+
+## 6. Security considerations
+
+- The marker is in the clear by design: the user's server, the recipient's
+  server and a room see that the message was sent quietly. Nothing else of
+  the message is revealed by it.
+- It is a hint to the recipient's client, which may ignore it; it grants
+  nothing. A peer can send it on any message, which can only make that
+  message quieter, never louder.
+
+## 7. Interoperability
+
+- A client without the marker alerts as usual.
+- XEP-0334's proposed `<no-notify/>` from other clients is honoured.
+- A gateway to Telegram maps the marker to and from Telegram's `silent`
+  flag (`messages.sendMessage`, `sendMedia`; the received `message.silent`).

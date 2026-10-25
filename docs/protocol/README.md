@@ -46,6 +46,13 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:jingle:dtls-omemo:0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
 | `urn:tacky:p2p:0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
 
+## Messages
+
+| Namespace | Purpose | Status | Since | Spec |
+|---|---|---|---|---|
+| `urn:tacky:silent:0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
+| `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
+
 ## Gateways
 
 | Namespace | Purpose | Status | Since | Spec |
