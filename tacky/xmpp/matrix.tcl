@@ -1012,20 +1012,27 @@ proc ::tacky::xmpp::matrix::sas::key {s theirKey} {
         lappend out [list m.key.verification.key [Bound $s [${J}::jobj key [${J}::jstr [dict get $s our_key]]]]]
     }
     set bytes [::tacky::olm sas bytes [dict get $s handle] [encoding convertto utf-8 [Info $s]]]
+    lassign [Numbers $bytes] emoji decimal
+    dict set s emoji $emoji
+    dict set s decimal $decimal
+    dict set s stage keys
+    dict create state $s out $out
+}
+
+# The SAS bytes as {emoji decimal}: the first 42 bits as seven 6-bit
+# indices into the emoji table, the first 39 as three 13-bit numbers + 1000.
+proc ::tacky::xmpp::matrix::sas::Numbers {bytes} {
     binary scan $bytes cu* b
     set bits 0
     foreach v [lrange $b 0 5] { set bits [expr {($bits << 8) | $v}] }
     set emoji {}
     for {set i 0} {$i < 7} {incr i} {
-        lappend emoji [expr {($bits >> (42 - 6 * ($i + 1))) & 63}]
+        lappend emoji [expr {($bits >> (48 - 6 * ($i + 1))) & 63}]
     }
     lassign $b b0 b1 b2 b3 b4
-    dict set s emoji $emoji
-    dict set s decimal [list [expr {(($b0 << 5) | ($b1 >> 3)) + 1000}] \
+    list $emoji [list [expr {(($b0 << 5) | ($b1 >> 3)) + 1000}] \
         [expr {((($b1 & 7) << 10) | ($b2 << 2) | ($b3 >> 6)) + 1000}] \
         [expr {((($b3 & 63) << 7) | ($b4 >> 1)) + 1000}]]
-    dict set s stage keys
-    dict create state $s out $out
 }
 
 proc ::tacky::xmpp::matrix::sas::MacInfo {from fromDev to toDev txn keyid} {

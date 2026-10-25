@@ -24,12 +24,13 @@
 #   tacky::olm inbound new|import|id|decrypt|export|first_index|to_bytes|from_bytes|free
 #   tacky::olm verify ED25519 BYTES SIG
 #   tacky::olm sas new|public_key|establish|bytes|mac|verify_mac|free
-#   tacky::olm keypair new|from_seed|public|sign
+#   tacky::olm keypair new|from_seed|public|sign|free
 #
-# Errors: {TACKY tacky::olm 2 OLM} for a refusal (a message that does not
-# open, a signature that does not verify, a key not ours), {TACKY tacky::olm
-# 1 ARG} for a malformed argument, {TACKY tacky::olm 3 STATE} for a handle
-# used out of turn (an established SAS established again).
+# Errors as the binding raises them: {TACKY tacky::olm -3 OLM CRYPTO} for a
+# refusal (a message that does not open, a signature that does not verify, a
+# key not ours), {TACKY tacky::olm 1 ARG} for a malformed argument,
+# {TACKY tacky::olm -4 OLM STATE} for a handle used out of turn (an
+# established SAS established again).
 package provide tacky::matrixolmstandin 0.1
 package require tacky::crypto
 
@@ -65,8 +66,17 @@ proc ::tacky::olm::standin::install {} {
     set ::tacky::olm::standin::active 1
 }
 
+# The binding's errorcodes: {TACKY tacky::olm 1 ARG} for an argument it
+# refuses, {TACKY tacky::olm STATUS OLM NAME} for the ABI's statuses (-3
+# CRYPTO for what does not open or verify, -4 STATE for a handle used out of
+# turn). Called with the stand-in's own words 1 ARG, 2 OLM, 3 STATE.
 proc ::tacky::olm::standin::Err {code word msg} {
-    return -code error -level 2 -errorcode [list TACKY tacky::olm $code $word] $msg
+    switch -- $word {
+        ARG   { set ec {TACKY tacky::olm 1 ARG} }
+        STATE { set ec {TACKY tacky::olm -4 OLM STATE} }
+        default { set ec {TACKY tacky::olm -3 OLM CRYPTO} }
+    }
+    return -code error -level 2 -errorcode $ec $msg
 }
 
 proc ::tacky::olm::standin::b64 {bytes} { string trimright [binary encode base64 $bytes] = }
@@ -490,6 +500,7 @@ proc ::tacky::olm::standin::Keypair {sub args} {
             set k [Get keypair $h]
             return [b64 [EdSign [EdPublic [unb64 [dict get $k seed]]] $bytes]]
         }
+        free { Free [lindex $args 0]; return }
     }
     Err 1 ARG "unknown keypair subcommand $sub"
 }

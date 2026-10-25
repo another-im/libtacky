@@ -35,7 +35,7 @@ interp alias {} ::t::sas {} ::tacky::xmpp::matrix::sas
 
 testConstraint realOlm [expr {!$::tacky::olm::standin::active}]
 testConstraint olmFixtures [expr {!$::tacky::olm::standin::active
-    && [file exists [file join $::t::fixtures vectors.json]]}]
+    && [file exists [file join $::t::fixtures vectors.txt]]}]
 
 proc ::t::code {script} {
     if {![catch {uplevel 1 $script} msg opts]} { return "no error: $msg" }
@@ -475,13 +475,95 @@ test matrix-protocol-sas-crossing-starts-keep-the-smaller-user \
         [expr {[dict get $A emoji] eq [dict get $B emoji] && [llength [dict get $A emoji]] == 7}]
 } -result {0 {a:start b:accept a:key b:key} us them 1}
 
-test matrix-protocol-sas-vectors-match-libolm \
-    {the fixture's SAS run (python-olm): the emoji indices and the hkdf-hmac-sha256.v2 MACs} -constraints olmFixtures -body {
-    set f [open [file join $::t::fixtures vectors.json] rb]
-    set v [::t::jparse [encoding convertfrom utf-8 [read $f]]]
+# The independent vectors (fixtures/matrix/vectors.txt, made by gen.py with
+# python-olm, libolm's own bindings): one line per item, `kind name k=v ...`.
+proc ::t::vectors {} {
+    set f [open [file join $::t::fixtures vectors.txt] rb]
+    set text [encoding convertfrom utf-8 [read $f]]
     close $f
-    expr {[::t::jkind [::t::jget $v sas]] eq "object"}
-} -result 1
+    set out {}
+    foreach line [split $text \n] {
+        if {[string trim $line] eq "" || [string index $line 0] eq "#"} continue
+        set parts [split $line " "]
+        set d [dict create kind [lindex $parts 0] name [lindex $parts 1]]
+        foreach kv [lrange $parts 2 end] {
+            set i [string first = $kv]
+            dict set d [string range $kv 0 [expr {$i - 1}]] [string range $kv [expr {$i + 1}] end]
+        }
+        lappend out $d
+    }
+    return $out
+}
+proc ::t::vector {kind name} {
+    foreach v [::t::vectors] {
+        if {[dict get $v kind] eq $kind && [dict get $v name] eq $name} { return $v }
+    }
+    error "no vector $kind $name"
+}
+
+test matrix-protocol-libolm-signed-json-is-canonical-and-verifies \
+    {libolm's signed device keys and key object: our canonical form of their JSON is their bytes, and the signature verifies over it} \
+    -constraints olmFixtures -body {
+    set out {}
+    foreach name {device_keys key_object} {
+        set v [::t::vector signed $name]
+        set json [encoding convertfrom utf-8 [binary decode hex [dict get $v json]]]
+        lappend out [expr {[::t::canonical [::t::jparse $json]] eq [binary decode hex [dict get $v json]]}] \
+            [::tacky::olm verify [dict get $v key] [binary decode hex [dict get $v json]] [dict get $v signature]]
+    }
+    return $out
+} -result {1 1 1 1}
+
+test matrix-protocol-libolm-olm-plaintexts-read-and-write-back \
+    {the Olm plaintexts of libolm's transcript parse and write back to their own bytes (canonical, non-ASCII text kept)} \
+    -constraints olmFixtures -body {
+    set n 0
+    foreach v [::t::vectors] {
+        if {[dict get $v kind] ne "olm"} continue
+        set bytes [binary decode hex [dict get $v plain]]
+        if {[::t::canonical [::t::jparse [encoding convertfrom utf-8 $bytes]]] eq $bytes} { incr n }
+    }
+    set n
+} -result 10
+
+test matrix-protocol-libolm-megolm-session-and-export \
+    {libolm's session key opens its ten ciphertexts, each plaintext naming the room; the export at index 3 opens 3 and not 2} \
+    -constraints olmFixtures -body {
+    set in [::tacky::olm inbound new [dict get [::t::vector megolm key0] key]]
+    set ok 0
+    for {set i 0} {$i < 10} {incr i} {
+        set v [::t::vector megolm m$i]
+        set r [::tacky::olm inbound decrypt $in [dict get $v ciphertext]]
+        set p [::t::megolm_check [encoding convertfrom utf-8 [dict get $r plaintext]] !room:example.test]
+        if {[dict get $r index] == $i && [::t::jval $p content body] eq "Megolm message $i"} { incr ok }
+    }
+    set late [::tacky::olm inbound import [dict get [::t::vector megolm export3] key]]
+    list $ok [::tacky::olm inbound first_index $late] \
+        [dict get [::tacky::olm inbound decrypt $late [dict get [::t::vector megolm m3] ciphertext]] index] \
+        [catch {::tacky::olm inbound decrypt $late [dict get [::t::vector megolm m2] ciphertext]}]
+} -result {10 3 3 1}
+
+test matrix-protocol-libolm-sas-info-numbers-and-mac-info \
+    {the SAS of libolm's run: our HKDF info string is theirs byte for byte, their six bytes give their emoji and decimals, and our MAC info strings are theirs} \
+    -constraints olmFixtures -body {
+    set keys [::t::vector sas keys]
+    set s [::t::sas new requester to_device [dict get $keys txn] {user @alice:example.test device ALICEDEVICE} \
+        {user @bob:example.test device BOBDEVICE} $::t::NOW]
+    dict set s starter us
+    dict set s our_key [dict get $keys a]
+    dict set s their_key [dict get $keys b]
+    set bytes [::t::vector sas bytes]
+    set info [::tacky::xmpp::matrix::sas::Info $s]
+    lassign [::tacky::xmpp::matrix::sas::Numbers [binary decode hex [dict get $bytes bytes]]] emoji decimal
+    set mk [::t::vector sas mac_key]
+    set mi [::t::vector sas mac_key_ids]
+    list [expr {[encoding convertto utf-8 $info] eq [binary decode hex [dict get $bytes info]]}] \
+        [expr {[join $emoji ,] eq [dict get $bytes emoji]}] [expr {[join $decimal ,] eq [dict get $bytes decimals]}] \
+        [expr {[::tacky::xmpp::matrix::sas::MacInfo @alice:example.test ALICEDEVICE @bob:example.test BOBDEVICE \
+            [dict get $keys txn] ed25519:ALICEDEVICE] eq [encoding convertfrom utf-8 [binary decode hex [dict get $mk info]]]}] \
+        [expr {[::tacky::xmpp::matrix::sas::MacInfo @alice:example.test ALICEDEVICE @bob:example.test BOBDEVICE \
+            [dict get $keys txn] KEY_IDS] eq [encoding convertfrom utf-8 [binary decode hex [dict get $mi info]]]}]
+} -result {1 1 1 1 1}
 
 # ---- ids and base64 ------------------------------------------------------------------------
 
