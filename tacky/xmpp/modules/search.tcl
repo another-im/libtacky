@@ -577,9 +577,13 @@ snit::type tacky_search {
     # {registered instructions form media url} of a jabber:iq:register
     # query; form left out when it asks nothing.
     method RegistrationOf {stanza q} {
+        # The redirect (XEP-0066) only when it is a web page: a service's
+        # javascript: or file: url never reaches a host (AUDIT 2026-10-25 #21).
+        set url [string trim [xsearch $q x -ns jabber:x:oob url -get body]]
+        if {![regexp -nocase {^https?://[^\s]+$} $url]} { set url "" }
         set out [dict create registered [expr {[xsearch $q registered -get node] ne ""}] \
             instructions [string trim [xsearch $q instructions -get body]] media {} \
-            url [string trim [xsearch $q x -ns jabber:x:oob url -get body]]]
+            url $url]
         set legacy [expr {[xsearch $q x -ns $NS_DATA -get node] eq ""}]
         set form [::tacky::forms::parse [::tacky::forms::fromRegister $q]]
         if {![llength [dict get $form fields]]} { return $out }
@@ -599,8 +603,15 @@ snit::type tacky_search {
                 jlog warn "gateway registration: <data cid='$cid'> dropped: $bytes"
                 continue
             }
+            # A raster picture only: an image/svg+xml (script) or any other
+            # type a host might hand a webview is dropped (AUDIT 2026-10-25 #21).
+            set type [string tolower [string trim [xsearch $d -get @type]]]
+            if {$type ni {image/png image/jpeg image/gif image/webp}} {
+                jlog warn "gateway registration: <data cid='$cid'> of type '$type' dropped"
+                continue
+            }
             dict set media [dict get $mediaFields $cid] \
-                [dict create type [xsearch $d -get @type] data [binary encode base64 $bytes]]
+                [dict create type $type data [binary encode base64 $bytes]]
         }
         dict set out media $media
         return $out

@@ -298,8 +298,14 @@ snit::type tacky_adhoc {
                         $self Log warn "adhoc: <data cid='$cid'> dropped: $bytes"
                         continue
                     }
+                    # Raster pictures only (AUDIT 2026-10-25 #21).
+                    set type [string tolower [string trim [xsearch $d -get @type]]]
+                    if {$type ni {image/png image/jpeg image/gif image/webp}} {
+                        $self Log warn "adhoc: <data cid='$cid'> of type '$type' dropped"
+                        continue
+                    }
                     dict set media [dict get $mediaFields $cid] \
-                        [dict create type [xsearch $d -get @type] data [binary encode base64 $bytes]]
+                        [dict create type $type data [binary encode base64 $bytes]]
                 }
             }
             dict set stage media $media

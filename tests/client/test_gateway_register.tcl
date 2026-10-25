@@ -164,6 +164,40 @@ test gateway-registration-drops-an-image-that-is-not-its-cid {an inline image wh
         dict get $::got media
     } -result {}
 
+test gateway-registration-hands-on-only-a-web-redirect \
+    {AUDIT 2026-10-25 #21: a redirect url that is not http(s) (javascript:, file:) is not handed to the host} \
+    {*}$gwreg_common \
+    -body {
+        lmap u {javascript:alert(1) file:///etc/passwd HTTP://example.com/ok} {
+            set ::got ""
+            $_client gateway registration -jid $::GW -command {apply {{r} { set ::got $r }}}
+            gwreg_answer [list j query -ns jabber:iq:register [string map [list @U@ $u] {
+                j x -ns jabber:x:oob { j url -body {@U@} }
+            }]]
+            dict get $::got url
+        }
+    } -result {{} {} HTTP://example.com/ok}
+
+test gateway-registration-hands-on-only-a-raster-image \
+    {AUDIT 2026-10-25 #21: an inline image labelled image/svg+xml is not handed on, even when its bytes hash to its cid} \
+    {*}$gwreg_common \
+    -body {
+        set ::got ""
+        $_client gateway registration -jid $::GW -command {apply {{r} { set ::got $r }}}
+        set svg {<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>}
+        set cid [::tacky::bob::cid $svg]
+        gwreg_answer [list j query -ns jabber:iq:register [string map [list @CID@ $cid @B64@ [binary encode base64 $svg]] {
+            j x -ns jabber:x:data -type form {
+                j field -var qr -type fixed {
+                    j media -ns urn:xmpp:media-element { j uri -type image/svg+xml -body cid:@CID@ }
+                }
+                j field -var phone -type text-single
+            }
+            j data -ns urn:xmpp:bob -cid @CID@ -type image/svg+xml -body @B64@
+        }]]
+        dict get $::got media
+    } -result {}
+
 # -- register: the set ----------------------------------------------------------
 
 test gateway-register-sends-a-data-form-back {register sends the form filled from values as a submit data form, and a result is registered 1} \
