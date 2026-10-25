@@ -16,6 +16,7 @@ set env [tacky::crypto::box_seal $label $pub $plain]        ;# an envelope, vers
 set plain [tacky::crypto::box_open $label $priv $env]
 set sealed [tacky::crypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
 set plain [tacky::crypto::aead_open $key $iv $aad $sealed]
+set ct [tacky::crypto::aes_ctr $key $iv $plain]             ;# AES-CTR, the same call decrypts
 set bytes [tacky::crypto::random 32]
 set n [tacky::crypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
 set d [tacky::crypto::digest sha-256 $bytes]                ;# XEP-0300 functions
@@ -51,6 +52,13 @@ if {[tacky::crypto::equal $t $expected]} { ... }            ;# constant time
   implementation does), the 16-byte tag after the ciphertext; AAD may be
   empty. Another key length is the `ARG` error "the key is 16 or 32 bytes",
   another IV length "the iv is 12 or 16 bytes".
+- `aes_ctr KEY IV BYTES` -- AES-CTR, AES-128 or AES-256 as KEY is 16 or 32
+  bytes, the 16-byte IV the first counter block (a big-endian 128-bit
+  counter, SP 800-38A's and Matrix's EncryptedFile's), as many bytes out as
+  in, the empty input too; the same call encrypts and decrypts. No integrity:
+  the caller checks a hash or a MAC of the ciphertext. Another key length is
+  the `ARG` error "the key is 16 or 32 bytes", another IV length "the iv is
+  16 bytes".
 - `random N` -- N (1 to 65536) bytes from the operating system's generator.
 - `hashcash_solve PREFIX SUFFIX ?START? ?MAX?` -- the first counter from START
   (0) within MAX tries (1000000) whose lowercase hex SHA-256 of
