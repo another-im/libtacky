@@ -551,6 +551,11 @@ snit::type tacky_chatlist {
         # (mtproto.tcl Capable): a front end offers to start one.
         dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
             && ![catch {$client mtproto Capable $chatJid} c] && $c}]
+        # A Matrix chat (matrix.tcl): whether it is encrypted and its
+        # members' devices' trust in one word; absent on any other.
+        if {[$client has matrix] && ![catch {$client matrix entryOf $chatJid} mx] && $mx ne ""} {
+            dict set entry matrix $mx
+        }
         # The show of the best resource, for the same bare JIDs a call
         # would reach; a room's occupants and a PM's nick have no dot.
         # Beside it the contact's XEP-0319 idle time, which a front end

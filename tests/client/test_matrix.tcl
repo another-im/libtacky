@@ -1155,3 +1155,39 @@ test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
             [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
             [c matrix Routes $::mxg::BOBJID] [c matrix entryOf $::mxg::BOBJID]
     } -result {0 0 service-unavailable 0 {}}
+
+# ---- the chat list, a backup, the wire ---------------------------------------------------
+
+test matrix-chat-entry-backup-and-state \
+    {ChatEntry.matrix says encrypted and the trust in a word; a backup carries the device and user rows but no Olm account, session or seed; matrix state lists the members and their devices} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hello"
+        ::mxg::pump
+        set entry ""
+        foreach e [c chatlist get] { if {[dict get $e jid] eq $::mxg::BOBJID} { set entry $e } }
+        set xml [::tacky_backup::WriteUser [c store] [dict create jid juliet@capulet.lit enabled 1 password ""] 0]
+        set keys {}
+        foreach el [regexp -all -inline {<module-state[^>]*>} $xml] {
+            if {![regexp {module=.matrix.} $el] || ![regexp {key=.([^'"]*)} $el -> k]} continue
+            lappend keys [lindex [split $k /] 0]
+        }
+        set st [c matrix state -jid $::mxg::BOBJID]
+        set bob [lsearch -inline -index 1 [lmap m [dict get $st members] { list x [dict get $m mxid] [llength [dict get $m devices]] }] $::mxg::BOB]
+        list [dict get $entry matrix] [lsort -unique $keys] [string match *hello* $xml] \
+            [dict get $st encrypted] [dict get $st direct] [lindex $bob 2] [regexp {^![^:]+:} [dict get $st room_id]]
+    } -result {{encrypted 1 trust unverified} {device user} 1 1 1 2 1}
+
+test matrix-wire-methods-answer \
+    {own_keys, devices, members, pull and the refusals of an unknown chat or verification} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "x"
+        ::mxg::pump
+        set ::_emitted {}
+        c matrix pull -event State -jid $::mxg::BOBJID
+        list [llength [c matrix devices -mxid $::mxg::BOB]] [llength [c matrix members -jid $::mxg::BOBJID]] \
+            [dict get [::mxg::last matrix <State>] -encrypted] \
+            [::mxg::code {c matrix state -jid romeo@montague.lit}] [::mxg::code {c matrix sas_match -txn nope}] \
+            [::mxg::code {c matrix pull -event Nope}]
+    } -result {2 2 1 {MATRIX NO_CHAT} {MATRIX NO_SAS} {MATRIX ARG}}

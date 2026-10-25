@@ -177,8 +177,12 @@ namespace eval ::tacky_backup {
     # never this device's keys. OMEMO is listed by key prefix.
     variable ModulesKept   {setting roster bookmarks}
     variable OmemoKeysKept {device/ pending/}
-    # PEP nodes that are device state and stay out.
-    variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo}
+    # Matrix (matrix.tcl): the devices and users seen and the master keys
+    # we verified, never the Olm account, the sessions or the seeds.
+    variable MatrixKeysKept {device/ user/ xsign_verified/}
+    # PEP nodes that are device state and stay out (the Matrix seeds are
+    # sealed to the devices that hold them).
+    variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo urn:tacky:matrix-secrets:0}
 
     # A row of chat_message, every column the document carries.
     variable RowColumns {
@@ -780,9 +784,13 @@ proc ::tacky_backup::WithoutSecret {module key value secret} {
 proc ::tacky_backup::ModuleStateKept {module key} {
     variable ModulesKept
     variable OmemoKeysKept
+    variable MatrixKeysKept
     if {$module in $ModulesKept} { return 1 }
     if {$module eq "omemo"} {
         foreach p $OmemoKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
+    if {$module eq "matrix"} {
+        foreach p $MatrixKeysKept { if {[string match "$p*" $key]} { return 1 } }
     }
     return 0
 }

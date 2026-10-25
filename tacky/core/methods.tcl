@@ -113,6 +113,11 @@ namespace eval ::tacky::core::wire {
         mam {
             discover_fields form_fields fulltext_supported metadata query
         }
+        matrix {
+            devices members own_keys pull request_keys reset_cross_signing
+            sas_accept sas_cancel sas_match sas_mismatch set_encrypted state
+            trust verify_user
+        }
         media {
             backend backends capabilities host_event list status
         }
@@ -407,6 +412,20 @@ namespace eval ::tacky::core::wire {
         mam/fulltext_supported {acc}
         mam/metadata {acc}
         mam/query {acc}
+        matrix/devices {acc mxid}
+        matrix/members {acc jid}
+        matrix/own_keys {acc}
+        matrix/pull {acc event}
+        matrix/request_keys {acc jid}
+        matrix/reset_cross_signing {acc}
+        matrix/sas_accept {acc txn}
+        matrix/sas_cancel {acc txn}
+        matrix/sas_match {acc txn}
+        matrix/sas_mismatch {acc txn}
+        matrix/set_encrypted {acc jid}
+        matrix/state {acc jid}
+        matrix/trust {acc device mxid trust}
+        matrix/verify_user {acc mxid}
         media/host_event {pc type}
         message/cancel {acc tag}
         message/chat_state {acc chat state}

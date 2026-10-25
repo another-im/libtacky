@@ -2908,7 +2908,8 @@ snit::type tacky_matrix {
         return $out
     }
 
-    tackymethod trust {args} {
+    # A notify: no reply (the schema's kind notify).
+    method trust {args} {
         set mxid [dict get $args -mxid]
         set dev [dict get $args -device]
         set t [dict get $args -trust]

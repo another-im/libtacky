@@ -257,7 +257,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment_option {}
         receipt     {settled int}
         microblog_post {published int updated int links list categories list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int matrix {dict {encrypted bool}}}
+        matrix_device {signed_by_ssk bool first_seen int last_used int}
+        matrix_member {verified bool devices {list matrix_device}}
+        matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
@@ -351,6 +354,11 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/fingerprint     {dict {emoji list key_hash base64 identicon base64}}
         mtproto/chats           {list {dict {mine bool}}}
         mtproto/set_ttl         int
+        matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
+        matrix/members          {list matrix_member}
+        matrix/devices          {list matrix_device}
+        matrix/verify_user      matrix_sas
+        matrix/own_keys         {dict {cross_signing_ready bool}}
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
@@ -567,6 +575,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int}}
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}
+        matrix/<State>          {dict {encrypted bool attention int}}
+        matrix/<Sas>            {dict {emoji {list {dict {}}} decimal {list int}}}
         blocking/<Changed>      {dict {list list}}
         ephemeral/<TimerChanged> {dict {seconds int}}
         polls/<Updated>         {dict {poll poll}}
