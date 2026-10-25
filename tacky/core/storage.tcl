@@ -37,6 +37,8 @@
 #       the chat's row and its files' rows
 #   ::tacky::core::storage::op_mtproto_file_put ACCOUNT FIELDS
 #       one file reference of a secret chat (mtproto_file), replaced whole
+#   ::tacky::core::storage::op_mtproto_files_delete ACCOUNT CHAT
+#       every file reference of a secret chat (its keys and IVs)
 #   ::tacky::core::storage::op_account_settings ACCOUNT ?-resource R? ?-password P?
 #       ?-host H? ?-port N? ?-tls T? ?-enabled B? ?-fast_token T? ?-oauth_token T? ..
 #                                                  only the fields given change
@@ -1252,6 +1254,9 @@ snit::type tacky_store {
                 $db eval {DELETE FROM mtproto_chat WHERE account_id = $account AND chat_jid = $chat}
                 $db eval {DELETE FROM mtproto_file WHERE account_id = $account AND chat_jid = $chat}
             }
+            delete_mtproto_files {
+                $db eval {DELETE FROM mtproto_file WHERE account_id = $account AND chat_jid = $chat}
+            }
             put_mtproto_file {
                 $db eval {INSERT OR REPLACE INTO mtproto_file
                           (account_id, tg_id, chat_jid, random_id, access_hash, dc_id, size,
@@ -1666,6 +1671,12 @@ proc ::tacky::core::storage::op_mtproto_chat_put {account chat fields} {
 # A secret chat's row and its files' rows deleted.
 proc ::tacky::core::storage::op_mtproto_chat_delete {account chat} {
     dict create op delete_mtproto_chat account $account chat $chat
+}
+
+# Every file reference of a secret chat (mtproto_file) deleted, the chat's
+# row kept.
+proc ::tacky::core::storage::op_mtproto_files_delete {account chat} {
+    dict create op delete_mtproto_files account $account chat $chat
 }
 
 # One file reference of a secret chat (mtproto_file), replaced whole.

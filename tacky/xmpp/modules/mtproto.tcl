@@ -26,7 +26,9 @@
 #   decline -chat JID          a pending offer discarded, its row gone
 #   end     -chat JID          <discard delete_history='false'>: ended, rows kept;
 #                              any device may end a chat owned elsewhere
-#   forget  -chat JID          end with delete_history, then rows, files, state gone
+#   forget  -chat JID          end with delete_history: the rows archived (deleted,
+#                              their files and keys with them, under
+#                              preserve_history 0), the key gone, the chat kept ended
 #   clear_history -chat JID    FlushHistory both sides
 #   set_ttl -chat JID -seconds N   the self-destruct timer, 0 off
 #   state   -chat JID          -> MtprotoState
@@ -1159,8 +1161,10 @@ snit::type tacky_mtproto {
     }
 
     # The rows of these random_ids retracted here (rule 10: never deleted;
-    # what they said kept as their history, messagestore applyRetractAt);
-    # answers their stamps.
+    # what they said kept as their history), as message retract retracts
+    # any row (message Retract): under preserve_history 0 nothing is kept
+    # and the row's downloaded files go (AUDIT 2026-10-25 #7). Answers
+    # their stamps.
     method RetractByRid {jid rids} {
         set gone {}
         foreach rid $rids {
@@ -1169,7 +1173,7 @@ snit::type tacky_mtproto {
             if {[dict exists $Chats $jid msgs $rid]} { dict unset Chats $jid msgs $rid }
             $self CancelTtlOf $jid $rid
             if {$row eq ""} continue
-            set ts [$client message messagestore applyRetractAt $jid [dict get $row timestamp]]
+            set ts [$client message Retract $jid [dict get $row timestamp]]
             if {$ts ne ""} { lappend gone $ts }
         }
         return $gone
@@ -1178,9 +1182,25 @@ snit::type tacky_mtproto {
     # The chat's history cleared as `message clear_history` clears any
     # chat's (a FlushHistory, a history deleted with the chat,
     # clear_history, forget): its rows moved to the message archive, none
-    # deleted (rule 10); the caller emits message <Cleared>.
+    # deleted (rule 10); the caller emits message <Cleared>. Under
+    # preserve_history 0 the rows are deleted instead (clearChat), and the
+    # chat's files go with them: each downloaded plaintext uncached and
+    # the references with their keys and IVs deleted (AUDIT 2026-10-25 #7).
     method ArchiveAll {jid} {
+        set files {}
+        if {![$client message messagestore preserving]} {
+            set files [$store mtproto_files $accountId $jid]
+        }
         $client message messagestore clearChat $jid
+        if {[llength $files]} {
+            $store commit [list [::tacky::core::storage::op_mtproto_files_delete $accountId $jid]]
+            foreach f $files {
+                if {[dict get $f url] eq ""} continue
+                if {[catch {$client file uncache -url [dict get $f url]} err]} {
+                    jlog warn "mtproto: a cleared chat's file was not dropped: $err"
+                }
+            }
+        }
         if {[dict exists $Chats $jid]} { dict set Chats $jid msgs {} }
         $self CancelTtl $jid
     }
@@ -1798,9 +1818,21 @@ snit::type tacky_mtproto {
     # The downloaded ciphertext at PART decrypted to FULL, streamed, and cut
     # to the plaintext's size.
     method DecryptFile {part full key iv size} {
+        try {
+            $self DecryptTo $part $full.dec $key $iv $size
+        } on error {msg opts} {
+            # No partial plaintext is left behind (AUDIT 2026-10-25 #7).
+            catch {file delete -- $full.dec}
+            return -options $opts $msg
+        }
+        file rename -force -- $full.dec $full
+        file delete -- $part
+    }
+
+    method DecryptTo {part dec key iv size} {
         set h [::tacky::crypto::mtproto::ige_new $key $iv decrypt]
         set in [open $part rb]
-        set out [open $full.dec wb]
+        set out [open $dec wb]
         try {
             set left $size
             while {$left > 0} {
@@ -1820,8 +1852,6 @@ snit::type tacky_mtproto {
             close $out
             ::tacky::crypto::mtproto::ige_free $h
         }
-        file rename -force -- $full.dec $full
-        file delete -- $part
     }
 
     # =====================================================================

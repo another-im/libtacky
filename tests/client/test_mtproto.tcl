@@ -1154,3 +1154,60 @@ test mtproto-client-write-sends-no-message-to-a-secret-chat \
         c write [j message -type chat -to romeo@tg.example { j body -body "ordinary" }]
         lappend out [lmap s [c conn get_written] { xsearch $s -get @to }]
     } -result {{MTPROTO REFUSED clear} romeo@tg.example}
+
+# A file c sends d, downloaded by d: answers {rjid url path}.
+proc ::mtg::fileReceived {cjid name} {
+    set rjid [::mtg::peerChat $cjid]
+    c message send_file -chat $cjid -path [::mtg::mkfile $name [string repeat s 100]]
+    ::mtg::pump
+    set url [dict get [lindex [dict get [lindex [::mtg::rows d $rjid] end] attachments] 0] url]
+    set ::mtg::got ""
+    d file download -url $url -command {set ::mtg::got}
+    ::mtg::pump
+    list $rjid $url $::mtg::got
+}
+
+test mtproto-a-retraction-with-history-off-drops-the-downloaded-file \
+    {AUDIT 2026-10-25 #7: under preserve_history 0 the peer's delete of a secret chat's file retracts the row through message Retract: no revision kept and the downloaded plaintext gone; on (the default) it stays} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        lassign [::mtg::fileReceived $cjid kept.bin] rjid url kept
+        [c cget -owner] setting set -key preserve_history -value 0
+        lassign [::mtg::fileReceived $cjid gone.bin] rjid url gone
+        set out [list [file exists $kept] [file exists $gone]]
+        c message retract -chat $cjid -timestamp [dict get [lindex [::mtg::rows c $cjid] end] timestamp]
+        ::mtg::pump
+        set rts [dict get [lindex [::mtg::rows d $rjid] end] timestamp]
+        lappend out [dict get [lindex [::mtg::rows d $rjid] end] retracted] [file exists $gone] \
+            [file exists $kept] [llength [d message revisions -chat $rjid -timestamp $rts]]
+    } -cleanup [concat {catch {[c cget -owner] setting set -key preserve_history -value ""};} [dict get $::mtg::common -cleanup]] \
+    -result {1 1 1 0 1 0}
+
+test mtproto-a-cleared-chat-with-history-off-drops-its-files-and-keys \
+    {AUDIT 2026-10-25 #7: under preserve_history 0 clear_history and forget delete the rows and with them the chat's downloaded plaintexts and its file references (keys, IVs); on, the files and references stay with the archive} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        lassign [::mtg::fileReceived $cjid a.bin] rjid url a
+        d mtproto clear_history -chat $rjid
+        ::mtg::pump
+        set out [list [file exists $a] [llength [[d store] mtproto_files [d account_id] $rjid]]]
+        [c cget -owner] setting set -key preserve_history -value 0
+        lassign [::mtg::fileReceived $cjid b.bin] rjid url b
+        d mtproto clear_history -chat $rjid
+        ::mtg::pump
+        lappend out [file exists $b] [llength [[d store] mtproto_files [d account_id] $rjid]] [::mtg::rows d $rjid]
+        lassign [::mtg::fileReceived $cjid c.bin] rjid url f
+        d mtproto forget -chat $rjid
+        ::mtg::pump
+        lappend out [file exists $f] [llength [[d store] mtproto_files [d account_id] $rjid]] [::mtg::rows d $rjid]
+    } -cleanup [concat {catch {[c cget -owner] setting set -key preserve_history -value ""};} [dict get $::mtg::common -cleanup]] \
+    -result {1 1 0 0 {} 0 0 {}}
+
+test mtproto-a-failed-decrypt-leaves-no-partial-plaintext \
+    {AUDIT 2026-10-25 #7: a ciphertext that does not decrypt (not whole blocks) raises and leaves neither the plaintext nor its .dec} \
+    {*}$::mtg::common -body {
+        set part [::mtg::mkfile x.part [string repeat c 40]]
+        set full [file join $::mtg::dir x.bin]
+        list [catch {d mtproto DecryptFile $part $full [string repeat k 32] [string repeat i 32] 40}] \
+            [file exists $full.dec] [file exists $full]
+    } -result {1 0 0}

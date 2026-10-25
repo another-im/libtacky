@@ -6536,7 +6536,7 @@
         },
         "forget": {
           "kind": "request",
-          "doc": "End the chat asking both sides to delete its history: the peer's app deletes its copy, the rows here leave the chat for the message archive as `message clear_history` moves them (message <Cleared>), none deleted, and the key and counters are forgotten; the chat stays, state `ended`. A pending offer is declined and its row goes.",
+          "doc": "End the chat asking both sides to delete its history: the peer's app deletes its copy, the rows here leave the chat for the message archive as `message clear_history` moves them (message <Cleared>), none deleted (while `preserve_history` is off they are deleted instead, and since 1.1.3 the chat's downloaded files and file keys with them, as on `clear_history`, the peer's flush and a retraction), and the key and counters are forgotten; the chat stays, state `ended`. A pending offer is declined and its row goes.",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
