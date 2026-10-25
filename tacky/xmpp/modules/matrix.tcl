@@ -2112,6 +2112,17 @@ snit::type tacky_matrix {
         switch -glob -- $etype {
             m.room.encrypted {
                 if {$content eq ""} { return "" }
+                # An encrypted event says the room is encrypted, whatever
+                # this device had heard of it (a send must not go in clear).
+                if {$room ne ""} {
+                    set r [$self Get room/$room]
+                    if {$r ne "" && ![dict getdef $r encrypted 0]} {
+                        dict set r encrypted 1
+                        dict set r algorithm $::tacky::xmpp::client::matrix::MEGOLM
+                        $self Put room/$room $r
+                        $self EmitState [Bare $chat]
+                    }
+                }
                 return [$self OpenMegolm $stanza $f $chat $room $ctx]
             }
             m.room.message {

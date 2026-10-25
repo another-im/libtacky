@@ -1273,3 +1273,18 @@ test matrix-a-room-event-is-opened-for-the-room-path \
         list [xsearch $n body -get body] [xsearch $n -get @from] [xsearch $n origin-id -get @id] \
             [dict get $n matrix_decrypted] [expr {[c matrix decryptRoom $rjid $plain] eq $plain}]
     } -result {{to the room} !abc%matrix.org@mx.example/bob:matrix.org {$r9} 1 1}
+
+test matrix-an-encrypted-event-marks-its-room-encrypted \
+    {a room first heard of through an m.room.encrypted event (an archived one with no key here) is encrypted: the next send is Megolm, never in clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::say BOBPHONEAA $room "unread" {} 0
+        ::mxg::pump
+        set out [list [c matrix Routes $::mxg::BOBJID] [dict get [c matrix entryOf $::mxg::BOBJID] encrypted]]
+        c message send -chat $::mxg::BOBJID -body "secret"
+        ::mxg::pump
+        lappend out [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 3] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] encryption]
+    } -result {1 1 m.room.encrypted matrix}
