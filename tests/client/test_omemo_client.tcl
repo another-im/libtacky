@@ -805,58 +805,164 @@ test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on bot
 
 # A XEP-0449 sticker (stickers send) is content like the body: under :2 its
 # <sticker/> and its XEP-0447 share ride inside the envelope, and nothing of
-# either stands beside the ciphertext.
-test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OMEMO chat has its <sticker/> and <file-sharing/> inside the :2 envelope with its name as the body, none beside the ciphertext, and its row is a sticker} \
+# either stands beside the ciphertext. Its body is the fallback a client
+# without stickers draws (the user, 2026-10-25, of Conversations showing our
+# stickers as their names): the aesgcm:// url of a copy uploaded encrypted
+# for the send, as Conversations sends a picture, with no OOB anywhere.
+#
+# The file module's plain_copy answers the suite's own image, and its
+# upload records its arguments and answers an aesgcm:// url, or fails for
+# $fail 1. Sends the sticker to romeo on profile $p; answers the stanza
+# written to him, "" for none.
+proc ::test::omemoclient::sendSticker {p {fail 0}} {
+    variable ROMEO
+    variable JBARE
+    variable stickerInfo
+    up
+    romeoOffers $p
+    c omemo set_enabled -jid $ROMEO -value 1
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    set pack [::tacky::core::xml::parse [::tacky::core::xml::write [::tacky_stickers::WithItem \
+        [j pack -ns urn:xmpp:stickers:0 { j name -ns urn:xmpp:stickers:0 -body Cats }] \
+        [j item -ns urn:xmpp:stickers:0 {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body image/webp
+                j desc -body 😺
+                j size -body 7996
+                j dimensions -body 512x512
+                j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=
+            }
+            j sources -ns urn:xmpp:sfs:0 {
+                j url-data -ns http://jabber.org/protocol/url-data -target https://ebala.net/sticker.webp
+            }
+        }]]]]
+    set stickerInfo [::tacky_stickers::ParsePack $pack]
+    c stickers Keep $stickerInfo
+    set img [file join [::tcltest::temporaryDirectory] omemo-sticker-src.webp]
+    set f [open $img wb]; puts -nonewline $f "RIFF-not-really-webp"; close $f
+    set ::omemo_sticker_img $img
+    set ::omemo_sticker_uploads {}
+    set ::omemo_sticker_fail $fail
+    rename ::tacky_file::Snit_methodplain_copy ::tacky_file::Snit_methodplain_copy.real
+    proc ::tacky_file::Snit_methodplain_copy {type selfns win self args} {
+        if {[dict get $args -url] ne "https://ebala.net/sticker.webp"} { error "file is not on disk" }
+        return $::omemo_sticker_img
+    }
+    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
+    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+        set path [dict get $args -path]
+        set f [open $path rb]; set bytes [read $f]; close $f
+        lappend ::omemo_sticker_uploads [list [file tail $path] [dict get $args -encrypt] $bytes]
+        if {$::omemo_sticker_fail} {
+            after 0 [list {*}[dict get $args -onerror] "PUT status=error code=500"]
+        } else {
+            after 0 [list {*}[dict get $args -command] \
+                "aesgcm://up.example/x/sticker.webp#[string repeat ab 12][string repeat cd 32]"]
+        }
+    }
+    try {
+        c conn clear
+        c stickers send -acc $JBARE -jid $ROMEO -pack_id [dict get $stickerInfo id] \
+            -sticker_id rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=
+        settleClient
+        settleClient
+    } finally {
+        rename ::tacky_file::Snit_methodplain_copy {}
+        rename ::tacky_file::Snit_methodplain_copy.real ::tacky_file::Snit_methodplain_copy
+        rename ::tacky_file::Snit_methodupload {}
+        rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+    }
+    set s ""
+    foreach w [c conn get_written] {
+        if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $ROMEO} { set s $w }
+    }
+    return $s
+}
+# The :2 envelope's <content/> of $s as romeo reads it.
+proc ::test::omemoclient::v2Content {s} {
+    variable JBARE
+    learnJuliet $::R v2
+    foreach e [xsearch $s encrypted] {
+        if {[::xmpp::client::omemo::profileOf $e] ne "v2"} continue
+        set d [$::R decrypt $JBARE [::xmpp::client::omemo::encFromNode $e]]
+        return [lindex [xsearch [::tacky::core::xml::parse \
+            [encoding convertfrom utf-8 [dict get $d plaintext]]] content] 0]
+    }
+    return ""
+}
+set ::test::omemoclient::AESGCM "aesgcm://up.example/x/sticker.webp#[string repeat ab 12][string repeat cd 32]"
+
+test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OMEMO chat has its <sticker/> and <file-sharing/> inside the :2 envelope, its body the aesgcm:// url of a copy uploaded encrypted for it with XEP-0428 fallbacks for the share and the sticker, no OOB inside or beside, nothing of it beside the ciphertext, and its row is a sticker whose body is its name} \
     {*}$::test::omemoclient::common -body {
         set ROMEO $::test::omemoclient::ROMEO
-        ::test::omemoclient::up
-        ::test::omemoclient::romeoOffers v2
-        c omemo set_enabled -jid $ROMEO -value 1
-        catch {c omemo encrypt_message $ROMEO warm-up}
-        ::test::omemoclient::settleClient
-        catch {c omemo encrypt_message $ROMEO warm-up}
-        ::test::omemoclient::settleClient
-        set pack [::tacky::core::xml::parse [::tacky::core::xml::write [::tacky_stickers::WithItem \
-            [j pack -ns urn:xmpp:stickers:0 { j name -ns urn:xmpp:stickers:0 -body Cats }] \
-            [j item -ns urn:xmpp:stickers:0 {
-                j file -ns urn:xmpp:file:metadata:0 {
-                    j media-type -body image/webp
-                    j desc -body 😺
-                    j size -body 7996
-                    j dimensions -body 512x512
-                    j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=
-                }
-                j sources -ns urn:xmpp:sfs:0 {
-                    j url-data -ns http://jabber.org/protocol/url-data -target https://ebala.net/sticker.webp
-                }
-            }]]]]
-        set info [::tacky_stickers::ParsePack $pack]
-        c stickers Keep $info
-        c conn clear
-        c stickers send -acc $::test::omemoclient::JBARE -jid $ROMEO -pack_id [dict get $info id] \
-            -sticker_id rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=
-        ::test::omemoclient::settleClient
-        set s ""
-        foreach w [c conn get_written] {
-            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $ROMEO} { set s $w }
-        }
-        ::test::omemoclient::learnJuliet $::R v2
-        set content ""
-        foreach e [xsearch $s encrypted] {
-            if {[::xmpp::client::omemo::profileOf $e] ne "v2"} continue
-            set d [$::R decrypt $::test::omemoclient::JBARE [::xmpp::client::omemo::encFromNode $e]]
-            set content [lindex [xsearch [::tacky::core::xml::parse \
-                [encoding convertfrom utf-8 [dict get $d plaintext]]] content] 0]
-        }
+        set s [::test::omemoclient::sendSticker v2]
+        set info $::test::omemoclient::stickerInfo
+        set content [::test::omemoclient::v2Content $s]
         set row [lindex [::test::omemoclient::latest $ROMEO] 0]
-        list [xsearch $content body -get body] [xsearch $content sticker -get @pack] \
+        list [expr {[xsearch $content body -get body] eq $::test::omemoclient::AESGCM}] \
+            [xsearch $content sticker -get @pack] \
             [xsearch $content file-sharing file hash -get body] \
             [xsearch $content file-sharing sources url-data -get @target] \
+            [lmap f [xsearch $content fallback -ns urn:xmpp:fallback:0] {
+                list [xsearch $f -get @for] [llength [xsearch $f body]] [xsearch $f body -get @start]}] \
+            [llength [xsearch $content x -ns jabber:x:oob]] [llength [xsearch $s x -ns jabber:x:oob]] \
             [llength [xsearch $s sticker]] [llength [xsearch $s file-sharing]] \
+            [llength [xsearch $s fallback]] \
             [expr {[xsearch $content sticker -get @pack] eq [dict get $info id]}] \
-            [dict get $row sticker] [dict get $row encryption]
-    } -result [list 😺 9DhEdfkrrcjVF+y+GJrRX2q3 \
-        rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= https://ebala.net/sticker.webp 0 0 1 1 omemo]
+            [dict get $row sticker] [dict get $row encryption] [dict get $row content caption] \
+            [dict get [lindex [dict get $row content attachments] 0] url] \
+            [lmap u $::omemo_sticker_uploads {
+                list [lindex $u 0] [lindex $u 1] [expr {[lindex $u 2] eq "RIFF-not-really-webp"}]}] \
+            [lmap r [c message messagestore rows $ROMEO] { dict get $r body }]
+    } -result [list 1 9DhEdfkrrcjVF+y+GJrRX2q3 \
+        rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= https://ebala.net/sticker.webp \
+        {{urn:xmpp:sfs:0 1 {}} {urn:xmpp:stickers:0 1 {}}} 0 0 0 0 0 1 1 omemo 😺 \
+        https://ebala.net/sticker.webp {{sticker.webp 1 1}} 😺]
+
+test omemo-client-sticker-to-a-legacy-device-is-a-picture {a sticker to a device on OMEMO 0.3 alone reaches it as the aesgcm:// url, what Conversations draws as a picture, with nothing beside the ciphertext} \
+    {*}$::test::omemoclient::common -body {
+        set s [::test::omemoclient::sendSticker legacy]
+        ::test::omemoclient::learnJuliet $::R legacy
+        list [expr {[::test::omemoclient::readsAs $::R $s legacy] eq $::test::omemoclient::AESGCM}] \
+            [llength [xsearch $s x -ns jabber:x:oob]] [llength [xsearch $s sticker]] \
+            [llength [xsearch $s file-sharing]] [llength [xsearch $s reference]]
+    } -result {1 0 0 0 0}
+
+test omemo-client-sticker-goes-with-its-name-when-the-copy-fails {a sticker whose encrypted copy is not uploaded goes all the same, its name as the body and no fallback marked} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set s [::test::omemoclient::sendSticker v2 1]
+        set content [::test::omemoclient::v2Content $s]
+        set row [lindex [::test::omemoclient::latest $ROMEO] 0]
+        list [xsearch $content body -get body] [llength [xsearch $content sticker]] \
+            [llength [xsearch $content fallback]] [llength $::omemo_sticker_uploads] \
+            [dict get $row server_status] [dict get $row sticker]
+    } -result {😺 1 0 1 pending 1}
+
+test omemo-client-our-encrypted-sticker-reads-back-as-a-sticker {our own :2 sticker read back (the way a second device of ours reads it) is a sticker row with the share's https url, its name as body, the aesgcm:// fallback dropped} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set s [::test::omemoclient::sendSticker v2]
+        set content [::test::omemoclient::v2Content $s]
+        # Romeo answers with what he was sent: the same content, his envelope.
+        set inner [lmap n [dict get $content children] {
+            if {[dict get $n tag] in {body}} continue
+            set n
+        }]
+        c conn feed [::test::omemoclient::romeoSends $::test::omemoclient::AESGCM v2 {} $inner]
+        ::test::omemoclient::settleClient
+        set in [lmap r [::test::omemoclient::latest $ROMEO] {
+            if {[dict get $r is_outgoing]} continue
+            set r
+        }]
+        set row [lindex $in 0]
+        list [llength $in] [dict get $row sticker] [dict get $row content caption] \
+            [lmap a [dict get $row content attachments] {dict get $a url}] \
+            [lsort -unique [lmap r [c message messagestore rows $ROMEO] { dict get $r body }]]
+    } -result {1 1 😺 https://ebala.net/sticker.webp 😺}
 
 test omemo-client-too-large-send-fails-the-row {an encrypted message over the server's stanza limit is refused by the session and its row fails with reason too-large, nothing written} \
     {*}$::test::omemoclient::common -body {
