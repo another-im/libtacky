@@ -318,8 +318,8 @@ fn header_and_source_name_the_same_functions() {
     let defined: BTreeSet<&str> = source.split("#[unsafe(no_mangle)]").skip(1).filter_map(|s| s.split_once(" fn ")?.1.split('(').next()).collect();
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
-    let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_")).collect();
-    assert_eq!(defined.len(), 24);
+    let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_crypto_") || name.starts_with("tacky_mtproto_")).collect();
+    assert_eq!(defined.len(), 34);
     assert_eq!(defined, declared);
 }
 
