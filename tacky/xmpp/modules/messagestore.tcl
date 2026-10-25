@@ -1921,23 +1921,6 @@ snit::type tacky_messagestore {
             LIMIT 1}] 0
     }
 
-    # One row deleted outright, with no tombstone and nothing kept of it (a
-    # Telegram secret chat's message its peer deleted, or whose
-    # self-destruct timer ran out: modules/mtproto.tcl). 1 when a row went.
-    # The one delete left (since 1.1.3 nothing else deletes a message): it
-    # goes when mtproto.tcl retracts those rows instead.
-    method deleteAt {chatJid ts} {
-        set ts [Int $ts]
-        $db transaction {
-            $db eval {DELETE FROM chat_message WHERE account_id=$account
-                AND chat_jid=$chatJid AND timestamp=$ts}
-            set n [$db changes]
-            $db eval {DELETE FROM message_revision WHERE account_id=$account
-                AND chat_jid=$chatJid AND target_ts=$ts}
-        }
-        return [expr {$n > 0}]
-    }
-
     # Clear one chat's history from view, or every chat's with "". With
     # `preserve_history` off it is deleted (ClearDelete). On (the default),
     # its messages (and call logs, invites, notices: every row of kind
@@ -2405,6 +2388,14 @@ snit::type tacky_messagestore {
         }
         dict set d edited [expr {[dict get $d edited_ts] != 0}]
         dict set d retracted [expr {[dict get $d retracted] != 0}]
+        # A Telegram secret chat's self-destruct timer (mtproto.tcl
+        # RowTimer): `ttl`, and `expires_at` once the countdown runs.
+        if {[dict getdef $d encryption ""] eq "mtproto" && ![dict get $d retracted]
+                && $options(-client) ne ""
+                && ![catch {$options(-client) mtproto RowTimer [dict get $d chat_jid] \
+                    [dict getdef $d origin_id ""]} timer]} {
+            set d [dict merge $d $timer]
+        }
         if {([dict get $d edited] || [dict get $d retracted])
                 && [$self HasRevisions [dict get $d chat_jid] [dict get $d timestamp]]} {
             dict set d has_history 1

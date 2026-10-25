@@ -1041,16 +1041,17 @@ XEP-0424 both ways, XEP-0425, pending ones, MAM catch-up, OTR) goes through
 messagestore `applyEditAt` / `applyRetractAt`, which `KeepRevision` first;
 the row stays with `retracted` 1 and is told as `<Retracted>`, never
 `<Removed>`, and its downloaded files stay. `clear_history` (and `otr
-forget`, a declined room invite's chat) moves the rows to `message_archive`
+forget`, a declined room invite's chat, and a Telegram secret chat's
+clearing, FlushHistory, deleted history and `mtproto forget`) moves the rows to `message_archive`
 (messagestore `clearChat`/`archived`). Off (`0`): a correction overwrites, a
 retraction leaves only the tombstone and message.tcl `Retract` uncaches its
 files, `clearChat` deletes (`ClearDelete`). Turning it off purges
 (`purgeKept`: revisions, archived rows, files only a kept form named) in
 every loaded account (client.tcl `SettingChanged` -> message `PurgeKept`),
 and each client sweeps its own store as it starts (message `SweepKept`,
-after idle, once the file module is in). What still deletes regardless:
-account removal (the cascade), and `deleteAt`, mtproto.tcl's until its
-retractions take the revision API. A new code path keys every keep or
+after idle, once the file module is in). A secret chat's deletions and
+self-destruct timers retract (mtproto.tcl `RetractByRid`). What still
+deletes regardless: account removal (the cascade). A new code path keys every keep or
 delete to messagestore `preserving`, never to its own reading of the key.
 
 **A transport's users ask for presence (since 1.1.0-rc3).** ejabberd stores

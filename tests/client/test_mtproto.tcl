@@ -243,7 +243,10 @@ proc ::mtg::iq {cl s} {
             dict set ::mtg::Chats $id owner_recipient [full $cl]
             answer $cl $s result [j chat -ns $NS -id $id -state ready -date [clock seconds]]
             set creatorDev [clientOf [dict get $c owner_creator]]
-            deliver $creatorDev "[user $cl]@$GW/e2e-$id" [j state -ns $NS -kind ready \
+            # Every item a gateway queues is numbered (a state and a read too).
+            set n [dict get $c seq [dict get $c creator]]
+            dict set ::mtg::Chats $id seq [dict get $c creator] [incr n]
+            deliver $creatorDev "[user $cl]@$GW/e2e-$id" [j state -ns $NS -seq $n -kind ready \
                 -g_a_or_b [xsearch $q -get @g_b] -key_fingerprint [xsearch $q -get @key_fingerprint] \
                 -date [clock seconds]]
             foreach dev [dict get $c offered] {
@@ -298,11 +301,14 @@ proc ::mtg::iq {cl s} {
             set other [expr {$side eq "creator" ? "recipient" : "creator"}]
             set dest [clientOf [dict get $c owner_$other]]
             if {$dest eq ""} return
+            set ou [other [user $cl]]
+            set n [dict get $c seq $ou]
+            if {[dict get $q tag] ne "typing"} { dict set ::mtg::Chats $id seq $ou [incr n] }
             switch -- [dict get $q tag] {
-                read { set p [j read -ns $NS -max_date [xsearch $q -get @max_date] -date [clock seconds]] }
+                read { set p [j read -ns $NS -seq $n -max_date [xsearch $q -get @max_date] -date [clock seconds]] }
                 typing { set p [j typing -ns $NS] }
                 discard {
-                    set p [j state -ns $NS -kind discarded \
+                    set p [j state -ns $NS -seq $n -kind discarded \
                         -history_deleted [xsearch $q -get @delete_history] -reason peer]
                 }
             }
@@ -599,8 +605,8 @@ test mtproto-replies-map-to-random-ids-both-ways \
             [expr {[dict get $back reply_id] eq $rid}] [dict get $back reply_to]
     } -result {1 answer 1 juliet@capulet.lit}
 
-test mtproto-retract-deletes-on-both-sides \
-    {retract: DeleteMessages, the row gone here and at the peer (message <Removed>)} \
+test mtproto-retract-deletes-at-the-peer-and-retracts-here \
+    {retract: DeleteMessages for the peer's app; both rows retracted, never deleted (message <Retracted>, no <Removed>), what they said kept as history} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         set rjid [::mtg::peerChat $cjid]
@@ -611,10 +617,13 @@ test mtproto-retract-deletes-on-both-sides \
         set ::mtg::Got {}
         c message retract -chat $cjid -timestamp $ts
         ::mtg::pump
+        set rts [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]
         list [::mtg::bodies c $cjid] [::mtg::bodies d $rjid] \
-            [llength [::mtg::events message <Removed> romeo@montague.lit]] \
-            [llength [::mtg::sent c service]]
-    } -result {keep keep 1 1}
+            [lmap r [::mtg::rows d $rjid] { dict get $r retracted }] \
+            [llength [::mtg::events message <Retracted> romeo@montague.lit]] \
+            [llength [::mtg::events message <Removed>]] [llength [::mtg::sent c service]] \
+            [lmap r [d message revisions -chat $rjid -timestamp $rts] { dict get $r body }]
+    } -result {{{} keep} {{} keep} {1 0} 1 0 1 {regret {}}}
 
 test mtproto-what-a-secret-chat-cannot-carry-is-refused \
     {edit, a reaction, a forward, an album and a location are refused {MTPROTO REFUSED <what>}, nothing sent} \
@@ -664,7 +673,7 @@ test mtproto-a-read-goes-out-and-marks-the-senders-row \
     } -result {1 read 0}
 
 test mtproto-ttl-starts-at-read-and-the-row-expires \
-    {set_ttl 1: a notice on both sides; a message then lives 1 s from its read: the reader's row on mark_displayed, the sender's on <read>, both gone after} \
+    {set_ttl 1: a notice on both sides; a message then lives 1 s from its read: the reader's row on mark_displayed, the sender's on <read>, both retracted after (Message.ttl, expires_at while it runs), never deleted} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         set rjid [::mtg::peerChat $cjid]
@@ -678,13 +687,19 @@ test mtproto-ttl-starts-at-read-and-the-row-expires \
         after 1200; update
         lappend out [::mtg::bodies c $cjid] [::mtg::bodies d $rjid]
         set ts [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]
+        set served [lindex [d message messagestore get ids $rjid [list $ts]] 0]
+        lappend out [dict get $served ttl] [dict exists $served expires_at]
         d message mark_displayed -chat $rjid -timestamp $ts
         ::mtg::pump
+        set served [lindex [d message messagestore get ids $rjid [list $ts]] 0]
+        lappend out [expr {[dict get $served expires_at] > [clock microseconds]}]
         set ::mtg::tick 0
         after 1300 {set ::mtg::tick 1}
         vwait ::mtg::tick
-        lappend out [::mtg::bodies c $cjid] [::mtg::bodies d $rjid]
-    } -result {1 mtproto_ttl burn burn {} {}}
+        lappend out [::mtg::bodies c $cjid] [::mtg::bodies d $rjid] \
+            [lmap r [::mtg::rows d $rjid] { dict get $r retracted }] \
+            [llength [::mtg::events message <Removed>]]
+    } -result {1 mtproto_ttl burn burn 1 0 1 {{}} {{}} 1 0}
 
 # ---- files ---------------------------------------------------------------------
 
@@ -754,20 +769,23 @@ test mtproto-the-nudge-is-an-event-not-a-row \
         list [dict get [::mtg::last mtproto <Nudge>] -chat] [llength [c message messagestore rows romeo@tg.example]]
     } -result {romeo@tg.example/e2e-7001 0}
 
-test mtproto-forget-wipes-the-chat \
-    {forget: <discard delete_history='true'>, every row and the chat's state gone, the peer's history deleted too} \
+test mtproto-forget-ends-and-archives \
+    {forget: <discard delete_history='true'>; the key forgotten, the chat ended; every row on both sides moved to the message archive (message <Cleared>), none deleted} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         set rjid [::mtg::peerChat $cjid]
-        c message send -chat $cjid -body "forget me"
+        c message send -chat $cjid -body "gone"
         ::mtg::pump
+        set ::_emitted {}
         c mtproto forget -chat $cjid
         ::mtg::pump
         list [xsearch [lindex [::mtg::sent c discard] 0] discard -get @delete_history] \
-            [c mtproto isChat $cjid] [llength [c message messagestore rows $cjid]] \
-            [llength [[c store] mtproto_chats [c account_id]]] \
-            [dict get [d mtproto state -chat $rjid] state] [::mtg::bodies d $rjid]
-    } -result {true 0 0 0 ended {}}
+            [dict get [c mtproto state -chat $cjid] state] [llength [::mtg::rows c $cjid]] \
+            [lmap r [c message messagestore archived $cjid] { dict get $r body }] \
+            [dict get [d mtproto state -chat $rjid] state] [llength [::mtg::rows d $rjid]] \
+            [lmap r [d message messagestore archived $rjid] { dict get $r body }] \
+            [llength [::mtg::events message <Removed>]] [llength [::mtg::events message <Cleared>]]
+    } -result {true ended 0 gone ended 0 gone 0 2}
 
 test mtproto-end-keeps-the-history \
     {end: <discard delete_history='false'>, ended on both sides with the rows kept, sending refused} \
@@ -908,3 +926,68 @@ test mtproto-a-secret-chats-draft-never-leaves-the-device \
         list [string match "*e2e-*" $written] [string match "*e2e-*" $xml] \
             [dict get [::mtg::entry c $cjid] draft] [dict get [::mtg::entry c $cjid] pinned]
     } -result {0 0 {secret draft} 1}
+
+test mtproto-every-queued-item-has-its-seq \
+    {a <state> or a <read> whose seq was taken already is answered and not acted on; a newer one is (a gateway numbers every item it queues)} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set ::mtg::Got {}
+        set id [::mtg::deliver c "romeo@tg.example/e2e-[lindex [split $cjid -] end]" \
+            [j state -ns $::mtg::NS -seq 1 -kind discarded -history_deleted false -reason peer]]
+        ::mtg::pump
+        set out [list [xsearch $::mtg::Answers($id) -get @type] [dict get [c mtproto state -chat $cjid] state]]
+        set id [::mtg::deliver c "romeo@tg.example/e2e-[lindex [split $cjid -] end]" \
+            [j state -ns $::mtg::NS -seq 1000 -kind discarded -history_deleted false -reason peer]]
+        ::mtg::pump
+        lappend out [xsearch $::mtg::Answers($id) -get @type] [dict get [c mtproto state -chat $cjid] state] \
+            [dict get [c mtproto state -chat $cjid] reason]
+    } -result {result ready result ended peer}
+
+test mtproto-a-gateway-file-url-may-be-http \
+    {the gateway's <file url/> answer is taken as https or http (the user's upload service as it serves files); anything else is refused} \
+    {*}$::mtg::common -body {
+        set f [dict create key k iv i plain_size 3 kind encrypted]
+        set out {}
+        foreach url {https://up.example/a http://127.0.0.1:5280/a ftp://x/a} {
+            set ::mtg::fileUrl ""
+            c mtproto OnFileUrl $f {apply {{args} { set ::mtg::fileUrl $args }}} ok \
+                [j iq -type result { j file -ns $::mtg::NS -url $url -size 3 }]
+            lappend out [lindex $::mtg::fileUrl 0]
+        }
+        set out
+    } -result {ok ok error}
+
+test mtproto-clear-history-archives-on-both-sides \
+    {clear_history: FlushHistory for the peer's app; every row here and at the peer moved to the message archive (message <Cleared>), none deleted} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "one"
+        d message send -chat $rjid -body "two"
+        ::mtg::pump
+        set ::_emitted {}
+        c mtproto clear_history -chat $cjid
+        ::mtg::pump
+        list [llength [::mtg::rows c $cjid]] [llength [::mtg::rows d $rjid]] \
+            [lsort [lmap r [c message messagestore archived $cjid] { dict get $r body }]] \
+            [lsort [lmap r [d message messagestore archived $rjid] { dict get $r body }]] \
+            [llength [::mtg::events message <Removed>]] [llength [::mtg::events message <Cleared>]]
+    } -result {0 0 {one two} {one two} 0 2}
+
+test mtproto-stickers-and-gifs-arrive-as-such \
+    {a sticker (webp, webm, tgs) reaches the peer as a sticker row with its mime; a GIF as an attachment of kind animation} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        foreach {name mime} {s.webp image/webp s.webm video/webm s.tgs application/x-tgsticker} {
+            c mtproto SendFile -chat $cjid -path [::mtg::mkfile $name [string repeat s 64]] \
+                -mime $mime -width 512 -height 512 -sticker 1
+            ::mtg::pump
+        }
+        c message send_file -chat $cjid -path [::mtg::mkfile a.gif [string repeat g 64]] -mime image/gif
+        ::mtg::pump
+        lmap r [::mtg::rows d $rjid] {
+            set a [lindex [dict get $r attachments] 0]
+            list [dict getdef $r sticker 0] [dict get $a mime] [dict get $a kind]
+        }
+    } -result {{1 image/webp {}} {1 video/webm {}} {1 application/x-tgsticker {}} {0 image/gif animation}}

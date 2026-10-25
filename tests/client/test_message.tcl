@@ -6592,6 +6592,19 @@ test message-retract-own-carries-the-store-hint \
             [expr {[xsearch $st body -get body] ne ""}]
     } -result {1 urn:xmpp:message-retract:1 1}
 
+test message-sfs-share-without-a-file-element \
+    {a peer's XEP-0447 share with sources but no <file/> is taken by its url, not a background error (found by tackygram's end-to-end test)} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id s1 {
+            j body -body "https://files.example/a.bin"
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j sources { j url-data -ns http://jabber.org/protocol/url-data -target https://files.example/a.bin }
+            }
+        }]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content type] [dict get [lindex [dict get $m content attachments] 0] url]
+    } -result {media https://files.example/a.bin}
+
 # --- Kept history (message revisions) --------------------------------------
 # `preserve_history` is the master switch (since 1.1.3 on by default, unset
 # is on): on, every correction and retraction keeps what the message said and
