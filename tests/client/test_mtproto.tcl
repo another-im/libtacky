@@ -48,6 +48,9 @@ namespace eval ::mtg {
     variable Handled
     # Deliveries to these clients are dropped (a peer's app gone quiet).
     variable Deaf {}
+    # Hold every <accept/> unanswered, as {client stanza} (an answer lost).
+    variable HoldAccept 0
+    variable HeldAccepts {}
 }
 
 proc ::mtg::full {cl} { lindex [dict get $::mtg::Dev $cl] 0 }
@@ -77,6 +80,8 @@ proc ::mtg::reset {} {
     set ::mtg::RefuseSends 0
     set ::mtg::Features 1
     set ::mtg::Deaf {}
+    set ::mtg::HoldAccept 0
+    set ::mtg::HeldAccepts {}
 }
 
 # An iq from the gateway (from FROM) to a device.
@@ -233,6 +238,10 @@ proc ::mtg::iq {cl s} {
             }
         }
         accept {
+            if {$::mtg::HoldAccept} {
+                lappend ::mtg::HeldAccepts [list $cl $s]
+                return
+            }
             set id [chatOf $s]
             set c [dict get $::mtg::Chats $id]
             if {[dict get $c owner_recipient] ne ""} {
@@ -510,6 +519,44 @@ test mtproto-an-offer-from-no-gateway-is-refused \
         list [xsearch $a -get @type] [xsearch $a error forbidden -get tag] \
             [d mtproto isChat mallory@evil.example/e2e-9] [llength [::mtg::events mtproto <Request>]]
     } -result {error forbidden 0 0}
+
+test mtproto-a-ready-state-for-an-accepted-chat-changes-nothing \
+    {a gateway that lost the answer to an <accept/> queues <state kind='ready'> for the chat: while the accept is in flight it is answered result (not <not-owner/>) and the accept's own answer makes the chat ready with the key; for a chat ready already it is answered result and the state, the key and the messages both ways are unchanged} \
+    {*}$::mtg::common -body {
+        c mtproto start -jid romeo@tg.example -command {set ::mtg::started}
+        ::mtg::pump
+        set cjid $::mtg::started
+        set rjid [dict get [::mtg::last mtproto <Request> romeo@montague.lit] -chat]
+        set ::mtg::HoldAccept 1
+        d mtproto accept -chat $rjid
+        ::mtg::pump
+        set held [lindex $::mtg::HeldAccepts 0]
+        set id [::mtg::deliver d $rjid [j state -ns urn:tacky:mtproto-e2e:0 -seq 1 -kind ready -date 1]]
+        ::mtg::pump
+        set a $::mtg::Answers($id)
+        set out [list [llength $::mtg::HeldAccepts] [xsearch $a -get @type] [xsearch $a error not-owner -get tag] \
+            [dict get [d mtproto state -chat $rjid] state]]
+        set ::mtg::HoldAccept 0
+        ::mtg::iq {*}$held
+        ::mtg::pump
+        set ds [d mtproto state -chat $rjid]
+        set cs [c mtproto state -chat $cjid]
+        lappend out [dict get $ds state] [dict get $cs state] \
+            [expr {[dict get $ds key_hash] ne "" && [dict get $ds key_hash] eq [dict get $cs key_hash]}]
+        set id [::mtg::deliver d $rjid [j state -ns urn:tacky:mtproto-e2e:0 -seq 2 -kind ready -date 1]]
+        ::mtg::pump
+        set ds2 [d mtproto state -chat $rjid]
+        lappend out [xsearch $::mtg::Answers($id) -get @type] [dict get $ds2 state] \
+            [expr {[dict get $ds2 key_hash] eq [dict get $ds key_hash]}]
+        # The gateway's counter for romeo's side goes on from the two states.
+        regexp {e2e-(.*)$} $rjid -> chatId
+        dict set ::mtg::Chats $chatId seq romeo 2
+        c message send -chat $cjid -body "still here"
+        ::mtg::pump
+        d message send -chat $rjid -body "and here"
+        ::mtg::pump
+        lappend out [expr {"still here" in [::mtg::bodies d $rjid]}] [expr {"and here" in [::mtg::bodies c $cjid]}]
+    } -result {1 result {} offered ready ready 1 result ready 1 1 1}
 
 test mtproto-a-second-device-is-told-elsewhere \
     {romeo's offer reaches both of juliet's devices; tomb accepts, balcony hears elsewhere: its row goes and `chats` lists the chat as owned by tomb} \

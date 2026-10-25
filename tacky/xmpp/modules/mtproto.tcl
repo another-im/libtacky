@@ -916,8 +916,17 @@ snit::type tacky_mtproto {
     }
 
     # <state kind='ready'>: our request accepted (we compute the key), or
-    # our accept went through (nothing more to compute).
+    # our accept went through (nothing more to compute). A gateway that
+    # lost the answer to our <accept/> queues one for a chat we accepted:
+    # for a chat ready already it changes nothing, and for an offer whose
+    # accept is still in flight it is taken (result) and left to that
+    # accept's own answer, which holds the key, never answered <not-owner/>
+    # (which would have the gateway end the chat on Telegram).
     method OnReadyState {jid child} {
+        if {[dict exists $Chats $jid] && [dict get $Chats $jid state] eq "offered"
+                && [dict exists $Accepting $jid]} {
+            return
+        }
         $self Owned $jid
         set c [dict get $Chats $jid]
         if {[dict get $c state] eq "ready"} return

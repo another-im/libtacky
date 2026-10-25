@@ -145,6 +145,18 @@ excepted). With `mtproto_enabled` at 0 it answers `service-unavailable`
   (it lost the chat, e.g. a reinstall under the same resource) makes the
   gateway discard the chat on Telegram and tell that device `<state
   kind='discarded' reason='gateway'/>`: a key lost is lost.
+- A device answers `result` for every item it took, and also for one it
+  cannot use: a `<state kind='ready'>` for a chat ready already, or for
+  an offer whose `<accept/>` is still waiting for its answer (a gateway
+  that lost that answer queues one; the accept's own answer makes the
+  chat ready), and a message the engine drops. Beside refusing a
+  malformed item or a sender that is no such gateway (`bad-request`,
+  `forbidden`, above), its errors say one of two things: `<not-owner/>`,
+  the chat is not this device's, or an error
+  that asks for the item again later (`service-unavailable`,
+  `internal-server-error`: not on disk yet, or the gateway's disco#info
+  still being asked). A gateway retries any other error with a backoff
+  and may skip an item refused three times at one `seq`.
 
 ## The offline nudge
 
