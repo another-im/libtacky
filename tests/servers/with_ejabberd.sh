@@ -147,6 +147,21 @@ if [ "${XMPP_COMPONENT_PRIVILEGE:-0}" = "1" ]; then
       roster: component_privilege"
 fi
 
+# Scheduled messages (urn:tacky:schedule:0, tests/integration/
+# test_schedule.tcl): EJABBERD_MOD_SCHEDULE names a mod_schedule.beam built
+# by anotherim-server (ejabberd/modules/mod_schedule), mounted into the
+# pinned image's ebin and turned on with its defaults; XMPP_SCHEDULE=1 then
+# tells the suites. Off by default: the release image has no such module.
+SCHEDULE_YAML=""
+SCHEDULE_MOUNT=()
+if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
+  [ -f "$EJABBERD_MOD_SCHEDULE" ] \
+    || { echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE: no file $EJABBERD_MOD_SCHEDULE" >&2; exit 1; }
+  SCHEDULE_YAML="  mod_schedule: {}"
+  SCHEDULE_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_SCHEDULE")" && pwd)/$(basename "$EJABBERD_MOD_SCHEDULE")":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule.beam:ro)
+  export XMPP_SCHEDULE=1
+fi
+
 cat > "${TEST_DIR}/conf/ejabberd.yml" <<EOF
 loglevel: warning
 
@@ -258,6 +273,7 @@ shaper_rules:
 
 modules:
 ${PRIVILEGE_YAML}
+${SCHEDULE_YAML}
   mod_adhoc: {}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).
@@ -384,6 +400,7 @@ lib_pull_image "$IMAGE"
   -v "${TEST_DIR}/conf/ejabberd.yml":/opt/ejabberd/conf/ejabberd.yml:ro \
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \
   -v "${CAPTCHA_DIR}":/opt/ejabberd/captcha \
+  ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
