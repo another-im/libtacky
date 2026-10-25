@@ -444,12 +444,17 @@ endif
 # registers (extensions.h lists Tackymedia unless TACKY_WITHOUT_AV), so a
 # build tree whose flags changed compiles it again -- the Windows tree kept
 # a shim without the media binding across the flags' change (2026-10-24).
+# The recipe is the file's own, run every time (its phony prerequisite)
+# and rewriting it only when the flags differ: GNU make then judges the
+# shim against the file's new mtime in the same run. With the recipe on a
+# phony target of its own and none on the file, the shim was compiled
+# again one build late (AUDIT 2026-10-25 #27).
 SHIM_FLAGS  := $(BUILDDIR)/shim.flags
-.PHONY: shim-flags
-shim-flags:
-	@mkdir -p $(BUILDDIR); printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' | cmp -s - $(SHIM_FLAGS) 2>/dev/null \
-	    || printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' > $(SHIM_FLAGS)
-$(SHIM_FLAGS): shim-flags
+.PHONY: shim-flags-check
+shim-flags-check:
+$(SHIM_FLAGS): shim-flags-check
+	@mkdir -p $(@D); printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' | cmp -s - $@ 2>/dev/null \
+	    || printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' > $@
 
 $(SHIM_OBJ): $(LIB_SHIM_SRC) $(TCLMK_DIR)/embed/tacky.h $(TCLMK_DIR)/embed/extensions.h $(TCLSH) $(SHIM_FLAGS)
 	mkdir -p $(@D)

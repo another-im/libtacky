@@ -55,6 +55,12 @@ if [ "$goal" != webrtc ]; then
     nm_out=$(x86_64-w64-mingw32-nm dist/libtacky-win.a 2>/dev/null)
     grep -q ' T Tackymedia_Init$' <<<"$nm_out" \
         || { echo "in-image-windows.sh: dist/libtacky-win.a has no Tackymedia_Init (tacky::media::rtc)" >&2; exit 1; }
+    # And the shim calls it: the binding's archive defines Tackymedia_Init
+    # whether or not the shim was compiled to register it, so a stale shim
+    # (one built without the media flags) passed the line above (AUDIT
+    # 2026-10-25 #27). nm prints each member as "\nNAME:" then its symbols.
+    awk '/^$/ {m=""} /^[^ ].*:$/ {m=$0} m=="shim.o:" && / U Tackymedia_Init$/ {f=1} END {exit !f}' <<<"$nm_out" \
+        || { echo "in-image-windows.sh: the archive's shim.o does not call Tackymedia_Init (a stale shim)" >&2; exit 1; }
     [ "$goal" = lib ] && { ls -l dist/libtacky-win.a; exit 0; }
 fi
 
