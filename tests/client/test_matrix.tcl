@@ -1288,3 +1288,57 @@ test matrix-an-encrypted-event-marks-its-room-encrypted \
         lappend out [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 3] \
             [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] encryption]
     } -result {1 1 m.room.encrypted matrix}
+
+test matrix-a-device-list-change-reaches-the-new-device \
+    {bob adds a device: <devices-changed/> makes the device ask his keys again, the outbound session rotates, and the new device gets the next room key} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "before"
+        ::mxg::pump
+        set acc3 [::tacky::olm account new]
+        ::tacky::olm account generate_one_time_keys $acc3 2
+        set ::mxg::peer::Acc(BOBTABLETC) $acc3
+        dict set ::mxg::Devices $::mxg::BOB BOBTABLETC [::mxg::M device_keys $acc3 $::mxg::BOB BOBTABLETC]
+        set otks [::mxg::M one_time_keys_json $acc3 $::mxg::BOB BOBTABLETC]
+        foreach k [::mxg::M jkeys $otks] { dict lappend ::mxg::Otks "$::mxg::BOB BOBTABLETC" [list $k [::mxg::M jget $otks $k]] }
+        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq 1 { j user -id $::mxg::BOB -stream_id 2 }]
+        ::mxg::pump
+        set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
+        c message send -chat $::mxg::BOBJID -body "after"
+        ::mxg::pump
+        set keys [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "todevice" || [lindex $x 3] ne "m.room.encrypted"} continue
+            lindex $x 2
+        }]
+        set sids [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; ::mxg::M jval [lindex $x 5] session_id }]
+        lappend out [expr {"BOBTABLETC" in $keys}] [expr {[lindex $sids 0] ne [lindex $sids 1]}] \
+            [llength [::mxg::sent c keys-query]]
+    } -match glob -result {3 1 1 *}
+
+test matrix-a-thousand-events-with-rotations-and-late-keys \
+    {the timeline gate: bob sends 1,000 Megolm events to both devices, his session rotating every 100 and every fifth session's key held back until its ten events came; all 1,000 rows on each device end decrypted, in order, none lost or doubled} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set texts {}
+        for {set s 0} {$s < 10} {incr s} {
+            ::mxg::peer::rotate BOBPHONEAA $room
+            set late [expr {$s % 5 == 4}]
+            ::mxg::peer::outbound BOBPHONEAA $room [expr {!$late}]
+            for {set i 0} {$i < 100} {incr i} {
+                set t "m[expr {$s * 100 + $i}]"
+                lappend texts $t
+                ::mxg::peer::say BOBPHONEAA $room $t {} 0
+                if {$i % 25 == 24} { ::mxg::pump }
+            }
+            if {$late} { ::mxg::peer::outbound BOBPHONEAA $room 1 }
+            ::mxg::pump
+        }
+        set out {}
+        foreach cl {c e} {
+            set bodies [::mxg::bodies $cl $::mxg::BOBJID]
+            lappend out [llength $bodies] [expr {$bodies eq $texts}] \
+                [llength [lsearch -all [::mxg::field $cl $::mxg::BOBJID unreadable] matrix_key]]
+        }
+        return $out
+    } -result {1000 1 0 1000 1 0}

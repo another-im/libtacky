@@ -1690,7 +1690,9 @@ snit::type tacky_matrix {
 
     method Plan {chat job} {
         set room [dict getdef $JidRoom [Bare $chat] ""]
-        if {$room ne "" && [dict getdef $Fresh $room 0]} {
+        # The room's members are asked again when five minutes old (a room's
+        # joins and leaves reach a device as MUC presence, not as state).
+        if {$room ne "" && [clock milliseconds] - [dict getdef $Fresh $room 0] < 300000} {
             $self PlanRoom $chat $job ok $room
             return
         }
@@ -1715,7 +1717,7 @@ snit::type tacky_matrix {
                 return
             }
         }
-        dict set Fresh $room 1
+        dict set Fresh $room [clock milliseconds]
         if {![dict getdef [$self Get room/$room] encrypted 0]} {
             $self Plain $chat $job
             return
@@ -1728,7 +1730,7 @@ snit::type tacky_matrix {
             $self Done $chat $job "the DM could not be created encrypted ($room)"
             return
         }
-        dict set Fresh $room 1
+        dict set Fresh $room [clock milliseconds]
         $self EmitState [Bare $chat]
         $self PlanDevices $chat $job $room
     }

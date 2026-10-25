@@ -1,8 +1,9 @@
 # A test-only stand-in for the package tacky::olm (ext/olm over tacky-olm,
 # vodozemac: matrix-e2ee-design.md section 3.1), so tacky/xmpp/matrix.tcl and
 # modules/matrix.tcl run their suites before that binding is merged.
-# Installed only when `package require tacky::olm` finds no binding; with the
-# real one it installs nothing, and the suites run on that.
+# Installed only when `package require tacky::olm` finds no binding (or
+# TACKY_OLM_STANDIN=1 asks for it); with the real one it installs nothing,
+# and the suites run on that.
 #
 # Not Olm, not Megolm, not Ed25519 and not X25519: canned constructions over
 # tacky::crypto's digests, HMAC and AES-GCM, with the binding's commands,
@@ -48,8 +49,10 @@ proc ::tacky::olm::standin::install {} {
     variable installed
     if {$installed} return
     set installed 1
-    # A real binding on the path wins.
-    if {![catch {package require tacky::olm}]} return
+    # A real binding on the path wins, unless TACKY_OLM_STANDIN=1 asks for
+    # the stand-in all the same (the suites run on both).
+    set forced [expr {[info exists ::env(TACKY_OLM_STANDIN)] && $::env(TACKY_OLM_STANDIN) eq "1"}]
+    if {!$forced && ![catch {package require tacky::olm}]} return
     namespace eval ::tacky::olm {
         namespace ensemble create -command ::tacky::olm -map {
             account ::tacky::olm::standin::Account
