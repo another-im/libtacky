@@ -294,6 +294,23 @@ test media-history-purge-keeps-a-file-another-account-holds \
         file exists [$::_client file AttachPath https://x/b.mp4]
     } -result 1
 
+test media-clearing-every-chat-goes-chat-by-chat \
+    {AUDIT 2026-10-25 #24: clear_history of every chat archives each chat in a transaction of its own, never the account's whole history at once; every row is archived and none left} \
+    {*}$mm_common -body {
+        mm_seed
+        set db [[$::_client store] db]
+        set ::mm_commits 0
+        $db commit_hook {expr {[incr ::mm_commits] < 0}}
+        try {
+            set n [$::_client message messagestore clearChat ""]
+        } finally {
+            $db commit_hook {}
+        }
+        list $n [expr {$::mm_commits >= 2}] \
+            [$db eval {SELECT count(*) FROM chat_message}] \
+            [$db eval {SELECT count(DISTINCT chat_jid) FROM message_archive}]
+    } -result {8 1 0 2}
+
 test media-page-rows-are-message-dicts-with-facts \
     {each row is the message dict a bubble draws, its attachments carrying the file module's facts and the body's links} \
     {*}$mm_common -body {

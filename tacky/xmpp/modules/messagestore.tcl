@@ -1946,21 +1946,34 @@ snit::type tacky_messagestore {
     method clearChat {{chatJid ""}} {
         if {![$self preserving]} { return [$self ClearDelete $chatJid] }
         set n 0
+        # Every chat: one chat at a time, each in a transaction of its own,
+        # so neither the rows nor the write lock of a whole account's
+        # history are held at once (AUDIT 2026-10-25 #24); what is left of
+        # the bookkeeping of chats with no rows goes after.
+        if {$chatJid eq ""} {
+            foreach c [$db eval {SELECT DISTINCT chat_jid FROM chat_message
+                    WHERE account_id=$account}] {
+                incr n [$self clearChat $c]
+            }
+            $db transaction {
+                foreach t {chat_archive_mark chat_unreadable_msg chat_own_read} {
+                    $db eval "DELETE FROM $t WHERE account_id=\$account"
+                }
+                set Marks {}
+            }
+            return $n
+        }
         set now [clock microseconds]
         $db transaction {
-            set rows {}
+            # Each row copied as it is read, never the chat's rows at once.
             $db eval {SELECT * FROM chat_message WHERE account_id=$account
-                    AND ($chatJid = '' OR chat_jid=$chatJid) AND kind='message'} r {
+                    AND chat_jid=$chatJid AND kind='message'} r {
                 set row {}
                 foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
-                lappend rows $row
-            }
-            foreach row $rows {
-                set rowJid [dict get $row chat_jid]
-                set rowTs [dict get $row timestamp]
+                set rowTs $r(timestamp)
                 $db eval {INSERT OR REPLACE INTO message_archive
                     (account_id, chat_jid, timestamp, archived_at, row)
-                    VALUES ($account, $rowJid, $rowTs, $now, $row)}
+                    VALUES ($account, $chatJid, $rowTs, $now, $row)}
             }
             $db eval {DELETE FROM chat_message WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
