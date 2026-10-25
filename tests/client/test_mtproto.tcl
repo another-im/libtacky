@@ -1059,3 +1059,27 @@ test mtproto-a-delivery-whose-commit-fails-is-refused-and-taken-again \
         ::mtg::pump
         lappend out [::mtg::newAnswers $before] [::mtg::bodies d $rjid]
     } -result {error {} result kept}
+
+test mtproto-a-delivery-whose-transaction-fails-leaves-the-chat-as-it-was \
+    {with no burst held (the host acks) a delivery whose transaction fails is answered with an error and leaves the chat's counters as they were, so the redelivery of the same seq is stored, not acked away} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set id [lindex [split $cjid -] end]
+        namespace eval ::tacky {variable durable_by_host 1}
+        set before [array names ::mtg::Answers]
+        set ::mtg::failCommits 1
+        [[d store] db] commit_hook {expr {[incr ::mtg::failCommits -1] >= 0}}
+        c message send -chat $cjid -body "kept"
+        ::mtg::pump
+        [[d store] db] commit_hook {}
+        set out [list [::mtg::newAnswers $before] [::mtg::bodies d $rjid]]
+        set s [lindex [::mtg::sent c send] end]
+        set n [dict get $::mtg::Chats $id seq romeo]
+        set before [array names ::mtg::Answers]
+        ::mtg::deliver d $rjid [j message -ns urn:tacky:mtproto-e2e:0 -seq $n \
+            -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
+        ::mtg::pump
+        lappend out [::mtg::newAnswers $before] [::mtg::bodies d $rjid]
+    } -cleanup [concat {unset -nocomplain ::tacky::durable_by_host;} [dict get $::mtg::common -cleanup]] \
+    -result {error {} result kept}

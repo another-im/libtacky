@@ -864,12 +864,26 @@ snit::type tacky_mtproto {
                 key_fingerprint [::tacky::xmpp::client::mtproto::int $kfp]]
         }
         set db [$store db]
-        $db transaction {
-            set r [::tacky::xmpp::client::mtproto::pair [::tacky::xmpp::mtproto::receive [dict get $Chats $jid engine] $data [clock seconds]]]
-            $self TakeEngine $jid [dict get $r state]
-            dict set Chats $jid gw_seq $seq
-            set post [$self Items $jid [dict get $r items] $date $fileRef]
-            $store commit [list [$self SaveOp $jid]]
+        # The chat in memory changes with the transaction or not at all: a
+        # rolled-back delivery that left the new seq_in, random_id and
+        # gw_seq here would ack the gateway's redelivery without its row
+        # (AUDIT 2026-10-25 #8).
+        set was [dict get $Chats $jid]
+        try {
+            $db transaction {
+                set r [::tacky::xmpp::client::mtproto::pair [::tacky::xmpp::mtproto::receive [dict get $Chats $jid engine] $data [clock seconds]]]
+                $self TakeEngine $jid [dict get $r state]
+                dict set Chats $jid gw_seq $seq
+                set post [$self Items $jid [dict get $r items] $date $fileRef]
+                $store commit [list [$self SaveOp $jid]]
+            }
+        } on error {msg opts} {
+            dict set Chats $jid $was
+            if {[lrange [dict get $opts -errorcode] 0 2] eq {TACKY XMPP FAIL}} {
+                return -options $opts $msg
+            }
+            jlog error "mtproto: a delivery to $jid could not be stored: $msg"
+            Fail internal-server-error
         }
         # On disk before anything it made is told or sent (rule 4).
         $self SettleOrFail
