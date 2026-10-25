@@ -144,7 +144,9 @@ snit::type tacky_matrixcall {
 
     method FeedMessage {stanza} {
         if {![$client has calls]} return
-        catch {$client calls OnMessage $stanza} err
+        if {[catch {$client calls OnMessage $stanza} err]} {
+            jlog inform "matrix call: the call module refused a message: $err"
+        }
     }
 
     method FeedIq {stanza} {
@@ -449,12 +451,12 @@ snit::type tacky_matrixcall {
         $matrix SendEvent [dict get $rec chat] $etype $c
     }
 
-    # The call module refused a stanza of ours: a session it no longer
-    # holds is hung up on the Matrix side; anything else is a log line.
+    # The call module refused a stanza of ours: for a session it no longer
+    # holds (a candidate after the call's end) the record goes too, with no
+    # second hangup to the peer; anything else is a log line.
     method Refused {sid condition} {
         if {![dict exists $Calls $sid]} return
         if {[$self State $sid] eq ""} {
-            $self Hangup $sid unknown_error
             $self Forget $sid
             return
         }
