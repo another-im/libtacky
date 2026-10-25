@@ -49,6 +49,16 @@ proc ::mxg::reset {} {
     set ::mxg::Hold {}
     set ::mxg::Carbons 1
     set ::mxg::Features 1
+    # The upload service's blobs (GET url -> bytes), the mxcs the gateway
+    # minted (url -> mxc) and where each mxc's copy is (mxc -> url), the
+    # transfers answered, and a knob failing the next PUTs.
+    array unset ::mxg::Blobs
+    array set ::mxg::Blobs {}
+    set ::mxg::Media [dict create]
+    set ::mxg::MxcUrl [dict create]
+    set ::mxg::Handled {}
+    set ::mxg::FailPut 0
+    set ::mxg::NextBlob 0
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -121,15 +131,72 @@ proc ::mxg::pump {{rounds 80}} {
             }
         }
         update
+        if {[::mxg::transfers]} { set moved 1 }
     }
+}
+
+# The host's transfers (the clients' owner is the driver, -transfer host):
+# a PUT lands its bytes as a blob under the slot's GET url, a GET of a blob
+# writes it to the transfer's file.
+proc ::mxg::transfers {} {
+    set moved 0
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+        set d [lrange $e 2 end]
+        set tok [dict get $d -id]
+        if {$tok in $::mxg::Handled} continue
+        lappend ::mxg::Handled $tok
+        set moved 1
+        if {[dict get $d -method] eq "PUT"} {
+            if {$::mxg::FailPut > 0} {
+                incr ::mxg::FailPut -1
+                tacky file transfer_done -id $tok -status 500 -error ""
+                continue
+            }
+            set f [open [dict get $d -path] rb]; set bytes [read $f]; close $f
+            set ::mxg::Blobs([string map {/put/ /get/} [dict get $d -url]]) $bytes
+            tacky file transfer_done -id $tok -status 201 -error ""
+        } else {
+            set url [dict get $d -url]
+            if {![info exists ::mxg::Blobs($url)]} {
+                tacky file transfer_done -id $tok -status 404 -error ""
+                continue
+            }
+            set f [open [dict get $d -path] wb]; puts -nonewline $f $::mxg::Blobs($url); close $f
+            tacky file transfer_done -id $tok -status 200 -error ""
+        }
+    }
+    return $moved
 }
 
 proc ::mxg::server {cl s} {
     set q [lindex [dict get $s children] 0]
+    set to [xsearch $s -get @to]
+    # The account's upload service (XEP-0363): a slot per request.
+    if {$to eq "upload.capulet.lit"} {
+        switch -- [dict getdef $q ns ""] {
+            http://jabber.org/protocol/disco#info {
+                answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
+                    j feature -var urn:xmpp:http:upload:0
+                }]
+            }
+            urn:xmpp:http:upload:0 {
+                set name [xsearch $q -get @filename]
+                set n [incr ::mxg::NextBlob]
+                answer $cl $s result [j slot -ns urn:xmpp:http:upload:0 {
+                    j put -url https://upload.capulet.lit/put/$n/$name
+                    j get -url https://upload.capulet.lit/get/$n/$name
+                }]
+            }
+            default { answer $cl $s error [j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }] }
+        }
+        return
+    }
     switch -- [dict getdef $q ns ""] {
         http://jabber.org/protocol/disco#items {
             answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items {
                 j item -jid $::mxg::GW
+                j item -jid upload.capulet.lit
             }]
         }
         http://jabber.org/protocol/pubsub {
@@ -151,7 +218,7 @@ proc ::mxg::iq {cl s} {
         return
     }
     set server [lindex [split [full $cl] @/] 1]
-    if {$to eq "" || $to eq $server || [string match juliet@capulet.lit* $to]} {
+    if {$to eq "" || $to eq $server || $to eq "upload.$server" || [string match juliet@capulet.lit* $to]} {
         ::mxg::server $cl $s
         return
     }
@@ -367,6 +434,32 @@ proc ::mxg::gw::event-id {cl s q to} {
     ::mxg::answer $cl $s result [j event-id -ns $::mxg::NS -event $ev -room $room]
 }
 
+# <media-id/>: an mxc minted for an upload of the account's store, the
+# same for the same url; a url elsewhere refused.
+proc ::mxg::gw::media-id {cl s q to} {
+    set url [xsearch $q -get @url]
+    lappend ::mxg::Events [list media-id $cl $url [xsearch $q -get @mime] [xsearch $q -get @size]]
+    if {![string match https://upload.capulet.lit/* $url]} { ::mxg::refuse $cl $s not-allowed; return }
+    if {![dict exists $::mxg::Media $url]} {
+        set mxc "mxc://capulet.lit/m[incr ::mxg::EvSeq]"
+        dict set ::mxg::Media $url $mxc
+        dict set ::mxg::MxcUrl $mxc $url
+    }
+    ::mxg::answer $cl $s result [j media-id -ns $::mxg::NS -mxc [dict get $::mxg::Media $url]]
+}
+
+# <media-fetch/>: where the gateway's copy of an mxc is (ours from the
+# table, a remote one re-hosted: both are the store's urls here).
+proc ::mxg::gw::media-fetch {cl s q to} {
+    set mxc [xsearch $q -get @mxc]
+    lappend ::mxg::Events [list media-fetch $cl $mxc]
+    if {![dict exists $::mxg::MxcUrl $mxc]} { ::mxg::refuse $cl $s item-not-found; return }
+    set url [dict get $::mxg::MxcUrl $mxc]
+    ::mxg::answer $cl $s result [j media-fetch -ns $::mxg::NS -url $url \
+        -size [expr {[info exists ::mxg::Blobs($url)] ? [string length $::mxg::Blobs($url)] : 0}] \
+        -mime application/octet-stream]
+}
+
 proc ::mxg::gw::resume {cl s q to} {
     set dev [::mxg::devOf $cl]
     if {$dev eq ""} { ::mxg::refuse $cl $s not-authorized; return }
@@ -532,6 +625,24 @@ proc ::mxg::peer::say {dev room text {extra {}} {share 1}} {
     sayContent $dev $room m.room.message $content $g
 }
 
+# Bob sends the file NAME of BYTES from DEV in ROOM, Element's way: the
+# bytes AES-CTR encrypted under a fresh key, the ciphertext on his
+# homeserver (here a blob the gateway re-hosts under the account's store,
+# mxc -> url) and the EncryptedFile inside the Megolm event; the event id.
+proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0}} {
+    set g [outbound $dev $room $share]
+    set enc [::mxg::M encrypt_file $bytes]
+    set n [incr ::mxg::NextBlob]
+    set url https://upload.capulet.lit/get/$n/$name
+    set mxc mxc://matrix.org/bob$n
+    set ::mxg::Blobs($url) [dict get $enc ciphertext]
+    dict set ::mxg::MxcUrl $mxc $url
+    set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr $mxc]]
+    set kind [expr {[string match image/* $mime] ? "image" : "file"}]
+    set content [::mxg::M media_content $kind $name $mime [string length $bytes] $w $h 0 $fileObj]
+    sayContent $dev $room m.room.message $content $g
+}
+
 proc ::mxg::peer::sayContent {dev room type content g {plainRoom ""}} {
     if {$plainRoom eq ""} { set plainRoom $room }
     set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $plainRoom $type $content]]]
@@ -657,6 +768,25 @@ proc ::mxg::dm {} {
 
 # The clients' owner: the backend under the ::tacky driver.
 proc ::mxg::owner {args} { [info object namespace ::tacky]::backend {*}$args }
+
+proc ::mxg::mkfile {name bytes} {
+    set path [file join $::mxg::dir $name]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    return $path
+}
+proc ::mxg::readb {path} {
+    set f [open $path rb]; set b [read $f]; close $f
+    return $b
+}
+# A client's download of URL: the path it landed at, or the words it failed with.
+proc ::mxg::fetch {cl url {auto 0}} {
+    set ::mxg::got NONE
+    set ::mxg::why ""
+    $cl file download -url $url -auto $auto -command {set ::mxg::got} \
+        -onerror {set ::mxg::why}
+    pump
+    expr {$::mxg::got ne "NONE" ? $::mxg::got : "failed: $::mxg::why"}
+}
 
 set ::mxg::common [tacky_env -mock conn -capture-emit 1 -backend-args {-transfer host} \
     -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
@@ -1344,14 +1474,153 @@ test matrix-a-thousand-events-with-rotations-and-late-keys \
     } -result {1000 1 0 1000 1 0}
 
 test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
-    {a file, a reaction and a forward into an encrypted Matrix chat are refused {MATRIX REFUSED <what>}, nothing sent in clear} \
+    {a reaction into an encrypted Matrix chat is refused {MATRIX REFUSED reaction}, nothing sent in clear; a file is carried (phase 2)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set ts [c message send -chat $::mxg::BOBJID -body "x"]
         ::mxg::pump
-        set f [makeFile hello matrix-file.txt]
         set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        list [::mxg::code {c message send_file -chat $::mxg::BOBJID -path $f}] \
-            [::mxg::code {c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍}] \
-            [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}]
-    } -result {{MATRIX REFUSED file} {MATRIX REFUSED reaction} 1}
+        list [::mxg::code {c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍}] \
+            [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
+            [string is entier -strict [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]]
+    } -result {{MATRIX REFUSED reaction} 1 1}
+
+# ---- files (phase 2) ------------------------------------------------------------
+
+test matrix-a-file-is-encrypted-uploaded-and-sent-as-an-encrypted-file \
+    {send_file in the encrypted DM: the ciphertext (not the bytes) PUT on the account's store, <media-id/> asked for its url, an m.file with the EncryptedFile inside Megolm that bob decrypts to the same bytes; the row's attachment names the mxc with its key; our other device reads the carbon's share and fetches it back through <media-fetch/>} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        set path [::mxg::mkfile letter.txt $bytes]
+        set ts [c message send_file -chat $::mxg::BOBJID -path $path -mime text/plain]
+        ::mxg::pump
+        set asked [lsearch -all -inline -index 0 $::mxg::Events media-id]
+        set putUrl [lindex [lindex $asked 0] 2]
+        set out [list [llength $asked] [expr {$::mxg::Blobs($putUrl) ne $bytes}] \
+            [expr {[string length $::mxg::Blobs($putUrl)] == [string length $bytes]}]]
+        set got [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set c [lindex $got 1]
+        set fileObj [::mxg::M jget $c file]
+        lappend out [::mxg::M jval $c msgtype] [::mxg::M jval $c body] [::mxg::M jval $c info mimetype] \
+            [::mxg::M jval $c info size] [::mxg::M jval $fileObj url] \
+            [expr {[::mxg::M decrypt_file $fileObj $::mxg::Blobs($putUrl)] eq $bytes}]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set att [lindex [dict get $row attachments] 0]
+        lappend out [regexp {^mxc://capulet.lit/m[0-9]+#[0-9a-f]{160}$} [dict get $att url]] \
+            [dict get $row server_status] [dict get $row encryption] [dict get $att name]
+        # Our own device: the carbon's share, fetched back and decrypted.
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        set eatt [lindex [dict getdef $erow attachments {}] 0]
+        lappend out [expr {[dict getdef $eatt url ""] eq [dict get $att url]}] [dict get $erow encryption]
+        set landed [::mxg::fetch e [dict get $eatt url]]
+        lappend out [expr {[::mxg::readb $landed] eq $bytes}] \
+            [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+    } -result {1 1 1 m.file letter.txt text/plain 4200 mxc://capulet.lit/m1 1 1 {} matrix letter.txt 1 matrix 1 1}
+
+test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
+    {bob's m.image with an EncryptedFile: an attachment row (image, its name, size and type) whose mxc url is fetched automatically (the gateway's copy is on the account's own store), checked against its SHA-256 and decrypted to his bytes; a copy whose ciphertext was changed is refused on the hash} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set pic [string repeat "\x89PNG picture bytes " 50]
+        ::mxg::peer::sendFile BOBPHONEAA $room pic.png $pic image/png 1 640 480
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set att [lindex [dict getdef $row attachments {}] 0]
+        set out [list [dict get $row encryption] [dict get $att type] [dict get $att name] \
+            [dict get $att size] [dict get $att mime] [dict get $att width] [dict get $att height] \
+            [regexp {^mxc://matrix.org/bob[0-9]+#[0-9a-f]{160}$} [dict get $att url]]]
+        set landed [::mxg::fetch e [dict get $att url] 1]
+        lappend out [expr {[::mxg::readb $landed] eq $pic}] [string match "*#<redacted>*" [log_url [dict get $att url]]]
+        # A second file whose stored ciphertext was tampered with.
+        ::mxg::peer::sendFile BOBPHONEAA $room doc.pdf [string repeat "pdf " 100] application/pdf
+        ::mxg::pump
+        set att2 [lindex [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments] 0]
+        set url [dict get $::mxg::MxcUrl [dict get [::mxg::M media_parse [dict get $att2 url]] mxc]]
+        set b $::mxg::Blobs($url)
+        set ::mxg::Blobs($url) [string replace $b 10 10 [expr {[string index $b 10] eq "a" ? "b" : "a"}]]
+        lappend out [::mxg::fetch e [dict get $att2 url]]
+    } -result {matrix image pic.png 950 image/png 640 480 1 1 1 {failed: decrypt: the file's SHA-256 does not match}}
+
+test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
+    {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event and the caption a text after them} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set thumb [string repeat "\xff\xd8 jpeg " 20]
+        set path [::mxg::mkfile pic.png [string repeat "PNG" 200]]
+        c message send_file -chat $::mxg::BOBJID -path $path -width 800 -height 600 \
+            -thumb "data:image/jpeg;base64,[binary encode base64 $thumb]" -thumb-width 80 -thumb-height 60
+        ::mxg::pump
+        set got [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set c [lindex $got 1]
+        set tObj [::mxg::M jget $c info thumbnail_file]
+        set tUrl [dict get $::mxg::MxcUrl [::mxg::M jval $tObj url]]
+        set out [list [llength [lsearch -all -index 0 $::mxg::Events media-id]] [::mxg::M jval $c msgtype] \
+            [::mxg::M jval $c info w] [::mxg::M jval $c info thumbnail_info w] \
+            [expr {[::mxg::M decrypt_file $tObj $::mxg::Blobs($tUrl)] eq $thumb}]]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message send_album -chat $::mxg::BOBJID -caption "two files" -files [list \
+            [dict create path [::mxg::mkfile a.txt aaaa]] [dict create path [::mxg::mkfile b.txt bbbb]]]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        lappend out [lmap r $reads { ::mxg::M jval [lindex $r 1] msgtype }] \
+            [lmap r $reads { ::mxg::M jval [lindex $r 1] body }]
+    } -result {2 m.image 800 80 1 {m.file m.file m.text} {a.txt b.txt {two files}}}
+
+test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
+    {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ::mxg::FailPut 1
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile r.txt retry]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set out [list [dict get $row server_status] [dict get $row fail_reason]]
+        c message retry_upload -chat $::mxg::BOBJID -timestamp $ts
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        lappend out [dict get $row server_status] [::mxg::M jval [lindex [lindex [::mxg::peer::read BOBPHONEAA] end] 1] body]
+        # A plain DM the device has not heard of yet.
+        set plain carol%matrix.org@mx.example
+        ::mxg::newRoom $plain 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        set n [llength [lsearch -all -index 0 $::mxg::Events message]]
+        set ts2 [c message send_file -chat $plain -path [::mxg::mkfile p.txt plain]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $plain] 0]
+        lappend out [dict get $row server_status] [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}]
+    } -result {failed upload {} r.txt failed 1}
+
+test matrix-a-media-event-in-the-clear-and-a-late-key-make-shares \
+    {an m.image with an EncryptedFile forwarded as JSON in a plain DM is an attachment row; bob's file sent before its key is a placeholder that gets its attachment when the key comes} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set plain carol%matrix.org@mx.example
+        set proom [::mxg::newRoom $plain 1 0 [dict create $::mxg::ME join @carol:matrix.org join]]
+        set enc [::mxg::M encrypt_file "clear room bytes"]
+        set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr mxc://matrix.org/clear1]]
+        set content [::mxg::M media_content image shot.png image/png 16 10 10 0 $fileObj]
+        c conn feed [j message -type chat -from $plain -to juliet@capulet.lit -id xclear {
+            j body -body "shot.png"
+            j event -ns $::mxg::NS -type m.room.message -id {$clear1} -room $proom -sender @carol:matrix.org \
+                -ts 1761390000000 -body [::mxg::M jtext $content]
+            j x -ns p1:matrix -room_id $proom
+        }]
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows c $plain] end] attachments {}] 0]
+        set out [list [dict getdef $att name ""] [dict getdef $att type ""] \
+            [regexp {^mxc://matrix.org/clear1#[0-9a-f]{160}$} [dict getdef $att url ""]]]
+        # The late key.
+        set room [::mxg::dm]
+        ::mxg::peer::sendFile BOBLAPTOPB $room late.txt "late bytes" text/plain 0
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        lappend out [dict get $row unreadable] [llength [dict getdef $row attachments {}]]
+        ::mxg::peer::outbound BOBLAPTOPB $room
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set att [lindex [dict getdef $row attachments {}] 0]
+        lappend out [dict get $row unreadable] [dict getdef $att name ""] \
+            [expr {[::mxg::readb [::mxg::fetch e [dict get $att url]]] eq "late bytes"}]
+    } -result {shot.png image 1 matrix_key 0 {} late.txt 1}
+

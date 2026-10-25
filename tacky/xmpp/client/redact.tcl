@@ -33,7 +33,9 @@ namespace eval ::tacky::redact {
     variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|mainKey|mainDeviceKey|body|desc}
 }
 
-# The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), for
+# The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6) and
+# of a Matrix file's mxc:// one (matrix.tcl: the fragment holds its key, iv
+# and hash), for
 # every log line, trace and debug view: the fragment is the file's iv and
 # key, and is never written anywhere but the message and the row it came
 # in. It becomes `#<redacted>`; the rest of the URL, and any other URL, is
@@ -46,9 +48,9 @@ namespace eval ::tacky::redact {
 # a query parameter or a link handed on, in either case of the hex), whose
 # fragment begins at `%23` (or a literal `#`) and ends at a `&` as well.
 proc ::tacky::redact::url {text} {
-    set text [regsub -all -nocase {(aesgcm:(?://|\\/\\/)(?:[^\s#"'<>{}\\]|\\/)*)#[^\s"'<>{}\\]+} \
+    set text [regsub -all -nocase {((?:aesgcm|mxc):(?://|\\/\\/)(?:[^\s#"'<>{}\\]|\\/)*)#[^\s"'<>{}\\]+} \
         $text {\1#<redacted>}]
-    set text [regsub -all -nocase {(aesgcm%3A%2F%2F(?:[^\s#%"'<>{}\\&]|%(?!23)[0-9a-f]{2})*)(%23|#)[^\s"'<>{}\\&]+} \
+    set text [regsub -all -nocase {((?:aesgcm|mxc)%3A%2F%2F(?:[^\s#%"'<>{}\\&]|%(?!23)[0-9a-f]{2})*)(%23|#)[^\s"'<>{}\\&]+} \
         $text {\1\2<redacted>}]
     oauthParams $text
 }
@@ -185,7 +187,7 @@ proc ::tacky::redact::values {text} {
         if {![catch {subst -nocommands -novariables $v} plain]} { lappend found $plain }
     }
     foreach {- v} [regexp -all -inline -nocase \
-            {aesgcm(?::(?://|\\/\\/)|%3A%2F%2F)[^\s#"'<>{}\\]*?(?:#|%23)([^\s"'<>{}\\&]+)} $text] {
+            {(?:aesgcm|mxc)(?::(?://|\\/\\/)|%3A%2F%2F)[^\s#"'<>{}\\]*?(?:#|%23)([^\s"'<>{}\\&]+)} $text] {
         lappend found $v
     }
     set out {}

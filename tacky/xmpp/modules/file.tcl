@@ -806,6 +806,41 @@ snit::type tacky_file {
             return
         }
 
+        # A Matrix file (`mxc://`, matrix.tcl): the cached copy, else the
+        # gateway asked where its re-hosted copy is (FetchFile), that url
+        # judged under the autofetch gates once known (it is the account's
+        # own upload service, so an automatic fetch passes as any upload
+        # does), fetched, and when the url carries a key, checked and
+        # decrypted in OnDownloaded.
+        if {[is_mxc_url $url]} {
+            set full [$self AttachPath $url]
+            if {[file isfile $full]} {
+                $self ServeCached $srcKey $full $cmd $err
+                return
+            }
+            set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+            set id [$self NewTransfer download $srcKey "" $max]
+            $self AddWaiter $id $cmd $err
+            dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
+            dict set Transfers($id) from $opts(-from)
+            if {$opts(-auto) && [tacky_setting_get $client attachment_autofetch \
+                    $AUTOFETCH_DEFAULT] eq "never"} {
+                $self Terminal $id idle autofetch-blocked
+                return
+            }
+            set DownloadByUrl($srcKey) $id
+            dict set Transfers($id) tmpfile $full.part
+            $self EmitUpdate $id
+            if {![$client has matrix]} {
+                $self Terminal $id failed "download: no Matrix module"
+                return
+            }
+            if {[catch {$client matrix FetchFile $url [mymethod OnMatrixSource $id $full]} why]} {
+                $self Terminal $id failed "download: $why"
+            }
+            return
+        }
+
         # Past the local file a url is the only source left, including for a
         # send whose file has since been deleted. One we cannot fetch ends here.
         if {![is_remote_attachment_url $url]} {
@@ -913,6 +948,40 @@ snit::type tacky_file {
         $self StartFetch $id $full
     }
 
+    # The gateway's answer for a Matrix file: the https url of its copy
+    # (the ciphertext's for an encrypted one), judged now under the gates
+    # an automatic fetch has (the host rule and the size cap, the size the
+    # gateway's), with the key, iv and hash OnDownloaded checks and
+    # decrypts it with (matrix.tcl DecryptFile).
+    method OnMatrixSource {id full verdict answer} {
+        if {![info exists Transfers($id)]} return
+        if {$verdict ne "ok"} {
+            $self Terminal $id failed $answer
+            return
+        }
+        set t $Transfers($id)
+        set u [dict get $answer url]
+        if {[dict get $t auto]} {
+            set refusal [$self AutofetchRefusal $u [dict get $t from]]
+            if {$refusal ne ""} {
+                $self Terminal $id idle $refusal
+                return
+            }
+            if {[dict get $t maxbytes] > 0 && [dict get $answer size] > [dict get $t maxbytes]} {
+                $self Terminal $id idle autofetch-too-large
+                return
+            }
+        }
+        dict set Transfers($id) fetchurl $u
+        if {[dict get $answer key] ne ""} {
+            dict set Transfers($id) mxckey [dict get $answer key]
+            dict set Transfers($id) mxciv [dict get $answer iv]
+            dict set Transfers($id) mxcsha [dict get $answer sha256]
+        }
+        file mkdir [file dirname $full]
+        $self StartFetch $id $full
+    }
+
     # The user asked for a file an automatic fetch is already getting: the
     # fetch becomes the user's, with no size cap and no foreign-host rule
     # (the audit of 2026-10-08, N13). The backend was given those gates with
@@ -998,6 +1067,28 @@ snit::type tacky_file {
                 return
             }
             $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 1
+            $self Finish $id $full
+            return
+        }
+        # A Matrix file: the ciphertext checked against the hash its event
+        # carried and decrypted (the key is the row's url's, no key row),
+        # the plaintext kept; a plain mxc is kept as it came.
+        if {[is_mxc_url [dict get $Transfers($id) url]]} {
+            set key [dict getdef $Transfers($id) mxckey ""]
+            if {$key ne ""} {
+                if {[catch {$client matrix DecryptFile $full.part $full $key \
+                        [dict get $Transfers($id) mxciv] [dict get $Transfers($id) mxcsha]} why]} {
+                    $self Terminal $id failed "decrypt: $why"
+                    return
+                }
+                $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 1
+            } else {
+                if {[catch {file rename -force -- $full.part $full} why]} {
+                    $self Terminal $id failed "at rest: $why"
+                    return
+                }
+                $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 0
+            }
             $self Finish $id $full
             return
         }
@@ -2443,10 +2534,17 @@ proc is_aesgcm_url {url} {
 # Whether an attachment url off the wire is one we will fetch. A bare path, a
 # UNC share, file:// and data: are not.
 proc is_remote_attachment_url {url} {
-    foreach scheme {http:// https:// aesgcm://} {
+    foreach scheme {http:// https:// aesgcm:// mxc://} {
         if {[string match -nocase "$scheme*" $url]} { return 1 }
     }
     return 0
+}
+
+# A Matrix file's url (`mxc://server/id`, with the key, iv and hash of an
+# encrypted one in its fragment: tacky::xmpp::matrix media_url), fetched
+# through the Matrix module, which asks the gateway where its copy is.
+proc is_mxc_url {url} {
+    return [string match -nocase "mxc://*" $url]
 }
 
 # A url that names a cached copy by hash: a remote one, or a direct
