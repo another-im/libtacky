@@ -172,4 +172,40 @@ test messagestore-upgrade-a-1.0.8-store-gains-the-pack-published-columns {a stic
             [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'sticker'}]
     } -result {5 {P 0 {}} 1}
 
+test messagestore-upgrade-mtproto-file-keyed-by-chat {AUDIT 2026-10-25 #13: an mtproto_file table keyed by the file id alone is rebuilt under (account, chat, id), its rows kept; then two chats hold a reference of one id each} \
+    -setup {
+        set path [file join $up_dir mtfile.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP TABLE mtproto_file;
+                     CREATE TABLE mtproto_file (
+                         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                         tg_id INTEGER NOT NULL, chat_jid TEXT NOT NULL,
+                         random_id INTEGER NOT NULL DEFAULT 0, access_hash INTEGER NOT NULL DEFAULT 0,
+                         dc_id INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+                         key_fingerprint INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'encrypted',
+                         key BLOB NOT NULL, iv BLOB NOT NULL, plain_size INTEGER NOT NULL DEFAULT 0,
+                         mime TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+                         PRIMARY KEY (account_id, tg_id)) STRICT;
+                     CREATE INDEX mtproto_file_chat ON mtproto_file (account_id, chat_jid);
+                     INSERT INTO mtproto_file (account_id, tg_id, chat_jid, key, iv, url)
+                         VALUES (1, 77, 'a@tg/e2e-1', X'01', X'02', 'mtproto:77/a.bin')}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set db [up_store db]
+        set acc [up_store account_id juliet@example.com]
+        up_store commit [list [::tacky::core::storage::op_mtproto_file_put $acc \
+            [dict create tg_id 77 chat_jid b@tg/e2e-2 key x iv y url mtproto:77/b/b.bin]]]
+        list [$db eval {SELECT name FROM pragma_table_info('mtproto_file') WHERE pk > 0 ORDER BY pk}] \
+            [$db eval {SELECT chat_jid, url FROM mtproto_file ORDER BY chat_jid}] \
+            [dict get [up_store mtproto_file $acc mtproto:77/a.bin] chat_jid] \
+            [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'mtproto_file_old'}]
+    } -result {{account_id chat_jid tg_id} {a@tg/e2e-1 mtproto:77/a.bin b@tg/e2e-2 mtproto:77/b/b.bin} a@tg/e2e-1 0}
+
 file delete -force $up_dir

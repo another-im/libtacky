@@ -678,8 +678,10 @@ set ::tacky::core::storage::STICKER_SQL {
 # opens keeps them unread. One row per chat of this device (its JID
 # <peer>@D/e2e-<chat_id>), the engine's state and the module's bookkeeping
 # as one blob (a Tcl dict string's UTF-8), replaced whole on every change;
-# one row per file a message brought or we sent, by Telegram's file id,
-# with the key and iv the sealed message carried (the ciphertext lives on
+# one row per file a message brought or we sent, by its chat and Telegram's
+# file id (since 2026-10-26: by the id alone, one chat's reference could
+# replace another's key, AUDIT 2026-10-25 #13; Migrate rebuilds an older
+# table), with the key and iv the sealed message carried (the ciphertext lives on
 # Telegram and is fetched when opened). The key material is here only:
 # never in accounts.db, a backup or the gateway.
 set ::tacky::core::storage::MTPROTO_SQL {
@@ -712,7 +714,7 @@ set ::tacky::core::storage::MTPROTO_SQL {
         mime            TEXT    NOT NULL DEFAULT '',
         name            TEXT    NOT NULL DEFAULT '',
         url             TEXT    NOT NULL DEFAULT '',
-        PRIMARY KEY (account_id, tg_id)
+        PRIMARY KEY (account_id, chat_jid, tg_id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS mtproto_file_chat ON mtproto_file (account_id, chat_jid);
 }
@@ -911,6 +913,18 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
+            # mtproto_file keyed by the file id alone (before 2026-10-26):
+            # rebuilt under (account, chat, id), its rows kept (#13).
+            if {[$db exists {SELECT 1 FROM sqlite_master
+                             WHERE type = 'table' AND name = 'mtproto_file'}]
+                    && ![$db exists {SELECT 1 FROM pragma_table_info('mtproto_file')
+                                     WHERE name = 'chat_jid' AND pk > 0}]} {
+                $db eval {ALTER TABLE mtproto_file RENAME TO mtproto_file_old;
+                          DROP INDEX IF EXISTS mtproto_file_chat}
+                $db eval $MTPROTO_SQL
+                $db eval {INSERT OR REPLACE INTO mtproto_file SELECT * FROM mtproto_file_old;
+                          DROP TABLE mtproto_file_old}
+            }
             $db eval $MTPROTO_SQL
             $db eval $ARCHIVE_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
@@ -1503,11 +1517,12 @@ snit::type tacky_store {
         return $out
     }
 
-    # One file reference by Telegram's file id, as put, or "".
-    method mtproto_file {account tgId} {
+    # One file reference by the mtproto: url its row's attachment carries
+    # (which names the chat as well as the file id), as put, or "".
+    method mtproto_file {account url} {
         $self db
         set row ""
-        $db eval {SELECT * FROM mtproto_file WHERE account_id = $account AND tg_id = $tgId} r {
+        $db eval {SELECT * FROM mtproto_file WHERE account_id = $account AND url = $url} r {
             set row [dict create]
             foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
         }

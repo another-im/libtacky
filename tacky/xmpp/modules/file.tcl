@@ -54,7 +54,7 @@ catch {package require tacky::crypto}
 # as the backend's -transfer says. Everything else -- which URL, when, the gates,
 # the XEP-0454 key, decryption, the rows, progress -- stays here.
 #
-# A Telegram secret chat's file (mtproto.tcl) is `mtproto:<id>/<name>`: the
+# A Telegram secret chat's file (mtproto.tcl) is `mtproto:<id>/<chat tag>/<name>`: the
 # ciphertext stays on Telegram until the user opens it (never fetched
 # automatically: -auto ends it idle, mtproto-lazy), then the gateway is asked
 # for an https url of it on the account's own upload service, the bytes
@@ -781,7 +781,7 @@ snit::type tacky_file {
             return
         }
 
-        # A Telegram secret chat's file (`mtproto:<id>/<name>`,
+        # A Telegram secret chat's file (`mtproto:<id>/<chat tag>/<name>`,
         # mtproto.tcl): the cached plaintext, else fetched only when the
         # user asks (never automatically), the gateway asked for the
         # ciphertext's url first (FetchMtproto).

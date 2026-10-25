@@ -726,7 +726,7 @@ test mtproto-a-file-goes-encrypted-and-is-fetched-when-opened \
             [xsearch $f -get @mime] [dict get [lindex [::mtg::rows c $cjid] 0] server_status]]
         set in [lindex [::mtg::rows d $rjid] 0]
         set att [lindex [dict get $in attachments] 0]
-        lappend out [regexp {^mtproto:[0-9]+/letter.txt$} [dict get $att url]] [dict get $att size] \
+        lappend out [regexp {^mtproto:[0-9]+/[0-9a-f]{16}/letter.txt$} [dict get $att url]] [dict get $att size] \
             [llength [::mtg::sent d file]]
         d file download -url [dict get $att url] -auto 1 -command {set ::mtg::auto}
         ::mtg::pump
@@ -1310,3 +1310,28 @@ test mtproto-a-gateway-counter-far-behind-is-a-reset-not-a-duplicate \
         ::mtg::pump
         lappend out [::mtg::bodies d $rjid]
     } -result {{{after a reset}} 2 {{after a reset}}}
+
+test mtproto-one-file-id-in-two-chats-keeps-two-keys \
+    {AUDIT 2026-10-25 #13: a gateway that names chat A's file id again in chat B gets a reference and an url of B's own: A's reference and key stay as they were} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send_file -chat $cjid -path [::mtg::mkfile a.bin [string repeat A 64]]
+        ::mtg::pump
+        set attA [lindex [dict get [lindex [::mtg::rows d $rjid] end] attachments] 0]
+        set id [::tacky::xmpp::client::mtproto::url_id [dict get $attA url]]
+        set keyA [dict get [[d store] mtproto_file [d account_id] [dict get $attA url]] key]
+        # A second chat, whose next file the gateway numbers with A's id.
+        set c2 [::mtg::ready]
+        set r2 [::mtg::peerChat $c2]
+        set ::mtg::NextFile [expr {$id - 1}]
+        c message send_file -chat $c2 -path [::mtg::mkfile b.bin [string repeat B 64]]
+        ::mtg::pump
+        set attB [lindex [dict get [lindex [::mtg::rows d $r2] end] attachments] 0]
+        set fA [[d store] mtproto_file [d account_id] [dict get $attA url]]
+        set fB [[d store] mtproto_file [d account_id] [dict get $attB url]]
+        list [expr {[::tacky::xmpp::client::mtproto::url_id [dict get $attB url]] == $id}] \
+            [expr {[dict get $attA url] ne [dict get $attB url]}] \
+            [dict get $fA chat_jid] [expr {[dict get $fA key] eq $keyA}] \
+            [dict get $fB chat_jid] [expr {[dict get $fB key] ne $keyA}]
+    } -result {1 1 juliet@tg.example/e2e-7001 1 juliet@tg.example/e2e-7002 1}

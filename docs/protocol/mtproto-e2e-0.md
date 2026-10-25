@@ -191,7 +191,7 @@ ciphertext only:
   gateway fetches the url and uploads it to Telegram.
 - Incoming: `<message>` carries the encrypted file's reference; nothing is
   fetched until the user opens the attachment (the row's url
-  `mtproto:<file id>/<name>`; never fetched automatically). Then the device
+  `mtproto:<file id>/<chat tag>/<name>`, the tag naming the chat so that two chats' files of one id never share a key; never fetched automatically). Then the device
   checks the key's fingerprint against the reference, asks `<file/>`, the
   gateway copies the ciphertext into a slot of the user's upload service
   and answers its url (https, or http as the service gives it: the same

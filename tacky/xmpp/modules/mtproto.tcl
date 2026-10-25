@@ -198,7 +198,16 @@ proc ::tacky::xmpp::client::mtproto::is_url {url} {
     string match -nocase mtproto:* $url
 }
 
-# The Telegram file id an mtproto: url names (mtproto:<id>/<name>), or "".
+# An mtproto: url is mtproto:<file id>/<chat tag>/<name>, the tag the first
+# 16 hex digits of the chat JID's SHA-1 (chat_tag): two chats' files of one
+# Telegram id are two urls, two references, two cached files (AUDIT
+# 2026-10-25 #13).
+proc ::tacky::xmpp::client::mtproto::chat_tag {jid} {
+    package require sha1
+    string range [sha1::sha1 [encoding convertto utf-8 $jid]] 0 15
+}
+
+# The Telegram file id an mtproto: url names, or "".
 proc ::tacky::xmpp::client::mtproto::url_id {url} {
     if {[regexp {^mtproto:(-?[0-9]{1,20})/} $url -> id]} { return $id }
     return ""
@@ -1173,7 +1182,7 @@ snit::type tacky_mtproto {
         if {$mime eq "" && $kind eq "decryptedMessageMediaVideo"} { set mime video/mp4 }
         if {$mime eq "" && $kind eq "decryptedMessageMediaAudio"} { set mime audio/ogg }
         set name [::tacky::xmpp::client::mtproto::media_name $media $mime]
-        set url "mtproto:[dict get $ref id]/$name"
+        set url "mtproto:[dict get $ref id]/[::tacky::xmpp::client::mtproto::chat_tag $jid]/$name"
         set width [dict getdef $media w 0]
         set height [dict getdef $media h 0]
         set duration [dict getdef $media duration 0]
@@ -1778,7 +1787,7 @@ snit::type tacky_mtproto {
         lassign [xsearch $f -get {@id @access_hash @size @dc_id @key_fingerprint}] id hash size dc kfp
         set id [::tacky::xmpp::client::mtproto::int $id]
         if {$id eq ""} return
-        set url "mtproto:$id/[dict get $p name]"
+        set url "mtproto:$id/[::tacky::xmpp::client::mtproto::chat_tag $jid]/[dict get $p name]"
         $store commit [list [::tacky::core::storage::op_mtproto_file_put $accountId [dict create \
             chat_jid $jid tg_id $id random_id $rid access_hash [::tacky::xmpp::client::mtproto::int $hash] \
             dc_id [::tacky::xmpp::client::mtproto::int $dc] size [::tacky::xmpp::client::mtproto::int $size] \
@@ -1834,7 +1843,7 @@ snit::type tacky_mtproto {
     method FetchFile {url cmd} {
         set id [::tacky::xmpp::client::mtproto::url_id $url]
         set f ""
-        if {$id ne ""} { catch {set f [$store mtproto_file $accountId $id]} }
+        if {$id ne ""} { catch {set f [$store mtproto_file $accountId $url]} }
         if {$f eq ""} {
             {*}$cmd error "no such file in a Telegram secret chat"
             return
