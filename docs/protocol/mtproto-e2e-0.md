@@ -108,8 +108,10 @@ as decimal strings).
 ## Gateway → device
 
 iq set from `<peer>@D/e2e-C` to the owner's full JID. The device answers
-only a sender whose bare JID is a transport's user (`forbidden` otherwise),
-and only for a chat it holds (`not-acceptable` + `<not-owner/>`; an offer
+only a sender whose bare JID is a transport's user and no room it knows, at
+a domain whose disco#info carries this namespace (`forbidden` otherwise;
+`service-unavailable` while that disco#info is still being asked, which the
+gateway retries), and only for a chat it holds (`not-acceptable` + `<not-owner/>`; an offer
 excepted). With `mtproto_enabled` at 0 it answers `service-unavailable`
 (mtproto.tcl `OnIq`, `Owned`).
 

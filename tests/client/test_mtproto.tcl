@@ -427,6 +427,12 @@ set ::mtg::common [tacky_env -mock conn -capture-emit 1 -backend-args {-transfer
                 [::tacky::core::storage::op_roster_put [$cl account_id] $contact -subscription both \
                     -name [string totitle [lindex [split $contact @] 0]]]]
         }
+        # Each device has asked the gateway's disco#info, as OnReady does
+        # for every gateway of its roster: only a domain that carries the
+        # feature speaks for secret chats (AUDIT 2026-10-25 #16).
+        ::mtg::reset
+        foreach cl {c d e} { $cl mtproto DiscoDomain tg.example "" }
+        ::mtg::pump
         ::mtg::reset
         set ::_emitted {}
     } -extra-cleanup {
@@ -469,6 +475,7 @@ test mtproto-start-is-refused-for-what-cannot-have-one \
     {*}$::mtg::common -body {
         set out [list [::mtg::code {c mtproto start -jid nurse@capulet.lit}]]
         set ::mtg::Features 0
+        set [c mtproto info vars DomainFeat] [dict create]
         set ::mtg::why ""
         c mtproto start -jid romeo@tg.example -command {set ::mtg::started} -onerror {set ::mtg::why}
         ::mtg::pump
@@ -1357,3 +1364,36 @@ test mtproto-a-chat-whose-stored-state-is-unreadable-is-ended-on-load \
         list [dict get $st state] [dict get $st reason] \
             [lmap x $a { xsearch $x error not-owner -get tag }]
     } -result {ended state not-owner}
+
+test mtproto-only-a-gateway-with-the-feature-speaks-for-secret-chats \
+    {AUDIT 2026-10-25 #16: the e2e-N shape of a transport user is a secret chat only at a domain whose disco#info carries the feature and never for a room we know: a room's PM with the nick e2e-5 sends as any PM; an iq from a domain without the feature is forbidden, from one not asked yet service-unavailable and the domain asked} \
+    {*}$::mtg::common -body {
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] other.example \
+            -subscription both -name Other]]
+        set out [list [c privateChat romeo@tg.example/e2e-5]]
+        rename ::tacky_muc::Snit_methodIsKnown ::tacky_muc::Snit_methodIsKnown.real
+        proc ::tacky_muc::Snit_methodIsKnown {type selfns win self room} {
+            expr {$room eq "room@tg.example"}
+        }
+        try {
+            lappend out [c privateChat room@tg.example/e2e-5]
+            set id [::mtg::deliver c room@tg.example/e2e-5 [j typing -ns urn:tacky:mtproto-e2e:0]]
+            ::mtg::pump
+            lappend out [xsearch $::mtg::Answers($id) error forbidden -get tag]
+        } finally {
+            rename ::tacky_muc::Snit_methodIsKnown {}
+            rename ::tacky_muc::Snit_methodIsKnown.real ::tacky_muc::Snit_methodIsKnown
+        }
+        c conn clear
+        set id [::mtg::deliver c bob@other.example/e2e-9 [j typing -ns urn:tacky:mtproto-e2e:0]]
+        set w [c conn get_written]
+        lappend out [lindex [lmap s $w { xsearch $s error service-unavailable -get tag }] end]
+        lappend out [llength [lmap s $w {
+            if {[xsearch $s -get @to] ne "other.example"} continue; set s }]]
+        c mtproto OnDomainInfo other.example "" [j iq -type result -from other.example {
+            j query -ns http://jabber.org/protocol/disco#info { j identity -category gateway -type x }
+        }]
+        lappend out [c privateChat bob@other.example/e2e-9]
+        set id [::mtg::deliver c bob@other.example/e2e-9 [j typing -ns urn:tacky:mtproto-e2e:0]]
+        lappend out [xsearch [lindex [c conn get_written] end] error forbidden -get tag]
+    } -result {mtproto {} forbidden service-unavailable 1 {} forbidden}

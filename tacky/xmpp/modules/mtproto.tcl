@@ -225,6 +225,8 @@ snit::type tacky_mtproto {
     variable Elsewhere
     # gateway domain -> 1|0 whether its disco#info carries the feature.
     variable DomainFeat
+    # gateway domain -> 1 while OnIq's disco#info of it is out.
+    variable DomainAsking {}
     # gateway domain -> {version g p} of the last dh-config.
     variable DhCache
     # chat JID -> the outbound queue, one iq in flight (Outq / Busy).
@@ -375,11 +377,28 @@ snit::type tacky_mtproto {
     # user (<peer>@D/e2e-<n>), held here or not: `client privateChat` names
     # this module for it, so nothing is ever sent to one in clear, a chat
     # another device owns included.
+    #
+    # The shape alone is not enough (AUDIT 2026-10-25 #16): the bare JID
+    # must be a transport's user and no room we know (a room at a gateway's
+    # domain whose occupant's nick is e2e-5 is a room's private chat), and
+    # its domain must carry the feature: a domain whose disco#info said it
+    # does not is no secret chat's; one not asked yet still is, so a send
+    # is refused rather than put in the clear before the answer.
     method Claims {jid} {
         if {[dict exists $Chats $jid] || [dict exists $Elsewhere $jid]} { return 1 }
         set p [ParseChat $jid]
         if {![llength $p]} { return 0 }
-        expr {![catch {$client roster transportUser [lindex $p 0]} t] && $t}
+        set peer [lindex $p 0]
+        if {[catch {$client roster transportUser $peer} t] || !$t} { return 0 }
+        if {[$self IsRoom $peer]} { return 0 }
+        expr {[dict getdef $DomainFeat [jid domain $peer] 1] == 1}
+    }
+
+    # A room we are in, joining or have bookmarked.
+    method IsRoom {bare} {
+        if {![catch {$client message IsKnownRoom $bare} known] && $known} { return 1 }
+        if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
+        return 0
     }
 
     method chats_local {} { dict keys $Chats }
@@ -645,8 +664,23 @@ snit::type tacky_mtproto {
         set p [ParseChat $from]
         if {![llength $p]} { Fail not-allowed }
         lassign $p peer chatId
-        if {[catch {$client roster transportUser $peer} t] || !$t} {
+        if {[catch {$client roster transportUser $peer} t] || !$t || [$self IsRoom $peer]} {
             jlog inform "mtproto: an iq from $from, no transport's user: refused"
+            Fail forbidden
+        }
+        # Only a gateway whose disco#info carries the feature speaks for
+        # secret chats (#16): one not asked yet is asked now and the iq
+        # answered service-unavailable, which the gateway retries.
+        set gwd [jid domain $peer]
+        if {![dict exists $DomainFeat $gwd]} {
+            if {![dict exists $DomainAsking $gwd]} {
+                dict set DomainAsking $gwd 1
+                $self DiscoDomain $gwd ""
+            }
+            Fail service-unavailable
+        }
+        if {[dict get $DomainFeat $gwd] != 1} {
+            jlog inform "mtproto: an iq from $from, a domain without the feature: refused"
             Fail forbidden
         }
         set jid [ChatJid $peer $chatId]
@@ -2029,6 +2063,7 @@ snit::type tacky_mtproto {
     }
 
     method OnDomainInfo {gw cmd stanza} {
+        dict unset DomainAsking $gw
         set has 0
         if {[xsearch $stanza -get @type] eq "result"} {
             foreach f [xsearch $stanza query feature -gather @var] {
