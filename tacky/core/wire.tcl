@@ -487,6 +487,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mam/form_fields          list
         mam/fulltext_supported  bool
         omemo/trust_list        {list omemo_trust}
+        omemo/find_key          {list omemo_trust}
         omemo/room_status       omemo_room_status
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}

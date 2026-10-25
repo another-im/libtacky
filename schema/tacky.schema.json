@@ -7418,6 +7418,16 @@
           },
           "reply": "list<int>"
         },
+        "find_key": {
+          "kind": "request",
+          "doc": "Every device on record, of any JID, whose identity key is this fingerprint, as trust_list rows (usually one; none for a key no device holds, or before the account has an identity). What a host joins a row's `sender_fp` with where the chat's own trust_list cannot hold the key: a room's private message (its chat is room/nick, but the message was read with the occupant's real JID's sessions and its key is that JID's), or a room message from someone no longer among its members. The row's `jid` is the trust_list (and the `trust` call) to follow; it is not told as an event, so a host asks again when a list it follows does not hold the key.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "fingerprint": {"type": "string", "required": true, "doc": "The identity key's fingerprint, hex as trust_list and `sender_fp` give it; case, spaces and colons ignored."}
+          },
+          "reply": "list<OmemoTrust>"
+        },
         "forget_inactive": {
           "kind": "request",
           "doc": "Delete the keys, sessions and trust rows of every device of a JID that no device list names any more (\"Clear inactive devices\"); answers how many. Nothing is sent to the server, and this device is never one.",

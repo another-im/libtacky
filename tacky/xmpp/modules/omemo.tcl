@@ -4634,6 +4634,12 @@ snit::type tacky_omemo {
         jlog debug "OMEMO $room: [llength [$self RoomMembers $room]] member(s),\
             list [dict get $Rooms $room list]"
         $self EmitRoomStatus $room
+        # The room's trust_list is its members' now: told, since a member
+        # whose device list is known already (a contact read for a 1:1, a
+        # room joined earlier) has no list fetch to tell it, and a host that
+        # asked before the join holds the empty list of a room with no
+        # members yet.
+        $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
         $self WakeRoom $room
     }
 
@@ -5816,6 +5822,34 @@ snit::type tacky_omemo {
                 verified        [expr {[dict get $row trust] eq "trusted"
                     && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}]
         }
+    }
+
+    # find_key -fingerprint F: the trust_list rows, of any JID, whose key is
+    # F (case, spaces and colons ignored). A room's private message is read
+    # with the occupant's real JID's sessions (RoomSender), so its sender_fp
+    # is a key of that JID's list, which a host showing the room/nick chat
+    # cannot name; this names it. Our own other devices are among them,
+    # this device is not (trust_list leaves it out). A room's JID is never a key's owner: a
+    # row pinned under one by an older version is left out.
+    tackymethod find_key {args} {
+        if {$Keys eq ""} { return [list] }
+        set fp [string tolower [string map {" " "" ":" ""} [dict get $args -fingerprint]]]
+        if {$fp eq ""} { return [list] }
+        set jids {}
+        dict for {jid devs} $Devs {
+            dict for {dev row} $devs {
+                if {[dict getdef $row key ""] ne $fp} continue
+                if {$jid ni $jids && ![$self IsRoom $jid]} { lappend jids $jid }
+                break
+            }
+        }
+        set out [list]
+        foreach jid $jids {
+            foreach row [$self trust_list -jid $jid] {
+                if {[dict get $row fingerprint] eq $fp} { lappend out $row }
+            }
+        }
+        return $out
     }
 
     # blind_trust: the setting omemo.blind_trust, on unless switched off.

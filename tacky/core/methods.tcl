@@ -152,11 +152,11 @@ namespace eval ::tacky::core::wire {
         }
         omemo {
             accept_identity account_jid auto_trust blind_trust chat_state
-            device_id device_label device_list forget_inactive is_enabled mode
-            own_devices own_fingerprint prepare_chat pull reset_sessions
-            room_status set_auto_trust set_blind_trust set_device_label
-            set_enabled set_mode trust trust_list wipe_own_device
-            wipe_own_devices
+            device_id device_label device_list find_key forget_inactive
+            is_enabled mode own_devices own_fingerprint prepare_chat pull
+            reset_sessions room_status set_auto_trust set_blind_trust
+            set_device_label set_enabled set_mode trust trust_list
+            wipe_own_device wipe_own_devices
         }
         otr {
             accept decline end fingerprint forget pull resources smp_abort
@@ -514,6 +514,7 @@ namespace eval ::tacky::core::wire {
         omemo/device_id {acc}
         omemo/device_label {acc device jid}
         omemo/device_list {acc jid}
+        omemo/find_key {acc fingerprint}
         omemo/forget_inactive {acc jid}
         omemo/is_enabled {acc jid}
         omemo/mode {acc jid}

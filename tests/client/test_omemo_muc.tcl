@@ -497,6 +497,21 @@ test omemo-muc-trust-list-of-a-room {trust_list with a room's JID lists every me
         }]
     } -result [list [list $::t::MERC 21] [list $::t::ROMEO 11] [list $::t::ROMEO 12]]
 
+test omemo-muc-rejoin-tells-the-room-trust-list {a room joined again tells its trust_list once the member list is in, though every member's device list is known already and no fetch tells it} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        c muc leave -jid $::t::ROOM
+        c conn feed [::t::presence juliet $::t::JFULL owner occ-juliet 1 unavailable]
+        ::t::settle
+        set ::_emitted {}
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        set told [lmap e [::t::events <TrustList>] {
+            if {[dict get $e -jid] ne $::t::ROOM} continue
+            lsort [lmap row [dict get $e -trustList] { list [dict get $row jid] [dict get $row device] }]
+        }]
+        lindex $told end
+    } -result [list [list $::t::MERC 21] [list $::t::ROMEO 11] [list $::t::ROMEO 12]]
+
 # -- Membership changes -------------------------------------------------------
 
 test omemo-muc-removed-member-stops-receiving {a member whose affiliation is taken away (status 321) is not encrypted to again} \
@@ -838,6 +853,29 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
         } -result {{{psst omemo}} {} {} {}}
 }
 unset ::p
+
+test omemo-muc-private-message-key-is-found-under-the-real-jid {a room's private message names its key by sender_fp, which find_key finds among the occupant's real JID's devices with its trust, case, spaces and colons ignored; an unknown key finds nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        c conn feed [::t::pm $::t::H($::t::ROMEO,11) $::t::ROMEO romeo "psst" legacy]
+        ::t::settle
+        set row [lindex [lmap r [c message messagestore rows $::t::ROOM/romeo] {
+            if {[dict get $r notice] ne ""} continue
+            set r
+        }] end]
+        set fp [dict get $row sender_fp]
+        set found [lmap r [c omemo find_key -fingerprint $fp] {
+            list [dict get $r jid] [dict get $r device] [dict get $r trust]
+        }]
+        c omemo trust -jid $::t::ROMEO -device 11 -state untrusted
+        set spaced [join [regexp -all -inline .. [string toupper $fp]] :]
+        set refused [lmap r [c omemo find_key -fingerprint $spaced] {
+            list [dict get $r jid] [dict get $r device] [dict get $r trust]
+        }]
+        list [expr {$fp eq [$::t::H($::t::ROMEO,11) fingerprint]}] $found $refused \
+            [c omemo find_key -fingerprint [string repeat ab 32]] [c omemo find_key -fingerprint ""]
+    } -result [list 1 [list [list $::t::ROMEO 11 undecided]] [list [list $::t::ROMEO 11 untrusted]] {} {}]
 
 # A PM with the fallback body beside its ciphertext was muc's: its PM branch
 # took any body for a plaintext PM, filed the fallback text as the message
