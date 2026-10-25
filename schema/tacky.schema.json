@@ -6079,7 +6079,7 @@
         },
         "uploaded": {
           "kind": "request",
-          "doc": "A host that PUT the bytes itself after <UploadNeeded> finishes the row with the URL.",
+          "doc": "A host that PUT the bytes itself after <UploadNeeded> finishes the row with the URL. A secret chat's row (OTR, Telegram) is its module's own upload and is refused with errorcode {OTR REFUSED secret} or {MTPROTO REFUSED file} (since 1.1.3): nothing of it is sent in clear.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

@@ -1127,3 +1127,30 @@ test mtproto-accepted-elsewhere-by-this-very-resource-is-not-another-device \
         list [d mtproto isChat $rjid] [llength [::mtg::sent d discard]] \
             [llength [d mtproto chats]] [expr {$::mtg::why ne ""}]
     } -result {0 1 0 1}
+
+test mtproto-uploaded-is-refused-for-a-secret-chats-row \
+    {AUDIT 2026-10-25 #5: `message uploaded` for a secret chat's uploading row is refused {MTPROTO REFUSED file}; no plaintext share (OOB, SIMS, SFS) is written to the chat's JID} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        c conn clear
+        c message send_file -chat $cjid -path [::mtg::mkfile p.jpg [string repeat p 64]] -mime image/jpeg
+        set row [lindex [::mtg::rows c $cjid] 0]
+        set code [::mtg::code {c message uploaded -chat $cjid -timestamp [dict get $row timestamp] \
+            -url https://upload.capulet.lit/get/1/p.jpg}]
+        set msgs [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            set s
+        }]
+        list $code [llength $msgs] [dict get $row server_status]
+    } -result {{MTPROTO REFUSED file} 0 uploading}
+
+test mtproto-client-write-sends-no-message-to-a-secret-chat \
+    {AUDIT 2026-10-25 #5: the last line: `client write` refuses a <message> with content to a Telegram secret chat's JID {MTPROTO REFUSED clear} and drops one without (a chat state); the contact's bare JID is untouched} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        c conn clear
+        set out [list [::mtg::code {c write [j message -type chat -to $cjid { j body -body "in clear" }]}]]
+        c write [j message -type chat -to $cjid { j active -ns http://jabber.org/protocol/chatstates }]
+        c write [j message -type chat -to romeo@tg.example { j body -body "ordinary" }]
+        lappend out [lmap s [c conn get_written] { xsearch $s -get @to }]
+    } -result {{MTPROTO REFUSED clear} romeo@tg.example}

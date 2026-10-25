@@ -3972,6 +3972,10 @@ snit::type tacky_message {
         array set opts {-chat "" -timestamp "" -url ""}
         array set opts $args
         set chatJid $opts(-chat)
+        # A secret chat's uploads are its module's own: a plaintext share
+        # of one (name, size, type, thumbnail, the plaintext's hash) never
+        # goes to its JID (AUDIT 2026-10-25 #5).
+        $self RefuseSecret $chatJid "a file"
         set row [lindex [$messagestore get ids $chatJid [list $opts(-timestamp)]] 0]
         if {$row eq "" || [dict get $row server_status] ne "uploading"
                 || ![dict exists $row content] || [dict get $row content type] ne "media"} {
@@ -3993,6 +3997,7 @@ snit::type tacky_message {
     # OMEMO peer's element carries the body alone (BuildMessageStanza):
     # the row on the device that took the file is its session-initiate's.
     method SendAnnouncement {chatJid oid ts att encMode url sid peer} {
+        $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread [$messagestore rowByOwnId $chatJid $oid]] thread threadParent
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
@@ -4307,6 +4312,7 @@ snit::type tacky_message {
             $self FailUpload $chatJid $oid $ts $text
             return
         }
+        $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread [$messagestore rowByOwnId $chatJid $oid]] thread threadParent
         # OMEMO: the aesgcm:// fragment carries the media key, so the URL must

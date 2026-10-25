@@ -503,8 +503,28 @@ snit::type tacky_client {
         # it was to keep are rolled back, and the peer must not hold a
         # message this store does not (the audit of 2026-10-23). The caller
         # hears the error; nothing more is acked on this stream (AckHeld).
-        if {[CarriesContent $stanza]} { $self Settle write }
+        set content [CarriesContent $stanza]
+        # The last line of a Telegram secret chat's rule 1: nothing goes to
+        # its JID as a <message> (the module speaks iqs to the gateway only),
+        # whatever path built it (AUDIT 2026-10-25 #5). One with content is
+        # refused; a receipt, marker or chat state is dropped.
+        if {[dict get $stanza tag] eq "message" && [$self ToMtprotoChat $stanza]} {
+            if {$content} {
+                return -code error -errorcode {MTPROTO REFUSED clear} \
+                    "nothing is sent in clear to a Telegram secret chat"
+            }
+            jlog debug "write: a <message> to a Telegram secret chat dropped"
+            return
+        }
+        if {$content} { $self Settle write }
         $conn write $stanza
+    }
+
+    method ToMtprotoChat {stanza} {
+        if {$mtproto eq ""} { return 0 }
+        set to [dict getdef [dict get $stanza attrs] to ""]
+        if {![string match */e2e-* $to]} { return 0 }
+        expr {[$self privateChat $to] eq "mtproto"}
     }
 
     # Commit the burst now (a held transaction, DurableSoon), for what must
