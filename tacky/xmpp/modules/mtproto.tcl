@@ -530,9 +530,12 @@ snit::type tacky_mtproto {
             if {[dict getdef $e silent 0]} { lappend attrs -silent true }
             set payload [j send {*}$attrs {
                 j data -body $data
+                # No mime: the plaintext's type is inside the sealed media,
+                # and neither the gateway nor Telegram needs it in the clear
+                # (AUDIT 2026-10-25 #18).
                 if {$f ne ""} {
                     j file -url [dict get $f url] -size [dict get $f size] \
-                        -key_fingerprint [dict get $f key_fingerprint] -mime [dict get $f mime]
+                        -key_fingerprint [dict get $f key_fingerprint]
                 }
             }]
         } else {

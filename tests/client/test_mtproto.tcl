@@ -710,7 +710,7 @@ proc ::mtg::mkfile {name bytes} {
 }
 
 test mtproto-a-file-goes-encrypted-and-is-fetched-when-opened \
-    {send_file: the ciphertext (not the bytes) uploaded, <file url size key_fingerprint mime> in the <send>; the peer's row carries an mtproto: url, not fetched until asked, then the gateway's url downloaded and decrypted to the same bytes} \
+    {send_file: the ciphertext (not the bytes) uploaded, <file url size key_fingerprint> in the <send>, no mime in the clear (AUDIT 2026-10-25 #18); the peer's row carries an mtproto: url, not fetched until asked, then the gateway's url downloaded and decrypted to the same bytes} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         set rjid [::mtg::peerChat $cjid]
@@ -736,7 +736,7 @@ test mtproto-a-file-goes-encrypted-and-is-fetched-when-opened \
         ::mtg::pump
         set fh [open $::mtg::got rb]; set back [read $fh]; close $fh
         lappend out [llength [::mtg::sent d file]] [expr {$back eq $bytes}]
-    } -result [list 1 0 text/plain {} 1 4200 0 {} 0 1 1]
+    } -result [list 1 0 {} {} 1 4200 0 {} 0 1 1]
 
 test mtproto-a-file-whose-key-is-not-its-fingerprints-is-refused \
     {a file reference whose key does not match its key_fingerprint is refused before anything is fetched} \

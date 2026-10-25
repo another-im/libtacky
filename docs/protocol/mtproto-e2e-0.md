@@ -69,7 +69,7 @@ as decimal strings).
 | set | `<peer>@D` | `<request random_id='int32' g_a='base64'/>` | `<chat id='C' access_hash='H' date='…' state='waiting' admin='me'/>` | `item-not-found` (no such user), `not-acceptable` + `<not-a-user/>`, `resource-constraint` + `<wait seconds='…'/>`, `conflict` + `<busy/>` |
 | set | `<peer>@D/e2e-C` | `<accept g_b='base64' key_fingerprint='int64'/>` | `<chat id='C' state='ready' date='…'/>` | `item-not-found` (the request is gone), `conflict` + `<accepted-elsewhere owner='resource'/>`, `not-allowed` + `<not-owner/>` |
 | set | `<peer>@D/e2e-C` | `<discard delete_history='true\|false'/>` | empty | `item-not-found` |
-| set | `<peer>@D/e2e-C` | `<send random_id='int64' silent='true'?><data>base64</data><file url='https://…' size='n' key_fingerprint='int32' mime='…'/>?</send>` | `<sent date='…'><file id='…' access_hash='…' size='…' dc_id='…' key_fingerprint='…'/>?</sent>` | `not-allowed` + `<not-owner/>`, `not-acceptable` + `<too-large/>` or `<fetch-failed/>`, `service-unavailable` (Telegram down: the device retries), `item-not-found` (chat gone) |
+| set | `<peer>@D/e2e-C` | `<send random_id='int64' silent='true'?><data>base64</data><file url='https://…' size='n' key_fingerprint='int32'/>?</send>` | `<sent date='…'><file id='…' access_hash='…' size='…' dc_id='…' key_fingerprint='…'/>?</sent>` | `not-allowed` + `<not-owner/>`, `not-acceptable` + `<too-large/>` or `<fetch-failed/>`, `service-unavailable` (Telegram down: the device retries), `item-not-found` (chat gone) |
 | set | `<peer>@D/e2e-C` | `<service random_id='int64'><data>base64</data></service>` | `<sent date='…'/>` | as `send` |
 | set | `<peer>@D/e2e-C` | `<read max_date='…'/>` | empty | |
 | set | `<peer>@D/e2e-C` | `<typing on='true\|false'/>` | empty | |
@@ -181,11 +181,12 @@ ciphertext only:
 - Outgoing: the device encrypts the file with AES-256-IGE under a fresh
   32-byte key and IV (the plaintext padded with random bytes to a multiple
   of 16), uploads the ciphertext with the account's own `file upload`, and
-  sends `<send>` with `<file url size key_fingerprint mime/>`; the key, IV
-  and the plaintext's size ride inside the sealed message's media
-  (mtproto.tcl `SendFile`, `EncryptFile`, `OutboundMedia`). The gateway
-  fetches the url (https, or http where the user's upload service gives
-  that, as a test rig's does) and uploads it to Telegram.
+  sends `<send>` with `<file url size key_fingerprint/>`; the key, IV, the
+  plaintext's size and its MIME type ride inside the sealed message's media
+  only (mtproto.tcl `SendFile`, `EncryptFile`, `OutboundMedia`; until
+  2026-10-26 a `mime` attribute said the type in the clear, which a gateway
+  should ignore). The device uploads only to an https slot (file.tcl); the
+  gateway fetches the url and uploads it to Telegram.
 - Incoming: `<message>` carries the encrypted file's reference; nothing is
   fetched until the user opens the attachment (the row's url
   `mtproto:<file id>/<name>`; never fetched automatically). Then the device
