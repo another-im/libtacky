@@ -1211,3 +1211,31 @@ test mtproto-a-failed-decrypt-leaves-no-partial-plaintext \
         list [catch {d mtproto DecryptFile $part $full [string repeat k 32] [string repeat i 32] 40}] \
             [file exists $full.dec] [file exists $full]
     } -result {1 0 0}
+
+test mtproto-chats-that-cannot-be-read-are-never-answered-not-owner \
+    {AUDIT 2026-10-25 #15: while the chats cannot be read from the store a gateway delivery is answered service-unavailable (kept and retried), never <not-owner/>; once the store reads again the redelivery is stored} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set db [[d store] db]
+        set ::mtg::Deaf d
+        c message send -chat $cjid -body "while broken"
+        ::mtg::pump
+        set ::mtg::Deaf {}
+        set s [lindex [::mtg::sent c send] end]
+        set n [dict get $::mtg::Chats [lindex [split $cjid -] end] seq romeo]
+        set item [j message -ns urn:tacky:mtproto-e2e:0 -seq $n \
+            -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
+        set [d mtproto info vars Chats] [dict create]
+        $db eval {ALTER TABLE mtproto_chat RENAME TO mtproto_chat_away}
+        d mtproto LoadChats
+        set id [::mtg::deliver d $rjid $item]
+        ::mtg::pump
+        set a $::mtg::Answers($id)
+        set out [list [xsearch $a -get @type] [xsearch $a error service-unavailable -get tag] \
+            [llength [xsearch $a error not-owner]]]
+        $db eval {ALTER TABLE mtproto_chat_away RENAME TO mtproto_chat}
+        set id [::mtg::deliver d $rjid $item]
+        ::mtg::pump
+        lappend out [xsearch $::mtg::Answers($id) -get @type] [::mtg::bodies d $rjid]
+    } -result {error service-unavailable 0 result {{while broken}}}

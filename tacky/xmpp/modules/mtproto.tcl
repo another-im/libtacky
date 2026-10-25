@@ -222,6 +222,11 @@ snit::type tacky_mtproto {
     variable TtlTimers
     variable TickTimer ""
     variable Live 0
+    # 1 while the chats could not be read from the store (LoadChats): the
+    # gateway's iqs are answered service-unavailable, which it retries,
+    # never <not-owner/>, which would make it discard every chat on
+    # Telegram (AUDIT 2026-10-25 #15).
+    variable LoadFailed 0
 
     constructor args {
         $self configurelist $args
@@ -279,8 +284,10 @@ snit::type tacky_mtproto {
         set rows {}
         if {$strict} {
             set rows [$store mtproto_chats $accountId]
-        } else {
-            catch {set rows [$store mtproto_chats $accountId]}
+        } elseif {[catch {set rows [$store mtproto_chats $accountId]} err]} {
+            jlog error "mtproto: the chats could not be read: $err"
+            set LoadFailed 1
+            return
         }
         foreach row $rows {
             set c [$self Fresh]
@@ -591,6 +598,13 @@ snit::type tacky_mtproto {
 
     method OnIq {stanza} {
         if {![$self Enabled]} { Fail service-unavailable }
+        if {$LoadFailed} {
+            if {[catch {$self LoadChats 1} err]} {
+                jlog error "mtproto: the chats still cannot be read: $err"
+                Fail service-unavailable
+            }
+            set LoadFailed 0
+        }
         set from [xsearch $stanza -get @from]
         set p [ParseChat $from]
         if {![llength $p]} { Fail not-allowed }
