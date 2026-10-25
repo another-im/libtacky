@@ -661,6 +661,18 @@ snit::type tacky_type {
         return $out
     }
 
+    # Whether a built client other than $except's has a live row showing
+    # $url (file.tcl HeldElsewhere, before a purge drops a shared file).
+    method urlShown {url {except ""}} {
+        foreach jid [$self account list] {
+            if {$jid eq $except} continue
+            set client $self.client($jid)
+            if {[info commands $client] eq ""} continue
+            if {![catch {$client message messagestore showsUrl $url} shown] && $shown} { return 1 }
+        }
+        return 0
+    }
+
     method attachKeyDrop {hash row {except ""}} {
         foreach {jid theirs} [$self attachKeyRows $hash $except] {
             if {$theirs ne $row} continue

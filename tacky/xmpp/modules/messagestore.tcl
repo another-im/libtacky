@@ -1506,34 +1506,45 @@ snit::type tacky_messagestore {
 
     # Delete everything the switch kept for the account: every message's
     # revisions and every row clearChat archived. Answers the urls of the
-    # files only a kept form still named -- those of a retracted message
-    # (or one archived), which `preserve_history` on keeps on the device --
-    # for message.tcl PurgeKept to uncache; a url a live row still shows is
-    # left out. A cheap no-op on a store with nothing kept.
+    # files only a kept form still named -- those of a retracted message, of
+    # a form an edit replaced, of an archived row -- for message.tcl
+    # PurgeKept to uncache; a url a live row of this account still shows is
+    # left out (PurgeKept asks the other accounts). A cheap no-op on a store
+    # with nothing kept.
     method purgeKept {} {
         set urls {}
         $db transaction {
             set cand {}
-            $db eval {SELECT r.attachments AS atts FROM message_revision r
-                WHERE r.account_id=$account AND r.attachments != ''
-                  AND NOT EXISTS (SELECT 1 FROM chat_message m
-                      WHERE m.account_id=r.account_id AND m.chat_jid=r.chat_jid
-                        AND m.timestamp=r.target_ts AND m.retracted=0)} {
+            # Every revision's files, a live row's earlier forms included
+            # (AUDIT 2026-10-25 #22: an edit that replaced a file left it).
+            $db eval {SELECT attachments AS atts FROM message_revision
+                WHERE account_id=$account AND attachments != ''} {
                 foreach a $atts {
                     set u [dict getdef $a url ""]
                     if {$u ne ""} { dict set cand $u 1 }
                 }
             }
-            foreach u [dict keys $cand] {
-                if {![$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
-                        AND retracted=0 AND instr(attachments, $u) > 0}]} {
-                    lappend urls $u
+            # And every archived row's (#22: they were missed).
+            $db eval {SELECT row FROM message_archive WHERE account_id=$account} {
+                if {[catch {dict getdef $row attachments ""} atts]} continue
+                foreach a $atts {
+                    if {[catch {dict getdef $a url ""} u]} continue
+                    if {$u ne ""} { dict set cand $u 1 }
                 }
+            }
+            foreach u [dict keys $cand] {
+                if {![$self showsUrl $u]} { lappend urls $u }
             }
             $db eval {DELETE FROM message_revision WHERE account_id=$account}
             $db eval {DELETE FROM message_archive WHERE account_id=$account}
         }
         return $urls
+    }
+
+    # Whether a live (not retracted) row of this account shows $url.
+    method showsUrl {url} {
+        $db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND retracted=0 AND instr(attachments, $url) > 0}
     }
 
     # Record the form $kind at $ts of the row at $targetTs, after the form

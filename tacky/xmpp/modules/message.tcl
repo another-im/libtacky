@@ -5853,8 +5853,15 @@ snit::type tacky_message {
     }
 
     # Drop the downloaded copies of $urls (file uncache), each on its own.
+    # A downloaded file is the installation's, one per url: one another
+    # account still holds (its key row for it, a live row of its own) is
+    # left (AUDIT 2026-10-25 #22).
     method UncacheUrls {urls} {
         foreach url $urls {
+            if {![catch {$client file HeldElsewhere $url} held] && $held} {
+                jlog debug "message: $url is another account's too, kept"
+                continue
+            }
             if {[catch {$client file uncache -url $url} err]} {
                 jlog warn "message: a retracted row's file was not dropped: $err"
             }

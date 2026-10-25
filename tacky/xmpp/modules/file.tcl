@@ -2201,6 +2201,20 @@ snit::type tacky_file {
     # what makes a blob a thumbnail at all, which the bob module's `keep`
     # still gates on since every caller of it is one.
 
+    # Whether another account of the installation still holds the
+    # downloaded file of $url: its key row for the file's hash, or (a
+    # loaded account) a live row showing the url (backend urlShown).
+    method HeldElsewhere {url} {
+        set hash [$self UrlHash [$self SourceKey $url ""]]
+        if {[llength [$self OtherAccountRows $hash]]} { return 1 }
+        set backend [$client cget -owner]
+        if {$backend ne "" && ![catch {$backend urlShown $url [jid bare [$client cget -jid]]} shown]
+                && $shown} {
+            return 1
+        }
+        return 0
+    }
+
     # Drop the downloaded original, its key row, its read cache entry and
     # the hashes its shares advertised for a source. Only ever touches
     # hash-derived paths under our own roots, so the file behind a -path is

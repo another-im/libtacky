@@ -236,6 +236,64 @@ test media-history-purge-keeps-a-file-a-live-row-shows \
         mm_download_state
     } -result {{1 2} {1 2}}
 
+# AUDIT 2026-10-25 #22: what the purge collects and what it leaves.
+proc mm_fake_download {url} {
+    set fs [list $::_client file]
+    set full [{*}$fs AttachPath $url]
+    file mkdir [file dirname $full]
+    close [open $full w]
+    {*}$fs StoreAttachKey [{*}$fs UrlHash $url] [string repeat \x01 12] [string repeat \x02 32]
+}
+proc mm_has {url} {
+    set fs [list $::_client file]
+    list [file exists [{*}$fs AttachPath $url]] [llength [{*}$fs AttachKeyRow [{*}$fs UrlHash $url]]]
+}
+
+test media-history-purge-drops-an-archived-rows-file \
+    {AUDIT 2026-10-25 #22: a chat cleared while preserve_history was on keeps its rows in the archive with their files; turning it off drops those files too} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_fake_downloads
+        tacky message clear_history -acc $acc -chat alice@example.com
+        set before [mm_download_state]
+        tacky setting set -key preserve_history -value 0
+        list $before [mm_download_state]
+    } -result {{{1 2} {1 2}} {{0 0} {0 0}}}
+
+test media-history-purge-drops-a-file-only-an-earlier-form-named \
+    {AUDIT 2026-10-25 #22: a file only a kept earlier form of a live row names goes with the purge; the file the row shows now stays} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_fake_downloads
+        mm_fake_download https://x/old.jpg
+        $::_client message messagestore KeepRevision alice@example.com 1000000 edit 1500000 "" \
+            [list [mm_att https://x/old.jpg image/jpeg]] ""
+        tacky setting set -key preserve_history -value 0
+        list [mm_has https://x/old.jpg] [mm_has https://x/a.jpg]
+    } -result {{0 0} {1 2}}
+
+test media-history-purge-keeps-a-file-another-account-holds \
+    {AUDIT 2026-10-25 #22: the downloaded file is the installation's: one another account holds a key row for is left by this account's purge} \
+    {*}$mm_common -body {
+        mm_seed
+        mm_fake_downloads
+        $::_client message messagestore applyRetract alice@example.com s3000000
+        set h [$::_client file UrlHash https://x/b.mp4]
+        rename ::tacky_file::Snit_methodOtherAccountRows ::tacky_file::Snit_methodOtherAccountRows.real
+        proc ::tacky_file::Snit_methodOtherAccountRows {type selfns win self hash} {
+            if {$hash eq $::mm_shared} { return [list other@example.com [list iv key]] }
+            return {}
+        }
+        set ::mm_shared $h
+        try {
+            tacky setting set -key preserve_history -value 0
+        } finally {
+            rename ::tacky_file::Snit_methodOtherAccountRows {}
+            rename ::tacky_file::Snit_methodOtherAccountRows.real ::tacky_file::Snit_methodOtherAccountRows
+        }
+        file exists [$::_client file AttachPath https://x/b.mp4]
+    } -result 1
+
 test media-page-rows-are-message-dicts-with-facts \
     {each row is the message dict a bubble draws, its attachments carrying the file module's facts and the body's links} \
     {*}$mm_common -body {
