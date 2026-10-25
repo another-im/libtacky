@@ -47,6 +47,8 @@
 # tacky listen muc <Unavailable> $cmd        ;# -jid $room -nick $nick -reason $r -codes $codes -occupant $dict
 # tacky listen muc <Subject> $cmd            ;# -jid $room -nick $nick -subject $text
 # NOTE: MUC messages are delivered via message <New>, not muc events.
+# tacky listen muc <InviteFailed> $cmd        ;# -jid $room -to $jid -error $condition -text $t
+#   The room refused a mediated invite of ours (an error message with its id).
 # tacky listen muc <Invite> $cmd             ;# -jid $room -from $inviterJid -reason $t -password $pw -continue $thread
 #   Fires for both XEP-0045 mediated invites and XEP-0249 direct ones (jabber:x:conference) -- identical event either way.
 # tacky listen muc <Decline> $cmd            ;# -jid $room -from $declinerJid -reason $text
@@ -159,6 +161,14 @@ snit::type tacky_muc {
     # Rooms we do not know whose mediated invitation, naming a contact, waits
     # on their disco#info (VetInvite), so a burst asks each room once.
     variable InviteVetting -array {}
+
+    # Mediated invitations we sent, by their message's id: {room to sent-ms}.
+    # The room's only word on one is a refusal, an error message with that
+    # id (ejabberd's not-allowed where invitations are the owners' and
+    # admins'), told as <InviteFailed> rather than dropped with the room's
+    # other errors. Kept ten minutes; pruned as invitations go out.
+    variable SentInvites -array {}
+    variable InviteSeq 0
     variable MembersSerial 0
 
     # The largest room avatar set_avatar sends (the avatar module keeps
@@ -1199,7 +1209,14 @@ snit::type tacky_muc {
         array set opts {-reason ""}
         array set opts $args
 
-        $client write [j message -to $opts(-jid) {
+        set now [clock milliseconds]
+        foreach {k v} [array get SentInvites] {
+            if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
+        }
+        set id inv[incr InviteSeq]-[clock microseconds]
+        set room [expr {[jid valid $opts(-jid)] ? [jid norm [jid bare $opts(-jid)]] : $opts(-jid)}]
+        set SentInvites($id) [list $room $opts(-to) $now]
+        $client write [j message -to $opts(-jid) -id $id {
             j x -ns http://jabber.org/protocol/muc#user {
                 j invite -to $opts(-to) {
                     if {$opts(-reason) ne ""} {
@@ -2230,6 +2247,21 @@ snit::type tacky_muc {
         if {$from eq ""} { return 0 }
 
         set type_ [xsearch $stanza -get @type]
+
+        # A refused invitation of ours: from the room it went to, with its id.
+        if {$type_ eq "error" && [jid valid $from]} {
+            set id [xsearch $stanza -get @id]
+            if {$id ne "" && [info exists SentInvites($id)]} {
+                lassign $SentInvites($id) room to
+                if {[jid norm [jid bare $from]] eq $room} {
+                    unset SentInvites($id)
+                    set err [stanza_error $stanza]
+                    $self emit muc <InviteFailed> -jid $room -to $to \
+                        -error [dict get $err condition] -text [dict get $err text]
+                    return 1
+                }
+            }
+        }
 
         # An error from a room we are in reports a failed delivery, not a
         # message. Claim it: falling through reaches message.tcl, which files

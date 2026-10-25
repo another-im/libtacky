@@ -6851,7 +6851,7 @@
         },
         "invite": {
           "kind": "notify",
-          "doc": "Invite a contact to a room.",
+          "doc": "Invite a contact to a room (XEP-0045 7.8.2, mediated: a message to the room, which relays it). A refusal is <InviteFailed> (since 1.1.3). Into a members-only room the room itself adds the invitee as a member when an owner or admin invites (ejabberd, Prosody); a host that wants the grant regardless sets `affiliation` member first.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7231,6 +7231,17 @@
             "password": {"type": "string"},
             "reason": {"type": "string"},
             "request": {"type": "bool", "doc": "1 for a mediated invitation from a room we neither know nor admit, passed only because it names a roster contact as `from` and the room's disco#info says it is a conference: `from` is the room's unchecked word, so show it as a request for the user to accept or decline, never join on it unasked. 0 otherwise. Before 1.0.0-beta2 such an invitation was dropped as a stranger's."}
+          }
+        },
+        "InviteFailed": {
+          "doc": "The room refused a mediated invitation of ours (`invite`): its error message, matched by the invitation's id. A room lets owners and admins invite, and others only where its configuration allows (ejabberd: not-allowed, \"Invitations are not allowed in this conference\"). Nothing comes for an invitation the room relayed, which is the usual case.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "error": {"type": "string", "required": true, "doc": "The error's defined condition (`unknown` when it has none)."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "text": {"type": "string", "required": true, "doc": "The room's own words, \"\" when it sent none."},
+            "to": {"type": "jid", "required": true, "doc": "Whom the invitation was for, as `invite` was given it."}
           }
         },
         "Joined": {

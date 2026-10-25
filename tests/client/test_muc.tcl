@@ -734,6 +734,52 @@ test muc-invite-sends {invite sends mediated invitation} \
              [xsearch $m x -ns http://jabber.org/protocol/muc#user invite reason -get body]
     } -result {room@muc.example.com bob@example.com {join us}}
 
+# The room's refusal of an invite of ours: an error message from the room
+# bearing the invitation's id. $cond the defined condition, $text its words.
+proc muc_invite_refusal {from id cond {text ""}} {
+    j message -from $from -type error -id $id {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j invite -to bob@example.com
+        }
+        j error -type cancel {
+            j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} {
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
+            }
+        }
+    }
+}
+
+test muc-invite-refused-is-told {a room's refusal of our invite, by its id, is <InviteFailed> with the room's words, joined or not} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <InviteFailed> {apply {{ev} { lappend ::got [dict get $ev -jid] [dict get $ev -to] [dict get $ev -error] [dict get $ev -text] }}}
+        muc_join room@muc.example.com me
+        c muc invite -jid room@muc.example.com -to bob@example.com
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [muc_invite_refusal room@muc.example.com $id not-allowed \
+            "Invitations are not allowed in this conference"]
+        # Told once: the same error again is nobody's invitation.
+        c.conn feed [muc_invite_refusal room@muc.example.com $id not-allowed]
+        c muc invite -jid other@muc.example.com -to carol@example.com
+        set id2 [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [muc_invite_refusal other@muc.example.com $id2 forbidden]
+        list [expr {$id ne $id2 && $id ne ""}] $::got
+    } -result {1 {room@muc.example.com bob@example.com not-allowed {Invitations are not allowed in this conference} other@muc.example.com carol@example.com forbidden {}}}
+
+test muc-invite-refusal-only-from-its-room {an error bearing our invitation's id from anyone but its room is no refusal} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <InviteFailed> {apply {{ev} { lappend ::got [dict get $ev -jid] }}}
+        c muc invite -jid room@muc.example.com -to bob@example.com
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [muc_invite_refusal mallory@example.com $id not-allowed]
+        c.conn feed [muc_invite_refusal room@muc.example.com unknown-id not-allowed]
+        set ::got
+    } -result {}
+
 test muc-invite-event {<Invite> event fires on incoming invitation} \
     {*}$muc_common \
     -body {
