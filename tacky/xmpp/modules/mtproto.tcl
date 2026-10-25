@@ -268,9 +268,13 @@ snit::type tacky_mtproto {
 
     variable COLUMNS {chat_id peer access_hash role owner state created}
 
-    method LoadChats {} {
+    method LoadChats {{strict 0}} {
         set rows {}
-        catch {set rows [$store mtproto_chats $accountId]}
+        if {$strict} {
+            set rows [$store mtproto_chats $accountId]
+        } else {
+            catch {set rows [$store mtproto_chats $accountId]}
+        }
         foreach row $rows {
             set c [$self Fresh]
             foreach k $COLUMNS { dict set c $k [dict get $row $k] }
@@ -431,7 +435,17 @@ snit::type tacky_mtproto {
     # =====================================================================
 
     # An iq to the gateway; CMD hears {ok STANZA} or {error {cond app text}}.
+    #
+    # What the iq says rests on state on disk first (AUDIT 2026-10-25 #1):
+    # a <send>'s seq_out and the exchange state it spent, an <accept>'s
+    # key. A failed commit rolled them back (Settle): nothing is sent, CMD
+    # hears an internal-server-error, and what waited in the queues was
+    # sealed under undone counters and fails too (FailQueued).
     method Iq {kind to payload cmd} {
+        if {[catch {$self Settle} err]} {
+            {*}$cmd error [list internal-server-error "" $err]
+            return
+        }
         $client iq request -type $kind -to $to -payload $payload \
             -command [mymethod OnIqAnswer $cmd]
     }
@@ -609,7 +623,55 @@ snit::type tacky_mtproto {
             dict set Chats $jid gw_seq $seq
             $self Save $jid
         }
+        # Rule 4: the result says it is on disk (AUDIT 2026-10-25 #1).
+        $self SettleOrFail
         $client iq respond -for $stanza
+    }
+
+    # The burst committed (client Settle) before a secret chat's answer
+    # or iq leaves: a result tells the gateway to forget the item, a
+    # <send> spends a seq_out. A commit that failed rolled the burst back,
+    # so the chats are read again from the store, which is what holds now,
+    # and the caller hears {MTPROTO STORE}.
+    method Settle {} {
+        if {[catch {$client Settle mtproto} err]} {
+            $self Reload
+            return -code error -errorcode {MTPROTO STORE} $err
+        }
+    }
+
+    # Settle, or answer the gateway's iq internal-server-error (never a
+    # result): it keeps the item and delivers it again.
+    method SettleOrFail {} {
+        if {[catch {$self Settle}]} { Fail internal-server-error }
+    }
+
+    # The chats as the store has them, after a rollback; memory unchanged
+    # when the store cannot be read.
+    method Reload {} {
+        set keep $Chats
+        set Chats [dict create]
+        if {[catch {$self LoadChats 1} err]} {
+            jlog error "mtproto: the chats could not be read again: $err"
+            set Chats $keep
+        }
+        $self FailQueued
+    }
+
+    # What waits in the queues was sealed under counters the rollback may
+    # have undone: none of it is sent, each row told it failed (a retry
+    # seals it again); a service message lost so is the peer's Resend.
+    method FailQueued {} {
+        set lost {}
+        dict for {jid q} $Outq { lappend lost {*}[lmap e $q { list $jid $e }] }
+        set Outq [dict create]
+        foreach x $lost {
+            lassign $x jid e
+            set cmd [dict getdef $e cmd ""]
+            if {$cmd ne "" && [catch {{*}$cmd error {internal-server-error "" "the store could not save it"}} err]} {
+                jlog warn "mtproto: an answer's handler failed: $err"
+            }
+        }
     }
 
     # This device holds the chat (owner, not an offer), else not-owner.
@@ -809,6 +871,8 @@ snit::type tacky_mtproto {
             set post [$self Items $jid [dict get $r items] $date $fileRef]
             $store commit [list [$self SaveOp $jid]]
         }
+        # On disk before anything it made is told or sent (rule 4).
+        $self SettleOrFail
         $self AfterItems $jid $post
     }
 

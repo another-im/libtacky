@@ -991,3 +991,71 @@ test mtproto-stickers-and-gifs-arrive-as-such \
             list [dict getdef $r sticker 0] [dict get $a mime] [dict get $a kind]
         }
     } -result {{1 image/webp {}} {1 video/webm {}} {1 application/x-tgsticker {}} {0 image/gif animation}}
+
+# ---- durability (AUDIT 2026-10-25 #1, #8) -------------------------------------
+
+# Every secret-chat iq a device writes to the gateway (a result, an error, a
+# <send>), as {client type holding}: holding is whether its store still held
+# an uncommitted burst when it left.
+proc ::mtg::watchWrites {} {
+    set ::mtg::wrote {}
+    foreach cl {c d} {
+        trace add execution ${cl}.conn enter [list ::mtg::OnWrite $cl]
+    }
+}
+proc ::mtg::unwatchWrites {} {
+    foreach cl {c d} {
+        catch {trace remove execution ${cl}.conn enter [list ::mtg::OnWrite $cl]}
+    }
+}
+proc ::mtg::OnWrite {cl cmdline op} {
+    if {[lindex $cmdline 1] ni {write writeImmediate}} return
+    set s [lindex $cmdline 2]
+    if {[dict get $s tag] ne "iq" || ![string match *@tg.example/e2e-* [xsearch $s -get @to]]} return
+    lappend ::mtg::wrote [list $cl [xsearch $s -get @type] [[$cl store] holding]]
+}
+
+# The answers a client gave to the gateway since NAMES were listed.
+proc ::mtg::newAnswers {names} {
+    lmap id [lsort -dictionary [array names ::mtg::Answers]] {
+        if {$id in $names} continue
+        xsearch $::mtg::Answers($id) -get @type
+    }
+}
+
+test mtproto-answers-and-sends-leave-after-the-commit \
+    {a delivery's result, a <send> and a <service> (NotifyLayer at establishment, sent from inside a delivery's burst) are written only once the burst that holds their state is committed} \
+    {*}$::mtg::common -body {
+        ::mtg::watchWrites
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "one"
+        d message send -chat $rjid -body "two"
+        ::mtg::pump
+        ::mtg::unwatchWrites
+        list [lsort -unique [lmap w $::mtg::wrote { lindex $w 2 }]] \
+            [expr {[llength [lsearch -all -index 1 $::mtg::wrote result]] > 2}] \
+            [expr {[llength [lsearch -all -index 1 $::mtg::wrote set]] > 2}]
+    } -result {0 1 1}
+
+test mtproto-a-delivery-whose-commit-fails-is-refused-and-taken-again \
+    {the burst's commit fails under a delivery: the gateway hears internal-server-error, not result, and its redelivery of the same seq is stored} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set id [string range [lindex [split $cjid -] end] 0 end]
+        set before [array names ::mtg::Answers]
+        set ::mtg::failCommits 1
+        [[d store] db] commit_hook {expr {[incr ::mtg::failCommits -1] >= 0}}
+        c message send -chat $cjid -body "kept"
+        ::mtg::pump
+        [[d store] db] commit_hook {}
+        set out [list [::mtg::newAnswers $before] [::mtg::bodies d $rjid]]
+        set s [lindex [::mtg::sent c send] end]
+        set n [dict get $::mtg::Chats $id seq romeo]
+        set before [array names ::mtg::Answers]
+        ::mtg::deliver d $rjid [j message -ns urn:tacky:mtproto-e2e:0 -seq $n \
+            -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
+        ::mtg::pump
+        lappend out [::mtg::newAnswers $before] [::mtg::bodies d $rjid]
+    } -result {error {} result kept}

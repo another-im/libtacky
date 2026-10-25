@@ -503,15 +503,23 @@ snit::type tacky_client {
         # it was to keep are rolled back, and the peer must not hold a
         # message this store does not (the audit of 2026-10-23). The caller
         # hears the error; nothing more is acked on this stream (AckHeld).
-        if {[$store holding] && [CarriesContent $stanza]} {
-            if {[catch {$store settle} err]} {
-                jlog error "write: the burst's commit failed, not sent: $err"
-                set AckHeld 1
-                return -code error -errorcode {TACKY store COMMIT} \
-                    "the store could not save the message: $err"
-            }
-        }
+        if {[CarriesContent $stanza]} { $self Settle write }
         $conn write $stanza
+    }
+
+    # Commit the burst now (a held transaction, DurableSoon), for what must
+    # be on disk before it is said: a message of ours (write), a secret
+    # chat's answer to its gateway (mtproto.tcl). Nothing when no burst is
+    # held. A commit that failed rolled the burst back: nothing more is
+    # acked on this stream (AckHeld) and this raises {TACKY store COMMIT}.
+    method Settle {{who settle}} {
+        if {![$store holding]} return
+        if {[catch {$store settle} err]} {
+            jlog error "$who: the burst's commit failed, not sent: $err"
+            set AckHeld 1
+            return -code error -errorcode {TACKY store COMMIT} \
+                "the store could not save the message: $err"
+        }
     }
 
     # A message with a body or a payload of an encryption (OMEMO's, JET's
