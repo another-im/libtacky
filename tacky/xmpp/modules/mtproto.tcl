@@ -315,6 +315,21 @@ snit::type tacky_mtproto {
                     && ![catch {dict size $text}]} {
                 set c [dict merge $c $text]
             }
+            # The engine's state checked as it comes back (versioned, every
+            # key there): one that is not ends the chat here, as an abort
+            # would, rather than raising inside a delivery later (AUDIT
+            # 2026-10-25 #11).
+            if {[dict get $c engine] ne ""} {
+                set e [::tacky::xmpp::mtproto::restore [dict get $c engine]]
+                if {[dict get $e state] eq "ended" && [dict get $e reason] eq "state"} {
+                    jlog error "mtproto: [dict get $row chat_jid]: its stored state is unreadable; the chat is ended"
+                    dict set c engine ""
+                    dict set c state ended
+                    dict set c reason state
+                } else {
+                    dict set c engine $e
+                }
+            }
             dict set Chats [dict get $row chat_jid] $c
         }
     }

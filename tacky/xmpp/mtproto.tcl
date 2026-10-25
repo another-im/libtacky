@@ -66,6 +66,13 @@
 #       DeleteMessages, FlushHistory
 #   ::tacky::xmpp::mtproto::rekey STATE -> {state data random_id seq_out}
 #       a RequestKey now ({MTPROTO STATE} while an exchange is in flight)
+#   ::tacky::xmpp::mtproto::restore STATE
+#       -> the state as a stored blob gave it back, checked: one of this
+#          version (`v`, 1) with every key `create` makes is answered as it
+#          is (one with no `v` but every key is version 1's); anything else
+#          (not a dict, a key missing, a later version) fails closed: every
+#          key of a fresh state, the secrets empty, `state` ended and
+#          `reason` state, so `receive` drops what comes (never raises)
 #   ::tacky::xmpp::mtproto::describe STATE
 #       -> dict: state role layer (the layer written) peer_layer key_hash fp
 #          exchange use_in use_out seq_in seq_out ttl key_created reason
@@ -683,7 +690,7 @@ proc ::tacky::xmpp::mtproto::create {args} {
     }
     lassign [::tacky::crypto::mtproto::dh_keypair $p $g $random] a ga
     set xout [expr {$role eq "creator" ? 1 : 0}]
-    return [dict create \
+    return [dict create v $::tacky::xmpp::mtproto::STATE_VERSION \
         role $role state [expr {$role eq "creator" ? "requested" : "offered"}] \
         reason "" p $p g $g a $a g_a $ga peer_value $peer \
         key "" fp 0 key_hash "" key_created 0 use_in 0 use_out 0 \
@@ -693,6 +700,45 @@ proc ::tacky::xmpp::mtproto::create {args} {
         layer_mine $LAYER layer_peer $LAYER_START layer_told 0 \
         seq_out_next $xout seq_in_expected [expr {1 - $xout}] in_last -1 \
         outbox {} held {} gap_since 0 gap_end -1 seen {} ttl 0]
+}
+
+# The state's format: `v` and every key below, with what a fresh state
+# holds (AUDIT 2026-10-25 #11). A new key is a new version.
+set ::tacky::xmpp::mtproto::STATE_VERSION 1
+set ::tacky::xmpp::mtproto::STATE_DEFAULTS {
+    role "" state ended reason "" p "" g 0 a "" g_a "" peer_value ""
+    key "" fp 0 key_hash "" key_created 0 use_in 0 use_out 0
+    prev_key "" prev_fp 0 new_seen 0
+    future_key "" future_fp 0 exchange_id 0 exchange_a "" exchange_g ""
+    exchange_role "" rekey_fail 0
+    layer_mine 0 layer_peer 0 layer_told 0
+    seq_out_next 0 seq_in_expected 0 in_last -1
+    outbox {} held {} gap_since 0 gap_end -1 seen {} ttl 0
+}
+
+proc ::tacky::xmpp::mtproto::restore {st} {
+    variable STATE_VERSION
+    variable STATE_DEFAULTS
+    variable LAYER
+    variable LAYER_START
+    if {![catch {dict size $st}]} {
+        set ok [expr {[dict getdef $st v 1] eq $STATE_VERSION}]
+        foreach k [dict keys $STATE_DEFAULTS] {
+            if {![dict exists $st $k]} { set ok 0; break }
+        }
+        if {$ok} {
+            dict set st v $STATE_VERSION
+            return $st
+        }
+        set role [dict getdef $st role ""]
+        set keyHash [dict getdef $st key_hash ""]
+    } else {
+        set role ""
+        set keyHash ""
+    }
+    # Fails closed: no secret kept, nothing sent or opened again.
+    dict merge $STATE_DEFAULTS [dict create v $STATE_VERSION role $role \
+        key_hash $keyHash layer_mine $LAYER layer_peer $LAYER_START reason state]
 }
 
 proc ::tacky::xmpp::mtproto::Establish {st key now} {

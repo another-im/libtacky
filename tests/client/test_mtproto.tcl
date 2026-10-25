@@ -1335,3 +1335,25 @@ test mtproto-one-file-id-in-two-chats-keeps-two-keys \
             [dict get $fA chat_jid] [expr {[dict get $fA key] eq $keyA}] \
             [dict get $fB chat_jid] [expr {[dict get $fB key] ne $keyA}]
     } -result {1 1 juliet@tg.example/e2e-7001 1 juliet@tg.example/e2e-7002 1}
+
+test mtproto-a-chat-whose-stored-state-is-unreadable-is-ended-on-load \
+    {AUDIT 2026-10-25 #11: a chat whose stored engine state lacks a key is ended (reason state) as the store is read, its secrets dropped; its next delivery is answered, never an internal error from inside the engine} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set v [d mtproto info vars Chats]
+        dict set $v $rjid engine [dict remove [dict get [set $v] $rjid engine] held]
+        d mtproto Save $rjid
+        set $v [dict create]
+        d mtproto LoadChats
+        set st [d mtproto state -chat $rjid]
+        set before [array names ::mtg::Answers]
+        c message send -chat $cjid -body "after"
+        ::mtg::pump
+        set a [lmap id [array names ::mtg::Answers] {
+            if {$id in $before} continue
+            set ::mtg::Answers($id)
+        }]
+        list [dict get $st state] [dict get $st reason] \
+            [lmap x $a { xsearch $x error not-owner -get tag }]
+    } -result {ended state not-owner}
