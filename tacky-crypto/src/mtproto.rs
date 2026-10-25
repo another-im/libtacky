@@ -8,8 +8,10 @@
 //! so the caller stores it anyway and passes it to every call. The one
 //! object is [`Ige`], a streaming cipher for files, which wipes its state
 //! when dropped. Every secret this module makes on its way (the private
-//! exponent, the shared key, the message's AES key and IV, a plaintext) is
-//! in a buffer that is zeroed when it goes.
+//! exponent, the shared key and its Montgomery form, the message's AES key
+//! and IV, a plaintext) is in a buffer that is zeroed when it goes; what
+//! crypto-bigint's exponentiation keeps in its own stack frames while it
+//! runs is beyond this module's reach.
 //!
 //! - [`dh_check`]: the server's `p` and `g` and a peer's `g_a` or `g_b`, as
 //!   /mtproto/security_guidelines asks: p a safe 2048-bit prime, g one of 2
@@ -220,7 +222,10 @@ pub fn dh_agree(p: &[u8; KEY_LEN], a: &[u8; KEY_LEN], peer: &[u8]) -> Result<Zer
     let params = safe_prime(p)?;
     let peer = peer_value(p, peer)?;
     let exponent = Zeroizing::new(Int::from_be_slice(a));
-    let shared = Zeroizing::new(MontyForm::new(&peer, params).pow(&exponent).retrieve());
+    // The Montgomery form of g^ab is the shared key too: wiped on its drop
+    // as the retrieved value is (MontyForm is Zeroize, not ZeroizeOnDrop).
+    let monty = Zeroizing::new(MontyForm::new(&peer, params).pow(&exponent));
+    let shared = Zeroizing::new(monty.retrieve());
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
     to_bytes(&shared, &mut key);
     Ok(key)
