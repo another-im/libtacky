@@ -30,7 +30,8 @@
 # WHAT IS HERE: the same backend the desktop archive carries. LibreSSL, the
 # Rust FFI archive (tacky-core: the keyring and the stream core), tacky-crypto's
 # (what the tacky::crypto package and SQLCipher's provider call) and the OMEMO
-# ratchet's (tacky-omemo with its own tacky-crypto). The store itself is the
+# ratchet's (tacky-omemo with its own tacky-crypto), and Olm and Megolm's
+# (tacky-olm, over vodozemac). The store itself is the
 # sqlite3 Tcl package, which the Makefile's android-lib compiles from the
 # shared amalgamation (see SQLCIPHER_BUILD below).
 #
@@ -100,6 +101,7 @@ A_PREFIX    := $(A_OUT)/prefix
 # its own Cargo.lock (deps.mk says why), so this names tacky-core's own manifest.
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
+TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -138,8 +140,11 @@ A_TACKY_CRYPTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_crypt
 # above, since it is one CARGO_TARGET_DIR now, not a tree of its own.
 A_OMEMO_TARGET_DIR ?= $(A_CARGO_TARGET_DIR)
 A_OMEMO := $(A_OMEMO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_omemo.a
+# Olm and Megolm (tacky-olm, over vodozemac), a workspace of its own too,
+# always release, in the same target tree.
+A_OLM := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_olm.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO)
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO) $(A_OLM)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -242,6 +247,10 @@ $(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
+$(A_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
 # ANDROID_DOCKER=0 because we are already inside the image that carries the NDK.
@@ -265,6 +274,7 @@ libtacky-android: android-deps
 	    ANDROID_RUST_FFI=$(A_RUST_FFI) \
 	    ANDROID_CRYPTO_A=$(A_TACKY_CRYPTO) \
 	    ANDROID_OMEMO_A=$(A_OMEMO) \
+	    ANDROID_OLM_A=$(A_OLM) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

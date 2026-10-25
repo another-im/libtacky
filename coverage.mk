@@ -57,6 +57,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
 	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
+	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
@@ -86,7 +87,9 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/omemo/tests/test_omemo.tcl $(COV_DIR)/ext/omemo && \
-	$(FAULT_RUN) $(abspath $(EXT_SRC))/omemo/tests/test_omemo_faults.tcl $(COV_DIR)/ext/omemo
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/omemo/tests/test_omemo_faults.tcl $(COV_DIR)/ext/omemo && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/olm/tests/test_olm.tcl $(COV_DIR)/ext/olm $(abspath $(TACKY_DIR))/tests/client/fixtures/matrix && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/olm/tests/test_olm_faults.tcl $(COV_DIR)/ext/olm
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).

@@ -45,7 +45,7 @@ Coverage (`coverage`): Rust and C count lines, Tcl counts procedures (a
 procedure is covered when any suite called it). The inputs:
 
   rust/summary.json   `llvm-cov export` over every test binary of the
-                      four crates (coverage-rust), or tools/cov-union.py's
+                      five crates (coverage-rust), or tools/cov-union.py's
                       union of that and the suites' profile (coverage-all)
   c/<ext>.gcov.txt    gcov's per-file summaries for one extension or library
   tcl/<suite>.tsv     one line per tacky/ procedure per suite: file, name,
@@ -275,6 +275,11 @@ COMPONENTS = [
         'C++': '`tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame '
                'stream writer',
     }, ('tacky/media/', 'ext/media/', 'tacky-media/')),
+    ('olm', {
+        'C': "`ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's",
+        'Rust': '`tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix\'s end-to-end '
+                'encryption over vodozemac, with a C ABI',
+    }, ('ext/olm/', 'tacky-olm/')),
     ('omemo', {
         'C': "`ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's",
         'Rust': '`tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and '
@@ -527,6 +532,7 @@ FAMILIES = [
     ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-crypto', re.compile(r'^tacky-crypto/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-omemo', re.compile(r'^tacky-omemo/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-olm', re.compile(r'^tacky-olm/.*\.rs$'), RUST_CASE),
     ('Tcl extensions (ext/*)',
      re.compile(r'^ext/[^/]+/tests/.*\.tcl$'),
      TCL_CASE),
@@ -576,6 +582,7 @@ CRATES = [  # (name, path prefix relative to ROOT)
     ('tacky-core', 'tacky-core/src/'),
     ('tacky-crypto', 'tacky-crypto/src/'),
     ('tacky-omemo', 'tacky-omemo/src/'),
+    ('tacky-olm', 'tacky-olm/src/'),
 ]
 
 
