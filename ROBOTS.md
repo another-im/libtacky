@@ -1045,7 +1045,7 @@ forget`, a declined room invite's chat, and a Telegram secret chat's
 clearing, FlushHistory, deleted history and `mtproto forget`) moves the rows to `message_archive`
 (messagestore `clearChat`/`archived`). Off (`0`): a correction overwrites, a
 retraction leaves only the tombstone and message.tcl `Retract` uncaches its
-files, `clearChat` deletes (`ClearDelete`). Turning it off purges
+files, `clearChat` deletes (`ClearDelete`). Turning it off purges, at once and with no undo (the schema's setting doc says so plainly; the host confirms with the user, libtacky does not ask)
 (`purgeKept`: revisions, archived rows, files only a kept form named) in
 every loaded account (client.tcl `SettingChanged` -> message `PurgeKept`),
 and each client sweeps its own store as it starts (message `SweepKept`,
