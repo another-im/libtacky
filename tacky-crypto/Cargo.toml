@@ -16,7 +16,7 @@
 
 [package]
 name = "tacky-crypto"
-description = "libtacky's cryptographic primitives: digests, HMAC, HKDF, PBKDF2, AES in CBC, CTR and GCM, X25519 and the Ed25519 to X25519 conversion, and OTR version 3's keys, DSA and SMP, with a C ABI"
+description = "libtacky's cryptographic primitives: digests, HMAC, HKDF, PBKDF2, AES in CBC, CTR and GCM, X25519 and the Ed25519 to X25519 conversion, OTR version 3's keys, DSA and SMP, and MTProto 2.0's end-to-end encryption (Telegram secret chats), with a C ABI"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
@@ -59,8 +59,9 @@ ghash = { version = "0.5", default-features = false, features = ["zeroize"] }
 polyval = { version = "0.6", default-features = false, features = ["zeroize"] }
 # OTR (src/otr): the group arithmetic in constant time (Montgomery
 # multiplication, fixed-window exponentiation, full-width reductions) for
-# the D-H keys, SMP and DSA's x and k; crypto-primes for DSA's domain
-# parameters, which are public; rand_core's OsRng is the generator
+# the D-H keys, SMP and DSA's x and k, and for MTProto's D-H (src/mtproto.rs);
+# crypto-primes for DSA's domain parameters and MTProto's safe-prime check
+# of the server's p, both public; rand_core's OsRng is the generator
 # crypto-primes takes.
 crypto-bigint = { version = "0.6", default-features = false, features = ["zeroize", "rand_core"] }
 crypto-primes = { version = "0.6", default-features = false }
@@ -71,6 +72,11 @@ hkdf = "0.12"
 # `reset`: an HMAC is finished in place (FixedOutputReset), so its state
 # never leaves the box src/hash.rs zeroes before freeing it.
 hmac = { version = "0.12", features = ["reset"] }
+# MD5 for one thing only: the key fingerprint of a Telegram secret chat's
+# encrypted file (src/mtproto.rs, file_fingerprint), md5(key || iv) folded
+# to 32 bits, which the protocol fixes; nothing here relies on MD5 for
+# collision resistance.
+md-5 = "0.10"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"

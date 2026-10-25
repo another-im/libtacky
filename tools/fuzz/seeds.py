@@ -231,6 +231,29 @@ def keyring_crypto():
     for step, count in ((3, 6), (4, 11), (5, 8), (6, 3)):
         put("tacky-crypto", "crypto_otr", f"smp-{step - 2}", bytes([step]) + struct.pack(">I", count) + b"".join(mpi(gx + i) for i in range(count)))
 
+    # crypto_mtproto: [op] data -- messages under the vectors' key
+    # (tacky-crypto/tests/mtproto/vectors.txt, gen.py's: genuine ones and
+    # forged framing), the D-H checks over Telegram's prime and RFC 3526's,
+    # and IGE fed in pieces.
+    vectors = {}
+    with open(os.path.join(ROOT, "tacky-crypto", "tests", "mtproto", "vectors.txt")) as f:
+        for line in f:
+            kind, name, *fields = line.split()
+            vectors[(kind, name)] = {k: (v if k in ("fp", "g", "x", "verdict") else bytes.fromhex(v))
+                                     for k, v in (w.split("=", 1) for w in fields)}
+    for kind, name in (("seal", "x0-text-pad79"), ("seal", "x8-layer-pad28"), ("seal", "x0-long-pad1024"),
+                       ("forged", "pad11"), ("forged", "past-end"), ("forged", "pad1024")):
+        v = vectors[(kind, name)]
+        op = b"\x00" if v["x"] == "0" else b"\x01"
+        put("tacky-crypto", "crypto_mtproto", f"open-{kind}-{name}", op + v["out"])
+    dh = vectors[("dh", "telegram-g3")]
+    put("tacky-crypto", "crypto_mtproto", "dh-telegram", b"\x02\x03" + dh["p"] + dh["ga"])
+    put("tacky-crypto", "crypto_mtproto", "dh-bad-peer", b"\x02\x03" + dh["p"] + b"\x01")
+    modp = vectors[("prime", "modp2048-g2")]["p"]
+    put("tacky-crypto", "crypto_mtproto", "dh-modp", b"\x02\x02" + modp + (1 << 1984).to_bytes(256, "big"))
+    put("tacky-crypto", "crypto_mtproto", "dh-notsafe", b"\x02\x02" + vectors[("prime", "notsafe-g2")]["p"])
+    put("tacky-crypto", "crypto_mtproto", "ige-pieces", b"\x03\x03\x10\x05\x20" + bytes(range(80)))
+
 
 # ---- tacky-media --------------------------------------------------------------
 

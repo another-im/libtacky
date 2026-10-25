@@ -5,7 +5,8 @@ bytes-out crypto calls as the package `tacky::crypto`, commands
 `tacky::crypto::*`. Until 2026-10-07 it was the package `tackycrypto` with
 the commands `tackycrypto::*` and errorcodes `{ATCL tackycrypto ...}`, the
 name and the commands it had over LibreSSL's libcrypto; the calls are
-unchanged. No handles, no state, no
+unchanged. No state but a few handles (OTR's objects in
+`tacky::crypto::otr::*`, the IGE cipher of `tacky::crypto::mtproto::*`), no
 JSON: a Tcl byte array is the whole marshalling layer.
 
 ```tcl
@@ -76,6 +77,66 @@ if {[tacky::crypto::equal $t $expected]} { ... }            ;# constant time
   time that depends on their lengths alone and not on where they differ: for
   comparing a MAC, a SCRAM server signature or any other secret-derived
   value. Strings of different lengths are unequal.
+
+### MTProto 2.0 end-to-end encryption
+
+Telegram's secret chats (core.telegram.org/api/end-to-end), over
+tacky-crypto's `mtproto` module: the commands a secret chat's protocol
+needs, the shared key stored by the caller and passed to every call. `P`,
+`A`, every D-H value and `KEY` are 256 bytes big-endian; `X` is 0 for what
+the chat's creator sends and 8 for the other side's (the sender's, for
+`open`); fingerprints are decimal integers.
+
+```tcl
+tacky::crypto::mtproto::dh_check $p $g ?$peer?          ;# 1, or CRYPTO with the reason
+lassign [tacky::crypto::mtproto::dh_keypair $p $g $random] a ga
+set key [tacky::crypto::mtproto::dh_agree $p $a $gb]
+set fp  [tacky::crypto::mtproto::key_fingerprint $key]  ;# int64
+set msg [tacky::crypto::mtproto::seal $key $x $tl]      ;# msg_key(16) || ciphertext
+set tl  [tacky::crypto::mtproto::open $key $x $msgKey $ciphertext]
+set h   [tacky::crypto::mtproto::ige_new $fileKey $fileIv encrypt]   ;# igeN
+set ct  [tacky::crypto::mtproto::ige_update $h $piece]  ;# whole 16-byte blocks
+tacky::crypto::mtproto::ige_free $h
+set ffp [tacky::crypto::mtproto::file_fingerprint $fileKey $fileIv]  ;# int32
+```
+
+- `dh_check P G ?PEER?` -- security_guidelines' checks: P a safe prime
+  (P and (P-1)/2 prime) of exactly 2048 bits, G one of 2 to 7 with its
+  condition on P, and PEER (a `g_a` or `g_b`, at most 256 bytes) in
+  [2^1984, P - 2^1984]. 1, or a `CRYPTO` error saying which: "p is not a
+  safe prime", "g 8 is not one of 2 to 7", "g 5 needs p mod 5 in {1,4}"
+  (each g's condition so), "peer value out of range". Telegram's known
+  good prime is built in; another P is tested once and remembered (the
+  last eight) for the process.
+- `dh_keypair P G RANDOM` -- `{A GA}`: A is 256 bytes from the operating
+  system XOR RANDOM (messages.dhConfig's `random`, 256 bytes), GA = G^A mod
+  P, always in the range a peer accepts. P and G are checked as `dh_check`
+  does. A is the secret to keep until the key is agreed.
+- `dh_agree P A PEER` -- the shared key PEER^A mod P, zero-padded to 256
+  bytes; `CRYPTO` "p is not a safe prime" or "peer value out of range".
+- `key_fingerprint KEY` -- the last 8 bytes of SHA-1(KEY) as a
+  little-endian int64.
+- `seal KEY X TL` -- a TL object (without its length prefix) sealed:
+  `msg_key || AES-256-IGE(length || TL || padding)`, the padding random (16
+  to 79 bytes), the message key and the AES key and IV MTProto 2.0's. On
+  the wire it follows the key's fingerprint.
+- `open KEY X MSGKEY CIPHERTEXT` -- the TL object back. The message key is
+  compared in constant time, the length prefix must leave 12 to 1024 bytes
+  of padding; every failure is the one `CRYPTO` error "message key
+  mismatch".
+- `ige_new KEY IV encrypt|decrypt` / `ige_update H BYTES` / `ige_free H` --
+  AES-256-IGE for a file in pieces, KEY and IV 32 bytes (the IV `c_0 ||
+  p_0`), each piece whole 16-byte blocks (an `ARG` error otherwise), the
+  chain running across calls. The handle (`igeN`) is this interpreter's,
+  wiped when freed or when the interpreter goes; an unknown one is
+  `BAD_HANDLE`.
+- `file_fingerprint KEY IV` -- md5(KEY || IV), bytes 0..4 XOR bytes 4..8, as
+  a little-endian int32: an encrypted file's `key_fingerprint`.
+
+A wrong length (P, A, RANDOM, KEY, MSGKEY, the IGE key or IV) or an X other
+than 0 or 8 is an `ARG` error. The vectors the suite checks are an
+independent implementation's (tests/client/fixtures/mtproto/gen.py:
+hashlib, tgcrypto and Python's integers).
 
 Errors raise with `-errorcode {TACKY tacky::crypto <code> <NAME>}`, NAME one of
 `ARG` (1), `CRYPTO` (2), `NOTFOUND` (3). Every `CRYPTO` error leaves no bytes
