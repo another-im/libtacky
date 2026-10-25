@@ -231,7 +231,9 @@ snit::type tacky_media {
 
     # The webrtc backend is compiled in when its library is where it is
     # looked for (a bare name is the dynamic linker's to find, as on
-    # Android, and counts as there) and the binding that opens it is here;
+    # Android, and counts as there; on Windows only an absolute path is
+    # loaded, never one found on PATH or in the current directory: media.c)
+    # and the binding that opens it is here;
     # loading it registers it over that binding (tacky::media::native).
     method WebrtcPath {} {
         set path $options(-webrtc-lib)

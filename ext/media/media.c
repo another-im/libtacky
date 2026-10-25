@@ -149,7 +149,19 @@ dlopen(const char *path, int flags)
     for (int i = 0; i < n; i++) {
         if (wide[i] == L'/') wide[i] = L'\\';
     }
-    h = LoadLibraryW(wide);
+    /* An absolute path only (a drive's X:\ or a UNC \\server\), loaded
+     * with the DLL's own directory and the system's for what it needs
+     * itself: never the current directory or PATH, which LoadLibraryW
+     * searches for a bare name or a relative one (AUDIT 2026-10-25 #29). */
+    if (!((n > 3 && ((wide[0] >= L'A' && wide[0] <= L'Z') || (wide[0] >= L'a' && wide[0] <= L'z'))
+           && wide[1] == L':' && wide[2] == L'\\')
+          || (n > 2 && wide[0] == L'\\' && wide[1] == L'\\'))) {
+        Tcl_Free((char *) wide);
+        DlSetError("the library path is not absolute");
+        return NULL;
+    }
+    h = LoadLibraryExW(wide, NULL,
+                       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (h == NULL) DlSetError(path);
     Tcl_Free((char *) wide);
     return (void *) h;
