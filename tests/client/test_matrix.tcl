@@ -13,9 +13,6 @@ package require tacky::testhelpers
 package require tacky::matrixolmstandin
 package require tacky::olm
 package require tacky::xmpp::matrix
-# DEBUG-HOOK
-if {[info exists ::env(MX_MATCH)]} { ::tcltest::configure -match $::env(MX_MATCH) }
-if {[info exists ::env(MX_DEBUG)]} { jlog configure -defaultlevel $::env(MX_DEBUG) }
 
 namespace eval ::mxg {
     variable NS urn:tacky:matrix-e2e:0
@@ -1191,3 +1188,88 @@ test matrix-wire-methods-answer \
             [::mxg::code {c matrix state -jid romeo@montague.lit}] [::mxg::code {c matrix sas_match -txn nope}] \
             [::mxg::code {c matrix pull -event Nope}]
     } -result {2 2 1 {MATRIX NO_CHAT} {MATRIX NO_SAS} {MATRIX ARG}}
+
+# Bob's side of an in-room verification in the DM: what c sends in the room
+# (Megolm, read by his phone) into his engine, his answers as his own room
+# events.
+proc ::mxg::sasBobRoom {room} {
+    upvar #0 ::mxg::SeenReads seen
+    if {![info exists seen]} { set seen 0 }
+    set moved 1
+    while {$moved} {
+        set moved 0
+        ::mxg::pump
+        set reads [::mxg::peer::read BOBPHONEAA]
+        foreach g [lrange $reads $seen end] {
+            incr seen
+            lassign $g type content evid
+            set msgtype [::mxg::M jval $content msgtype]
+            if {$type eq "m.room.message" && $msgtype eq "m.key.verification.request"} {
+                set ::mxg::B [::mxg::M sas new responder room $evid \
+                    [dict create user $::mxg::BOB device BOBPHONEAA] \
+                    [dict create user $::mxg::ME device [::mxg::M jval $content from_device]] [clock milliseconds]]
+                set r [::mxg::M sas ready $::mxg::B]
+            } elseif {[string match m.key.verification.* $type]} {
+                set r [::mxg::M sas receive $::mxg::B $type $content [clock milliseconds]]
+            } else {
+                continue
+            }
+            set moved 1
+            set ::mxg::B [dict get $r state]
+            foreach o [dict get $r out] {
+                lassign $o t c
+                ::mxg::peer::sayContent BOBPHONEAA $room $t $c [::mxg::peer::outbound BOBPHONEAA $room]
+            }
+        }
+    }
+}
+
+test matrix-sas-in-the-dm-verifies-the-user \
+    {verify_user without -device: the request is an m.room.message in the DM (Megolm), every step relates to its event id; at the emoji both agree, and the MACs make bob's device verified} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        set room [lindex [dict keys $::mxg::Rooms] 0]
+        set s [c matrix verify_user -mxid $::mxg::BOB]
+        set txn [dict get $s txn]
+        set ::mxg::SeenReads 0
+        ::mxg::sasBobRoom $room
+        set ev [::mxg::last matrix <Sas>]
+        set ours [lmap e [dict get $ev -emoji] { dict get $e emoji }]
+        set theirs [lmap i [dict get $::mxg::B emoji] { lindex $::tacky_calls::SAS_EMOJI $i 0 }]
+        set out [list [dict get $ev -stage] [dict get $ev -device] [expr {$ours eq $theirs && [llength $ours] == 7}]]
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        foreach o [dict get $r out] {
+            ::mxg::peer::sayContent BOBPHONEAA $room {*}$o [::mxg::peer::outbound BOBPHONEAA $room]
+        }
+        ::mxg::sasBobRoom $room
+        set d [lindex [lmap x [c matrix devices -mxid $::mxg::BOB] { if {[dict get $x device_id] ne "BOBPHONEAA"} continue; set x }] 0]
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [dict get $d trust] \
+            [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {keys BOBPHONEAA 1 done verified 1}
+
+test matrix-a-room-event-is-opened-for-the-room-path \
+    {decryptRoom (muc.tcl's hook) opens a room's Megolm groupchat event to its plaintext, keeping the room's occupant from; a plain groupchat stanza passes unchanged} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set rjid !abc%matrix.org@mx.example
+        set room [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "to the room"]]]]]
+        set me [::mxg::peer::id BOBPHONEAA]
+        set ev [::mxg::M megolm_event [dict get $me curve25519] BOBPHONEAA [::tacky::olm group id $g] $ct]
+        set st [j message -type groupchat -from $rjid/bob:matrix.org -to [::mxg::full c] -id g1 {
+            j body -body "Encrypted message (Matrix)"
+            j event -ns $::mxg::NS -type m.room.encrypted -id {$r9} -room $room -sender $::mxg::BOB \
+                -body [::mxg::M jtext $ev]
+        }]
+        set n [c matrix decryptRoom $rjid $st]
+        set plain [j message -type groupchat -from $rjid/bob:matrix.org -to [::mxg::full c] { j body -body hi }]
+        list [xsearch $n body -get body] [xsearch $n -get @from] [xsearch $n origin-id -get @id] \
+            [dict get $n matrix_decrypted] [expr {[c matrix decryptRoom $rjid $plain] eq $plain}]
+    } -result {{to the room} !abc%matrix.org@mx.example/bob:matrix.org {$r9} 1 1}

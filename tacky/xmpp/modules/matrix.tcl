@@ -1049,7 +1049,9 @@ snit::type tacky_matrix {
         set item [dict create tag $tag xml [::tacky::core::xml::write $child]]
         $store commit [list [$self PutOp inbox/[format %020d $seq] $item] [$self PutOp seq $seq]]
         $client iq respond -for $stanza
-        after idle [mymethod Work]
+        # Worked through at once: a room key the gateway queued before the
+        # room event it opens is in place when that event comes.
+        $self Work
     }
 
     # The taken items, oldest first, one at a time.
