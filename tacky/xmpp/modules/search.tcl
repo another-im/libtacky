@@ -55,6 +55,33 @@
 #       to chat with (bare, normalised); an answer outside the gateway's
 #       domain is refused.
 #
+#   tacky gateway registration -acc $acc -jid $service -command $cb ?-onerror $ecb?
+#       XEP-0077's get towards a service (a gateway, XEP-0100 4.1): what
+#       registering there asks, or that the account is registered.
+#       {registered 0|1 instructions T form F media {var {type data}} url U}:
+#       registered is 1 when the answer carries <registered/> (XEP-0077 3.2,
+#       XEP-0100 4.2); form is the service's data form, else its legacy
+#       fields made into one (legacy 1), left out when it asks nothing;
+#       media the XEP-0231 images its fields name (a gateway's QR code),
+#       decoded and checked against their cid; url an XEP-0066 redirect.
+#   tacky gateway register -acc $acc -jid $service -form $form ?-values {var val ..}? \
+#         -command $cb ?-onerror $ecb?
+#       XEP-0077's set: the form as `registration` gave it, filled from
+#       -values, sent back as it came (a data form, or the legacy elements).
+#       A result is {registered 1}; then, for a gateway (disco identity
+#       category gateway), XEP-0100 4.1 steps 10 and 11: the gateway is
+#       added to the roster and its presence asked for, and its subscribe
+#       is approved ahead (RFC 6121 3.4 pre-approval, else when it comes).
+#       An error that carries the next form in its query (XEP-0077 3.3's
+#       shape: a service whose registration takes more than one round,
+#       such as a login code sent once the first form is in) is
+#       {registered 0 form F media M instructions T error E}, E the
+#       error's text; any other error reaches -onerror.
+#   tacky gateway unregister -acc $acc -jid $service -command $cb ?-onerror $ecb?
+#       XEP-0077 3.2's <remove/>; on the result, for a gateway, XEP-0100
+#       4.3 step 6: the gateway's roster item and its users' (every item at
+#       the gateway's domain) are removed. Answers "".
+#
 #   tacky listen search <Services> -acc $acc
 #       -services {...}   the discovered list, after every discovery.
 
@@ -497,5 +524,162 @@ snit::type tacky_search {
             return
         }
         if {$command ne ""} { {*}$command $out }
+    }
+
+    # -- XEP-0077 towards a service: a gateway's registration (XEP-0100 4) --
+    #
+    # The header has the contract. The form parsing and the answer's shape
+    # are forms.tcl's, shared with an account's registration (register.tcl).
+
+    typevariable NS_REGISTER jabber:iq:register
+    typevariable NS_BOB urn:xmpp:bob
+
+    method gateway_registration {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set gw [dict get $args -jid]
+        $client iq request -type get -to $gw -payload [j query -ns $NS_REGISTER] \
+            -command [mymethod OnRegistration $opts(-command) $opts(-onerror)]
+    }
+
+    method OnRegistration {command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            $self Fail $onerror $stanza "The service does not register accounts"
+            return
+        }
+        set q [xsearch $stanza query -ns $NS_REGISTER -get node]
+        if {$q eq ""} {
+            $self Fail $onerror "" "The service answered without a registration form"
+            return
+        }
+        if {$command ne ""} { {*}$command [$self RegistrationOf $stanza $q] }
+    }
+
+    # {registered instructions form media url} of a jabber:iq:register
+    # query; form left out when it asks nothing.
+    method RegistrationOf {stanza q} {
+        set out [dict create registered [expr {[xsearch $q registered -get node] ne ""}] \
+            instructions [string trim [xsearch $q instructions -get body]] media {} \
+            url [string trim [xsearch $q x -ns jabber:x:oob url -get body]]]
+        set legacy [expr {[xsearch $q x -ns $NS_DATA -get node] eq ""}]
+        set form [::tacky::forms::parse [::tacky::forms::fromRegister $q]]
+        if {![llength [dict get $form fields]]} { return $out }
+        if {$legacy} { dict set form legacy 1 }
+        if {[dict get $out instructions] eq "" && [dict exists $form instructions]} {
+            dict set out instructions [dict get $form instructions]
+        }
+        dict set out form $form
+        # Inline images the form names by cid (a QR code), inside the query
+        # or beside it in the iq: only bytes that hash to their cid, capped.
+        set mediaFields [::tacky::forms::mediaMap $form]
+        set media {}
+        foreach d [concat [xsearch $q data -ns $NS_BOB] [xsearch $stanza data -ns $NS_BOB]] {
+            set cid [xsearch $d -get @cid]
+            if {![dict exists $mediaFields $cid]} continue
+            if {[catch {::tacky::bob::check $cid [dict get $d body] [form_media_max]} bytes]} {
+                jlog warn "gateway registration: <data cid='$cid'> dropped: $bytes"
+                continue
+            }
+            dict set media [dict get $mediaFields $cid] \
+                [dict create type [xsearch $d -get @type] data [binary encode base64 $bytes]]
+        }
+        dict set out media $media
+        return $out
+    }
+
+    method gateway_register {args} {
+        array set opts {-command "" -onerror "" -values {}}
+        array set opts $args
+        set gw [jid norm [dict get $args -jid]]
+        set form [::tacky::forms::apply [dict get $args -form] $opts(-values)]
+        set why [::tacky::forms::validate $form]
+        if {$why ne ""} { error "gateway register: $why" }
+        $client iq request -type set -to $gw -payload [::tacky::forms::toRegister $form] \
+            -command [mymethod OnRegister $gw $opts(-command) $opts(-onerror)]
+    }
+
+    method OnRegister {gw command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} {
+            $self Linked $gw
+            if {$command ne ""} { {*}$command [dict create registered 1] }
+            return
+        }
+        # XEP-0077 3.3's shape: the next form in the error's query.
+        set q [xsearch $stanza query -ns $NS_REGISTER -get node]
+        if {$q ne ""} {
+            set next [$self RegistrationOf $stanza $q]
+            if {[dict exists $next form]} {
+                dict set next registered 0
+                dict set next error [stanza_error_text $stanza]
+                if {$command ne ""} { {*}$command $next }
+                return
+            }
+        }
+        $self Fail $onerror $stanza "The service refused the registration"
+    }
+
+    # XEP-0100 4.1 steps 10 and 11, once registered with a gateway (here or
+    # by its ad-hoc register command, adhoc.tcl): the gateway in the roster
+    # with its presence asked for, and its own subscribe approved ahead.
+    # Nothing for a service that is no gateway.
+    method Linked {gw} {
+        if {[$client kind] ne "client"} return
+        $self IfGateway $gw [mymethod LinkedGateway $gw]
+    }
+
+    # {*}$yes when $gw is a gateway: by the domain's discovery when it
+    # listed $gw, else by asking it (roster IfGateway).
+    method IfGateway {gw yes} {
+        set svc [$self Service $gw]
+        if {$svc ne ""} {
+            foreach id [dict get $svc identities] {
+                if {[dict getdef $id category ""] eq "gateway"} { {*}$yes; return }
+            }
+            if {[dict get $svc category] eq "gateway"} { {*}$yes }
+            return
+        }
+        $client roster IfGateway $gw $yes {}
+    }
+
+    method LinkedGateway {gw} {
+        $client roster Expect -jid $gw
+        if {[$client roster subscription -jid $gw] in {to both}} return
+        set svc [$self Service $gw]
+        set nameArgs {}
+        if {$svc ne "" && [dict get $svc name] ne ""} { lappend nameArgs -name [dict get $svc name] }
+        $client roster add -jid $gw {*}$nameArgs
+    }
+
+    method gateway_unregister {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set gw [jid norm [dict get $args -jid]]
+        $client iq request -type set -to $gw -payload [j query -ns $NS_REGISTER { j remove }] \
+            -command [mymethod OnUnregister $gw $opts(-command) $opts(-onerror)]
+    }
+
+    method OnUnregister {gw command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            $self Fail $onerror $stanza "The service did not remove the registration"
+            return
+        }
+        $self Unlinked $gw
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # XEP-0100 4.3 step 6: the gateway and its users leave the roster.
+    method Unlinked {gw} {
+        if {[$client kind] ne "client"} return
+        $self IfGateway $gw [mymethod UnlinkedGateway $gw]
+    }
+
+    method UnlinkedGateway {gw} {
+        foreach item [$client roster get] {
+            set j [dict get $item jid]
+            set at [string first @ $j]
+            if {$j eq $gw || ($at > 0 && [string range $j $at+1 end] eq $gw)} {
+                $client roster remove -jid $j
+            }
+        }
     }
 }

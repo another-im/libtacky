@@ -317,13 +317,10 @@ snit::type tacky_adhoc {
     # for a service the discovery walk knows as a gateway; anything else's
     # `register` command is its own business. A component has no roster.
     method GatewayRegistered {service} {
+        # XEP-0100 4.1's roster steps, as after a jabber:iq:register one
+        # (search.tcl Linked); a component has no roster.
         if {[$client kind] ne "client"} return
-        set svc [$client search Service $service]
-        if {$svc eq "" || [dict get $svc category] ne "gateway"} return
-        if {[$client roster subscription -jid $service] in {to both}} return
-        set nameArgs {}
-        if {[dict get $svc name] ne ""} { lappend nameArgs -name [dict get $svc name] }
-        $client roster add -jid $service {*}$nameArgs
+        $client search Linked $service
     }
 
     # The refusal as one line of text: the server's <text/> when it sent

@@ -35,6 +35,13 @@
 #   ::tacky::forms::validate FORM       -> one line per problem, "" when none
 #   ::tacky::forms::restore OLD NEW     -> NEW with OLD's values in its empty fields
 #   ::tacky::forms::mediaMap FORM       -> {cid var ..} of the fields with media
+#   ::tacky::forms::fromRegister QUERY  -> the <x> of a jabber:iq:register query
+#                                          (XEP-0077): its data form, else its
+#                                          legacy fields made into one
+#   ::tacky::forms::toRegister FORM     -> the <query jabber:iq:register> that
+#                                          answers a filled FORM: the data form
+#                                          when it has a FORM_TYPE, else the
+#                                          legacy field elements
 
 namespace eval ::tacky {}
 namespace eval ::tacky::forms {}
@@ -461,4 +468,84 @@ proc ::tacky::forms::mediaMap {form} {
         }
     }
     return $result
+}
+
+# -- XEP-0077 In-Band Registration -------------------------------------------
+#
+# One form for both ways a registration form comes (an account's at its
+# server, register.tcl; a service's, such as a gateway's, search.tcl): a
+# data form when the query carries one (XEP-0077 5), else the query's
+# legacy field elements (3.1) made into a form of the same shape, each
+# labelled by its element name, <password/> private, <key/> hidden (the
+# server's token, returned as it came). Answered back the same way: a form
+# with a FORM_TYPE goes back as a data form, any other as the elements.
+
+namespace eval ::tacky::forms {
+    variable RegisterFields {
+        username password nick name first last email address city state
+        zip phone url date misc text key
+    }
+}
+
+proc ::tacky::forms::fromRegister {query} {
+    variable RegisterFields
+    set x [xsearch $query x -ns jabber:x:data -get node]
+    if {$x ne ""} { return $x }
+    set instructions ""
+    if {[xsearch $query instructions -get node] ne ""} {
+        set instructions [xsearch $query instructions -get body]
+    }
+    # Only the 3.1 field elements are fields: <registered/>, <remove/>,
+    # <data/> (XEP-0231), <x/> (an OOB redirect) and whatever else a server
+    # adds are not questions for the user.
+    set fields {}
+    foreach child [dict get $query children] {
+        set ctag [dict get $child tag]
+        if {$ctag ni $RegisterFields || [dict get $child ns] ni {jabber:iq:register ""}} continue
+        lappend fields $child
+    }
+    j x -ns jabber:x:data -type form {
+        if {$instructions ne ""} {
+            j instructions -body $instructions
+        }
+        foreach child $fields {
+            set ctag [dict get $child tag]
+            set ftype [switch -- $ctag {
+                password { list text-private }
+                key { list hidden }
+                default { list text-single }
+            }]
+            set val [dict get $child body]
+            j field -var $ctag -type $ftype -label $ctag {
+                if {$val ne ""} {
+                    j value -body $val
+                }
+            }
+        }
+    }
+}
+
+proc ::tacky::forms::toRegister {form} {
+    variable RegisterFields
+    set dataForm 0
+    foreach field [dict get $form fields] {
+        if {[dict get $field var] eq "FORM_TYPE"} { set dataForm 1; break }
+    }
+    if {$dataForm} {
+        set x [serialize $form]
+        return [j query -ns jabber:iq:register { j #as-is $x }]
+    }
+    j query -ns jabber:iq:register {
+        foreach field [dict get $form fields] {
+            set var [dict get $field var]
+            # Only the 3.1 elements can carry an answer.
+            if {$var ni $RegisterFields} continue
+            set vals [dict get $field value]
+            if {[llength $vals] > 0} {
+                j $var -body [lindex $vals 0]
+            } else {
+                j $var
+            }
+        }
+    }
 }

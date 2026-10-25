@@ -91,7 +91,7 @@ namespace eval ::tacky::core::wire {
             transfer_progress uncache upload
         }
         gateway {
-            prompt resolve translate
+            prompt register registration resolve translate unregister
         }
         geoloc {
             allowed fetch get list publish set_allowed stop
@@ -360,8 +360,11 @@ namespace eval ::tacky::core::wire {
         file/uncache {acc}
         file/upload {acc encrypt id path personal}
         gateway/prompt {acc jid}
+        gateway/register {acc form jid}
+        gateway/registration {acc jid}
         gateway/resolve {acc address}
         gateway/translate {acc address jid}
+        gateway/unregister {acc jid}
         geoloc/allowed {acc}
         geoloc/fetch {acc jid}
         geoloc/get {acc jid}
@@ -689,6 +692,7 @@ namespace eval ::tacky::core::wire {
         file/slot {personal bool size int}
         file/transfer_progress {total int}
         file/upload {encrypt bool personal bool}
+        gateway/register {form dict values dict}
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}
         groupcall/decline {timestamp int}
