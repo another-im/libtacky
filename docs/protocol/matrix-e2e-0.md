@@ -3,7 +3,7 @@
 Status: Implemented, the device side (since 1.1.3). Code:
 `tacky/xmpp/modules/matrix.tcl` (the device), `tacky/xmpp/matrix.tcl` (the
 protocol, no XMPP), `tacky::olm` (Olm, Megolm, SAS and Ed25519 over
-vodozemac, `ext/olm`). A gateway that speaks this extension is any XMPP
+vodozemac, `ext/olm`), `tacky/xmpp/modules/matrixcall.tcl` (1:1 calls). A gateway that speaks this extension is any XMPP
 service that federates with Matrix for the users of its server; libtacky
 names none.
 
@@ -41,7 +41,10 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   `urn:tacky:matrix-e2e:0` in disco#info, beside the identity
   `gateway/matrix`. A chat is a Matrix chat when its domain has both. The
   device asks the disco#info of the roster's transports, of its server's
-  disco#items and of any domain an `<event/>` comes from.
+  disco#items and of any domain an `<event/>` comes from. A gateway that
+  forwards the Matrix VoIP module's events both ways (Calls, below) also
+  advertises `urn:tacky:matrix-e2e:0#calls` on `G` and its user JIDs; a 1:1
+  chat on such a gateway is callable.
 - The device advertises `urn:tacky:matrix-e2e:0` in its XEP-0115 caps while
   the installation setting `matrix_e2e_enabled` is not `0`.
 
@@ -232,6 +235,46 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   our user-signing key's signatures, are synced the same way on
   `urn:tacky:matrix-verified:0`. Both nodes are whitelist PEP nodes; their
   namespaces are ours (no XEP covers them).
+
+## Calls
+
+A 1:1 call with a Matrix user is the call module's call (XEP-0166 Jingle
+with the backend's WebRTC media, the same states, methods and events), with
+the Matrix VoIP module's room events (spec v1.19 "Voice over IP":
+`m.call.invite`, `candidates`, `answer`, `select_answer`, `negotiate`,
+`reject`, `hangup`, `sdp_stream_metadata_changed`, `version` `"1"`) as its
+signalling in place of XEP-0353 and the Jingle iqs. Each event is a room
+event of the DM, sent and received as any other: inside Megolm when the DM
+is encrypted (the plaintext `{type: m.call.…, content, room_id}`), the
+plain `<event type='m.call.…'>JSON</event>` otherwise, both ways; the
+gateway stores nothing of a call and translates nothing. Both ends are
+WebRTC, so the media runs between the two clients over the relays each
+brought (ours from the XMPP server's XEP-0215 services, the Matrix peer's
+from its homeserver).
+
+The device's mapping: our call sends `m.call.invite` with the backend's
+SDP offer as it is (`lifetime` the ring timeout, `invitee` the peer's MXID,
+`sdp_stream_metadata` naming our stream), candidates batched in
+`m.call.candidates` with the empty-candidate marker when gathering ends,
+takes the first `m.call.answer` and names its party in
+`m.call.select_answer`; a peer's invite rings (an invite older than its
+lifetime by the server's stamp is a missed call that never rang; one
+naming another `invitee`, or in a room, is ignored), its offer is the
+session once the user accepts and the answer goes as `m.call.answer`;
+`m.call.reject` is our decline, `m.call.hangup` carries `user_hangup`,
+`user_busy`, `invite_timeout`, `ice_failed`, `ice_timeout`,
+`user_media_failed` or `unknown_error` for the Jingle reason; a ring that
+times out here sends nothing (the user's other devices keep ringing); a
+`select_answer` naming another party, or another of our devices answering
+in the DM, ends the ring as answered elsewhere; two invites crossing are
+settled by the lesser call id, the loser's taken on the user's behalf.
+Hold and mute go as `m.call.sdp_stream_metadata_changed` on our stream and
+the peer's flags come back as its hold and mute; `m.call.negotiate` with
+new ICE credentials is followed as an ICE restart where the backend can,
+one that only turns the peer's lines `sendonly`/`inactive` is read as a
+hold and not answered. The call id is our Jingle sid or the peer's
+`call_id`; the party id is drawn per call. Not here: Element Call /
+MatrixRTC, calls in rooms, DTMF, transfer, screen-sharing streams.
 
 ## Not here
 

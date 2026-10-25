@@ -131,6 +131,11 @@
 # secret: the propose goes to the bare JID, so all of the peer's
 # resources and every server on the path see it.
 #
+# Matrix calls: a call with a Matrix user through a gateway (matrix.tcl)
+# is one of these calls with the Matrix VoIP module's events as its
+# signalling, translated by the driver in matrixcall.tcl through the seam
+# below ("The signalling seam"); its sid is the Matrix call_id.
+#
 # Group-call legs: tacky_groupcall (XEP-0272 Muji) runs one session per
 # pair of participants through this module. A leg skips JMI -- the room's
 # presence is the ring -- and goes to the participant's real full JID; it

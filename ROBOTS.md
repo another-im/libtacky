@@ -606,6 +606,40 @@ libolm vectors (which caught the SAS emoji read six bits low);
 `tests/client/matrix_olm_standin.tcl` stands in for `tacky::olm` when no
 binding loads.
 
+**Matrix 1:1 calls (2026-10-25, phase 2, since 1.1.3).** The user: "Please
+let the two Fable in parallel implement calls 1:1 and media in
+mod_matrix_gw and its support in libtacky". A call with a Matrix user is
+`tacky_calls`'s call -- the same record, states, methods and events, so a
+host's call screen needs nothing new -- with the Matrix VoIP module's room
+events (spec v1.19, `m.call.*` version 1) as its signalling.
+`calls.tcl` has one seam ("The signalling seam"): every JMI message and
+Jingle iq of a call leaves through `SendJmi`/`SendJingle`, a Matrix call's
+to the driver `tacky/xmpp/modules/matrixcall.tcl` (`tacky_matrixcall`,
+owned by the matrix module, `matrix Calls`), which feeds synthesized JMI
+and Jingle back through `OnMessage`/`OnJingleIq` marked `matrix_call` (no
+ack or error on the wire for them); a description the driver feeds carries
+the peer's SDP as it came (`remote_sdp`), applied after the Jingle checks,
+and our own SDP (`local_sdp`) goes out as the backend made it, because
+jinglesdp's rendering has no `a=msid`. Our propose is proceeded at once
+(Matrix rings with the offer); `OnSetupTimeout` makes an unanswered
+Matrix invite `unanswered` (hangup `invite_timeout`); `ForeignEnd` ends a
+call answered elsewhere. The events ride the chat's queue (`matrix
+SendEvent`: Megolm in an encrypted DM, the plain `<event/>` otherwise) and
+come back from `Open`/`Plaintext` (`CallEvent`, never from the archive or
+a decryption in place); the message chain opens a Matrix event before
+`calls OnMessage`. Discovery adds one feature to the wire,
+`urn:tacky:matrix-e2e:0#calls` (`matrix Callable`, chatlist's `callable`);
+the peer's MXID is read off the chat's JID when the room is not known yet.
+What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
+transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
+not answered); the call tier cannot open a Matrix event (no matrix module,
+the store shut), so a Matrix invite on a sleeping phone rings when the full
+client replays the call inbox. Unit suite
+`tests/client/test_matrix_calls.tcl` on the matrix fixture
+(`tests/client/matrix_fixture.tcl`, shared with test_matrix.tcl) and
+`tacky::mockmedia`; the rig scenario in
+`tests/integration/test_matrix_gateway.tcl`.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt
