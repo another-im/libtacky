@@ -67,6 +67,12 @@
 #     it to that kind of client. -type needs -category. Republishes the
 #     bookmark like `item`; <advanced/> and every other child of <notify/>
 #     are kept.
+# tacky bookmarks pin -acc $jid -jid $roomJid -pinned 0|1
+#     XEP-0469: adds or removes <pinned xmlns='urn:xmpp:bookmarks-pinning:0'/>
+#     in the bookmark's extensions and republishes it; a room with no
+#     bookmark is refused, a pin already as asked sends nothing. `get`
+#     answers it as each row's `pinned`, and the row's `notification` is
+#     get_notification's answer for this client's identity.
 # tacky bookmarks compat -acc $jid
 #     -> unknown | supported | unsupported: whether the server unifies these
 #     bookmarks with XEP-0048's (urn:xmpp:bookmarks:1#compat on the
@@ -232,6 +238,8 @@ snit::type tacky_bookmarks {
             lappend results [list jid $jid name [dict get $row name] \
                 autojoin [dict get $row autojoin] nick [dict get $row nick] \
                 password [dict get $row password] \
+                pinned [PinnedIn [dict get $row extensions]] \
+                notification [NotifyResolve [dict get $row extensions] {*}[$self OwnIdentity]] \
                 room_state [$self RoomState $jid] \
                 room_reason [$self ResolveMucReason $jid] \
                 room_error [$self ResolveMucError $jid]]
@@ -1143,15 +1151,49 @@ snit::type tacky_bookmarks {
     }
 
 
-    # -- reserved: XEP-0469 Bookmark Pinning (0.9.9-alpha6) ---------------
+    # -- XEP-0469 Bookmark Pinning -------------------------------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): answers
-    # "not implemented: bookmarks pin (XEP-0469; ...)", sends nothing and
-    # advertises nothing. What it will do: set or clear the
-    # <pinned xmlns='urn:xmpp:bookmarks-pinning:0'/> extension of the
-    # room's XEP-0402 bookmark, so the room is pinned on every device of
-    # the account; Bookmark.pinned will carry it.
+    # A room is pinned when its XEP-0402 bookmark's <extensions/> holds a
+    # <pinned xmlns='urn:xmpp:bookmarks-pinning:0'/>, so every device of the
+    # account (and any other client that reads XEP-0469) sees it pinned.
+    # Pinning adds the element, unpinning removes it; every other extension
+    # is kept (XEP-0402 4.2). A room with no bookmark is refused: a bookmark
+    # is never made just to carry a pin. A pin already as asked sends
+    # nothing. The chat list's own pins and their order (chatlist pin,
+    # urn:tacky:chatpins:0) are a separate thing this leaves alone.
+    typevariable PIN_NS urn:xmpp:bookmarks-pinning:0
+
+    proc PinnedIn {extNode} {
+        if {$extNode eq ""} { return 0 }
+        expr {[llength [xsearch $extNode pinned -ns $PIN_NS]] > 0}
+    }
+
+    proc PinMerge {extNode pinned} {
+        set children {}
+        if {$extNode ne ""} {
+            foreach child [dict get $extNode children] {
+                if {[dict get $child tag] eq "pinned" && [dict get $child ns] eq $PIN_NS} continue
+                lappend children $child
+            }
+        }
+        if {$pinned} {
+            lappend children [dict create tag pinned ns $PIN_NS attrs {} \
+                body "" tail "" children {}]
+        }
+        return [dict create tag extensions ns urn:xmpp:bookmarks:1 attrs {} \
+            body "" tail "" children $children]
+    }
+
     tackymethod pin {args} {
-        tacky_not_implemented "bookmarks pin" XEP-0469
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        set pinned [string is true -strict [dict get $args -pinned]]
+        set row [$self Row $jid]
+        if {$row eq ""} {
+            error "bookmarks pin: no bookmark for $jid"
+        }
+        set extNode [dict get $row extensions]
+        if {[PinnedIn $extNode] == $pinned} return
+        $self item -jid $jid -extensions [PinMerge $extNode $pinned]
+        return
     }
 }

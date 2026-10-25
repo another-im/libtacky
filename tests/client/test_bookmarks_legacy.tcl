@@ -219,7 +219,7 @@ test bookmarks-legacy-fetch-parsed \
         list [bl_rows] $::actions \
             [xsearch [dict get $quiet extensions] pinned -get ns] \
             [c bookmarks get]
-    } -result {{{lobby@muc.example.com Lobby 1 juliet s3cret} {quiet@muc.example.com {} 0 jc {}}} clear urn:example:pin {{jid lobby@muc.example.com name Lobby autojoin 1 nick juliet password s3cret room_state joining room_reason {} room_error {}} {jid quiet@muc.example.com name {} autojoin 0 nick jc password {} room_state idle room_reason {} room_error {}}}}
+    } -result {{{lobby@muc.example.com Lobby 1 juliet s3cret} {quiet@muc.example.com {} 0 jc {}}} clear urn:example:pin {{jid lobby@muc.example.com name Lobby autojoin 1 nick juliet password s3cret pinned 0 notification unspecified room_state joining room_reason {} room_error {}} {jid quiet@muc.example.com name {} autojoin 0 nick jc password {} pinned 0 notification unspecified room_state idle room_reason {} room_error {}}}}
 
 test bookmarks-legacy-autojoin-joins-the-rooms \
     {an autojoin room of the legacy store is joined with its nick and password, one without autojoin is not} \
@@ -320,6 +320,21 @@ test bookmarks-legacy-notification-setting-rides-the-conference \
         list [lmap k [dict get $conf children] { dict get $k tag }] \
             [c bookmarks get_notification -jid quiet@muc.example.com]
     } -result {{nick pinned notify} never}
+
+test bookmarks-legacy-pin-rides-the-conference \
+    {a XEP-0469 pin is written as a child of the conference beside the foreign one (XEP-0402's compat mapping), read back, and an unpin takes it out alone} \
+    {*}$bl_common \
+    -body {
+        bl_legacy_session
+        c bookmarks pin -jid quiet@muc.example.com -pinned 1
+        set conf [lindex [dict get [bl_written_storage] children] 1]
+        set a [lmap k [dict get $conf children] { list [dict get $k tag] [dict get $k ns] }]
+        set p [dict get [lindex [c bookmarks get] 1] pinned]
+        c bookmarks pin -jid quiet@muc.example.com -pinned 0
+        set conf [lindex [dict get [bl_written_storage] children] 1]
+        list $a $p [lmap k [dict get $conf children] { dict get $k tag }] \
+            [dict get [lindex [c bookmarks get] 1] pinned]
+    } -result {{{nick {}} {pinned urn:example:pin} {pinned urn:xmpp:bookmarks-pinning:0}} 1 {nick pinned} 0}
 
 test bookmarks-legacy-change-before-the-fetch-waits \
     {a change made before the session's fetch lands is laid over the fetched list and written once, with the server's other rooms kept} \

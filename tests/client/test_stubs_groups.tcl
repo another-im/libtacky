@@ -1,7 +1,6 @@
 # The group, account and call level features reserved in the wire API at
 # 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0488 MUC token
-# invites, XEP-0401 account invitations, XEP-0469
-# bookmark pinning, XEP-0450 automatic trust management, XEP-0501 stories,
+# invites, XEP-0401 account invitations, XEP-0450 automatic trust management, XEP-0501 stories,
 # XEP-0503 spaces, XEP-0507 screen sharing and XEP-0012 last activity. Each
 # method is on the wire and answers one error through the ordinary error
 # path; none sends a stanza or advertises a disco feature.
@@ -18,7 +17,6 @@ set stubs {
     muc      revoke_invite_link  {jid room@muc.example.com token t0k}        XEP-0488
     muc      join_by_link        {uri xmpp:room@muc.example.com?join;token=t0k nick me} XEP-0488
     register invite              {}                                          XEP-0401
-    bookmarks pin                {jid room@muc.example.com pinned 1}         XEP-0469
     omemo    set_auto_trust      {enabled 1}                                 XEP-0450
     omemo    auto_trust          {}                                          XEP-0450
     stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501

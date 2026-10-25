@@ -41,7 +41,7 @@ test bookmarks-get-item-shape {get returns the full item dict incl. derived room
     -body {
         bm_insert room@muc.example.com name "Room" autojoin 1 nick me password pw
         c bookmarks get
-    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw room_state idle room_reason {} room_error {}}}
+    } -result {{jid room@muc.example.com name Room autojoin 1 nick me password pw pinned 0 notification unspecified room_state idle room_reason {} room_error {}}}
 
 test bookmarks-jid-input-canonicalized {-jid accepts a chat JID with ?join suffix} \
     {*}$bookmarks_common \
@@ -495,3 +495,131 @@ test bookmarks-wire-foreign-notification-dropped {bookmark events from other sen
         }]
         list [bm_state trap@muc.evil.example] [llength [c.conn get_written]]
     } -result {missing 0}
+
+# -- XEP-0469 Bookmark Pinning -------------------------------------------------
+
+# Helper: {pinned notification} of $jid as `bookmarks get` answers it
+proc bm_pin_row {jid} {
+    foreach item [c bookmarks get] {
+        if {[dict get $item jid] eq $jid} {
+            return [list [dict get $item pinned] [dict get $item notification]]
+        }
+    }
+    return missing
+}
+
+test bookmarks-pin-wire-shape \
+    {pin republishes the bookmark with <pinned xmlns='urn:xmpp:bookmarks-pinning:0'/> in its extensions} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room" nick me
+        c.conn clear
+        c bookmarks pin -jid room@muc.example.com -pinned 1
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [llength [xsearch $conf extensions pinned -ns urn:xmpp:bookmarks-pinning:0]] \
+            [xsearch $conf -get @name] [bm_pin_row room@muc.example.com]
+    } -result {1 Room {1 unspecified}}
+
+test bookmarks-unpin-removes-the-element \
+    {unpinning republishes the bookmark without <pinned/> and get says pinned 0} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c bookmarks pin -jid room@muc.example.com -pinned 1
+        c.conn clear
+        c bookmarks pin -jid room@muc.example.com -pinned 0
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [llength [xsearch $conf extensions pinned -ns urn:xmpp:bookmarks-pinning:0]] \
+            [bm_pin_row room@muc.example.com]
+    } -result {0 {0 unspecified}}
+
+test bookmarks-pin-without-bookmark-refused \
+    {pin on a room with no bookmark fails and makes no bookmark} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        set rc [catch {c bookmarks pin -jid room@muc.example.com -pinned 1} err]
+        list $rc $err [llength [c.conn get_written]] [llength [c bookmarks get]]
+    } -result {1 {bookmarks pin: no bookmark for room@muc.example.com} 0 0}
+
+test bookmarks-pin-repeated-sends-nothing \
+    {pinning a pinned room, or by its chat JID, publishes nothing} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@muc.example.com name "Room"
+        c bookmarks pin -jid room@muc.example.com -pinned 1
+        c.conn clear
+        c bookmarks pin -jid room@muc.example.com -pinned true
+        c bookmarks pin -jid room@muc.example.com?join -pinned 1
+        llength [c.conn get_written]
+    } -result 0
+
+test bookmarks-pin-keeps-notification-and-foreign-extensions \
+    {pin keeps the XEP-0492 setting and another client's extension, and set_notification keeps the pin} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 \
+                            -autojoin false -name "Room" {
+                            j nick -body me
+                            j extensions {
+                                j other -ns urn:example:other
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        c bookmarks set_notification -jid room@muc.example.com -value never
+        c bookmarks pin -jid room@muc.example.com -pinned 1
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com -value on-mention
+        set iq [lindex [c.conn get_written] end]
+        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
+        list [llength [xsearch $conf extensions other -ns urn:example:other]] \
+            [llength [xsearch $conf extensions pinned -ns urn:xmpp:bookmarks-pinning:0]] \
+            [llength [xsearch $conf extensions notify \
+                -ns urn:xmpp:notification-settings:1 on-mention]] \
+            [bm_pin_row room@muc.example.com]
+    } -result {1 1 1 {1 on-mention}}
+
+# Helper: feed our own bookmark node's event for room@muc.example.com, as
+# another of our devices publishes it, with or without <pinned/> and with a
+# <never/> XEP-0492 setting.
+proc bm_feed_pinned {pinned} {
+    c.conn feed [j message -from user@test.example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id room@muc.example.com {
+                    j conference -ns urn:xmpp:bookmarks:1 \
+                        -autojoin false -name "Room" {
+                        j nick -body me
+                        j extensions {
+                            if {$pinned} { j pinned -ns urn:xmpp:bookmarks-pinning:0 }
+                            j notify -ns urn:xmpp:notification-settings:1 {
+                                j never
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test bookmarks-pin-from-another-device-is-read \
+    {a bookmark event carrying <pinned/> from another of our devices reads as pinned, and its removal as unpinned} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bm_feed_pinned 1
+        set a [bm_pin_row room@muc.example.com]
+        bm_feed_pinned 0
+        list $a [bm_pin_row room@muc.example.com]
+    } -result {{1 never} {0 never}}
