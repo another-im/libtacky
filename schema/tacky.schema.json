@@ -6480,7 +6480,7 @@
             "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, a resource of the contact (ChatEntry kind `mtproto`)."}
           },
           "reply": "jid",
-          "notes": "Errorcode {MTPROTO NO_REQUEST} when no offer is pending; {MTPROTO REFUSED disabled}. A refusal of the gateway answers its text: another device of the account accepted first (the chat becomes `elsewhere`), or the offer is gone."
+          "notes": "Errorcode {MTPROTO NO_REQUEST} when no offer is pending; {MTPROTO BUSY} while an accept of the same offer is in flight (since 1.1.3); {MTPROTO REFUSED disabled}. A refusal of the gateway answers its text: another device of the account accepted first (the chat becomes `elsewhere`), or the offer is gone."
         },
         "chats": {
           "kind": "request",

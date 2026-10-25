@@ -210,6 +210,10 @@ snit::type tacky_mtproto {
     # chat JID -> the outbound queue, one iq in flight (Outq / Busy).
     variable Outq
     variable Busy
+    # chat JID -> 1 while this device's accept of the offer is in flight
+    # (the dh-config, then the <accept>): a second accept is refused and
+    # only the answers of the one in flight act (AUDIT 2026-10-25 #4).
+    variable Accepting
     # chat JID -> the typing word last sent (true/false).
     variable TypingSent
     # "chatJid rid" -> the `after` of a TTL expiry.
@@ -229,6 +233,7 @@ snit::type tacky_mtproto {
         set DhCache [dict create]
         set Outq [dict create]
         set Busy [dict create]
+        set Accepting [dict create]
         set TypingSent [dict create]
         set TtlTimers [dict create]
         $self LoadChats
@@ -737,6 +742,7 @@ snit::type tacky_mtproto {
         dict unset Chats $jid
         dict unset Outq $jid
         dict unset Busy $jid
+        dict unset Accepting $jid
         foreach f [$store mtproto_files $accountId $jid] {
             catch {$client file uncache -url [dict get $f url]}
         }
@@ -1872,6 +1878,7 @@ snit::type tacky_mtproto {
     method OnDisconnect {args} {
         set Live 0
         set Busy [dict create]
+        set Accepting [dict create]
         set TypingSent [dict create]
         if {$TickTimer ne ""} { after cancel $TickTimer; set TickTimer "" }
     }
@@ -2125,6 +2132,10 @@ snit::type tacky_mtproto {
             return -code error -errorcode {MTPROTO NO_REQUEST} "no Telegram secret chat offer $jid is pending"
         }
         if {![$self Enabled]} { $self Refuse disabled "Telegram secret chats are turned off" }
+        if {[dict exists $Accepting $jid]} {
+            return -code error -errorcode {MTPROTO BUSY} "the Telegram secret chat offer $jid is being accepted already"
+        }
+        dict set Accepting $jid 1
         set gw [dict get $Chats $jid gw]
         set version [dict getdef $DhCache $gw version 0]
         $self Iq get $gw [j dh-config -ns $::tacky::xmpp::client::mtproto::NS -version $version] \
@@ -2133,7 +2144,11 @@ snit::type tacky_mtproto {
     }
 
     method OnAcceptDh {jid cmd onerror verdict answer} {
-        if {![dict exists $Chats $jid] || [dict get $Chats $jid state] ne "offered"} return
+        if {![dict exists $Accepting $jid]} return
+        if {![dict exists $Chats $jid] || [dict get $Chats $jid state] ne "offered"} {
+            dict unset Accepting $jid
+            return
+        }
         set gw [dict get $Chats $jid gw]
         if {[catch {
             if {$verdict ne "ok"} { error "dh-config: [ErrorText $answer]" }
@@ -2153,6 +2168,7 @@ snit::type tacky_mtproto {
             # Our own public value is the state's g_a for either role.
             set gb [dict get $engine g_a]
         } err]} {
+            dict unset Accepting $jid
             $self StartFail $onerror {MTPROTO DH} "accept: $err"
             return
         }
@@ -2162,10 +2178,23 @@ snit::type tacky_mtproto {
     }
 
     method OnAccepted {jid engine bodies cmd onerror verdict answer} {
-        if {![dict exists $Chats $jid]} return
+        # Only the accept in flight, of an offer still offered, acts: a
+        # second answer never drops the chat nor replaces its key.
+        if {![dict exists $Accepting $jid]} return
+        dict unset Accepting $jid
+        if {![dict exists $Chats $jid] || [dict get $Chats $jid state] ne "offered"} return
         if {$verdict ne "ok"} {
             lassign $answer cond app
-            if {$app ne "" && [dict get $app tag] eq "accepted-elsewhere"} {
+            if {$app ne "" && [dict get $app tag] eq "accepted-elsewhere"
+                    && [xsearch $app -get @owner] eq [$self OwnResource]} {
+                # Taken by this very resource, by an accept whose answer
+                # never came back (a session lost before it): the key that
+                # went with it is not this engine's, so the chat cannot be
+                # read here. It is ended at the gateway rather than shown as
+                # another device's.
+                $self Discard $jid 0
+                $self Drop $jid
+            } elseif {$app ne "" && [dict get $app tag] eq "accepted-elsewhere"} {
                 set owner [xsearch $app -get @owner]
                 lassign [ParseChat $jid] peer chatId
                 $self Drop $jid

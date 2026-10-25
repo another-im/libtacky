@@ -1083,3 +1083,47 @@ test mtproto-a-delivery-whose-transaction-fails-leaves-the-chat-as-it-was \
         lappend out [::mtg::newAnswers $before] [::mtg::bodies d $rjid]
     } -cleanup [concat {unset -nocomplain ::tacky::durable_by_host;} [dict get $::mtg::common -cleanup]] \
     -result {error {} result kept}
+
+test mtproto-a-second-accept-is-refused-while-the-first-is-in-flight \
+    {AUDIT 2026-10-25 #4: a double tap on accept sends one <accept>; the second call is {MTPROTO BUSY}, the chat goes ready with the key the gateway took and the peer's message reads} \
+    {*}$::mtg::common -body {
+        c mtproto start -jid romeo@tg.example -command {set ::mtg::started}
+        ::mtg::pump
+        set cjid $::mtg::started
+        set rjid [dict get [::mtg::last mtproto <Request> romeo@montague.lit] -chat]
+        d mtproto accept -chat $rjid
+        set out [list [::mtg::code {d mtproto accept -chat $rjid}]]
+        ::mtg::pump
+        lappend out [llength [::mtg::sent d accept]] [dict get [d mtproto state -chat $rjid] state] \
+            [expr {[dict get [c mtproto state -chat $cjid] key_hash] eq [dict get [d mtproto state -chat $rjid] key_hash]}]
+        c message send -chat $cjid -body "one key"
+        ::mtg::pump
+        lappend out [::mtg::bodies d $rjid] [::mtg::code {d mtproto accept -chat $rjid}]
+    } -result {{MTPROTO BUSY} 1 ready 1 {{one key}} {MTPROTO NO_REQUEST}}
+
+test mtproto-an-answer-to-an-accept-no-longer-in-flight-changes-nothing \
+    {AUDIT 2026-10-25 #4: a late answer to an accept (a duplicate result, a conflict) neither drops the ready chat nor replaces its key} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set kh [dict get [d mtproto state -chat $rjid] key_hash]
+        d mtproto OnAccepted $rjid {} {} {} {} error {conflict {tag accepted-elsewhere}}
+        d mtproto OnAccepted $rjid {} {} {} {} ok {}
+        list [d mtproto isChat $rjid] [dict get [d mtproto state -chat $rjid] state] \
+            [expr {[dict get [d mtproto state -chat $rjid] key_hash] eq $kh}]
+    } -result {1 ready 1}
+
+test mtproto-accepted-elsewhere-by-this-very-resource-is-not-another-device \
+    {AUDIT 2026-10-25 #4: an accept answered accepted-elsewhere naming this device's own resource (an earlier accept whose answer was lost) ends the chat at the gateway and is never listed as another device's} \
+    {*}$::mtg::common -body {
+        c mtproto start -jid romeo@tg.example -command {set ::mtg::started}
+        ::mtg::pump
+        set rjid [dict get [::mtg::last mtproto <Request> romeo@montague.lit] -chat]
+        set id [lindex [split $rjid -] end]
+        dict set ::mtg::Chats $id owner_recipient [::mtg::full d]
+        set ::mtg::why ""
+        d mtproto accept -chat $rjid -onerror {set ::mtg::why}
+        ::mtg::pump
+        list [d mtproto isChat $rjid] [llength [::mtg::sent d discard]] \
+            [llength [d mtproto chats]] [expr {$::mtg::why ne ""}]
+    } -result {0 1 0 1}
