@@ -112,6 +112,11 @@ namespace eval ::tacky::xmpp::client::mtproto {
     # one far beyond it would make every later real item a "duplicate",
     # answered and dropped (AUDIT 2026-10-25 #14).
     variable SEQ_JUMP_MAX 1048576
+    # How far behind the last one taken a gateway's item seq may fall and
+    # still be a redelivery (an answer of ours that was lost): one further
+    # back is a gateway whose counter started again (a restored store), and
+    # is taken rather than answered and dropped (AUDIT 2026-10-25 #14).
+    variable SEQ_RESET_GAP 256
     # The TTL values Telegram offers (seconds); any other non-negative value is
     # taken too.
     variable TTLS {0 5 10 30 60 3600 86400 604800}
@@ -634,7 +639,7 @@ snit::type tacky_mtproto {
         }
         if {$tag in {state read}} {
             set seq [::tacky::xmpp::client::mtproto::int [xsearch $child -get @seq]]
-            if {$seq ne "" && [dict exists $Chats $jid] && $seq <= [dict get $Chats $jid gw_seq]} {
+            if {[$self SeqTaken $jid $seq]} {
                 $client iq respond -for $stanza
                 return
             }
@@ -713,6 +718,23 @@ snit::type tacky_mtproto {
             jlog warn "mtproto: $jid: an item numbered $seq, far past [dict get $Chats $jid gw_seq]: refused"
             Fail bad-request
         }
+    }
+
+    # Whether the gateway's item SEQ was taken already (a redelivery):
+    # answered, not acted on again. One far behind the last taken is a
+    # gateway reset: noted, the counter moved back to just before it, and
+    # the item taken (a message the engine has already is still dropped by
+    # its own sequence numbers).
+    method SeqTaken {jid seq} {
+        if {$seq eq "" || ![dict exists $Chats $jid]} { return 0 }
+        set last [dict get $Chats $jid gw_seq]
+        if {$seq > $last} { return 0 }
+        if {$last - $seq > $::tacky::xmpp::client::mtproto::SEQ_RESET_GAP} {
+            jlog warn "mtproto: $jid: the gateway's counter went back from $last to $seq: a gateway reset, taken"
+            dict set Chats $jid gw_seq [expr {$seq - 1}]
+            return 0
+        }
+        return 1
     }
 
     # This device holds the chat (owner, not an offer), else not-owner.
@@ -888,7 +910,7 @@ snit::type tacky_mtproto {
         $self Owned $jid
         set seq [::tacky::xmpp::client::mtproto::int [xsearch $child -get @seq]]
         if {$seq eq ""} { Fail bad-request }
-        if {$seq <= [dict get $Chats $jid gw_seq]} return
+        if {[$self SeqTaken $jid $seq]} return
         set dataText [xsearch $child data -get body]
         if {[catch {::tacky::xmpp::client::mtproto::unb64 $dataText} data] || $data eq ""} {
             Fail bad-request

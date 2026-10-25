@@ -1292,3 +1292,21 @@ test mtproto-a-notice-from-anyone-else-hides-nothing \
             [lmap r [c message messagestore rows nurse@capulet.lit] { dict get $r body }] \
             [c mtproto claimsArchived $nurse] [c mtproto claimsArchived $room] [c mtproto claimsArchived $gw]
     } -result {0 {{you will not see me}} 0 0 1}
+
+test mtproto-a-gateway-counter-far-behind-is-a-reset-not-a-duplicate \
+    {AUDIT 2026-10-25 #14: an item numbered far behind the last one taken (a gateway whose counter started again) is taken, not answered and dropped; one just behind it is still a redelivery} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        set v [d mtproto info vars Chats]
+        set out {}
+        dict set $v $rjid gw_seq 5000
+        c message send -chat $cjid -body "after a reset"
+        ::mtg::pump
+        lappend out [::mtg::bodies d $rjid] [dict get [set $v] $rjid gw_seq]
+        set n [dict get [set $v] $rjid gw_seq]
+        dict set $v $rjid gw_seq [expr {$n + 3}]
+        c message send -chat $cjid -body "a redelivery"
+        ::mtg::pump
+        lappend out [::mtg::bodies d $rjid]
+    } -result {{{after a reset}} 2 {{after a reset}}}

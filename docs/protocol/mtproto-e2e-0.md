@@ -130,7 +130,9 @@ excepted). With `mtproto_enabled` at 0 it answers `service-unavailable`
   `<state>` alike, one counter per chat. The device answers `result` for a
   `seq` it has taken already and acts on nothing (mtproto.tcl `OnIq`,
   `OnDelivery`), and `bad-request` for one more than 2^20 past the last it
-  took (`SeqInReach`), which it neither acts on nor counts. What the gateway tells at once rather than queues carries
+  took (`SeqInReach`), which it neither acts on nor counts. A `seq` more than
+  256 behind the last it took is no redelivery but a gateway whose counter
+  started again: the device takes it and counts on from it (`SeqTaken`). What the gateway tells at once rather than queues carries
   no `seq` and is acted on each time: an `<offer>`, `elsewhere`, `<typing/>`,
   the end of an offer no device took, and the `discarded` that answers a
   `<not-owner/>`.
