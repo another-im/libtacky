@@ -9603,3 +9603,46 @@ test message-history-tag-goes-when-answered {tagged history calls answered from 
         set tags [array names [$::_client message info vars ActiveTags]]
         list $::_answers $tags
     } -result {3 {}}
+
+# AUDIT 2026-10-25 #3: the retry of a parked OMEMO row whose peer turned out
+# to have no OMEMO (omemo DefaultPlaintext, stood in for) goes in the clear
+# only when it names no aesgcm:// url; a forwarded OMEMO file fails instead.
+proc fwd_retry_downgraded {} {
+    rename ::tacky_omemo::Snit_methodDefaultPlaintext ::tacky_omemo::Snit_methodDefaultPlaintext.real
+    proc ::tacky_omemo::Snit_methodDefaultPlaintext {type selfns win self chatJid} { return 1 }
+    try {
+        set oid [dict get [fwd_row bob@example.com] own_id]
+        set db [$::_client message messagestore rowByOwnId bob@example.com $oid]
+        $::_client conn clear
+        $::_client message RetrySend [dict create chat_jid bob@example.com \
+            body [dict get $db body] own_id $oid encryption omemo]
+    } finally {
+        rename ::tacky_omemo::Snit_methodDefaultPlaintext {}
+        rename ::tacky_omemo::Snit_methodDefaultPlaintext.real ::tacky_omemo::Snit_methodDefaultPlaintext
+    }
+    set row [fwd_row bob@example.com]
+    list [lmap s [$::_client conn get_written] { ::tacky::core::xml::write $s }] \
+        [dict get $row server_status] [dict get $row fail_reason]
+}
+
+test message-forward-omemo-file-parked-is-never-downgraded-into-the-clear \
+    {a forwarded OMEMO file parked under its omemo stamp fails `encrypt` when the peer turns out to have no OMEMO; nothing with its aesgcm:// url is written} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name image-42.png \
+                size 13 mime image/png kind "" duration 0]]]]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        lassign [fwd_retry_downgraded] written status reason
+        list [llength $written] [string first aesgcm $written] $status $reason
+    } -result {0 -1 failed encrypt}
+
+test message-forward-plain-text-parked-is-downgraded-as-before \
+    {the control: a parked forward of text whose peer has no OMEMO goes in the clear} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 3000000 body "plain original"]]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+        lassign [fwd_retry_downgraded] written status reason
+        list [llength $written] [expr {[string first "plain original" $written] >= 0}] $reason
+    } -result {1 1 {}}

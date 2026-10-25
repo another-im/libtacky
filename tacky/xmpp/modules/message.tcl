@@ -4744,6 +4744,15 @@ snit::type tacky_message {
     # stale recipient set). Honors the row's stamped `encryption` —
     # automatic retries never downgrade an OMEMO message to plaintext
     # even if the per-chat toggle was flipped off in the meantime.
+    # Whether a stored row names an aesgcm:// url anywhere it could go out:
+    # its body, an attachment, or a forward's header and share.
+    proc RowCarriesAesgcm {row} {
+        foreach k {body attachments forward} {
+            if {[string match -nocase *aesgcm://* [dict getdef $row $k ""]]} { return 1 }
+        }
+        return 0
+    }
+
     method RetrySend {msg} {
         set chatJid [dict get $msg chat_jid]
         set private [$self PrivateChat $chatJid]
@@ -4778,9 +4787,20 @@ snit::type tacky_message {
         # the clear by default (omemo IsEnabled), and the message goes as
         # the chat does instead of failing for good; the stamp moves with
         # it, so the row is not drawn as encrypted. A chat the user switched
-        # on keeps failing closed.
+        # on keeps failing closed. Never a row that carries an OMEMO file's
+        # aesgcm:// url (its own upload, or a forwarded share): in the clear
+        # that url and its key would reach both servers, and the forward's
+        # plain path (re-upload, ForwardPlainBody) ran only at the first
+        # send; the row fails `encrypt` instead (AUDIT 2026-10-25 #3).
         if {$encMode eq "omemo" && $dbRow ne ""
                 && ![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain} {
+            if {[RowCarriesAesgcm $dbRow]} {
+                jlog warn "RetrySend $chatJid oid=$oid: the peer has no OMEMO and the\
+                    row carries an encrypted file's key; failed rather than sent in the clear"
+                dict unset StickerFallbacks $oid
+                $self MarkOutgoingFailed $chatJid $oid encrypt
+                return
+            }
             jlog debug "RetrySend $chatJid oid=$oid: peer has no OMEMO and the\
                 chat was never switched on; sending in the clear"
             set encMode ""
