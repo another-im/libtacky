@@ -471,6 +471,15 @@ def check(schema):
                 findings['replies'].append(
                     '%s.%s: the schema types the reply %s, but tacky::core::wire has no entry, so it '
                     'crosses as a string' % (key[0], key[1], m['reply']))
+    # An event the table has no entry for crosses with every argument a
+    # string (a `"0"` is truthy in JS), so one whose schema types any
+    # argument otherwise must have one (AUDIT 2026-10-25 #25).
+    for (mod, name), ev in sorted(events.items()):
+        if '%s/<%s>' % (mod, name) in table['schemas']:
+            continue
+        fields = tuple(sorted((f, norm_type(v['type'], types)) for f, v in ev.get('args', {}).items()))
+        compare_shape('%s/<%s> (no tacky::core::wire entry)' % (mod, name), ('dict', fields),
+                      ('dict', ()), findings['replies'])
     for key, hint in sorted(table['argschemas'].items()):
         mod, name = key.split('/', 1)
         m = methods.get((mod, name))

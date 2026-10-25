@@ -538,6 +538,15 @@ snit::type ::tacky::core::wire::jsonify_type {
         geoloc/<Changed>        location
         presence/<Changed>      {dict {idle_since int}}
         message/<New>           {dict {message message}}
+        author/<Changed>        {dict {authors {dict {}}}}
+        calls/<Active>          {dict {since int}}
+        calls/<Outgoing>        {dict {video bool}}
+        conn/<AuthError>        {dict {relink bool}}
+        muc/<Invite>            {dict {request bool}}
+        notify/<MissedCall>     {dict {timestamp int video bool}}
+        otr/<State>             {dict {fingerprint_changed bool}}
+        stickers/<CreateProgress> {dict {done int total int}}
+        storage/<MigrateProgress> {dict {done int total int}}
         message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string omemo_profiles {list string}}}
         message/<Confirmed>     {dict {timestamp int newtimestamp int server_status string}}
         message/<Reactions>     {dict {timestamp int reactions {map {dict {reactors list mine bool}}}}}
