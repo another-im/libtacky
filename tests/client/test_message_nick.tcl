@@ -260,3 +260,27 @@ test mnick-survives-a-reopen {the carried nick is kept in the store and names th
     } -result {Ivan Ivan Ivan}
 
 cleanupTests
+
+test mnick-the-row-says-where-its-name-comes-from \
+    {AUDIT 2026-10-25 #20: a person's row carries name_source: carried for a stranger's carried nick, pep for a published one, roster for the user's own name; '' for a row nothing names} \
+    {*}$mnick_common -body {
+        mnick_feed [mnick_msg stranger@example.com/x Mom]
+        mnick_roster_push bob@example.com "" both
+        mnick_feed [mnick_msg bob@example.com/phone Bobby]
+        mnick_feed [mnick_pep_push bob@example.com Robert]
+        mnick_roster_push carol@example.com Carol both
+        mnick_feed [mnick_msg carol@example.com/x ""]
+        mnick_feed [mnick_msg nobody@example.com/x ""]
+        lmap jid {stranger@example.com bob@example.com carol@example.com nobody@example.com} {
+            set e [mnick_row $jid]
+            list [dict get $e name] [dict get $e name_source]
+        }
+    } -result {{Mom carried} {Robert pep} {Carol roster} {{} {}}}
+
+test mnick-a-carried-nick-loses-invisible-and-control-characters \
+    {AUDIT 2026-10-25 #20: a carried nick's bidi overrides and isolates, zero-width characters, the BOM and C1 controls are taken out (C0 and C1 controls become spaces), so it cannot reverse or hide what the row shows} \
+    {*}$mnick_common -body {
+        mnick_feed [mnick_msg a@example.com/x "‮evil‬ Mo​m﻿"]
+        mnick_feed [mnick_msg b@example.com/x "⁧Ann⁩\u0085Lee‍"]
+        list [mnick_name a@example.com] [mnick_name b@example.com]
+    } -result {{evil Mom} {Ann Lee}}

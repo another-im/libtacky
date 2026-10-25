@@ -601,10 +601,19 @@ snit::type tacky_chatlist {
         # a relayed one, never for a JID the roster names), so the list and
         # the roster read as the replies and the notices do; "" (the host
         # shows the address) only when none says.
-        if {!$isRoomEntry && !$pm && [dict get $entry name] eq ""
-                && ![catch {$client nick Name $chatJid} published] && $published ne ""} {
-            dict set entry name $published
+        # name_source says which: `roster`, `pep` or `carried`, so a host
+        # can show the address beside a name nobody vouched for (AUDIT
+        # 2026-10-25 #20); '' for a room's, a PM's or no name.
+        set source ""
+        if {!$isRoomEntry && !$pm} {
+            if {[dict get $entry name] ne ""} {
+                set source roster
+            } elseif {![catch {$client nick Name $chatJid} published] && $published ne ""} {
+                dict set entry name $published
+                set source [expr {[$client nick get -jid $chatJid] ne "" ? "pep" : "carried"}]
+            }
         }
+        dict set entry name_source $source
         if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
         # A room we are not in, listed because an invite to it is waiting.
         dict set entry invited [expr {$isRoomEntry && ![dict get $entry autojoin]

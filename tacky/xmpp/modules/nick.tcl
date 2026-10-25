@@ -44,6 +44,17 @@
 
 snit::type tacky_nick {
     typevariable NS http://jabber.org/protocol/nick
+
+    # A carried nick as it may name a row: C0 and C1 controls made spaces, and
+    # the invisible format characters (Unicode Cf: bidi embeddings, overrides
+    # and isolates, the marks, zero-width spaces and joiners, the soft hyphen,
+    # the BOM, tags) taken out, so a stranger's name cannot reverse or hide
+    # what the list shows (AUDIT 2026-10-25 #20); trimmed.
+    proc CleanCarried {nick} {
+        set nick [regsub -all {[\x00-\x1f\x7f-\x9f]+} $nick " "]
+        set nick [regsub -all {[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]+} $nick ""]
+        string trim $nick
+    }
     variable client
 
     option -client -readonly yes
@@ -212,7 +223,7 @@ snit::type tacky_nick {
     # name the nick gives moved: not while a published nick outranks it.
     method Heard {jid nick {ts ""}} {
         set jid [jid norm [jid bare $jid]]
-        set nick [string trim [regsub -all {[\x00-\x1f\x7f]+} $nick " "]]
+        set nick [CleanCarried $nick]
         set nick [string range $nick 0 [expr {$CarriedMax - 1}]]
         if {$nick eq ""} return
         if {$jid eq [jid norm [jid bare [$client cget -jid]]]} return
