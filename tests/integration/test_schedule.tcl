@@ -76,6 +76,20 @@ namespace eval ::test::schedule_int {
         tacky schedule list -acc $acc -chat $jid
     }
 
+    # The scheduled row a send answered $ts for, or "" (the server keeps
+    # the accounts' items from test to test; each test reads its own).
+    proc row {acc jid ts} {
+        foreach r [scheduled $acc $jid] {
+            if {[dict get $r timestamp] == $ts} { return $r }
+        }
+        return ""
+    }
+
+    proc status {acc jid ts} {
+        set r [row $acc $jid $ts]
+        expr {$r eq "" ? "" : [dict get $r server_status]}
+    }
+
     set common {
         -constraints {withServer scheduleServer}
         -setup { ::test::schedule_int::setup }
@@ -97,12 +111,12 @@ namespace eval ::test::schedule_int {
             call schedule supported -acc $ROMEO -chat $JULIET
             set at [expr {[clock microseconds] + 15 * 1000000}]
             set ts [tacky message send -acc $ROMEO -chat $JULIET -body "fifteen seconds later" -at $at]
-            until {[llength [scheduled $ROMEO $JULIET]] == 1
-                && [dict get [lindex [scheduled $ROMEO $JULIET] 0] server_status] eq "scheduled"}
-            set early [list [llength [bodies $JULIET $ROMEO]] [llength [bodies $ROMEO $JULIET]]]
+            until {[status $ROMEO $JULIET $ts] eq "scheduled"}
+            set early [list [expr {"fifteen seconds later" in [bodies $JULIET $ROMEO]}] \
+                [expr {"fifteen seconds later" in [bodies $ROMEO $JULIET]}]]
             until {"fifteen seconds later" in [bodies $JULIET $ROMEO]}
             set got [expr {[clock microseconds] >= $at - 1000000}]
-            until {"fifteen seconds later" in [bodies $ROMEO $JULIET] && [llength [scheduled $ROMEO $JULIET]] == 0}
+            until {"fifteen seconds later" in [bodies $ROMEO $JULIET] && [row $ROMEO $JULIET $ts] eq ""}
             set mine [lindex [history $ROMEO $JULIET] end]
             list $early $got [dict get $mine is_outgoing] [dict get $mine server_status] \
                 [expr {[dict get $mine server_id] ne ""}]
@@ -115,12 +129,13 @@ namespace eval ::test::schedule_int {
             call schedule supported -acc $ROMEO -chat $JULIET
             set ts [tacky message send -acc $ROMEO -chat $JULIET -body "first draft" \
                 -at [expr {[clock microseconds] + 3600 * 1000000}]]
-            until {[dict get [lindex [scheduled $ROMEO $JULIET] 0] server_status] eq "scheduled"}
+            until {[status $ROMEO $JULIET $ts] eq "scheduled"}
             lassign [call schedule edit -acc $ROMEO -chat $JULIET -timestamp $ts -body "second draft"] eok
-            set body [dict get [lindex [scheduled $ROMEO $JULIET] 0] content body]
+            set body [dict get [row $ROMEO $JULIET $ts] content body]
             lassign [call schedule cancel -acc $ROMEO -chat $JULIET -timestamp $ts] cok
-            list $eok $body $cok [llength [scheduled $ROMEO $JULIET]] [llength [bodies $JULIET $ROMEO]]
-        } -result {ok {second draft} ok 0 0}
+            list $eok $body $cok [row $ROMEO $JULIET $ts] \
+                [expr {"second draft" in [bodies $JULIET $ROMEO]}]
+        } -result {ok {second draft} ok {} 0}
 
     test schedule-int-send-now {send_now releases a message held for an hour: juliet has it at once} \
         {*}$common -body {
@@ -129,12 +144,12 @@ namespace eval ::test::schedule_int {
             call schedule supported -acc $ROMEO -chat $JULIET
             set ts [tacky message send -acc $ROMEO -chat $JULIET -body "not an hour" \
                 -at [expr {[clock microseconds] + 3600 * 1000000}]]
-            until {[dict get [lindex [scheduled $ROMEO $JULIET] 0] server_status] eq "scheduled"}
+            until {[status $ROMEO $JULIET $ts] eq "scheduled"}
             lassign [call schedule send_now -acc $ROMEO -chat $JULIET -timestamp $ts] ok
             until {"not an hour" in [bodies $JULIET $ROMEO]} 20000
             until {"not an hour" in [bodies $ROMEO $JULIET]} 20000
-            list $ok [llength [scheduled $ROMEO $JULIET]]
-        } -result {ok 0}
+            list $ok [row $ROMEO $JULIET $ts]
+        } -result {ok {}}
 
     test schedule-int-a-silent-message-arrives-silent {a message sent with -silent reaches juliet as a silent row} \
         {*}$common -body {
