@@ -516,6 +516,37 @@ version 2 only and is the refusal check. python3-otr 2.1.0 cannot reassemble
 fragments under Python 3 (it matches a str pattern against bytes); its peer
 converts at that seam.
 
+**Telegram secret chats (2026-10-25, since 1.1.3).** The user: "Let's
+implement telegram secret chats"; then "typing notifications do at first
+phase also", stickers and GIFs in the first phase, incoming files fetched
+lazily, the offline nudge kept, the gateway's queue unlimited by default.
+Three layers again: `tacky-crypto/src/mtproto.rs` (`tacky::crypto::mtproto::*`:
+the DH checks and agreement, the KDF, seal and open, streaming AES-IGE, the
+file fingerprint), `tacky/xmpp/mtproto.tcl` (`tacky::xmpp::mtproto`: TL
+layer 144, peers from 73, sequence numbers with Resend, re-keying, TTL;
+no XMPP, its state a dict the caller stores; the emojiSecret table is
+there) and `tacky/xmpp/modules/mtproto.tcl`, the chat: the wire is
+`urn:tacky:mtproto-e2e:0` (docs/protocol/mtproto-e2e-0.md), iqs between
+the owning device's full JID and the gateway, so nothing reaches an archive,
+a carbon or an offline store; a chat's JID is `<peer>@D/e2e-<id>`, its row
+`kind mtproto`. `client privateChat JID` names the module that keeps a
+private chat (`otr`, `mtproto` or ""): message.tcl, chatlist, author,
+chatsync, notify and backup ask it instead of `otr isSecretChat`, and
+mtproto answers for every `e2e-` JID of a transport's user (`Claims`), a
+chat another device owns too, so nothing is ever sent to one in clear. The
+engine's state, the module's bookkeeping (gateway seq, pending sends, each
+message's date and TTL) are one blob in `mtproto_chat`, file keys in
+`mtproto_file` (storage.tcl, made in place, the main tier); a delivery is
+answered after the engine's state and its rows commit in one transaction.
+Two choices of the module's own: a message the engine seals again for the
+peer's Resend is sent with its `<file/>` again (the gateway uploads anew; a
+url it can no longer fetch fails the row), and a re-key of ours unanswered
+for a day is aborted (AbortKey, the exchange forgotten, RekeyTimeout).
+Browser build: no module (its store is lost on a reload, and with it a
+chat's key and counters). `tests/client/test_mtproto.tcl` runs two real
+engines through a fake gateway; `tests/integration/test_mtproto_gateway.tcl`
+runs one on the rig against a component whose Telegram user is the engine.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt

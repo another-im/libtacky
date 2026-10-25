@@ -230,6 +230,18 @@ proc isArgs {module method} {
         omemo/set_auto_trust        { return [list acc $A enabled 1] }
         omemo/set_mode              { return [list acc $A jid $P mode auto] }
         omemo/trust_list            { return [list acc $A jid $P] }
+        mtproto/accept              { return [list acc $A chat $P/e2e-1] }
+        mtproto/chats               { return [list acc $A] }
+        mtproto/clear_history       { return [list acc $A chat $P/e2e-1] }
+        mtproto/decline             { return [list acc $A chat $P/e2e-1] }
+        mtproto/end                 { return [list acc $A chat $P/e2e-1] }
+        mtproto/fingerprint         { return [list acc $A chat $P/e2e-1] }
+        mtproto/forget              { return [list acc $A chat $P/e2e-1] }
+        mtproto/pull                { return [list acc $A chat $P/e2e-1 event State] }
+        mtproto/rekey               { return [list acc $A chat $P/e2e-1] }
+        mtproto/set_ttl             { return [list acc $A chat $P/e2e-1 seconds 5] }
+        mtproto/start               { return [list acc $A jid $P] }
+        mtproto/state               { return [list acc $A chat $P/e2e-1] }
         otr/accept                  { return [list acc $A jid $P/phone] }
         otr/decline                 { return [list acc $A jid $P/phone] }
         otr/end                     { return [list acc $A jid $P/phone] }
@@ -486,7 +498,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 413 answered}
+    } -result {all 424 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

@@ -227,7 +227,8 @@ snit::type tacky_chatlist {
                 [$self Tally $tallies $chatJid] $pins $closed]
             dict set seen $chatJid 1
         }
-        # A secret chat is a row with or without history (otr.tcl).
+        # A secret chat is a row with or without history (otr.tcl,
+        # mtproto.tcl).
         foreach chatJid [$self SecretChats] {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid secret {} "" \
@@ -465,6 +466,10 @@ snit::type tacky_chatlist {
     # stranger costs the tail's lookup and no more.
     method EntryFor {chatJid} {
         if {[$self Secret $chatJid]} {
+            # A Telegram secret chat another device owns has no row here.
+            if {[$client privateChat $chatJid] eq "mtproto" && ![$client mtproto isChat $chatJid]} {
+                return ""
+            }
             set tail [$client message messagestore lastMessage $chatJid]
             set tally [$client message messagestore unreadTally $chatJid]
             return [$self MakeEntry $chatJid secret {} $tail $tally [$self Pins] [$self Closed]]
@@ -542,6 +547,10 @@ snit::type tacky_chatlist {
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
         dict set entry callable [expr {$direct ? [$client caps callable $chatJid] : 0}]
         if {$direct} { set Callable($chatJid) [dict get $entry callable] }
+        # A gateway's user whose caps or gateway carry Telegram secret chats
+        # (mtproto.tcl Capable): a front end offers to start one.
+        dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
+            && ![catch {$client mtproto Capable $chatJid} c] && $c}]
         # The show of the best resource, for the same bare JIDs a call
         # would reach; a room's occupants and a PM's nick have no dot.
         # Beside it the contact's XEP-0319 idle time, which a front end
@@ -603,7 +612,7 @@ snit::type tacky_chatlist {
         return $entry
     }
 
-    # -- secret chats (otr.tcl) -----------------------------------------
+    # -- secret chats (otr.tcl, mtproto.tcl) ----------------------------
     #
     # A secret chat is a row of its own beside the contact's, keyed by the
     # peer's full JID: kind `secret`, the contact's name and presence (peer
@@ -614,29 +623,44 @@ snit::type tacky_chatlist {
     # (applyRemotePins), and `otr forget` drops pin and close with the row.
 
     method Secret {chatJid} {
-        expr {![catch {$client otr isSecretChat $chatJid} s] && $s}
+        expr {[$client privateChat $chatJid] ne ""}
     }
 
     method SecretChats {} {
-        if {[catch {$client otr chats} jids]} { return {} }
+        set jids {}
+        catch {set jids [$client otr chats]}
+        if {![catch {$client mtproto chats_local} more]} { lappend jids {*}$more }
         return $jids
     }
 
+    # A Telegram secret chat (mtproto.tcl) is a row of the same shape: kind
+    # `mtproto`, source `mtproto`, `peer` the contact (a gateway's user, its
+    # name, avatar and presence), `mtproto_state`, `mtproto_owner` (this
+    # device's resource; the chats other devices own have no row) and
+    # `mtproto_ttl`, the chat's self-destruct timer.
     method MakeSecretEntry {chatJid tail tally pins closed} {
+        set private [$client privateChat $chatJid]
         set peer [jid norm [jid bare $chatJid]]
         set entry [$self RosterEntry $peer]
         dict set entry jid $chatJid
-        dict set entry source secret
-        dict set entry kind secret
+        dict set entry source [expr {$private eq "mtproto" ? "mtproto" : "secret"}]
+        dict set entry kind [expr {$private eq "mtproto" ? "mtproto" : "secret"}]
         dict set entry groupchat 0
         dict set entry encrypted_possible 1
         dict set entry self 0
         dict set entry pm 0
         dict set entry peer $peer
         dict set entry resource [jid resource $chatJid]
-        set otr [$client otr entryState $chatJid]
-        dict set entry otr_state [dict get $otr state]
-        dict set entry otr_trust [dict get $otr trust]
+        if {$private eq "mtproto"} {
+            set st [$client mtproto entryState $chatJid]
+            dict set entry mtproto_state [dict get $st state]
+            dict set entry mtproto_owner [dict get $st owner]
+            dict set entry mtproto_ttl [dict get $st ttl]
+        } else {
+            set otr [$client otr entryState $chatJid]
+            dict set entry otr_state [dict get $otr state]
+            dict set entry otr_trust [dict get $otr trust]
+        }
         if {$tail ne ""} {
             dict set entry last_message $tail
             dict set entry last_activity [dict get $tail timestamp]

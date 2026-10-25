@@ -672,7 +672,7 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     # a new device, does not have.
     set opened 0
     $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
-              AND unreadable != 'run' AND notice = '' AND encryption != 'otr' ORDER BY timestamp, chat_jid" r {
+              AND unreadable != 'run' AND notice = '' AND encryption NOT IN ('otr', 'mtproto') ORDER BY timestamp, chat_jid" r {
         if {$r(chat_jid) in $secret} continue
         if {!$opened} {
             append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
@@ -741,12 +741,16 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     return $out
 }
 
-# The secret chats' JIDs (otr.tcl's module_state `otr` `chats`).
+# The secret chats' JIDs: OTR's (otr.tcl's module_state `otr` `chats`) and
+# Telegram's (mtproto.tcl's mtproto_chat, whose rows and files are never in
+# a backup either: the key lives on this device only).
 proc ::tacky_backup::SecretChats {db acc} {
+    set out {}
+    catch {set out [$db eval {SELECT chat_jid FROM mtproto_chat WHERE account_id = $acc}]}
     set raw [$db onecolumn {SELECT value FROM module_state
                             WHERE account_id = $acc AND module = 'otr' AND key = 'chats'}]
-    if {$raw eq "" || [catch {FromUtf8 $raw} text] || [catch {llength $text}]} { return {} }
-    return $text
+    if {$raw eq "" || [catch {FromUtf8 $raw} text] || [catch {llength $text}]} { return $out }
+    return [concat $out $text]
 }
 
 # A setting with every secret chat taken out of it, or "-" for one that is

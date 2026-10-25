@@ -241,3 +241,35 @@ fn otr_secrets_are_zeroed_when_their_objects_are_freed() {
     };
     assert_eq!(hits_while(&hashed, smp), 0, "SMP's hashed secret, after message 1");
 }
+
+/// MTProto's message plaintext and the IGE cipher's chain and schedule,
+/// through the C ABI as a host calls it.
+#[test]
+fn mtproto_plaintexts_and_ige_ciphers_are_zeroed() {
+    let key = [0x42u8; 256];
+    let tl = *b"a secret chat's TL object, 47 bytes long, here.";
+    assert_eq!(tl.len(), 47);
+    let mut sealed = [0u8; 47 + TACKY_MTPROTO_SEAL_OVERHEAD];
+    let mut len = 0usize;
+    let seal = || unsafe {
+        assert_eq!(tacky_mtproto_seal(key.as_ptr(), 0, tl.as_ptr(), tl.len(), sealed.as_mut_ptr(), sealed.len(), &mut len), 0);
+    };
+    assert_eq!(hits_while(&tl, seal), 0, "seal's plaintext");
+    let mut out = [0u8; 64];
+    let mut out_len = 0usize;
+    let open = || unsafe {
+        let ct = &sealed[16..len];
+        assert_eq!(tacky_mtproto_open(key.as_ptr(), 0, sealed.as_ptr(), ct.as_ptr(), ct.len(), out.as_mut_ptr(), out.len(), &mut out_len), 0);
+    };
+    assert_eq!(hits_while(&tl, open), 0, "open's plaintext");
+    assert_eq!(out[..out_len], tl);
+
+    let iv = *b"an IGE chain: c_0 then the p_0..";
+    let ige = || unsafe {
+        let c = tacky_mtproto_ige_new(KEY.as_ptr(), iv.as_ptr(), 1);
+        tacky_mtproto_ige_free(c);
+    };
+    assert_eq!(hits_while(&KEY, ige), 0, "the IGE key schedule");
+    assert_eq!(hits_while(&iv, ige), 0, "the IGE chain");
+    assert_eq!(hits_while(&iv[16..], ige), 0, "the IGE chain's second half");
+}

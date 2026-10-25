@@ -1886,6 +1886,21 @@ snit::type tacky_messagestore {
     # The notification policy stays: a muted chat emptied is still muted. The
     # full-text index follows through the delete trigger; the v10 WebXDC
     # tables (an experimental build's XEP-0491 app state) are cleared too.
+    # One row deleted outright, with no tombstone and nothing kept of it (a
+    # Telegram secret chat's message its peer deleted, or whose
+    # self-destruct timer ran out: modules/mtproto.tcl). 1 when a row went.
+    method deleteAt {chatJid ts} {
+        set ts [Int $ts]
+        $db transaction {
+            $db eval {DELETE FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts}
+            set n [$db changes]
+            $db eval {DELETE FROM message_revision WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_ts=$ts}
+        }
+        return [expr {$n > 0}]
+    }
+
     method clearChat {{chatJid ""}} {
         set n 0
         $db transaction {
@@ -2486,6 +2501,15 @@ proc NoticeBody {n} {
                 return "$who started an OMEMO 0.3 session"
             }
             return "OMEMO 0.3 session started with $who"
+        }
+        mtproto_ttl {
+            set s [dict getdef $n seconds 0]
+            set who [expr {[dict getdef $n by ""] eq "me" ? "You" : "The peer"}]
+            if {$s == 0} { return "$who turned the self-destruct timer off" }
+            return "$who set the self-destruct timer to $s s"
+        }
+        mtproto_screenshot {
+            return "The peer took a screenshot"
         }
     }
     return ""

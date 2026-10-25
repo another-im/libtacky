@@ -30,6 +30,13 @@
 #       key on this device (otr_key: the private format, a timestamp)
 #   ::tacky::core::storage::op_otr_fingerprint_put ACCOUNT PEER FP TRUST FIRST LAST
 #       one peer fingerprint's row (otr_fingerprint), replaced whole
+#   ::tacky::core::storage::op_mtproto_chat_put ACCOUNT CHAT FIELDS
+#       a Telegram secret chat's row (mtproto_chat), replaced whole; FIELDS a
+#       dict of chat_id peer access_hash role owner state created state_blob
+#   ::tacky::core::storage::op_mtproto_chat_delete ACCOUNT CHAT
+#       the chat's row and its files' rows
+#   ::tacky::core::storage::op_mtproto_file_put ACCOUNT FIELDS
+#       one file reference of a secret chat (mtproto_file), replaced whole
 #   ::tacky::core::storage::op_account_settings ACCOUNT ?-resource R? ?-password P?
 #       ?-host H? ?-port N? ?-tls T? ?-enabled B? ?-fast_token T? ?-oauth_token T? ..
 #                                                  only the fields given change
@@ -376,6 +383,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     -- And v5's (REVISION_SQL).
     @REVISION_SQL@
     @STICKER_SQL@
+    @MTPROTO_SQL@
 
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
@@ -638,25 +646,69 @@ set ::tacky::core::storage::STICKER_SQL {
     ) STRICT;
 }
 # The full-text index's triggers. A secret chat's row (encryption `otr`,
-# modules/otr.tcl) is never indexed (since 1.1.0-beta1): its text is off the
-# record, kept for the chat on this device and nowhere else. A row's
+# modules/otr.tcl, since 1.1.0-beta1; `mtproto`, modules/mtproto.tcl, since
+# 1.1.3) is never indexed: its text is off the record, kept for the chat on
+# this device and nowhere else. A row's
 # encryption is fixed when it is stored, so the delete and update triggers
 # take the same condition as the insert and never drop an entry that was not
 # made. A file made before has the triggers without it and gets these in
 # place (Migrate): it holds no secret chat's row yet.
+# Telegram secret chats (modules/mtproto.tcl, since 1.1.3), made in place
+# like the sticker tables, with no version step: a store an older build
+# opens keeps them unread. One row per chat of this device (its JID
+# <peer>@D/e2e-<chat_id>), the engine's state and the module's bookkeeping
+# as one blob (a Tcl dict string's UTF-8), replaced whole on every change;
+# one row per file a message brought or we sent, by Telegram's file id,
+# with the key and iv the sealed message carried (the ciphertext lives on
+# Telegram and is fetched when opened). The key material is here only:
+# never in accounts.db, a backup or the gateway.
+set ::tacky::core::storage::MTPROTO_SQL {
+    CREATE TABLE IF NOT EXISTS mtproto_chat (
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid    TEXT    NOT NULL,
+        chat_id     INTEGER NOT NULL,
+        peer        TEXT    NOT NULL,
+        access_hash INTEGER NOT NULL DEFAULT 0,
+        role        TEXT    NOT NULL DEFAULT '',
+        owner       TEXT    NOT NULL DEFAULT '',
+        state       TEXT    NOT NULL DEFAULT '',
+        created     INTEGER NOT NULL DEFAULT 0,
+        state_blob  BLOB    NOT NULL,
+        PRIMARY KEY (account_id, chat_jid)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS mtproto_file (
+        account_id      INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        tg_id           INTEGER NOT NULL,
+        chat_jid        TEXT    NOT NULL,
+        random_id       INTEGER NOT NULL DEFAULT 0,
+        access_hash     INTEGER NOT NULL DEFAULT 0,
+        dc_id           INTEGER NOT NULL DEFAULT 0,
+        size            INTEGER NOT NULL DEFAULT 0,
+        key_fingerprint INTEGER NOT NULL DEFAULT 0,
+        kind            TEXT    NOT NULL DEFAULT 'encrypted',
+        key             BLOB    NOT NULL,
+        iv              BLOB    NOT NULL,
+        plain_size      INTEGER NOT NULL DEFAULT 0,
+        mime            TEXT    NOT NULL DEFAULT '',
+        name            TEXT    NOT NULL DEFAULT '',
+        url             TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, tg_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS mtproto_file_chat ON mtproto_file (account_id, chat_jid);
+}
 set ::tacky::core::storage::FTS_TRIGGERS {
     CREATE TRIGGER IF NOT EXISTS chat_fts_insert
-    AFTER INSERT ON chat_message WHEN new.kind = 'message' AND new.encryption != 'otr' BEGIN
+    AFTER INSERT ON chat_message WHEN new.kind = 'message' AND new.encryption NOT IN ('otr', 'mtproto') BEGIN
         INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
     END;
 
     CREATE TRIGGER IF NOT EXISTS chat_fts_delete
-    AFTER DELETE ON chat_message WHEN old.kind = 'message' AND old.encryption != 'otr' BEGIN
+    AFTER DELETE ON chat_message WHEN old.kind = 'message' AND old.encryption NOT IN ('otr', 'mtproto') BEGIN
         INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
     END;
 
     CREATE TRIGGER IF NOT EXISTS chat_fts_update
-    AFTER UPDATE OF body ON chat_message WHEN old.kind = 'message' AND old.encryption != 'otr' BEGIN
+    AFTER UPDATE OF body ON chat_message WHEN old.kind = 'message' AND old.encryption NOT IN ('otr', 'mtproto') BEGIN
         INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
         INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
     END;
@@ -674,6 +726,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
     @REVISION_SQL@ $::tacky::core::storage::REVISION_SQL \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
+    @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
@@ -825,7 +878,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
-        variable FAIL_COLUMNS
+        variable FAIL_COLUMNS; variable MTPROTO_SQL
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS] {
@@ -837,17 +890,19 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
+            $db eval $MTPROTO_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
                 if {$col ni $packHas} {
                     $db eval "ALTER TABLE sticker_pack ADD COLUMN $col $def"
                 }
             }
-            # The full-text triggers that leave a secret chat's rows out.
+            # The full-text triggers that leave a secret chat's rows out
+            # (OTR's since 1.1.0-beta1, Telegram's since 1.1.3).
             variable FTS_TRIGGERS
             set trig [$db onecolumn {SELECT sql FROM sqlite_master
                                      WHERE type = 'trigger' AND name = 'chat_fts_insert'}]
-            if {[string first 'otr' $trig] < 0} {
+            if {[string first 'mtproto' $trig] < 0} {
                 $db eval {DROP TRIGGER IF EXISTS chat_fts_insert;
                           DROP TRIGGER IF EXISTS chat_fts_delete;
                           DROP TRIGGER IF EXISTS chat_fts_update}
@@ -1166,6 +1221,25 @@ snit::type tacky_store {
                           (account_id, peer_bare, fingerprint, trust, first_seen_ts, last_seen_ts)
                           VALUES ($account, $peer, $fp, $trust, $first, $last)}
             }
+            put_mtproto_chat {
+                $db eval {INSERT OR REPLACE INTO mtproto_chat
+                          (account_id, chat_jid, chat_id, peer, access_hash, role, owner, state,
+                           created, state_blob)
+                          VALUES ($account, $chat, $chat_id, $peer, $access_hash, $role, $owner,
+                                  $state, $created, @state_blob)}
+            }
+            delete_mtproto_chat {
+                $db eval {DELETE FROM mtproto_chat WHERE account_id = $account AND chat_jid = $chat}
+                $db eval {DELETE FROM mtproto_file WHERE account_id = $account AND chat_jid = $chat}
+            }
+            put_mtproto_file {
+                $db eval {INSERT OR REPLACE INTO mtproto_file
+                          (account_id, tg_id, chat_jid, random_id, access_hash, dc_id, size,
+                           key_fingerprint, kind, key, iv, plain_size, mime, name, url)
+                          VALUES ($account, $tg_id, $chat_jid, $random_id, $access_hash, $dc_id,
+                                  $size, $key_fingerprint, $kind, @key, @iv, $plain_size, $mime,
+                                  $name, $url)}
+            }
             remove_account {
                 # The cascade takes every row of the account with it.
                 $db eval {DELETE FROM accounts WHERE id = $account}
@@ -1387,6 +1461,47 @@ snit::type tacky_store {
         return $out
     }
 
+    # ---- Telegram secret chats (modules/mtproto.tcl) -------------------------
+
+    # Every secret chat of the account on this device, {chat_jid chat_id peer
+    # access_hash role owner state created state_blob} each.
+    method mtproto_chats {account} {
+        $self db
+        set out {}
+        $db eval {SELECT chat_jid, chat_id, peer, access_hash, role, owner, state, created,
+                         state_blob FROM mtproto_chat WHERE account_id = $account
+                  ORDER BY created, chat_jid} r {
+            lappend out [dict create chat_jid $r(chat_jid) chat_id $r(chat_id) peer $r(peer) \
+                access_hash $r(access_hash) role $r(role) owner $r(owner) state $r(state) \
+                created $r(created) state_blob $r(state_blob)]
+        }
+        return $out
+    }
+
+    # One file reference by Telegram's file id, as put, or "".
+    method mtproto_file {account tgId} {
+        $self db
+        set row ""
+        $db eval {SELECT * FROM mtproto_file WHERE account_id = $account AND tg_id = $tgId} r {
+            set row [dict create]
+            foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
+        }
+        return $row
+    }
+
+    # Every file reference of one chat.
+    method mtproto_files {account chat} {
+        $self db
+        set out {}
+        $db eval {SELECT * FROM mtproto_file WHERE account_id = $account AND chat_jid = $chat
+                  ORDER BY tg_id} r {
+            set row [dict create]
+            foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
+            lappend out $row
+        }
+        return $out
+    }
+
     # ---- roster ------------------------------------------------------------
 
     method roster_version {account} {
@@ -1517,6 +1632,32 @@ proc ::tacky::core::storage::op_module_delete {account module key} {
 # The account's OTR key on this device (otr_key), replaced whole.
 proc ::tacky::core::storage::op_otr_key_put {account key created} {
     dict create op put_otr_key account $account key $key created $created
+}
+
+# A Telegram secret chat's row (mtproto_chat), replaced whole.
+proc ::tacky::core::storage::op_mtproto_chat_put {account chat fields} {
+    set op [dict create op put_mtproto_chat account $account chat $chat]
+    foreach k {chat_id peer access_hash role owner state created state_blob} {
+        dict set op $k [dict get $fields $k]
+    }
+    return $op
+}
+
+# A secret chat's row and its files' rows deleted.
+proc ::tacky::core::storage::op_mtproto_chat_delete {account chat} {
+    dict create op delete_mtproto_chat account $account chat $chat
+}
+
+# One file reference of a secret chat (mtproto_file), replaced whole.
+proc ::tacky::core::storage::op_mtproto_file_put {account fields} {
+    set op [dict create op put_mtproto_file account $account]
+    foreach {k d} {tg_id 0 chat_jid "" random_id 0 access_hash 0 dc_id 0 size 0
+            key_fingerprint 0 kind encrypted key "" iv "" plain_size 0 mime "" name "" url ""} {
+        set v [dict getdef $fields $k $d]
+        if {$v eq "" && $k ni {chat_jid key iv mime name url}} { set v $d }
+        dict set op $k $v
+    }
+    return $op
 }
 
 # One peer fingerprint's row (otr_fingerprint), replaced whole.

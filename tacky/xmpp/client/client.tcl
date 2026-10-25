@@ -1056,7 +1056,8 @@ snit::type tacky_type {
     # the file modules react to `keep_attachments_decrypted` by sweeping
     # their files (modules/file.tcl), `preserve_history` turned off deletes
     # the messages' kept forms, `otr_enabled` turned to 0 ends the secret
-    # chats' sessions, and the sessions take a new
+    # chats' sessions, `mtproto_enabled` advertises Telegram secret chats or
+    # withdraws them, and the sessions take a new
     # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
@@ -1071,6 +1072,12 @@ snit::type tacky_type {
         if {$key eq "otr_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client otr OnSetting $key $value}
+            }
+        }
+        # `mtproto_enabled`: the feature advertised or withdrawn (mtproto.tcl).
+        if {$key eq "mtproto_enabled"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client mtproto OnSetting $key $value}
             }
         }
         if {$key eq "xml_console_backlog"} {

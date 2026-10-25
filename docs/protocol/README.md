@@ -46,6 +46,12 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:jingle:dtls-omemo:0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
 | `urn:tacky:p2p:0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
 
+## Gateways
+
+| Namespace | Purpose | Status | Since | Spec |
+|---|---|---|---|---|
+| `urn:tacky:mtproto-e2e:0` | Telegram secret chats relayed by a gateway: the DH halves and MTProto 2.0 ciphertext between Telegram and the one device that owns a chat, iq by iq; the offline nudge; files by XEP-0363 | Implemented (the device side) | v1.1.3 | [mtproto-e2e-0.md](mtproto-e2e-0.md) |
+
 ## Presence, services and files
 
 | Namespace | Purpose | Status | Since | Spec |

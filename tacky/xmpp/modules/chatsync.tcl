@@ -1057,17 +1057,17 @@ snit::type tacky_chatsync {
     # the context other nodes seal under in a chat's place (pte_seal
     # sealFor). The pinned chats and the OMEMO chat choices (chatlist.tcl,
     # omemo.tcl) read their lists' entries by it too.
-    # -- secret chats (otr.tcl) ----------------------------------------------
+    # -- secret chats (otr.tcl, mtproto.tcl) ---------------------------------
     #
     # A secret chat's draft, mute and pinned messages are this device's
     # alone: kept and applied here like any chat's, never published, and
     # kept through another device's list, which never names one.
 
     method Secret {jid} {
-        expr {![catch {$client otr isSecretChat $jid} s] && $s}
+        expr {[$client privateChat $jid] ne ""}
     }
 
-    # `otr forget`: the chat's draft, mute and pinned messages go with it.
+    # `otr forget`, `mtproto forget`: the chat's draft, mute and pinned messages go with it.
     method forgetChat {jid} {
         if {[dict exists $Drafts $jid]} {
             dict unset Drafts $jid
