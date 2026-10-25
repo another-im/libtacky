@@ -8017,21 +8017,6 @@ test message-forward-aesgcm-reupload-completes \
         set res
     } -result {-1 https://dl.example/GET/fresh.png https://dl.example/GET/fresh.png 1 pending https://dl.example/GET/fresh.png}
 
-test message-forward-aesgcm-without-copy-refuses \
-    {encrypted media with no local copy is refused rather than sent without its key or with it in clear} \
-    {*}$msg_common -body {
-        $::_client omemo set_enabled -jid bob@example.com -value 0
-        msg_store [list [msg_msg timestamp 2000000 body "" \
-            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
-                size 4 mime image/png kind "" duration 0]]]]
-        $::_client conn clear
-        set code [catch {tacky message forward -acc $acc -chat alice@example.com \
-            -timestamp 2000000 -to bob@example.com} err]
-        list $code [string match "*no local copy*" $err] \
-             [llength [$::_client conn get_written]] \
-             [$::_client message messagestore count bob@example.com]
-    } -result {1 1 0 0}
-
 # Audit S33: the file module saying there is no plaintext copy after all
 # (the download gone from disk) fails the forward's row rather than leave it
 # `uploading` for good.
@@ -8054,6 +8039,206 @@ test message-forward-aesgcm-copy-refused-fails-the-row \
         }
         dict get [fwd_row bob@example.com] server_status
     } -result failed
+
+# The file module stood in for: an upload that ends at once under a fresh
+# cleartext url and says what it was handed; a download that ends at once;
+# a plaintext copy at a path named by the cache's hash, as PlainPath has it.
+proc fwd_stub_files {args} {
+    array set o {-downloaded 1 -plain ""}
+    array set o $args
+    set ::_fwd_up {}
+    set ::_fwd_down {}
+    set ::_fwd_downloaded $o(-downloaded)
+    set ::_fwd_plain $o(-plain)
+    foreach m {upload download describe plain_copy} {
+        rename ::tacky_file::Snit_method$m ::tacky_file::Snit_method$m.real
+    }
+    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+        set path [dict get $args -path]
+        lappend ::_fwd_up [list $path [file exists $path] [dict get $args -encrypt]]
+        {*}[dict get $args -command] https://dl.example/GET/fresh/[file tail $path]
+    }
+    proc ::tacky_file::Snit_methoddownload {type selfns win self args} {
+        lappend ::_fwd_down [dict get $args -url]
+        set ::_fwd_downloaded 1
+        {*}[dict get $args -command] ""
+    }
+    proc ::tacky_file::Snit_methoddescribe {type selfns win self args} {
+        return [dict create downloaded $::_fwd_downloaded]
+    }
+    proc ::tacky_file::Snit_methodplain_copy {type selfns win self args} {
+        if {!$::_fwd_downloaded || $::_fwd_plain eq ""} { error "file is not on disk" }
+        return $::_fwd_plain
+    }
+}
+
+proc fwd_unstub_files {} {
+    foreach m {upload download describe plain_copy} {
+        rename ::tacky_file::Snit_method$m {}
+        rename ::tacky_file::Snit_method$m.real ::tacky_file::Snit_method$m
+    }
+}
+
+# A plaintext copy where the scratch keeps one: under the cache's hash.
+proc fwd_plain_scratch {} {
+    set dir /tmp/fwdscratch_[pid]
+    file mkdir $dir
+    set p [file join $dir 5f3a9c.png]
+    set f [open $p wb]; puts -nonewline $f "plain picture"; close $f
+    return $p
+}
+
+# The user's 2026-10-25 report: an OMEMO picture forwarded into an open
+# room went out with the original's body -- the aesgcm:// url, key and all
+# -- inside <forwarded/>, and the row kept it, so the room, its archive and
+# our own view showed the key as text over the picture. A received XEP-0454
+# share's row has that url as its body, as here.
+test message-forward-omemo-file-into-plain-room-carries-no-key \
+    {an OMEMO file forwarded into a plain room goes up again and nothing of its aesgcm:// url is on the wire or the row} \
+    {*}$msg_common -body {
+        msg_muc_join room@muc.example.com me
+        $::_client omemo set_enabled -jid room@muc.example.com -value 0
+        set plain [fwd_plain_scratch]
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name image-42.png \
+                size 13 mime image/png kind "" duration 0]]]]
+        fwd_stub_files -plain $plain
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 \
+                -to room@muc.example.com?join
+        } finally {
+            fwd_unstub_files
+        }
+        set stanza [lindex [$::_client conn get_written] end]
+        set xml [::tacky::core::xml::write $stanza]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        set row [fwd_row room@muc.example.com?join]
+        set res [list [string first aesgcm $xml] [string first 1b1b1b $xml] \
+            [xsearch $stanza body -get body] \
+            [xsearch $stanza x -ns jabber:x:oob url -get body] \
+            [xsearch $fwd message body -get body] \
+            [dict get $row content caption] \
+            [dict get [$::_client message messagestore rowAt room@muc.example.com?join [dict get $row timestamp]] body] \
+            [string first aesgcm [dict get [$::_client message messagestore rowAt room@muc.example.com?join [dict get $row timestamp]] raw_xml]] \
+            [dict get [lindex [dict get $row content attachments] 0] url] \
+            [lmap u $::_fwd_up {file tail [lindex $u 0]}] [lindex $::_fwd_up 0 2] \
+            [file exists [file join [file dirname $plain] forward-[dict get $row own_id]]] \
+            [dict get $row forward_from]]
+        file delete -force [file dirname $plain]
+        set res
+    } -result {-1 -1 https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png {} https://dl.example/GET/fresh/image-42.png -1 https://dl.example/GET/fresh/image-42.png image-42.png 0 0 alice@example.com}
+
+test message-forward-aesgcm-not-downloaded-fetches-first \
+    {encrypted media not on this device yet is downloaded, opened and uploaded in the clear, rather than refused} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set plain [fwd_plain_scratch]
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        fwd_stub_files -downloaded 0 -plain $plain
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        } finally {
+            fwd_unstub_files
+        }
+        set stanza [lindex [$::_client conn get_written] end]
+        set row [fwd_row bob@example.com]
+        set res [list [expr {$::_fwd_down eq [list $fwd_aesgcm]}] \
+            [lmap u $::_fwd_up {file tail [lindex $u 0]}] [lindex $::_fwd_up 0 1] \
+            [dict get $row server_status] [xsearch $stanza body -get body] \
+            [string first aesgcm [::tacky::core::xml::write $stanza]]]
+        file delete -force [file dirname $plain]
+        set res
+    } -result {1 pic.png 1 pending https://dl.example/GET/fresh/pic.png -1}
+
+test message-forward-aesgcm-download-failed-fails-the-row \
+    {a download that fails leaves the forward's row failed, with nothing on the wire} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        fwd_stub_files -downloaded 0
+        proc ::tacky_file::Snit_methoddownload {type selfns win self args} {
+            {*}[dict get $args -onerror] "HTTP 404"
+        }
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        } finally {
+            fwd_unstub_files
+        }
+        list [dict get [fwd_row bob@example.com] server_status] [fwd_messages_written] [llength $::_fwd_up]
+    } -result {failed 0 0}
+
+# Into an OMEMO chat the aesgcm:// url is reused as it is: it rides inside
+# the envelope, the key with it, and nothing goes up again.
+test message-forward-aesgcm-into-omemo-reuses-the-url \
+    {encrypted media forwarded into an OMEMO chat reuses its aesgcm:// url inside the envelope and uploads nothing} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        set ::_enc_seen {}
+        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+            set ::_enc_seen [list $plaintext $extra]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+        }
+        fwd_stub_files
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        } finally {
+            fwd_unstub_files
+            rename ::tacky_omemo::Snit_methodencrypt_message {}
+            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        }
+        set stanza [lindex [$::_client conn get_written] end]
+        set row [fwd_row bob@example.com]
+        lassign $::_enc_seen plain extra
+        list [expr {$plain eq $fwd_aesgcm}] [string first aesgcm [::tacky::core::xml::write $stanza]] \
+            [llength $::_fwd_up] [dict get $row encryption] \
+            [expr {[dict get [lindex [dict get $row content attachments] 0] url] eq $fwd_aesgcm}] \
+            [dict get $row content caption]
+    } -result {1 -1 0 omemo 1 {}}
+
+test message-forward-plain-body-drops-the-key \
+    {ForwardPlainBody drops the share's aesgcm:// url and any other, keeps the words, and leaves a body without one alone} \
+    {*}$msg_common -body {
+        list [ForwardPlainBody $fwd_aesgcm $fwd_aesgcm] \
+             [ForwardPlainBody "look $fwd_aesgcm" $fwd_aesgcm] \
+             [ForwardPlainBody "see $fwd_aesgcm here" ""] \
+             [ForwardPlainBody "  plain words  " https://dl.example/GET/pic.png] \
+             [ForwardPlainBody https://dl.example/GET/pic.png https://dl.example/GET/pic.png]
+    } -result {{} look {see  here} {  plain words  } https://dl.example/GET/pic.png}
+
+# What such a forward from before the fix left: the room's archive and our
+# own row hold the aesgcm:// url as the body beside a cleartext share. It
+# shows as the file, never as words.
+test message-forward-received-aesgcm-body-beside-share-is-no-caption \
+    {a received forward whose inner body is an aesgcm:// url and whose share is a cleartext one has no caption} \
+    {*}$msg_common -body {
+        set fresh https://dl.example/GET/fresh/pic.png
+        set node [j message -type chat -from bob@example.com/x {
+            j body -body $fresh
+            j x -ns jabber:x:oob { j url -body $fresh }
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T12:00:00Z
+                j message -from alice@example.com -type chat { j body -body $fwd_aesgcm }
+            }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0
+        }]
+        set m [$::_client message ParseMessage $node -chat_jid bob@example.com \
+            -timestamp 5000000 -server_id ""]
+        list [attachment_caption [dict get $m body] [dict get $m attachments]] \
+             [attachment_caption "words $fwd_aesgcm" [dict get $m attachments]] \
+             [attachment_caption $fwd_aesgcm {}]
+    } -result [list {} "words $fwd_aesgcm" $fwd_aesgcm]
 
 # A parked forward leaves by RetrySend, which rebuilds the wrapper from the
 # row: the header survives the retry, as the share does.
