@@ -33,6 +33,24 @@ test jid-part-limits {each part is at most 1023 bytes of UTF-8: 1023 passes, 102
         [jid why $long@example.com]
 } -result {1 0 1 0 0 0 {the localpart is longer than 1023 bytes}}
 
+test jid-memo-keeps-no-string-longer-than-a-jid \
+    {a string longer than any JID (3071 bytes) is answered and never memoised, so a flood of long peer-sent "JIDs" holds no memory; a short one still is (the audit of 2026-10-26 #12)} -body {
+    set before [expr {[array size ::jid::Parsed] + [array size ::jid::Valid]
+                      + [array size ::jid::Norm] + [array size ::jid::Comp]}]
+    set pad [string repeat x 4000]
+    set answers {}
+    for {set i 0} {$i < 50} {incr i} {
+        set j u$i@$pad.example
+        lappend answers [jid valid $j] [jid bare $j/r] [jid norm u$i@example.com/$pad]
+    }
+    set after [expr {[array size ::jid::Parsed] + [array size ::jid::Valid]
+                     + [array size ::jid::Norm] + [array size ::jid::Comp]}]
+    set ok [jid valid short-memo-probe@example.com]
+    list [lsort -unique [lmap {v b n} $answers { set v }]] \
+        [expr {[string length [lindex $answers 1]] > 4000}] \
+        [expr {$after - $before}] $ok [info exists ::jid::Valid(short-memo-probe@example.com)]
+} -result {0 1 0 1 1}
+
 # -- RFC 7622 3.3.1: what a localpart may not hold ---------------------------------
 
 test jid-localpart-forbidden-characters {a localpart with " & ' : < > is no JID, and neither is a control character anywhere} -body {
