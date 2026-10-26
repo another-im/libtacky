@@ -1051,6 +1051,37 @@ test muc-find-service-none {a server with no MUC service answers ""} \
         set ::svc
     } -result {}
 
+# A gateway that serves its network's groups as rooms says conference/text
+# beside its gateway identity (tackygram: gateway/telegram); our own rooms
+# never go there.
+test muc-find-service-skips-a-gateway {a text conference service that is also a gateway is passed over} \
+    {*}$muc_common \
+    -body {
+        set ::svc unset
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $items -get @id] {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid telegram.test.example.com
+                j item -jid conference.test.example.com
+            }
+        }]
+        set i1 [muc_iq_to telegram.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type result -from telegram.test.example.com -id [xsearch $i1 -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram
+                j identity -category conference -type text
+            }
+        }]
+        set i2 [muc_iq_to conference.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type result -from conference.test.example.com -id [xsearch $i2 -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+            }
+        }]
+        set ::svc
+    } -result conference.test.example.com
+
 # An error reply to the probe (offline, the account disabled, the server
 # refusing disco) is not "no MUC service": the waiters hear "" now and the
 # next caller asks again (upstream tacky 987b643).

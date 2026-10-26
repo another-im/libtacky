@@ -1118,7 +1118,8 @@ snit::type tacky_muc {
     }
 
     # The server's items, each asked for its identity; the first that is a
-    # text conference service wins. Callers during the probe wait for it.
+    # text conference service and no gateway wins. Callers during the probe
+    # wait for it.
     method FindService {args} {
         array set opts {-command ""}
         array set opts $args
@@ -1160,6 +1161,7 @@ snit::type tacky_muc {
 
     method OnServiceInfo {probed rest stanza} {
         set isMuc 0
+        set isGateway 0
         if {[xsearch $stanza -get @type] eq "error"} {
             set ServiceProbeError 1
         }
@@ -1167,9 +1169,13 @@ snit::type tacky_muc {
             xsearch $stanza query identity -script id {
                 if {[xsearch $id -get @category] eq "conference"
                         && [xsearch $id -get @type] eq "text"} { set isMuc 1 }
+                # A gateway that serves its network's groups as rooms
+                # (tackygram's conference/text beside gateway/telegram)
+                # is no place for our own rooms.
+                if {[xsearch $id -get @category] eq "gateway"} { set isGateway 1 }
             }
         }
-        if {$isMuc} {
+        if {$isMuc && !$isGateway} {
             $self ServiceResolved [jid norm $probed]
         } else {
             $self ProbeService $rest
