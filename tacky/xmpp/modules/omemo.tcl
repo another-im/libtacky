@@ -4789,37 +4789,44 @@ snit::type tacky_omemo {
     #                     unanswered)
     #   not_members_only  anyone may join, so the readers are not known
     #   anonymous         it does not give us its occupants' real JIDs
+    #   gateway           a gateway serves it (its service's disco names a
+    #                     gateway identity, RoomGateway): the gateway relays
+    #                     the text to its network and could not read it
+    #                     encrypted, so OMEMO is impossible there, as in a
+    #                     1:1 chat with a gateway's user
     # From its disco#info this connection, else from what it last said, so a
     # message written to a private room before the join is encrypted and waits
     # for the join.
     method RoomReasons {room} {
         if {![catch {$client muc room_info -jid $room} info] && [dict getdef $info fetched 0]} {
-            return [roomReasons $info]
+            set out [roomReasons $info]
+        } else {
+            set kept [$self RoomMemory eligible/$room]
+            if {$kept eq "ok"} {
+                set out {}
+            } elseif {$kept ne ""} {
+                set out $kept
+            } else {
+                set out {unknown}
+            }
         }
-        set kept [$self RoomMemory eligible/$room]
-        if {$kept eq "ok"} { return {} }
-        if {$kept ne ""} { return $kept }
-        return {unknown}
+        if {[$self RoomMemory gateway/$room] eq "1"} { lappend out gateway }
+        return $out
     }
 
     # Whether OMEMO is on for a room: eligible, and not switched off. On by
     # default, as in Conversations: a members-only room whose members are all
-    # known is the conversation its members expect to be private. Never by
-    # default in a room a gateway serves (its service's disco names a
-    # gateway identity, RoomGateway): the gateway relays the text to its
-    # network and could not read an encrypted one; the user may still
-    # switch it on.
+    # known is the conversation its members expect to be private.
     method IsRoomEnabled {room} {
         if {!$HaveExtension} { return 0 }
         if {[llength [$self RoomReasons $room]]} { return 0 }
         set v [$self ExplicitChoice $room]
-        if {$v ne ""} { return $v }
-        expr {[$self RoomMemory gateway/$room] ne "1"}
+        expr {$v eq "" ? 1 : $v}
     }
 
     # Whether $room's service is a gateway, asked of the service once a
-    # session (roster IfGateway) when the room is eligible and kept with the
-    # room, so the next connection knows before the answer.
+    # session (roster IfGateway) whenever the room describes itself, and kept
+    # with the room, so the next connection knows before the answer.
     method RoomGateway {room} {
         if {[catch {
             $client roster IfGateway [jid domain $room] \
@@ -4830,12 +4837,17 @@ snit::type tacky_omemo {
     }
 
     method OnRoomGateway {room gateway} {
+        set gateway [expr {$gateway ? 1 : 0}]
+        if {[$self RoomMemory gateway/$room] eq $gateway} return
         set was [$self IsRoomEnabled $room]
-        $self SetRoomMemory gateway/$room [expr {$gateway ? 1 : 0}]
+        $self SetRoomMemory gateway/$room $gateway
+        if {$gateway && [dict exists $Rooms $room]} { dict set Rooms $room members {} }
         if {[$self IsRoomEnabled $room] != $was} {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
-            $self EmitRoomStatus $room
+            # Sends parked on the room fail now.
+            $self WakeRoom $room
         }
+        $self EmitRoomStatus $room
     }
 
     # Whether $jid is a member of a room we know (one a message to it is
@@ -4933,7 +4945,9 @@ snit::type tacky_omemo {
         set reasons [roomReasons $info]
         set before [$self RoomMemory eligible/$room]
         $self SetRoomMemory eligible/$room [expr {[llength $reasons] ? $reasons : "ok"}]
-        if {![llength $reasons]} { $self RoomGateway $room }
+        # A gateway's room, as last known, is no room for OMEMO whatever it
+        # says of itself; asked again (once a session) in case that changed.
+        if {[$self RoomMemory gateway/$room] eq "1"} { lappend reasons gateway }
         if {![llength $reasons] && [dict exists $Rooms $room]
                 && [dict get $Rooms $room list] eq "none"
                 && ![catch {$client muc is_joined -jid $room} joined] && $joined} {
@@ -4956,6 +4970,7 @@ snit::type tacky_omemo {
             $self WakeRoom $room
         }
         $self EmitRoomStatus $room
+        $self RoomGateway $room
     }
 
     # The owner, admin and member lists (muc members).
@@ -6292,7 +6307,8 @@ snit::type tacky_omemo {
     #                      still to come)
     #   off_by_user        off, switched off by the user
     #   peer_unsupported   off by default: the peer shows no OMEMO device
-    #   room_not_eligible  a room that is not members-only and non-anonymous
+    #   room_not_eligible  a room that is not members-only and non-anonymous,
+    #                      or that a gateway serves
     #   unavailable        this build has no OMEMO
     # with its recipients' versions (ChatProfiles).
     method ChatState {jid} {
@@ -6412,6 +6428,11 @@ snit::type tacky_omemo {
         if {[$self IsRoom $peerJid]} {
             set room [roomOf $peerJid]
             set reasons [$self RoomReasons $room]
+            if {$v && "gateway" in $reasons} {
+                return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
+                    "OMEMO is not possible in $room: a gateway serves it, and could not\
+                     read an encrypted message"
+            }
             if {$v && [llength $reasons]} {
                 return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
                     "OMEMO needs a members-only, non-anonymous room; $room is not\

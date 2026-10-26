@@ -397,22 +397,35 @@ proc ::t::serviceSays {identities} {
 }
 
 # A gateway serving its network's groups as rooms relays their text there
-# and could not read it encrypted: such a room, eligible or not, is never
-# switched on by default; the user may still switch it on.
-test omemo-muc-gateway-room-is-off-by-default {an eligible room whose service is a gateway is off until the user switches it on, and so on the next connection} \
+# and could not read it encrypted: OMEMO is impossible in such a room, as in
+# a 1:1 chat with a gateway's user, whatever the room says of itself, and
+# the user cannot switch it on.
+test omemo-muc-gateway-room-cannot-use-omemo {an eligible room whose service is a gateway is no room for OMEMO: off, refused when switched on, told as not eligible, and so on the next connection} \
     {*}$::t::common -body {
         ::t::privateRoom v2
         set before [c omemo is_enabled -jid $::t::ROOM]
         ::t::serviceSays {gateway telegram conference text}
         set after [c omemo is_enabled -jid $::t::ROOM]
-        set reason [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+        set st [c omemo room_status -jid $::t::ROOM]
+        set cs [c omemo chat_state -jid $::t::ROOM]
         set enabled [lmap e [::t::events <Enabled>] { dict get $e -value }]
+        set r [catch {c omemo set_enabled -jid $::t::ROOM -value 1} err]
         set s [::t::say "in the clear"]
         set kept [[c store] module_get_text [c account_id] omemo_muc gateway/$::t::ROOM]
+        list $before $after [dict get $st eligible] [dict get $st reasons] \
+            [dict get $cs reason] [dict get $cs peer_supports] [lindex $enabled end] \
+            $r $err [c omemo is_enabled -jid $::t::ROOM] \
+            [llength [xsearch $s encrypted]] [xsearch $s body -get body] $kept \
+            [c omemo RoomReasons $::t::ROOM]
+    } -result {1 0 0 gateway room_not_eligible no 0 1 {OMEMO is not possible in lab@chat.capulet.lit: a gateway serves it, and could not read an encrypted message} 0 0 {in the clear} 1 gateway}
+
+test omemo-muc-gateway-room-switched-on-before-stays-off {a room the user had switched on is off once its service turns out a gateway} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
         c omemo set_enabled -jid $::t::ROOM -value 1
-        list $before $after $reason [lindex $enabled end] [llength [xsearch $s encrypted]] \
-            [xsearch $s body -get body] $kept [c omemo is_enabled -jid $::t::ROOM]
-    } -result {1 0 peer_unsupported 0 0 {in the clear} 1 1}
+        ::t::serviceSays {gateway telegram conference text}
+        c omemo is_enabled -jid $::t::ROOM
+    } -result 0
 
 test omemo-muc-room-of-a-plain-service-stays-on {an eligible room whose service is no gateway stays on} \
     {*}$::t::common -body {
