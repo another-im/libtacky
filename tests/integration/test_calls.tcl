@@ -148,6 +148,25 @@ namespace eval ::test::calls_int {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
         }
+        # Connected is written, not yet taken: the session writes its
+        # archive query and then its initial presence in one turn
+        # (client.tcl InitialPresence), and a server that serves the query
+        # before it reads the presence -- Prosody, single-threaded, with
+        # an earlier suite's rows to page through -- has no available
+        # resource for the callee for those milliseconds; a propose to
+        # the bare JID that lands then is archived, and Prosody never
+        # broadcasts an offline store to a session that has queried the
+        # archive (mod_mam mam_requested), so it never rings (seen on the
+        # wire 2026-10-27: query out at +0, presence at +4 ms, the propose
+        # at +5 ms, the query's nine results back at +7 ms, no propose in).
+        # The server's echo of each account's own presence says the
+        # session is available; that it comes at once is
+        # test_catchup.tcl's catchup-int-fresh-account-is-available-at-
+        # connected to check.
+        foreach acc [list $ROMEO $JULIET] {
+            set c [tacky client $acc]
+            waitUntil {[$c presence is_online -jid $acc]} 5000
+        }
 
         tacky listen -tag calls_int calls <Outgoing> -acc $ROMEO \
             ::test::calls_int::onOutgoing
