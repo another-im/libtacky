@@ -1,6 +1,8 @@
-# Albums (message send_album): several files as one message, as
-# anotherim-desktop 7db7a0b sends them -- one row with every attachment, one
-# <message/> with a XEP-0447 <file-sharing/> per file, the caption as body.
+# Albums (message send_album): several files as one album, since 1.1.5 in
+# anotherim-desktop's form (7db7a0bc) in the clear -- one row with every
+# attachment; on the wire an announcement with a XEP-0447 <file-sharing/>
+# per file and no source, a source message per file attached to it
+# (XEP-0367), then the caption as a message of its own attached to it.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -40,52 +42,98 @@ proc album_unstub_uploads {} {
     rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
 }
 
+# Two files the host uploaded itself, each with its SHA-256.
+set ::H1 [binary encode base64 [string repeat A 32]]
+set ::H2 [binary encode base64 [string repeat B 32]]
 proc album_files {} {
-    list [dict create url https://up.example/a.jpg name a.jpg size 10 mime image/jpeg] \
-         [dict create url https://up.example/b.png name b.png size 20 mime image/png]
+    list [dict create url https://up.example/a.jpg name a.jpg size 10 mime image/jpeg hash $::H1] \
+         [dict create url https://up.example/b.png name b.png size 20 mime image/png hash $::H2]
 }
 
-test album-urls-go-out-as-one-message \
-    {two uploaded files: one stanza, two shares, the urls as the whole stand-in body} \
+proc album_join {room nick} {
+    $::_client muc join -jid $room -nick $nick
+    $::_client conn feed [j presence -from $room/$nick {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+test album-plain-goes-in-the-desktops-form \
+    {two uploaded files: an announcement with two hashed shares and no sources, then one source message per file attached to it} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn clear
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files]
-        set msgs [album_messages]
-        set st [lindex $msgs 0]
+        lassign [album_messages] a s1 s2
         set row [album_row bob@example.com]
-        list [llength $msgs] \
-             [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0]] \
-             [xsearch $st file-sharing -ns urn:xmpp:sfs:0 sources url-data -gather @target] \
-             [string equal [xsearch $st body -get body] "https://up.example/a.jpg\nhttps://up.example/b.png"] \
-             [llength [xsearch $st fallback -ns urn:xmpp:fallback:0 body]] \
-             [xsearch $st fallback -ns urn:xmpp:fallback:0 body -get @start] \
-             [llength [xsearch $st x -ns jabber:x:oob]] \
+        set aid [xsearch $a -get @id]
+        set fs [xsearch $a file-sharing -ns urn:xmpp:sfs:0]
+        list [llength [album_messages]] \
+             [llength [xsearch $a body]] [llength $fs] \
+             [llength [xsearch $a file-sharing -ns urn:xmpp:sfs:0 sources]] \
+             [xsearch $a file-sharing -ns urn:xmpp:sfs:0 file hash -gather body] \
+             [llength [xsearch $a store -ns urn:xmpp:hints]] \
+             [expr {[xsearch $a origin-id -ns urn:xmpp:sid:0 -get @id] eq $aid}] \
+             [lmap s [list $s1 $s2] { xsearch $s body -get body }] \
+             [lmap s [list $s1 $s2] { xsearch $s x -ns jabber:x:oob url -get body }] \
+             [lmap s [list $s1 $s2] { expr {[xsearch $s attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq $aid} }] \
+             [expr {[lmap s [list $s1 $s2] { xsearch $s sources -ns urn:xmpp:sfs:0 -get @id }]
+                    eq [lmap f $fs { xsearch $f -get @id }]}] \
+             [lmap s [list $s1 $s2] { xsearch $s no-push -ns urn:tacky:push-hint:0 -get @kind }] \
              [dict get $row server_status] [llength [dict get $row content attachments]] \
-             [dict get $row content caption]
-    } -result {1 2 {https://up.example/a.jpg https://up.example/b.png} 1 1 {} 0 pending 2 {}}
+             [dict get $row content caption] [llength [album_rows bob@example.com]]
+    } -result [list 3 0 2 0 [list $::H1 $::H2] 1 1 \
+        {https://up.example/a.jpg https://up.example/b.png} \
+        {https://up.example/a.jpg https://up.example/b.png} {1 1} 1 {sources sources} \
+        pending 2 {} 1]
 
-test album-caption-reads-back-alone \
-    {the caption leads the body; a reader of XEP-0447 keeps it and both shares} \
+test album-caption-is-a-message-attached-to-the-announcement \
+    {the caption goes last, attached to the announcement with the sfs fallback; the row shows it and the history has one row} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn clear
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files] \
             -caption "  our trip  "
-        set st [lindex [album_messages] 0]
-        set fb [lindex [xsearch $st fallback -ns urn:xmpp:fallback:0 body] 0]
-        dict set st attrs from $acc/res
-        set m [$::_client message ParseMessage $st \
-            -chat_jid $acc -timestamp 5000000 -server_id ""]
-        list [string equal [xsearch $st body -get body] \
-                "our trip\n\nhttps://up.example/a.jpg\nhttps://up.example/b.png"] \
-             [xsearch $fb -get @start] [xsearch $fb -get @end] \
-             [dict get $m body] [lmap a [dict get $m attachments] {dict get $a url}] \
-             [dict get [album_row bob@example.com] content caption]
-    } -result {1 10 59 {our trip} {https://up.example/a.jpg https://up.example/b.png} {our trip}}
+        set msgs [album_messages]
+        set a [lindex $msgs 0]
+        set c [lindex $msgs end]
+        set row [album_row bob@example.com]
+        list [llength $msgs] [xsearch $c body -get body] \
+             [expr {[xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq [xsearch $a -get @id]}] \
+             [xsearch $c fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [llength [xsearch $c fallback -ns urn:xmpp:fallback:0 body]] \
+             [llength [xsearch $a file-sharing -ns urn:xmpp:sfs:0 file desc]] \
+             [dict get $row content caption] [expr {[dict getdef $row caption_ts 0] > [dict get $row timestamp]}] \
+             [llength [album_rows bob@example.com]]
+    } -result {4 {our trip} 1 urn:xmpp:sfs:0 1 0 {our trip} 1 1}
+
+test album-desktop-form-reads-back-as-one-album \
+    {our own announcement, sources and caption, read back as another device would, make one row with both files and the caption} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
+        set msgs [album_messages]
+        # The same stanzas from bob, into a chat with him.
+        foreach st $msgs {
+            dict set st attrs from bob@example.com/pc
+            dict set st attrs to $acc/res
+            dict unset st attrs type
+            dict set st attrs type chat
+            $::_client conn feed $st
+        }
+        # Our own row and bob's: two rows, his with both urls and the caption.
+        set rows [album_rows bob@example.com]
+        set his [lindex [lmap r $rows { if {[dict get $r is_outgoing]} continue; set r }] 0]
+        list [llength $rows] \
+             [lmap a [dict get $his content attachments] { dict get $a url }] \
+             [dict get $his content caption]
+    } -result {2 {https://up.example/a.jpg https://up.example/b.png} hi}
 
 test album-paths-upload-one-after-another \
-    {each file goes up under the row's id in turn; the message waits for the last} \
+    {each file goes up under the row's id in turn, hashed before; the announcement waits for the last} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         set dir [file join /tmp album_[pid]]
@@ -105,11 +153,14 @@ test album-paths-upload-one-after-another \
             {*}[dict get $first -command] https://up.example/one.jpg
             set second [lindex $::uploads 1]
             set middle [list [llength $::uploads] [dict get $second -path] [llength [album_messages]]]
+            # The local copies may go once they are up: the hashes were taken.
+            file delete $dir/one.jpg $dir/two.jpg
             {*}[dict get $second -command] https://up.example/two.jpg
-            set st [lindex [album_messages] 0]
+            lassign [album_messages] a s1 s2
             set row [album_row bob@example.com]
             list $before $middle [llength [album_messages]] \
-                [xsearch $st file-sharing -ns urn:xmpp:sfs:0 sources url-data -gather @target] \
+                [llength [xsearch $a file-sharing -ns urn:xmpp:sfs:0 file hash]] \
+                [lmap s [list $s1 $s2] { xsearch $s sources -ns urn:xmpp:sfs:0 url-data -get @target }] \
                 [dict get $row server_status] \
                 [lmap a [dict get $row content attachments] {dict get $a url}]
         } finally {
@@ -117,7 +168,7 @@ test album-paths-upload-one-after-another \
             file delete -force $dir
         }
     } -result [list [list 1 /tmp/album_[pid]/one.jpg 1 0 0 uploading] \
-        [list 2 /tmp/album_[pid]/two.jpg 0] 1 \
+        [list 2 /tmp/album_[pid]/two.jpg 0] 3 2 \
         {https://up.example/one.jpg https://up.example/two.jpg} pending \
         {https://up.example/one.jpg https://up.example/two.jpg}]
 
@@ -164,8 +215,8 @@ test album-pending-uploads-names-every-file \
         }
     } -result {one.jpg two.jpg}
 
-test album-retry-send-rebuilds-the-album \
-    {RetrySend of a pending album sends every share and the caption again} \
+test album-retry-send-rebuilds-the-announcement \
+    {RetrySend of a pending album sends the announcement again; its sources and caption went once} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
@@ -173,13 +224,12 @@ test album-retry-send-rebuilds-the-album \
         $::_client conn clear
         $::_client message ClearWired [dict get $row own_id]
         $::_client message RetrySend [dict create chat_jid bob@example.com \
-            body [dict get $row content caption] own_id [dict get $row own_id] encryption ""]
-        set st [lindex [album_messages] end]
-        list [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0]] \
-             [string equal [xsearch $st body -get body] \
-                "hi\n\nhttps://up.example/a.jpg\nhttps://up.example/b.png"] \
-             [llength [xsearch $st x -ns jabber:x:oob]]
-    } -result {2 1 0}
+            body "" own_id [dict get $row own_id] encryption ""]
+        set msgs [album_messages]
+        set st [lindex $msgs end]
+        list [llength $msgs] [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0]] \
+             [llength [xsearch $st body]] [llength [xsearch $st x -ns jabber:x:oob]]
+    } -result {1 2 0 0}
 
 test album-needs-two-files {one file is send_file's} \
     {*}$common -body {
@@ -189,12 +239,70 @@ test album-needs-two-files {one file is send_file's} \
     } -result {send_album: an album is two files or more}
 
 test album-into-omemo-goes-file-by-file \
-    {an encrypted chat gets a message per file and the caption after them} \
+    {an encrypted chat gets a message per file, the caption attached to the last} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
         set rows [album_rows bob@example.com]
         lmap r $rows {
-            list [dict get $r content type] [llength [dict getdef [dict get $r content] attachments {}]]
+            list [dict get $r content type] [llength [dict getdef [dict get $r content] attachments {}]] \
+                [dict get $r content caption]
         }
-    } -result {{media 1} {media 1} {text 0}}
+    } -result {{media 1 {}} {media 1 hi}}
+
+test album-url-file-without-hash-goes-file-by-file \
+    {a url file with no hash cannot be announced (the desktop would show nothing): the files go one by one, the caption attached to the last} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        set files [list [dict create url https://up.example/a.jpg name a.jpg mime image/jpeg] \
+                        [dict create url https://up.example/b.png name b.png mime image/png hash $::H2]]
+        tacky message send_album -acc $acc -chat bob@example.com -files $files -caption hi
+        set msgs [album_messages]
+        set c [lindex $msgs end]
+        list [llength $msgs] [lmap m [lrange $msgs 0 1] { xsearch $m body -get body }] \
+             [xsearch $c body -get body] \
+             [expr {[xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id]
+                    eq [xsearch [lindex $msgs 1] -get @id]}] \
+             [lmap r [album_rows bob@example.com] { dict get $r content caption }]
+    } -result {3 {https://up.example/a.jpg https://up.example/b.png} hi 1 {{} hi}}
+
+test album-in-a-room-waits-for-the-reflection \
+    {in a room the sources and the caption wait for the announcement's reflection and name its stanza-id} \
+    {*}$common -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        album_join room@muc.example.com me
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat room@muc.example.com?join -files [album_files] \
+            -caption hi
+        set msgs [album_messages]
+        set a [lindex $msgs 0]
+        set before [llength $msgs]
+        set aid [xsearch $a -get @id]
+        $::_client conn feed [j message -type groupchat -id $aid -from room@muc.example.com/me {
+            j origin-id -ns urn:xmpp:sid:0 -id $aid
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id SID-A
+            foreach n [xsearch $a file-sharing -ns urn:xmpp:sfs:0] { j #as-is $n }
+        }]
+        set msgs [lrange [album_messages] $before end]
+        set row [album_row room@muc.example.com?join]
+        list $before [llength $msgs] \
+             [lsort -unique [lmap m $msgs { xsearch $m attach-to -ns urn:xmpp:message-attaching:1 -get @id }]] \
+             [lmap m $msgs { xsearch $m -get @type }] \
+             [dict get $row content caption]
+    } -result {1 3 SID-A {groupchat groupchat groupchat} hi}
+
+test album-retract-retracts-its-n-plus-2 \
+    {retracting our album retracts the announcement, the caption and each source message} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
+        set ids [lmap m [album_messages] { xsearch $m -get @id }]
+        set row [album_row bob@example.com]
+        $::_client conn clear
+        tacky message retract -acc $acc -chat bob@example.com -timestamp [dict get $row timestamp]
+        set named [lmap m [album_messages] { xsearch $m retract -ns urn:xmpp:message-retract:1 -get @id }]
+        list [llength $named] [expr {[lsort $named] eq [lsort $ids]}] \
+             [dict get [album_row bob@example.com] retracted] [llength [album_rows bob@example.com]]
+    } -result {4 1 1 1}

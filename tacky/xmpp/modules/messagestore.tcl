@@ -126,7 +126,8 @@ snit::type tacky_messagestore {
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
-                sticker_pack_uri fail_text silent}
+                sticker_pack_uri fail_text silent attach_to attached_ts attach
+                poll contact dice spans}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -340,7 +341,8 @@ snit::type tacky_messagestore {
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
-                            sticker_pack_uri, fail_text, silent)
+                            sticker_pack_uri, fail_text, silent, attach_to,
+                            attached_ts, attach, poll, contact, dice, spans)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -349,7 +351,8 @@ snit::type tacky_messagestore {
                             $invite, $invite_room, $invite_id, $invite_state,
                             $omemo_profiles, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
-                            $silent)}
+                            $silent, $attach_to, $attached_ts, $attach, $poll,
+                            $contact, $dice, $spans)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -376,9 +379,14 @@ snit::type tacky_messagestore {
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles unreadable notice location
-                   sticker_pack sticker_pack_uri fail_text} {
+                   sticker_pack sticker_pack_uri fail_text attach_to attach poll
+                   contact dice spans} {
             dict set row $k [dict getdef $m $k ""]
         }
+        # A caption folded into the row it names (message.tcl FoldCaption):
+        # that row's stamp, else 0.
+        set at [dict getdef $m attached_ts 0]
+        dict set row attached_ts [expr {[string is entier -strict $at] ? $at : 0}]
         # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
         set st [dict getdef $m sticker 0]
         dict set row sticker [expr {[string is true -strict $st] ? 1 : 0}]
@@ -525,13 +533,13 @@ snit::type tacky_messagestore {
             AND chat_jid=$jid AND kind='hole' AND timestamp < $cursor}]
         if {$hole eq ""} {
             set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
-                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp < $cursor
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp < $cursor
                   AND IN_SCOPE
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
             return [list $rows 0]
         }
         set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
               AND timestamp < $cursor AND timestamp > $hole AND IN_SCOPE
             ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
@@ -544,13 +552,13 @@ snit::type tacky_messagestore {
             AND chat_jid=$jid AND kind='hole' AND timestamp > $cursor}]
         if {$hole eq ""} {
             set rows [Rows $db {SELECT COLS FROM chat_message
-                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp > $cursor
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp > $cursor
                   AND IN_SCOPE
                 ORDER BY timestamp ASC LIMIT $limit}]
             return [list $rows 0]
         }
         set rows [Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
               AND timestamp > $cursor AND timestamp < $hole AND IN_SCOPE
             ORDER BY timestamp ASC LIMIT $limit}]
         return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
@@ -575,7 +583,7 @@ snit::type tacky_messagestore {
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
         set latest [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
-            AND chat_jid=$jid AND kind='message' AND IN_SCOPE}]
+            AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND IN_SCOPE}]
         if {$latest eq ""} { return [dict create messages {} bounded 0] }
         # The truncating hole is the newest one strictly older than the newest
         # message; a hole newer than every message separates no clusters.
@@ -585,12 +593,12 @@ snit::type tacky_messagestore {
             AND chat_jid=$jid AND kind='hole'}]
         if {$trunc eq ""} {
             set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
-                WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
                   AND IN_SCOPE
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         } else {
             set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
-                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp > $trunc
+                WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp > $trunc
                   AND IN_SCOPE
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         }
@@ -614,7 +622,7 @@ snit::type tacky_messagestore {
                          AND (r.server_id = m.thread OR r.origin_id = m.thread OR r.own_id = m.thread)
                        ORDER BY r.timestamp ASC LIMIT 1) AS root_ts
                FROM chat_message m
-              WHERE m.account_id = $account AND m.chat_jid = $jid AND m.kind = 'message' AND m.thread != ''
+              WHERE m.account_id = $account AND m.chat_jid = $jid AND m.kind = 'message' AND m.attached_ts = 0 AND m.thread != ''
               GROUP BY m.thread
               ORDER BY MAX(m.timestamp) DESC} t {
             lappend out [dict create thread $t(thread) parent $t(parent) count $t(count) \
@@ -669,7 +677,21 @@ snit::type tacky_messagestore {
                        OR (timestamp = $beforeTs AND chat_jid < $beforeChat))
                 ORDER BY timestamp DESC, chat_jid DESC LIMIT $limit}]
         }
-        lmap row $rows { $self RowToDict $row }
+        # An attached caption's words find the media row it is folded into.
+        set out {}
+        set seen [dict create]
+        foreach row $rows {
+            if {[dict get $row attached_ts] != 0} {
+                set target [$self rowAt [dict get $row chat_jid] [dict get $row attached_ts]]
+                if {$target eq ""} continue
+                set row $target
+            }
+            set key [list [dict get $row chat_jid] [dict get $row timestamp]]
+            if {[dict exists $seen $key]} continue
+            dict set seen $key 1
+            lappend out [$self RowToDict $row]
+        }
+        return $out
     }
 
     # Context around the message nearest to timestamp: limit/2 either side,
@@ -679,7 +701,7 @@ snit::type tacky_messagestore {
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
         set anchor [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
-            AND chat_jid=$jid AND kind='message' AND IN_SCOPE
+            AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND IN_SCOPE
             ORDER BY ABS(timestamp - $ts) LIMIT 1}]
         if {$anchor eq ""} {
             return [dict create messages {} anchor "" bounded_before 0 bounded_after 0]
@@ -688,7 +710,7 @@ snit::type tacky_messagestore {
         lassign [PageBefore $db $account $jid $anchor $half $scope] before boundedBefore
         lassign [PageAfter $db $account $jid $anchor $half $scope] after boundedAfter
         set target [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-            AND chat_jid=$jid AND kind='message' AND timestamp=$anchor}]
+            AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$anchor}]
         dict create \
             messages [lmap row [list {*}$before {*}$target {*}$after] { $self RowToDict $row }] \
             anchor $anchor \
@@ -703,7 +725,7 @@ snit::type tacky_messagestore {
         foreach t $timestamps {
             set ts [Int $t]
             foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-                    AND chat_jid=$jid AND kind='message' AND timestamp=$ts}] {
+                    AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$ts}] {
                 lappend out [$self RowToDict $row]
             }
         }
@@ -722,10 +744,19 @@ snit::type tacky_messagestore {
     method resolveReply {jid replyId {replyTo ""}} {
         if {$replyId eq ""} { return "" }
         set ts [ReplyTargetTs $db $account $jid $replyId $replyTo [IsRoomChatJid $jid]]
-        if {$ts ne ""} { return $ts }
-        set orig [CanonicalId $db $account $jid $replyId]
-        if {$orig eq $replyId} { return "" }
-        return [ReplyTargetTs $db $account $jid $orig $replyTo 0]
+        if {$ts eq ""} {
+            set orig [CanonicalId $db $account $jid $replyId]
+            if {$orig eq $replyId} { return "" }
+            set ts [ReplyTargetTs $db $account $jid $orig $replyTo 0]
+        }
+        # A reply to an attached caption answers the media row it is folded
+        # into, which is what is shown.
+        if {$ts ne ""} {
+            set at [One $db {SELECT attached_ts FROM chat_message WHERE account_id=$account
+                AND chat_jid=$jid AND timestamp=$ts}]
+            if {$at ne "" && $at != 0} { return $at }
+        }
+        return $ts
     }
 
     # resolveReply's lookup of one id, aliases aside; by the stanza-id
@@ -969,7 +1000,7 @@ snit::type tacky_messagestore {
         set limit [Int $limit]
         set out {}
         $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments, silent FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND timestamp > $floorTs
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
@@ -981,7 +1012,7 @@ snit::type tacky_messagestore {
 
     method unreadTally {chatJid} {
         lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice=''
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
@@ -999,7 +1030,7 @@ snit::type tacky_messagestore {
                     COALESCE(SUM(m.mentions_me=1),0) AS mentions
             FROM chat_message m
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
-            WHERE m.account_id=$account AND m.kind='message' AND m.call='' AND m.own_id='' AND m.retracted=0
+            WHERE m.account_id=$account AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
               AND m.unreadable='' AND m.notice=''
               AND m.timestamp > COALESCE(r.read_ts, 0)
             GROUP BY m.chat_jid} r {
@@ -1828,7 +1859,7 @@ snit::type tacky_messagestore {
     # placeholder or a run), as a plain column dict, or "".
     method tailRow {chatJid} {
         lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' ORDER BY timestamp DESC LIMIT 1}] 0
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 ORDER BY timestamp DESC LIMIT 1}] 0
     }
 
     # A run row as the wire has it: content type `unreadable` with its
@@ -1845,7 +1876,8 @@ snit::type tacky_messagestore {
         set d $row
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
-                   sticker_pack sticker_pack_uri fail_text silent} { dict unset d $k }
+                   sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
+                   attach poll contact dice spans} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -1927,6 +1959,94 @@ snit::type tacky_messagestore {
     method hasPendingIn {chatJid} {
         Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
             AND server_status='pending' AND +chat_jid=$chatJid LIMIT 1}
+    }
+
+    # --- Attached captions (XEP-0367; message.tcl FoldCaption) -----------
+    #
+    # A caption is a row of its own (its edits, retraction, reactions and
+    # markers are a message's) with `attach_to` the id its <attach-to/>
+    # named. Folded into the media row that id names, it carries that row's
+    # stamp as `attached_ts` and is hidden from pages, unread counts and the
+    # chat list; RowToDict shows its text as the media row's caption.
+
+    # The caption folded into the media row at $ts that is shown: the
+    # newest not retracted, as a column dict, or "".
+    # The text of the caption attached to $row (a column dict), "" for none.
+    method captionText {chatJid row} {
+        if {$row eq "" || ![llength [dict getdef $row attachments {}]]} { return "" }
+        set cap [$self captionOf $chatJid [dict get $row timestamp]]
+        if {$cap ne ""} { return [string trim [dict get $cap body]] }
+        set attach [dict getdef $row attach ""]
+        if {$attach ne ""} { return [string trim [dict getdef $attach caption ""]] }
+        return ""
+    }
+
+    method captionOf {chatJid ts} {
+        set ts [Int $ts]
+        if {$ts == 0} { return "" }
+        lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND retracted=0
+            ORDER BY timestamp DESC LIMIT 1}] 0
+    }
+
+    # Every caption row folded into the row at $ts, retracted or not.
+    method captionsOf {chatJid ts} {
+        set ts [Int $ts]
+        if {$ts == 0} { return {} }
+        Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts ORDER BY timestamp}
+    }
+
+    # Fold the caption row at $captionTs into the row at $targetTs ($targetTs
+    # 0 unfolds it: a visible text row again). A caption that mentions us
+    # makes the media row mention us too, the caption being hidden from the
+    # counts.
+    method foldCaption {chatJid captionTs targetTs} {
+        set captionTs [Int $captionTs]
+        set targetTs [Int $targetTs]
+        $db transaction {
+            $db eval {UPDATE chat_message SET attached_ts=$targetTs WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$captionTs}
+            if {$targetTs != 0} {
+                $db eval {UPDATE chat_message SET mentions_me=1 WHERE account_id=$account
+                    AND chat_jid=$chatJid AND timestamp=$targetTs AND EXISTS (
+                        SELECT 1 FROM chat_message c WHERE c.account_id=$account
+                        AND c.chat_jid=$chatJid AND c.timestamp=$captionTs AND c.mentions_me=1)}
+            }
+        }
+    }
+
+    # The caption rows not folded yet whose attach-to names one of $ids:
+    # a media row stored after its caption (an archive walked backwards).
+    method looseCaptions {chatJid ids} {
+        set out {}
+        foreach id [lsort -unique $ids] {
+            if {$id eq ""} continue
+            lappend out {*}[Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND attach_to != '' AND attach_to=$id
+                AND attached_ts=0 ORDER BY timestamp}]
+        }
+        return $out
+    }
+
+    # Our own media row's caption and album sources still to send
+    # (message.tcl SendAttachTail): a Tcl dict, "" for none.
+    method setAttach {chatJid ts attach} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET attach=$attach WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}
+    }
+
+    # Our own rows the server has whose caption or sources are still to go
+    # (attach state `wait`), oldest first.
+    method attachWaiting {} {
+        set out {}
+        foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                AND kind='message' AND attach != '' AND own_id != '' AND server_status=''
+                AND retracted=0 ORDER BY timestamp}] {
+            if {[dict getdef [dict get $row attach] state ""] eq "wait"} { lappend out $row }
+        }
+        return $out
     }
 
     method rowByOwnId {chatJid ownId} {
@@ -2174,7 +2294,7 @@ snit::type tacky_messagestore {
     # message it can read is what a chat previews.
     method lastMessage {chatJid} {
         set row [lindex [Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND unreadable=''
               AND notice=''
             ORDER BY timestamp DESC LIMIT 1}] 0]
         if {$row eq ""} { return "" }
@@ -2188,11 +2308,11 @@ snit::type tacky_messagestore {
         set out {}
         foreach row [Rows $db {SELECT COLS FROM chat_message
                 JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
-                      FROM chat_message WHERE account_id=$account AND kind='message'
+                      FROM chat_message WHERE account_id=$account AND kind='message' AND attached_ts=0
                         AND unreadable='' AND notice=''
                       GROUP BY chat_jid) tail
                   ON chat_jid=tail_jid AND timestamp=tail_ts
-                WHERE account_id=$account AND kind='message' AND unreadable='' AND notice=''
+                WHERE account_id=$account AND kind='message' AND attached_ts=0 AND unreadable='' AND notice=''
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
@@ -2428,6 +2548,23 @@ snit::type tacky_messagestore {
                 && [$self HasRevisions [dict get $d chat_jid] [dict get $d timestamp]]} {
             dict set d has_history 1
         }
+        # An attached caption (XEP-0367, folded by message.tcl FoldCaption):
+        # its text is this row's caption, its stamp `caption_ts`, and a
+        # reply it carries (a caption may answer a message) is this row's
+        # when the row has none of its own.
+        set capRow ""
+        if {[llength [dict getdef $d attachments {}]] > 0 && ![dict get $d retracted]} {
+            set capRow [$self captionOf [dict get $d chat_jid] [dict get $d timestamp]]
+        }
+        if {$capRow ne ""} {
+            dict set d caption_ts [dict get $capRow timestamp]
+            if {[dict get $d reply_id] eq "" && [dict get $capRow reply_id] ne ""} {
+                dict set d reply_id [dict get $capRow reply_id]
+                dict set d reply_to [dict get $capRow reply_to]
+            }
+            if {[dict get $capRow edited_ts] != 0} { dict set d edited 1 }
+            if {[dict getdef $d mentions ""] eq ""} { dict set d mentions [dict get $capRow mentions] }
+        }
         if {[dict exists $d reply_id] && [dict get $d reply_id] ne ""} {
             set chatJid [dict get $d chat_jid]
             set targetTs [$self resolveReply $chatJid \
@@ -2442,7 +2579,7 @@ snit::type tacky_messagestore {
                 dict set d reply_author_jid [NormalizeAuthorJid $chatJid $targetFrom]
                 # A file is quoted by its kind and its caption, never by the
                 # URL its body carries (an aesgcm:// one holds the key).
-                lassign [ReplyMedia $target] replyKind replyWords
+                lassign [ReplyMedia $target [$self captionText $chatJid $target]] replyKind replyWords
                 if {$replyKind ne ""} {
                     dict set d reply_kind $replyKind
                     set targetBody $replyWords
@@ -2502,11 +2639,30 @@ snit::type tacky_messagestore {
                     # A sent sticker's hashes, kept for its retry
                     # (message.tcl StickerNodes), are no field of the host's.
                     dict unset a hashes
+                    dict unset a sha256
                     set a
                 }]
+                # The caption: an attached one's text, else the words our own
+                # send still holds to attach (attach), else the body's.
+                if {$capRow ne ""} {
+                    set caption [dict get $capRow body]
+                } elseif {[dict getdef $d attach ""] ne ""
+                        && [dict getdef [dict get $d attach] caption ""] ne ""} {
+                    set caption [dict get [dict get $d attach] caption]
+                } else {
+                    set caption [attachment_caption [dict get $d body] $atts]
+                }
+                # A file's XEP-0446 <desc/> that repeats the caption (the
+                # desktop copies it there) is not said twice.
+                if {$caption ne ""} {
+                    set atts [lmap a $atts {
+                        if {[dict getdef $a desc ""] eq $caption} { dict set a desc "" }
+                        set a
+                    }]
+                }
                 set content [dict create type media \
                     attachments $atts \
-                    caption [attachment_caption [dict get $d body] $atts]]
+                    caption $caption]
             } elseif {[dict get $d invite] ne "" && $options(-invitecmd) ne ""} {
                 set content [{*}$options(-invitecmd) $d]
             } elseif {[dict getdef $d location ""] ne ""} {
@@ -2566,8 +2722,17 @@ snit::type tacky_messagestore {
         # A silent message (docs/protocol/silent-0.md): `silent` 1, absent
         # when it was not.
         if {![string is true -strict [dict getdef $d silent 0]]} { dict unset d silent }
+        # urn:tacky:spans:0 (hidden links, spoilers): absent when none, and
+        # on a tombstone. A caption's are the media row's.
+        set sp [expr {$capRow ne "" ? [dict get $capRow spans] : [dict getdef $d spans ""]}]
+        if {$sp eq "" || [dict get $d retracted] || [catch {llength $sp}]} {
+            dict unset d spans
+        } else {
+            dict set d spans $sp
+        }
         foreach k {body caption attachments kind call forward unstyled
-                   invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
+                   invite invite_room invite_id invite_state unreadable_run notice location
+                   attach_to attached_ts attach poll contact dice} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
                 && [dict get $d sender_fp] ne ""
@@ -2576,6 +2741,21 @@ snit::type tacky_messagestore {
         }
         set reactions [$self reactionsForMessage \
             [dict get $d chat_jid] [dict get $d timestamp]]
+        # Reactions someone gave the caption's own id (a client that shows
+        # it as a text) are the media row's.
+        if {$capRow ne ""} {
+            dict for {e r} [$self reactionsForMessage [dict get $d chat_jid] \
+                    [dict get $capRow timestamp]] {
+                if {![dict exists $reactions $e]} {
+                    dict set reactions $e $r
+                    continue
+                }
+                set cur [dict get $reactions $e]
+                dict set reactions $e [dict create \
+                    reactors [lsort -unique [concat [dict get $cur reactors] [dict get $r reactors]]] \
+                    mine [expr {[dict get $cur mine] || [dict get $r mine]}]]
+            }
+        }
         if {[dict size $reactions] > 0} {
             dict set d reactions $reactions
         }
@@ -2625,18 +2805,35 @@ proc NoticeBody {n} {
 }
 
 # What a reply's quote says of a target that is a file: its kind and the
-# words to show beside it, or {"" ""} for a message of words. The kind is
-# `sticker` for a XEP-0449 sticker, else the first attachment's: `voice`
+# words to show beside it, or {"" ""} for a message of words. $caption, when
+# not "", is the target's attached caption (messagestore captionText). The
+# kind is `sticker` for a XEP-0449 sticker, `album` for two attachments or
+# more that are all pictures or clips (since 1.1.5), else the first
+# attachment's: `voice`
 # and `video_note` for a recorded note, `image`, `video` or `audio` by its
 # mime or type, `file` for anything else. The words are the caption, else
 # a file's or a recording's name for `file` and `audio`, else "".
-proc ReplyMedia {target} {
+proc ReplyMedia {target {caption ""}} {
     if {$target eq "" || [dict getdef $target retracted 0]} { return {"" ""} }
     set atts [dict getdef $target attachments {}]
     if {![llength $atts]} { return {"" ""} }
-    set caption [string trim [attachment_caption [dict get $target body] $atts]]
+    if {$caption eq ""} {
+        set caption [string trim [attachment_caption [dict get $target body] $atts]]
+    }
     if {[string is true -strict [dict getdef $target sticker 0]]} {
         return [list sticker $caption]
+    }
+    if {[llength $atts] > 1} {
+        set visual 1
+        foreach a $atts {
+            set m [dict getdef $a mime ""]
+            set t [dict getdef $a type ""]
+            if {!([string match image/* $m] || [string match video/* $m] || $t in {image video})} {
+                set visual 0
+                break
+            }
+        }
+        if {$visual} { return [list album $caption] }
     }
     set a [lindex $atts 0]
     set mime [dict getdef $a mime ""]

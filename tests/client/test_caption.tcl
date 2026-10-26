@@ -1,0 +1,234 @@
+# Captions attached to a file (XEP-0367 with the XEP-0428 sfs fallback,
+# anotherim-desktop 87f20b54) and the album's other half: received ones
+# folded into the media row they name, late sources and captions that come
+# before their file, send_file -caption and set_caption.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set common [tacky_env -mock conn -account $acc]
+
+proc cap_rows {chat} {
+    dict get [$::_client message messagestore get latest $chat] messages
+}
+proc cap_written {} {
+    lmap s [$::_client conn get_written] {
+        if {[dict get $s tag] ne "message"} continue
+        set s
+    }
+}
+
+set ::HASH [binary encode base64 [string repeat C 32]]
+
+# anotherim-desktop's announcement of one file from bob: no body, no source.
+proc cap_announce {id fsid {from bob@example.com/pc}} {
+    j message -type chat -id $id -from $from {
+        j file-sharing -ns urn:xmpp:sfs:0 -id $fsid {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j name -body IMG_1.jpg
+                j media-type -body image/jpeg
+                j size -body 1234
+                j desc -body "the caption"
+                j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $::HASH
+                j thumbnail -ns urn:xmpp:thumbs:1 \
+                    -uri {data:image/png;base64,iVBORw0KGgo=} -media-type image/png -width 8 -height 6
+            }
+        }
+        j store -ns urn:xmpp:hints
+    }
+}
+proc cap_source {target fsid url {from bob@example.com/pc}} {
+    j message -type chat -id src-[incr ::capn] -from $from {
+        j body -body $url
+        j x -ns jabber:x:oob { j url -body $url }
+        j attach-to -ns urn:xmpp:message-attaching:1 -id $target
+        j sources -ns urn:xmpp:sfs:0 -id $fsid {
+            j url-data -ns http://jabber.org/protocol/url-data -target $url
+        }
+    }
+}
+proc cap_caption {id target text {from bob@example.com/pc}} {
+    j message -type chat -id $id -from $from {
+        j body -body $text
+        j attach-to -ns urn:xmpp:message-attaching:1 -id $target
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+    }
+}
+
+test caption-desktop-single-file-folds \
+    {the desktop's announcement, source and caption make one row: the file, its url, its thumbnail and the caption under it} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A1 F1]
+        set pending [dict get [lindex [cap_rows bob@example.com] 0] content attachments]
+        $::_client conn feed [cap_source A1 F1 https://up.example/IMG_1.jpg]
+        $::_client conn feed [cap_caption C1 A1 "the caption"]
+        set rows [cap_rows bob@example.com]
+        set row [lindex $rows 0]
+        set att [lindex [dict get $row content attachments] 0]
+        list [dict get [lindex $pending 0] url] [llength $rows] \
+             [dict get $att url] [string match data:image/png* [dict get $att thumb]] \
+             [dict get $att desc] [dict get $row content caption] \
+             [expr {[dict get $row caption_ts] > [dict get $row timestamp]}]
+    } -result {{} 1 https://up.example/IMG_1.jpg 1 {} {the caption} 1}
+
+test caption-before-its-file-is-folded-later \
+    {a caption whose file is not stored yet is a text row, folded away (<Removed>) when the file comes} \
+    {*}$common -body {
+        $::_client conn feed [cap_caption C2 A2 "late words"]
+        set before [lmap r [cap_rows bob@example.com] { dict get $r content type }]
+        set ::removed {}
+        tacky listen message <Removed> -jid bob@example.com \
+            {apply {{ev} { lappend ::removed [dict get $ev -timestamp] }}}
+        $::_client conn feed [cap_announce A2 F2]
+        set rows [cap_rows bob@example.com]
+        list $before [llength $rows] [dict get [lindex $rows 0] content caption] [llength $::removed]
+    } -result {text 1 {late words} 1}
+
+test caption-sources-before-their-share-wait \
+    {sources whose share is not stored yet are kept, never a file row of their own, and fill the share when it comes} \
+    {*}$common -body {
+        $::_client conn feed [cap_source A3 F3 https://up.example/x.jpg]
+        set before [llength [cap_rows bob@example.com]]
+        $::_client conn feed [cap_announce A3 F3]
+        set rows [cap_rows bob@example.com]
+        list $before [llength $rows] \
+            [dict get [lindex [dict get [lindex $rows 0] content attachments] 0] url]
+    } -result {0 1 https://up.example/x.jpg}
+
+test caption-from-another-author-stays-text \
+    {a caption naming someone else's file is not folded: it stays a text row} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A4 F4]
+        $::_client conn feed [cap_caption C4 A4 "not mine" mallory@example.com/x]
+        list [llength [cap_rows bob@example.com]] [llength [cap_rows mallory@example.com]] \
+             [dict get [lindex [cap_rows bob@example.com] 0] content caption]
+    } -result {1 1 {}}
+
+test caption-correction-changes-the-media-row \
+    {a correction of the caption message redraws the media row with the new caption} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A5 F5]
+        $::_client conn feed [cap_caption C5 A5 first]
+        set ::edited {}
+        tacky listen message <Edited> -jid bob@example.com \
+            {apply {{ev} { lappend ::edited [dict get $ev -message content caption] }}}
+        $::_client conn feed [j message -type chat -id C5b -from bob@example.com/pc {
+            j body -body second
+            j replace -ns urn:xmpp:message-correct:0 -id C5
+        }]
+        set row [lindex [cap_rows bob@example.com] 0]
+        list [llength [cap_rows bob@example.com]] [dict get $row content caption] \
+             [lindex $::edited end] [dict get $row edited]
+    } -result {1 second second 1}
+
+test caption-retraction-keeps-the-file \
+    {retracting the caption takes the words off; the file stays} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A6 F6]
+        $::_client conn feed [cap_caption C6 A6 words]
+        $::_client conn feed [j message -type chat -id R6 -from bob@example.com/pc {
+            j retract -ns urn:xmpp:message-retract:1 -id C6
+        }]
+        set row [lindex [cap_rows bob@example.com] 0]
+        list [llength [cap_rows bob@example.com]] [dict get $row retracted] \
+             [dict get $row content caption] [dict exists $row caption_ts]
+    } -result {1 0 {} 0}
+
+test caption-album-retraction-takes-the-caption \
+    {retracting the file retracts its folded caption too} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A7 F7]
+        $::_client conn feed [cap_caption C7 A7 words]
+        $::_client conn feed [j message -type chat -id R7 -from bob@example.com/pc {
+            j retract -ns urn:xmpp:message-retract:1 -id A7
+        }]
+        set rows [$::_client message messagestore rows bob@example.com]
+        lsort [lmap r $rows { list [dict get $r attach_to] [dict get $r retracted] }]
+    } -result {{A7 1} {{} 1}}
+
+test caption-reactions-and-replies-land-on-the-file \
+    {a reaction to the caption's id is the file's, a reply to it answers the file} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A8 F8]
+        $::_client conn feed [cap_caption C8 A8 words]
+        $::_client conn feed [j message -type chat -id X8 -from bob@example.com/pc {
+            j reactions -ns urn:xmpp:reactions:0 -id C8 { j reaction -body 👍 }
+        }]
+        $::_client conn feed [j message -type chat -id Y8 -from bob@example.com/pc {
+            j body -body "about it"
+            j reply -ns urn:xmpp:reply:0 -id C8 -to bob@example.com
+        }]
+        set rows [lsort -integer -index 1 -stride 2 [concat {*}[lmap r [cap_rows bob@example.com] {
+            list $r [dict get $r timestamp]
+        }]]]
+        set file [lindex [cap_rows bob@example.com] 0]
+        set reply [lindex [cap_rows bob@example.com] end]
+        list [dict keys [dict get $file reactions]] \
+             [expr {[dict get $reply reply_to_ts] == [dict get $file timestamp]}] \
+             [dict get $reply reply_kind] [dict get $reply reply_body]
+    } -result {👍 1 image words}
+
+test caption-legacy-omemo-attach-to-is-kept \
+    {a legacy OMEMO message's attach-to outside the ciphertext is a pointer kept, as reply is} \
+    -body {
+        dict exists $::xmpp::client::omemo::LEGACY_OUTSIDE urn:xmpp:message-attaching:1
+    } -result 1
+
+test caption-send-file-attaches-the-caption \
+    {send_file -caption: the file's message, then the caption attached to it by its id; one row with the caption} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        set ts [tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/f.jpg -name f.jpg -mime image/jpeg -caption "  hello  "]
+        lassign [cap_written] f c
+        set row [lindex [cap_rows bob@example.com] 0]
+        list [llength [cap_written]] [xsearch $f body -get body] [xsearch $c body -get body] \
+             [expr {[xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq [xsearch $f -get @id]}] \
+             [xsearch $c fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [llength [cap_rows bob@example.com]] [dict get $row content caption] \
+             [expr {[dict get $row timestamp] == $ts}]
+    } -result {2 https://up.example/f.jpg hello 1 urn:xmpp:sfs:0 1 hello 1}
+
+test caption-send-file-reply-without-caption-rides-the-file \
+    {send_file -reply_to_ts with no caption puts the reply on the file's message} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn feed [j message -type chat -id Q1 -from bob@example.com/pc { j body -body question }]
+        set q [lindex [cap_rows bob@example.com] 0]
+        $::_client conn clear
+        tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/g.jpg -name g.jpg -mime image/jpeg -reply_to_ts [dict get $q timestamp]
+        set f [lindex [cap_written] 0]
+        list [llength [cap_written]] [xsearch $f reply -ns urn:xmpp:reply:0 -get @id]
+    } -result {1 Q1}
+
+test caption-set-caption-adds-edits-removes \
+    {set_caption on our own file: a new attached caption, then a correction of it, then its retraction} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set ts [tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/h.jpg -name h.jpg -mime image/jpeg]
+        $::_client conn clear
+        set capTs [tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption one]
+        set add [lindex [cap_written] end]
+        set c1 [dict get [lindex [cap_rows bob@example.com] 0] content caption]
+        tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption two
+        set edit [lindex [cap_written] end]
+        set c2 [dict get [lindex [cap_rows bob@example.com] 0] content caption]
+        tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption ""
+        set gone [lindex [cap_written] end]
+        set row [lindex [cap_rows bob@example.com] 0]
+        list [expr {$capTs > $ts}] [llength [xsearch $add attach-to -ns urn:xmpp:message-attaching:1]] \
+             $c1 [expr {[xsearch $edit replace -ns urn:xmpp:message-correct:0 -get @id] eq [xsearch $add -get @id]}] \
+             $c2 [expr {[xsearch $gone retract -ns urn:xmpp:message-retract:1 -get @id] eq [xsearch $add -get @id]}] \
+             [dict get $row content caption] [dict get $row retracted] [llength [cap_rows bob@example.com]]
+    } -result {1 1 one 1 two 1 {} 0 1}
+
+test caption-reply-kind-album \
+    {a reply to a row of two pictures quotes it as an album, with its caption} \
+    -body {
+        ReplyMedia [dict create retracted 0 body "" sticker 0 attachments [list \
+            [dict create mime image/jpeg url u1] [dict create mime video/mp4 url u2]]] trip
+    } -result {album trip}

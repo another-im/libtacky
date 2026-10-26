@@ -2403,7 +2403,16 @@ snit::type tacky_muc {
             # the room's own, with nothing to say, is not.
             set hasBody [expr {$bodyText ne ""
                 || ($nick ne "" && [HasBody $stanza])}]
-            if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall} {
+            # Since 1.1.5, an occupant's bodyless content: a XEP-0447 share
+            # (an album's announcement, anotherim-desktop's), its sources or
+            # anything else attached to an earlier message (XEP-0367), a
+            # poll's vote (urn:tacky:poll:0).
+            set hasContent [expr {$nick ne "" && (
+                [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] > 0
+                || [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] > 0
+                || [llength [xsearch $stanza vote -ns urn:tacky:poll:0]] > 0)}]
+            if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
+                    || $hasContent} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }

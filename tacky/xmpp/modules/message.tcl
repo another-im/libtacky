@@ -547,7 +547,10 @@ snit::type tacky_message {
         } else {
             $client emit message <CatchupDone> -jid $jid -count $count
         }
-        if {[string match {*\?join} $jid]} { $self FlushRoomRetry $jid }
+        if {[string match {*\?join} $jid]} {
+            $self FlushRoomRetry $jid
+            $self FlushAttachTails
+        }
         # The chats opened this run fill from their contacts' archives now
         # that ours has landed (gwhistory.tcl); not on a drop's settling.
         if {$jid eq "" && $Live} { $gwhistory afterCatchup }
@@ -924,6 +927,10 @@ snit::type tacky_message {
         # Anything still pending after the archive has had its say either
         # never reached the server or predates what the archive covered.
         $self RetryPending [dict get $acc floor] $complete
+        # Captions and album sources of ours whose message the server took
+        # while none could follow (FlushAttachTails); a room's go once it is
+        # joined (OnMucJoined's walk, FlushRoomRetry).
+        $self FlushAttachTails
     }
 
     # Bound the older edge of what a run that stopped short actually fetched.
@@ -2353,6 +2360,13 @@ snit::type tacky_message {
                 -newtimestamp [dict get $c newtimestamp] -server_status ""
         }
         $self EmitTail $chatJid
+        # A room's reflection gave a media row of ours the stanza-id its
+        # caption and album sources name: they go now (SendAttachTail).
+        foreach c $confirmed {
+            set ts [dict get $c newtimestamp]
+            if {$ts eq ""} { set ts [dict get $c timestamp] }
+            $self SendAttachTail $chatJid $ts
+        }
     }
 
     # =====================================================================
@@ -2682,6 +2696,9 @@ snit::type tacky_message {
     method HandleInsertion {chatJid inserted} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
+        # A caption folded as it was stored (FoldCaption): its media row
+        # was told already.
+        if {$dbMsg eq ""} return
         # A carbon or MUC echo of our own send from another device: we were
         # reading there. Archive pages take the same view in CatchupPage.
         if {[dict get $dbMsg is_outgoing]} {
@@ -2700,7 +2717,7 @@ snit::type tacky_message {
     method NoteElsewhere {chatJid inserted} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
-        if {![dict get $dbMsg is_outgoing]} return
+        if {$dbMsg eq "" || ![dict get $dbMsg is_outgoing]} return
         $client bus publish message:<Elsewhere> -jid $chatJid
     }
 
@@ -2835,12 +2852,22 @@ snit::type tacky_message {
     #   thread   XEP-0201 thread id, or '' for a message on the timeline; a
     #            pointer like <reply/>, and placed like one. threadParent is
     #            its `parent` attribute, the thread this one branched from.
+    #   more     a dict of what fewer messages need (since 1.1.5):
+    #            attach_to  ID: a caption (XEP-0367): <attach-to id=ID/> and
+    #                       the XEP-0428 whole-body fallback for
+    #                       urn:xmpp:sfs:0, pointers placed as <reply/> is
+    #                       (inside an OMEMO 2 envelope, beside a legacy
+    #                       ciphertext, where anotherim-desktop reads them);
+    #            nobody 1:  no <body/> at all (an album's announcement, a
+    #                       vote), in the clear only;
+    #            outside L: nodes that go beside any encryption, never in it
+    #                       (the <store/> hint, urn:tacky:push-hint:0).
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
     method BuildMessageStanza {mode chatJid body oid msgType toJid encMode \
             {replyId ""} {replyTo ""} {fbEnd 0} {replaceId ""} {oobUrl ""} \
-            {share {}} {extra {}} {thread ""} {threadParent ""}} {
+            {share {}} {extra {}} {thread ""} {threadParent ""} {more {}}} {
         set omemo   [expr {$encMode eq "omemo"}]
         set encWire [expr {$omemo && $mode eq "wire"}]
         set foreign [ForeignExtra $extra]
@@ -2875,6 +2902,16 @@ snit::type tacky_message {
                 lappend pointers $fallbackNode
             }
         }
+        set attachNodes {}
+        set attachTo [dict getdef $more attach_to ""]
+        if {$attachTo ne ""} {
+            set attachNodes [list \
+                [j attach-to -ns urn:xmpp:message-attaching:1 -id $attachTo] \
+                [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
+            lappend pointers {*}$attachNodes
+        }
+        set nobody [expr {[string is true -strict [dict getdef $more nobody 0]] && !$omemo}]
+        set outside [dict getdef $more outside {}]
         if {$thread ne ""} {
             if {$threadParent ne ""} {
                 set threadNode [j thread -parent $threadParent -body $thread]
@@ -2988,8 +3025,12 @@ snit::type tacky_message {
                     j encryption -ns urn:xmpp:eme:0 \
                         -namespace eu.siacs.conversations.axolotl -name OMEMO
                 }
-                j body -body $body
+                if {!$nobody} { j body -body $body }
             }
+            if {$pointersOutside} {
+                foreach n $attachNodes { j #as-is $n }
+            }
+            foreach n $outside { j #as-is $n }
             if {$replyId ne "" && $pointersOutside} {
                 j #as-is $replyNode
                 if {$fallbackNode ne ""} { j #as-is $fallbackNode }
@@ -3152,7 +3193,7 @@ snit::type tacky_message {
     # adds its own inside the envelope. $withSources 0 leaves the
     # <sources/> out: the share beside a legacy ciphertext, whose source is
     # the body (BuildMessageStanza's `legacyOutside`).
-    method SfsNode {share {encrypted ""} {withSources 1}} {
+    method SfsNode {share {encrypted ""} {withSources 1} {dataThumb 0}} {
         set share [dict merge {thumb_width 0 thumb_height 0 kind "" type file path "" \
             url "" name "" mime "" size "" duration 0 date 0 desc "" width 0 height 0 \
             sfs_id ""} $share]
@@ -3162,10 +3203,21 @@ snit::type tacky_message {
         set mime [dict get $share mime]
         set size [dict get $share size]
         set path [dict get $share path]
-        set hash ""
-        if {$path ne "" && [file isfile $path]} {
+        # The hash the send took (an album's, a host's for a url file), else
+        # the file's own when it is ours to read.
+        set hash [dict getdef $share sha256 ""]
+        if {$hash eq "" && $path ne "" && [file isfile $path]} {
             # No extension, no hash: XEP-0447 allows a share without one.
             catch { set hash [sha256_file_b64 $path] }
+        }
+        # An album announcement's thumbnail inline as well (anotherim-desktop
+        # reads data: URIs only), when it is small: at most 16 KiB.
+        set dataUri ""
+        if {$dataThumb} {
+            lassign [thumb_data_parts [dict getdef $share thumb ""]] dMime dData
+            if {$dData ne "" && [string length $dData] <= 21848} {
+                set dataUri "data:$dMime;base64,$dData"
+            }
         }
         # `inline` is what a reader draws in place -- a picture, a voice or
         # video note -- and `attachment` a file it offers to save.
@@ -3209,6 +3261,10 @@ snit::type tacky_message {
                     }
                     j thumbnail -ns urn:xmpp:thumbs:1 -uri "cid:$cid" \
                         -media-type $tMime {*}$dims
+                }
+                if {$dataUri ne ""} {
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri $dataUri \
+                        -media-type $dMime {*}$dims
                 }
             }
             # A directly sent file's one source is its Jingle session
@@ -3410,6 +3466,29 @@ snit::type tacky_message {
                 set wireBody $quote$opts(-body)
             }
         }
+        # A caption (internal -attach_ts, SendAttachTail and set_caption):
+        # attached to our media row at that stamp by the id it is known by
+        # (XEP-0367: its stanza-id in a room, else its origin-id), its row
+        # folded into that one. Under encryption the push hint goes beside
+        # the envelope, where the push service can read it.
+        set attachTs [expr {[info exists opts(-attach_ts)] ? $opts(-attach_ts) : ""}]
+        set attachRef ""
+        set more {}
+        if {$attachTs ne ""} {
+            set target [$self MessageRowAt $opts(-chat) $attachTs]
+            if {$target ne ""} {
+                set attachRef [expr {[IsRoomChatJid $opts(-chat)]
+                    ? [dict get $target server_id]
+                    : [expr {[dict get $target origin_id] ne ""
+                        ? [dict get $target origin_id] : [dict get $target own_id]}]}]
+            }
+            if {$attachRef eq ""} { error "send: nothing to attach the caption to" }
+            set attachTs [dict get $target timestamp]
+            dict set more attach_to $attachRef
+            if {$encMode ne ""} {
+                dict set more outside [list [content::no_push_node caption]]
+            }
+        }
         # Content, like the body: inside an OMEMO envelope with it.
         set extra [MentionNodes $mentions $fbEnd]
         # send_location's place (internal: no host sends -location).
@@ -3456,7 +3535,7 @@ snit::type tacky_message {
             try {
                 set stanza [$self BuildMessageStanza wire \
                     $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
-                    $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]
+                    $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]
             } trap TACKY_OMEMO_NOT_READY {emsg} {
                 # A scheduled message is built once, now: there is no row
                 # to park (the warming the encrypt started lets the next
@@ -3494,7 +3573,7 @@ snit::type tacky_message {
             raw_xml [expr {$stanza eq "" ? "" \
                 : [::tacky::core::xml::write [$self BuildMessageStanza readable $opts(-chat) \
                     $wireBody $oid $msgType $toJid $encMode \
-                    $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]]}] \
+                    $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]]}] \
             mentions $mentions \
             server_status $status \
             encryption $encMode \
@@ -3506,6 +3585,8 @@ snit::type tacky_message {
             sticker [expr {$sticker ne ""}] \
             sticker_pack [expr {$sticker ne "" ? [dict get $sticker pack] : ""}] \
             sticker_pack_uri $stickerUri \
+            attach_to $attachRef \
+            attached_ts [expr {$attachTs eq "" ? 0 : $attachTs}] \
             silent $silent]
 
         # A scheduled message goes to its scheduler, not the stream, and its
@@ -3518,16 +3599,21 @@ snit::type tacky_message {
 
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
-        set dbMsg [lindex [$messagestore get ids $opts(-chat) $inserted] 0]
-
-        $client emit message <New> \
-            -jid $opts(-chat) -message $dbMsg
-        $self EmitTail $opts(-chat)
-        # The draft went with the message (docs/protocol/drafts-0.md): the
-        # chat's other devices learn it through the drafts node's retraction.
-        catch {$client chatsync clearDraft $opts(-chat)}
+        set newTs [lindex $inserted 0]
+        if {$attachTs ne ""} {
+            # A caption is hidden: its media row is what changed.
+            $self EmitMessagePatch $opts(-chat) $attachTs
+        } else {
+            set dbMsg [lindex [$messagestore get ids $opts(-chat) $inserted] 0]
+            $client emit message <New> \
+                -jid $opts(-chat) -message $dbMsg
+            $self EmitTail $opts(-chat)
+            # The draft went with the message (docs/protocol/drafts-0.md): the
+            # chat's other devices learn it through the drafts node's retraction.
+            catch {$client chatsync clearDraft $opts(-chat)}
+        }
         # Writing here means we have read what was above.
-        $self AdvanceOwnRead $opts(-chat) [dict get $dbMsg timestamp]
+        $self AdvanceOwnRead $opts(-chat) $newTs
 
         if {$stanza ne ""} {
             $self MarkWired $oid
@@ -3536,7 +3622,7 @@ snit::type tacky_message {
             $self RetrySend [dict create chat_jid $opts(-chat) body $opts(-body) \
                 own_id $oid encryption $encMode reply_id "" reply_to ""]
         }
-        return [dict get $dbMsg timestamp]
+        return $newTs
     }
 
     # Look up the replied-to row and resolve its reply id (reply::pick_id).
@@ -3551,7 +3637,7 @@ snit::type tacky_message {
         set replyId [reply::pick_id [IsRoomChatJid $chatJid] \
             [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
         set quote [dict get $row body]
-        lassign [ReplyMedia $row] kind words
+        lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
         if {$kind ne ""} { set quote $words }
         return [list $replyId [dict get $row from_jid] $quote \
             [dict getdef $row encryption ""]]
@@ -3607,11 +3693,6 @@ snit::type tacky_message {
         error "message send_dice: not implemented yet"
     }
 
-    # Since 1.1.5: set, change or remove the caption of a media row of ours.
-    tackymethod set_caption {args} {
-        error "message set_caption: not implemented yet"
-    }
-
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
     #   1. store now as 'uploading' (attachment path = local file, url still
     #      empty) and emit <New> so it shows immediately;
@@ -3630,15 +3711,26 @@ snit::type tacky_message {
     # every status that follows -- is what must not be written twice, and is
     # not.
     #
+    # -caption TEXT (since 1.1.5): words shown under the file, sent after it
+    # as a message of their own attached to it (XEP-0367 with the XEP-0428
+    # whole-body fallback for urn:xmpp:sfs:0), anotherim-desktop's form
+    # (87f20b54): held on the row (`attach`, state wait) until the file's
+    # message is out -- in a room until its reflection brings the stanza-id
+    # the caption names -- then sent by SendAttachTail and folded into the
+    # row (FoldCaption). -reply_to_ts goes on the caption when there is one,
+    # else on the file's own message. A scheduled file (-at) takes its
+    # caption as a message of its own a second after it, unattached.
+    #
     # Answers the stored row's timestamp, as `send` does.
     tackymethod send_file {args} {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
-            -width 0 -height 0 -desc "" \
+            -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
             -thread "" -thread_parent "" -silent 0 -at ""}
         array set opts $args
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
+        set caption [string trim [XmlText $opts(-caption)]]
         set at $opts(-at)
         if {$at ne "" && $at != 0} {
             $client schedule Check $chatJid $at
@@ -3668,18 +3760,37 @@ snit::type tacky_message {
             -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) \
             -thumb-height $opts(-thumb-height) -kind $opts(-kind) -duration $opts(-duration) \
             -width $opts(-width) -height $opts(-height) -desc $opts(-desc)]
+        if {[ValidSha256 $opts(-hash)]} { dict set att sha256 $opts(-hash) }
+        # The reply: on the caption when there is one, else on the file's own
+        # message (XEP-0461, no quote: the body is the file's url).
+        set replyId ""
+        set replyTo ""
+        set attach ""
+        if {$caption ne "" && $at eq ""} {
+            set attach [dict create state wait form file caption $caption \
+                reply_ts $opts(-reply_to_ts) silent $silent]
+        } elseif {$opts(-reply_to_ts) ne ""} {
+            lassign [$self BuildReplyTarget $chatJid $opts(-reply_to_ts)] replyId replyTo
+        }
         set msg [dict create \
             timestamp $oid chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             encryption $encMode \
             attachments [ShareAttachments $att ""] \
+            reply_id $replyId reply_to $replyTo attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
-        # Scheduled: the upload and the submit are schedule.tcl's.
+        # Scheduled: the upload and the submit are schedule.tcl's; a caption
+        # follows as a message of its own.
         if {$at ne ""} {
-            return [$client schedule HoldFiles $chatJid $msg \
+            set key [$client schedule HoldFiles $chatJid $msg \
                 [list [dict replace $att url $opts(-url)]] [list $opts(-path)] $encMode $at]
+            if {$caption ne ""} {
+                $self send -chat $chatJid -body $caption -silent $silent \
+                    -reply_to_ts $opts(-reply_to_ts) -at [expr {$at + 1000000}]
+            }
+            return $key
         }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
@@ -3687,6 +3798,7 @@ snit::type tacky_message {
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
         $self AdvanceOwnRead $chatJid $ts
+        if {$caption ne ""} { catch {$client chatsync clearDraft $chatJid} }
         if {$opts(-url) ne ""} {
             # Steps 1 and 2 were the caller's; this is step 3 reached at once,
             # by the same method the file module would have reached it by.
@@ -3707,27 +3819,43 @@ snit::type tacky_message {
 
     # --- Albums ---------------------------------------------------------------
     #
-    # send_album -chat CHAT -files LIST ?-caption TEXT? ?-thread T? ?-thread_parent P?
-    # Several files as one message, as anotherim-desktop's albums (7db7a0b)
-    # send them: one row holding every attachment, and on the wire one
-    # <message/> with a XEP-0447 <file-sharing/> per file, each with its
-    # source, and the caption as the body. Each element of LIST is what
-    # send_file takes, as a dict without the dashes: path or url, name,
-    # size, mime, thumb, thumb-width, thumb-height, kind, duration, width,
-    # height. A file with a url is already up (the browser uploads its
-    # own); one with a path goes up here, one after another, all under the
-    # row's id, which is what `file <Update>` reports progress by.
+    # send_album -chat CHAT -files LIST ?-caption TEXT? ?-reply_to_ts TS?
+    #            ?-thread T? ?-thread_parent P? ?-silent 0|1? ?-at AT?
+    # Several files as one album. Each element of LIST is what send_file
+    # takes, as a dict without the dashes: path or url, name, size, mime,
+    # thumb, thumb-width, thumb-height, kind, duration, width, height, and
+    # (for a url) hash, the file's SHA-256 in base64.
     #
-    # Only in the clear, as there: a legacy OMEMO message carries one url in
-    # its body and nothing else, so into an encrypted chat each file goes as
-    # a send_file of its own and the caption as a message after them.
+    # In the clear (since 1.1.5) anotherim-desktop's form (7db7a0bc), N+2
+    # stanzas: every file is uploaded first, one after another under the
+    # row's id (what `file <Update>` reports progress by); then
+    #   1. the announcement, the row's own message: no body, a XEP-0447
+    #      <file-sharing id=Fi/> per file with its XEP-0446 metadata, always
+    #      a sha-256 (the desktop shows no album without), its thumbnail by
+    #      cid and, when small, inline as a data: URI (the desktop reads
+    #      only those), no <sources/>; <store/>, origin-id, markers;
+    #   2. per file, once the announcement is out -- in a room once its
+    #      reflection brought the stanza-id they name -- a source message
+    #      (SendAttachTail): body url and OOB for a client without
+    #      XEP-0447, <attach-to/> the announcement and <sources id=Fi/>,
+    #      its id an alias of the row (so a reaction to it lands there, and
+    #      retracting the album retracts it);
+    #   3. the caption as a message of its own attached to the announcement
+    #      (send's -attach_ts), folded into the row.
+    # A room that does not advertise both urn:xmpp:sid:0 and urn:xmpp:mam:2
+    # (the desktop's test that a message there can be referenced), or a url
+    # file without a hash, sends the files one by one (send_file) instead,
+    # the caption attached to the last. Into an encrypted chat each file
+    # goes as a send_file of its own, the caption one encrypted message
+    # attached to the last (the user's answers of 2026-10-26: no encrypted
+    # album form). A scheduled album keeps the one-message form of before
+    # 1.1.5 (AlbumWire), which is still read.
     #
-    # The body for a reader of none of this is the caption, a blank line and
-    # every url on a line of its own; XEP-0428 marks the urls as standing in
-    # for the shares, so a reader of XEP-0447 keeps the caption alone.
+    # Answers the album row's stamp (the last file's when they went one by
+    # one; a scheduled album's key).
     tackymethod send_album {args} {
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
-            -silent 0 -at ""}
+            -silent 0 -at "" -reply_to_ts ""}
         array set opts $args
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
@@ -3753,23 +3881,47 @@ snit::type tacky_message {
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
-        set caption [string trim $opts(-caption)]
-        if {$encMode ne ""} {
-            foreach f $files {
+        set caption [string trim [XmlText $opts(-caption)]]
+        # Every file's SHA-256, now: a path is read here (its copy may be gone
+        # once it is up), a url's is the host's.
+        set hashes {}
+        set hashless 0
+        foreach f $files {
+            set h ""
+            if {[dict getdef $f url ""] eq ""} {
+                catch {set h [sha256_file_b64 [dict get $f path]]}
+            } elseif {[ValidSha256 [dict getdef $f hash ""]]} {
+                set h [dict get $f hash]
+            }
+            if {$h eq ""} { set hashless 1 }
+            lappend hashes $h
+        }
+        set room [IsRoomChatJid $chatJid]
+        set referable [expr {!$room || ([$client muc MayHave $toJid urn:xmpp:sid:0]
+            && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
+        if {$at eq "" && ($encMode ne "" || $hashless || !$referable)} {
+            # One by one, the caption attached to the last, a reply on the
+            # caption (or the first file when there is no caption).
+            set n [llength $files]
+            set i 0
+            set ts ""
+            foreach f $files h $hashes {
+                incr i
                 set fargs [list -chat $chatJid -thread $opts(-thread) \
-                    -thread_parent $opts(-thread_parent) -silent $silent -at $at]
-                dict for {k v} $f { lappend fargs -$k $v }
-                $self send_file {*}$fargs
+                    -thread_parent $opts(-thread_parent) -silent $silent]
+                dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
+                if {$h ne ""} { lappend fargs -hash $h }
+                if {$i == $n && $caption ne ""} {
+                    lappend fargs -caption $caption -reply_to_ts $opts(-reply_to_ts)
+                } elseif {$i == 1 && $caption eq ""} {
+                    lappend fargs -reply_to_ts $opts(-reply_to_ts)
+                }
+                set ts [$self send_file {*}$fargs]
             }
-            if {$caption ne ""} {
-                # Scheduled, a moment after the files, so it lands below them.
-                $self send -chat $chatJid -body $caption -silent $silent \
-                    -at [expr {$at eq "" ? "" : $at + 1000000}]
-            }
-            return
+            return $ts
         }
         set atts {}
-        foreach f $files {
+        foreach f $files h $hashes {
             set sargs {}
             foreach k {path url name size mime thumb thumb-width thumb-height \
                     kind duration width height} {
@@ -3777,29 +3929,64 @@ snit::type tacky_message {
             }
             set att [ShareAttachment {*}$sargs]
             dict set att url [dict getdef $f url ""]
+            if {$h ne ""} { dict set att sha256 $h }
             lappend atts $att
         }
         set oid [clock microseconds]
+        if {$at ne ""} {
+            # Scheduled: the one-message form (AlbumWire), the caption its body.
+            set msg [dict create \
+                timestamp $oid chat_jid $chatJid \
+                from_jid $fromJid from_resource $fromRes \
+                body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
+                encryption $encMode attachments $atts \
+                thread $opts(-thread) thread_parent $opts(-thread_parent) \
+                server_status uploading silent $silent]
+            if {$encMode ne ""} {
+                # Into an OMEMO chat each file is scheduled as itself, the
+                # caption a second after them.
+                foreach f $files {
+                    set fargs [list -chat $chatJid -thread $opts(-thread) \
+                        -thread_parent $opts(-thread_parent) -silent $silent -at $at]
+                    dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
+                    $self send_file {*}$fargs
+                }
+                if {$caption ne ""} {
+                    $self send -chat $chatJid -body $caption -silent $silent \
+                        -at [expr {$at + 1000000}]
+                }
+                return
+            }
+            return [$client schedule HoldFiles $chatJid $msg $atts \
+                [lmap f $files {dict getdef $f path ""}] "" $at]
+        }
+        # A reply rides on the caption; with none, on the announcement.
+        set replyId ""
+        set replyTo ""
+        set replyTs $opts(-reply_to_ts)
+        if {$caption eq "" && $replyTs ne ""} {
+            lassign [$self BuildReplyTarget $chatJid $replyTs] replyId replyTo
+            set replyTs ""
+        }
+        set attach [dict create state wait form album caption $caption \
+            reply_ts $replyTs silent $silent]
         set msg [dict create \
             timestamp $oid chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
-            body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
-            encryption "" attachments $atts \
+            body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
+            reply_id $replyId reply_to $replyTo \
+            encryption "" attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
-        if {$at ne ""} {
-            $client schedule HoldFiles $chatJid $msg $atts \
-                [lmap f $files {dict getdef $f path ""}] "" $at
-            return
-        }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
         $self AdvanceOwnRead $chatJid $ts
+        catch {$client chatsync clearDraft $chatJid}
         $self AlbumNext $chatJid $oid $ts
-        return
+        return $ts
     }
 
     # The album's next file without a url goes up; with none left, the
@@ -3843,8 +4030,10 @@ snit::type tacky_message {
         $self AlbumNext $chatJid $oid $ts
     }
 
-    # Every file is up: the album's one message goes out, and the row
-    # turns pending as any upload's does.
+    # Every file is up: the album's announcement goes out (the desktop's
+    # form, AlbumAnnouncement; a row from before 1.1.5 the one-message form,
+    # AlbumWire), and the row turns pending as any upload's does. The
+    # sources and the caption follow it (AfterWrite, SendAttachTail).
     method AlbumSend {chatJid oid ts} {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq ""} return
@@ -3852,9 +4041,15 @@ snit::type tacky_message {
         set caption [dict get $row body]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $row] thread threadParent
-        lassign [$self AlbumWire $atts $caption] wireBody extra
-        set stanza [$self BuildMessageStanza wire $chatJid $wireBody $oid \
-            $msgType $toJid "" "" "" 0 "" "" {} $extra $thread $threadParent]
+        set more {}
+        if {[dict getdef [dict get $row attach] form ""] eq "album"} {
+            lassign [$self AlbumAnnouncement $atts] body extra more
+        } else {
+            lassign [$self AlbumWire $atts $caption] body extra
+        }
+        set stanza [$self BuildMessageStanza wire $chatJid $body $oid \
+            $msgType $toJid "" [dict get $row reply_id] [dict get $row reply_to] 0 "" "" {} \
+            $extra $thread $threadParent $more]
         $messagestore markUploaded $chatJid $oid $caption [::tacky::core::xml::write $stanza] \
             $atts ""
         $self EmitMessagePatch $chatJid $ts
@@ -3862,13 +4057,36 @@ snit::type tacky_message {
             -timestamp $ts -server_status pending
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
+        $self AfterWrite $chatJid $oid
     }
 
-    # What an album puts on the wire beside what BuildMessageStanza adds for
-    # any send, as {body nodes}: the stand-in body (see send_album), a
-    # <file-sharing/> per file with its thumbnail's bytes (XEP-0231) when it
-    # has one, and the XEP-0428 range over the urls. RetrySend rebuilds the
-    # same from the row.
+    # The announcement of an album in the desktop's form, as {body nodes
+    # more} for BuildMessageStanza: no body; per file a <file-sharing/> with
+    # its id, its metadata, its sha-256 and its thumbnail (by cid, and inline
+    # when small: ThumbParts, SfsNode's dataThumb), and no <sources/>; the
+    # thumbnails' bytes (XEP-0231) once each; the <store/> hint.
+    method AlbumAnnouncement {atts} {
+        set nodes {}
+        set cids {}
+        foreach att $atts {
+            lappend nodes [$self SfsNode $att "" 0 1]
+            lassign [$self ThumbParts $att] cid tMime tData
+            if {$cid ne "" && $cid ni $cids} {
+                lappend cids $cid
+                lappend nodes [j data -ns urn:xmpp:bob -cid $cid -type $tMime -body $tData]
+            }
+        }
+        return [list "" $nodes [dict create nobody 1 \
+            outside [list [j store -ns urn:xmpp:hints]]]]
+    }
+
+    # What an album of before 1.1.5 put on the wire beside what
+    # BuildMessageStanza adds for any send, as {body nodes}: the stand-in
+    # body (the caption, a blank line, every url on a line of its own), a
+    # <file-sharing/> per file with its source and its thumbnail's bytes
+    # (XEP-0231), and the XEP-0428 range over the urls. Still the form of a
+    # scheduled album, whose message is built once and handed over whole;
+    # RetrySend rebuilds it from such a row.
     method AlbumWire {atts caption} {
         set urls [join [lmap a $atts { dict get $a url }] \n]
         if {$caption ne ""} {
@@ -3895,6 +4113,138 @@ snit::type tacky_message {
                   j body -start $start -end $end
               }]}]
         return [list $body $nodes]
+    }
+
+    # --- The caption and the sources after a send (XEP-0367) -------------
+    #
+    # A media row of ours whose caption or album sources are still to go
+    # carries `attach` {state wait form file|album caption C reply_ts R
+    # silent S}. They go once its message is out: in a one-to-one chat at
+    # once after it is written (AfterWrite), in a room once its reflection
+    # gave it the stanza-id they name (HandleConfirmation), and on a connect
+    # for a row the server took meanwhile (OnReady). The state turns `sent`
+    # with the source messages' ids (`src_ids`), which `retract` retracts
+    # with the album.
+
+    # A message of ours was written: its caption and sources follow at once
+    # in a one-to-one chat.
+    method AfterWrite {chatJid oid} {
+        if {[IsRoomChatJid $chatJid]} return
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row attach] eq ""} return
+        if {[dict get $row server_status] eq "failed"} return
+        $self SendAttachTail $chatJid [dict get $row timestamp]
+    }
+
+    method SendAttachTail {chatJid ts} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row retracted] || [dict get $row own_id] eq ""} return
+        set attach [dict get $row attach]
+        if {$attach eq "" || [dict getdef $attach state ""] ne "wait"} return
+        if {[IsRoomChatJid $chatJid]} {
+            # The room's stanza-id is what anything attached names.
+            set ref [dict get $row server_id]
+            if {$ref eq ""} return
+        } else {
+            set ref [dict get $row origin_id]
+            if {$ref eq ""} { set ref [dict get $row own_id] }
+        }
+        set silent [string is true -strict [dict getdef $attach silent 0]]
+        dict set attach state sent
+        set srcIds {}
+        if {[dict getdef $attach form ""] eq "album"} {
+            lassign [$self DeriveAddressing $chatJid] msgType toJid
+            foreach att [dict get $row attachments] {
+                set url [dict getdef $att url ""]
+                set sfsId [dict getdef $att sfs_id ""]
+                if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_aesgcm_url $url]} continue
+                set id [sfs_new_id]
+                set stanza [j message -to $toJid -type $msgType -id $id {
+                    j body -body $url
+                    j x -ns jabber:x:oob { j url -body $url }
+                    j attach-to -ns urn:xmpp:message-attaching:1 -id $ref
+                    j sources -ns urn:xmpp:sfs:0 -id $sfsId {
+                        j url-data -ns http://jabber.org/protocol/url-data -target $url
+                    }
+                    j no-push -ns urn:tacky:push-hint:0 -kind sources
+                    j store -ns urn:xmpp:hints
+                }]
+                if {$silent} { set stanza [WithSilent $stanza] }
+                if {[catch {$client write $stanza} err]} {
+                    jlog warn "album $chatJid: a source message was not sent: $err"
+                    continue
+                }
+                lappend srcIds $id
+                # A reaction or a reply to it (a client that shows it as a
+                # url message) is the album's.
+                $messagestore addAlias $chatJid $id $ref
+            }
+            dict set attach src_ids $srcIds
+        }
+        set caption [dict getdef $attach caption ""]
+        set replyTs [dict getdef $attach reply_ts ""]
+        dict unset attach caption
+        $messagestore setAttach $chatJid $ts $attach
+        if {$caption ne ""} {
+            $self send -chat $chatJid -body $caption -attach_ts $ts \
+                -reply_to_ts $replyTs -silent $silent
+        }
+    }
+
+    # Our own media rows the server took while no tail could follow (a room's
+    # reflection after a restart, a one-to-one send acked meanwhile): their
+    # caption and sources go now.
+    method FlushAttachTails {} {
+        foreach row [$messagestore attachWaiting] {
+            set chatJid [dict get $row chat_jid]
+            if {[IsRoomChatJid $chatJid]} {
+                regsub {\?join$} $chatJid {} roomJid
+                if {[catch {$client muc is_joined -jid $roomJid} j] || !$j} continue
+            }
+            $self SendAttachTail $chatJid [dict get $row timestamp]
+        }
+    }
+
+    # set_caption -chat CHAT -timestamp TS -caption TEXT: set, change or
+    # remove the caption of a media row of ours (since 1.1.5). One still to
+    # go (attach) is changed in place; an attached one is corrected
+    # (XEP-0308), or retracted when TEXT is empty; with none, a new caption
+    # message is attached to the row. Answers the caption row's stamp, ""
+    # when there is none.
+    tackymethod set_caption {args} {
+        array set opts {-chat "" -timestamp "" -caption ""}
+        array set opts $args
+        set chatJid $opts(-chat)
+        $self RefuseSecret $chatJid "a caption"
+        set row [$self MessageRowAt $chatJid $opts(-timestamp)]
+        if {$row eq "" || [dict get $row own_id] eq "" || [dict get $row retracted]
+                || ![llength [dict get $row attachments]]} {
+            error "set_caption: no file of ours at that stamp"
+        }
+        set ts [dict get $row timestamp]
+        set caption [string trim [XmlText $opts(-caption)]]
+        set attach [dict get $row attach]
+        if {$attach ne "" && [dict getdef $attach state ""] eq "wait"} {
+            dict set attach caption $caption
+            $messagestore setAttach $chatJid $ts $attach
+            $self EmitMessagePatch $chatJid $ts
+            return ""
+        }
+        set cap [$messagestore captionOf $chatJid $ts]
+        if {$cap ne ""} {
+            if {$caption eq ""} {
+                $self retract -chat $chatJid -timestamp [dict get $cap timestamp]
+                return ""
+            }
+            $self edit -chat $chatJid -timestamp [dict get $cap timestamp] -body $caption
+            return [dict get $cap timestamp]
+        }
+        if {$caption eq ""} { return "" }
+        if {[IsRoomChatJid $chatJid] && [dict get $row server_id] eq ""} {
+            error "set_caption: the file has not reached the room yet"
+        }
+        return [$self send -chat $chatJid -body $caption -attach_ts $ts \
+            -silent [dict get $row silent]]
     }
 
     # --- Direct transfers (JINGLE-FT.md) ------------------------------------
@@ -4385,14 +4735,18 @@ snit::type tacky_message {
         }
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        lassign [RowThread [$messagestore rowByOwnId $chatJid $oid]] thread threadParent
+        set ownRow [$messagestore rowByOwnId $chatJid $oid]
+        lassign [RowThread $ownRow] thread threadParent
+        # A file sent as a reply (send_file -reply_to_ts with no caption).
+        set replyId [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_id]}]
+        set replyTo [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_to]}]
         # OMEMO: the aesgcm:// fragment carries the media key, so the URL must
         # ride inside the OMEMO body, never a cleartext OOB. RetrySend encrypts
         # it and parks the row pending if the session isn't ready yet.
         if {$encMode eq "omemo"} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
-                    $msgType $toJid omemo "" "" 0 "" "" [dict replace $att url $url] {} \
+                    $msgType $toJid omemo $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
                     $thread $threadParent]] \
                 [ShareAttachments $att $url] omemo
             # The row again, now with the url on its attachment: a host that
@@ -4403,7 +4757,7 @@ snit::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
             $self RetrySend [dict create chat_jid $chatJid body $url \
-                own_id $oid encryption omemo reply_id "" reply_to ""]
+                own_id $oid encryption omemo reply_id $replyId reply_to $replyTo]
             return
         }
         # Plaintext share: the url is both the body and the XEP-0066 <x>.
@@ -4412,7 +4766,7 @@ snit::type tacky_message {
         # cleartext beside an encrypted body, and a XEP-0264 thumbnail in the
         # clear is a preview of the picture the user asked us to encrypt.
         set stanza [$self BuildMessageStanza wire $chatJid $url $oid \
-            $msgType $toJid "" "" "" 0 "" $url [dict replace $att url $url] {} \
+            $msgType $toJid "" $replyId $replyTo 0 "" $url [dict replace $att url $url] {} \
             $thread $threadParent]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [ShareAttachments $att $url] ""
@@ -4422,6 +4776,7 @@ snit::type tacky_message {
         # In flight from here, so RetryPending doesn't send it twice.
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
+        $self AfterWrite $chatJid $oid
     }
 
     # pending_uploads: every row of ours whose file is still only on this
@@ -4877,10 +5232,23 @@ snit::type tacky_message {
         # OMEMO forward parks NOT_READY like any first send to a peer, so this
         # is the path most of them actually leave by.
         set extra {}
-        # An album (send_album) goes out as it first did: every share and
-        # the stand-in body over the caption.
-        if {$album} {
+        set more {}
+        # An album (send_album) goes out as it first did: since 1.1.5 the
+        # announcement of the desktop's form (AlbumAnnouncement), its sources
+        # and caption following it (SendAttachTail); a row from before, or a
+        # scheduled one, every share and the stand-in body over the caption.
+        if {$album && [dict getdef [dict getdef $dbRow attach ""] form ""] eq "album"} {
+            lassign [$self AlbumAnnouncement [dict get $dbRow attachments]] body extra more
+        } elseif {$album} {
             lassign [$self AlbumWire [dict get $dbRow attachments] $body] body extra
+        }
+        # A caption names what it is attached to (XEP-0367), and under
+        # encryption says beside it that it needs no push.
+        if {$dbRow ne "" && [dict getdef $dbRow attach_to ""] ne ""} {
+            dict set more attach_to [dict get $dbRow attach_to]
+            if {$encMode ne ""} {
+                dict set more outside [list [content::no_push_node caption]]
+            }
         }
         if {$dbRow ne "" && [dict exists $dbRow forward] \
                 && [dict get $dbRow forward] ne ""} {
@@ -4922,7 +5290,8 @@ snit::type tacky_message {
         }
 
         return [dict create body $body replyId $replyId replyTo $replyTo \
-            share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent]
+            share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent \
+            more $more]
     }
 
     # A scheduled message's stanza, from its row (schedule.tcl, once its
@@ -4939,7 +5308,7 @@ snit::type tacky_message {
         dict with parts {}
         set stanza [$self BuildMessageStanza wire $chatJid $body [dict get $row own_id] \
             $msgType $toJid $encMode $replyId $replyTo 0 "" $oobUrl $share $extra \
-            $thread $threadParent]
+            $thread $threadParent $more]
         return [ScheduledStanza $stanza [dict getdef $row silent 0]]
     }
 
@@ -5025,7 +5394,7 @@ snit::type tacky_message {
         try {
             set stanza [$self BuildMessageStanza wire \
                 $chatJid $body $oid $msgType $toJid $encMode \
-                $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent]
+                $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent $more]
         } trap TACKY_OMEMO_NOT_READY {} {
             # Warming still in flight; the row stays pending and waits for
             # the next tick. Warming is bounded by omemo's own per-device
@@ -5045,7 +5414,7 @@ snit::type tacky_message {
         # the wire ciphertext).
         set xml [::tacky::core::xml::write [$self BuildMessageStanza readable \
             $chatJid $body $oid $msgType $toJid $encMode \
-            $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent]]
+            $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent $more]]
         $messagestore setRawXml $chatJid $oid $xml
         # The versions it goes out in this time: a first send parked for keys
         # had none, and a device list may have changed since.
@@ -5059,6 +5428,7 @@ snit::type tacky_message {
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
+        $self AfterWrite $chatJid $oid
     }
 
     # resend -chat X -timestamp T ?-plaintext 0|1?
@@ -5934,6 +6304,31 @@ snit::type tacky_message {
             set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         }
         if {$targetId eq ""} return
+        $self SendRetraction $chatJid $targetId
+        # An album or a captioned file of ours (XEP-0367, the user's answer
+        # of 2026-10-26, Q5): its caption's message and each of its source
+        # messages are retracted too, so a client that showed them as a
+        # text and N url messages drops them as well -- N+2 retractions.
+        set row [$self MessageRowAt $chatJid $opts(-timestamp)]
+        if {$row ne "" && [dict get $row own_id] ne ""} {
+            foreach cap [$messagestore captionsOf $chatJid $opts(-timestamp)] {
+                if {[dict get $cap retracted] || [dict get $cap own_id] eq ""} continue
+                set capId [expr {[IsRoomChatJid $chatJid] && [dict get $cap server_id] ne ""
+                    ? [dict get $cap server_id]
+                    : [expr {[dict get $cap origin_id] ne "" ? [dict get $cap origin_id] : [dict get $cap own_id]}]}]
+                $self SendRetraction $chatJid $capId
+            }
+            foreach src [dict getdef [dict get $row attach] src_ids {}] {
+                $self SendRetraction $chatJid $src
+            }
+        }
+        set targetTs [$self Retract $chatJid $opts(-timestamp)]
+        if {$targetTs ne ""} { $self EmitRetracted $chatJid $targetTs }
+    }
+
+    # A XEP-0424 retraction of our message $targetId, with its XEP-0428
+    # fallback body and the <store/> hint.
+    method SendRetraction {chatJid targetId} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set rid [clock microseconds]
         $client write [j message -to $toJid -type $msgType -id $rid {
@@ -5943,8 +6338,6 @@ snit::type tacky_message {
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
             j store -ns urn:xmpp:hints
         }]
-        set targetTs [$self Retract $chatJid $opts(-timestamp)]
-        if {$targetTs ne ""} { $self EmitRetracted $chatJid $targetTs }
     }
 
     # Retract the row at $targetTs (messagestore applyRetractAt): it reads
@@ -5958,6 +6351,13 @@ snit::type tacky_message {
     # our own roots go; a file of ours we sent from stays where it is.
     # Answers the row's timestamp, or "" when nothing was stored under it.
     method Retract {chatJid targetTs {ts ""}} {
+        # A media row's attached caption goes with it (XEP-0367): retracted
+        # here, its own row, whoever retracted the album.
+        foreach cap [$messagestore captionsOf $chatJid $targetTs] {
+            if {![dict get $cap retracted]} {
+                $messagestore applyRetractAt $chatJid [dict get $cap timestamp] $ts
+            }
+        }
         if {[$messagestore preserving]} {
             return [$messagestore applyRetractAt $chatJid $targetTs $ts]
         }
@@ -7714,15 +8114,91 @@ snit::type tacky_message {
     # A row was stored (messagestore:<Inserted>): the corrections and
     # retractions that arrived before it and name one of its ids are applied
     # now, each authorised against the row as it would have been live.
+    #
+    # Captions too (XEP-0367, FoldCaption): a caption stored is folded into
+    # the media row it names when that is stored already, and a media row
+    # stored takes the captions that came before it (an archive walked
+    # backwards), which were shown as text rows meanwhile and go (<Removed>).
     method OnInserted {args} {
         set chatJid [dict get $args -jid]
-        if {![$messagestore hasPendingPatches $chatJid]} return
+        set patches [$messagestore hasPendingPatches $chatJid]
         foreach ts [dict get $args -timestamps] {
             set row [$messagestore rowAt $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue
-            $self ApplyPendingPatches $chatJid $ts [list [dict get $row server_id] \
-                [dict get $row origin_id] [dict get $row own_id]]
+            set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            if {$patches} {
+                $self ApplyPendingPatches $chatJid $ts $ids
+            }
+            if {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0} {
+                $self FoldCaption $chatJid $row 0
+            } elseif {[llength [dict get $row attachments]] > 0} {
+                foreach cap [$messagestore looseCaptions $chatJid $ids] {
+                    $self FoldCaption $chatJid $cap 1
+                }
+            }
         }
+    }
+
+    # Fold the caption row $cap (a column dict, attach_to set) into the media
+    # row its attach-to names: one with attachments, not retracted, by the
+    # same author (AttachAuthorOk), and for an encrypted one in the same
+    # encryption from the same device. A newer caption already folded there
+    # wins and this one stays a text row (the desktop's encrypted albums
+    # attach one per file, each to its own); an older one is unfolded and
+    # shown again. $shown: the caption was drawn as a text row, which goes.
+    # Answers the media row's stamp, or "" when nothing was folded.
+    method FoldCaption {chatJid cap shown} {
+        foreach target [$messagestore rowsByTarget $chatJid [dict get $cap attach_to]] {
+            if {![llength [dict get $target attachments]] || [dict get $target retracted]} continue
+            if {[dict get $target attached_ts] != 0} continue
+            if {![$self AttachAuthorOk $chatJid $cap $target]} continue
+            set tts [dict get $target timestamp]
+            set cts [dict get $cap timestamp]
+            set cur [$messagestore captionOf $chatJid $tts]
+            if {$cur ne "" && [dict get $cur timestamp] > $cts} { return "" }
+            if {$cur ne ""} {
+                $messagestore foldCaption $chatJid [dict get $cur timestamp] 0
+                set row [lindex [$messagestore get ids $chatJid [list [dict get $cur timestamp]]] 0]
+                if {$row ne ""} { $client emit message <New> -jid $chatJid -message $row }
+            }
+            $messagestore foldCaption $chatJid $cts $tts
+            if {$shown} { $client emit message <Removed> -jid $chatJid -timestamp $cts }
+            $self EmitMessagePatch $chatJid $tts
+            return $tts
+        }
+        return ""
+    }
+
+    # Whether $cap (a caption's row, or late sources' sender as a row-shaped
+    # dict: own_id occupant_id from_jid encryption sender_fp) may attach to
+    # the stored row $target: ours to ours; in a room the same XEP-0421
+    # occupant id, and in a room that vouches for none (neither carries
+    # one) the same nick (the user's answer of 2026-10-26, Q9: weaker, so
+    # only where there is nothing better); in a room's private chat the same
+    # occupant; in a 1:1 the same bare JID. An encrypted target takes only
+    # an encrypted attachment, from the device that sent it when known.
+    method AttachAuthorOk {chatJid cap target} {
+        set capOwn [expr {[dict get $cap own_id] ne ""}]
+        set tOwn [expr {[dict get $target own_id] ne ""}]
+        if {$capOwn || $tOwn} {
+            if {!($capOwn && $tOwn)} { return 0 }
+        } elseif {[IsRoomChatJid $chatJid]} {
+            set a [dict get $cap occupant_id]
+            set b [dict get $target occupant_id]
+            if {$a ne "" || $b ne ""} {
+                if {$a ne $b} { return 0 }
+            } elseif {[dict get $cap from_jid] eq "" || [dict get $cap from_jid] ne [dict get $target from_jid]} {
+                return 0
+            }
+        } elseif {[IsMucChatJid $chatJid]} {
+            if {[jid norm [dict get $cap from_jid]] ne [jid norm [dict get $target from_jid]]} { return 0 }
+        } elseif {[jid norm [jid bare [dict get $cap from_jid]]] ne [jid norm [jid bare [dict get $target from_jid]]]} {
+            return 0
+        }
+        if {[dict get $target encryption] eq "omemo" && [dict get $cap encryption] ne "omemo"} { return 0 }
+        set fp [dict get $target sender_fp]
+        if {$fp ne "" && [dict get $cap sender_fp] ne $fp} { return 0 }
+        return 1
     }
 
     # The pending patches naming any of $ids, applied in arrival order to the
@@ -7740,6 +8216,10 @@ snit::type tacky_message {
                 edit {
                     if {![$self CorrectionAllowed $chatJid $patch $row]} continue
                     $self ApplyEditVerdict $chatJid $patch
+                }
+                sources {
+                    if {![$self AttachAuthorOk $chatJid [dict get $patch author] $row]} continue
+                    $self ApplySourcesVerdict $chatJid $patch
                 }
                 retract {
                     if {![$self RetractionAllowed $chatJid $patch $row]} {
@@ -7815,6 +8295,9 @@ snit::type tacky_message {
     }
 
     method EmitMessagePatch {chatJid targetTs} {
+        # An attached caption is drawn as part of its media row.
+        set at [dict getdef [$messagestore rowAt $chatJid $targetTs] attached_ts 0]
+        if {$at ne "" && $at != 0} { set targetTs $at }
         set dbMsg [lindex [$messagestore get ids $chatJid [list $targetTs]] 0]
         if {$dbMsg eq ""} return
         $client emit message <Edited> -jid $chatJid -message $dbMsg
@@ -7825,6 +8308,12 @@ snit::type tacky_message {
     # GUI already holds the header it needs to redraw the placeholder. A
     # room's moderation (XEP-0425) adds who moderated it and why.
     method EmitRetracted {chatJid targetTs {moderatedBy ""} {reason ""}} {
+        # A retracted caption takes its words off its media row, which stays.
+        set at [dict getdef [$messagestore rowAt $chatJid $targetTs] attached_ts 0]
+        if {$at ne "" && $at != 0} {
+            $self EmitMessagePatch $chatJid $at
+            return
+        }
         $client emit message <Retracted> -jid $chatJid -timestamp $targetTs \
             -moderated_by $moderatedBy -reason $reason
     }
@@ -7945,6 +8434,17 @@ snit::type tacky_message {
             [HashAuthorKey $chatJid [xsearch $msgNode -get @from] [$self OccupantIdOf $msgNode]] \
             [ExtractAttachments $msgNode $body]]
         set attachments [$self FetchThumbnails $chatJid $msgNode $args $attachments]
+        # XEP-0367: words attached to an earlier message that brings no
+        # file of its own and no <sources/> (those are late sources,
+        # ParseLateSources) are a caption of it, anotherim-desktop's form
+        # (87f20b54): kept as a row with the id it names, and folded into the
+        # media row that id names once it is the same author's (FoldCaption).
+        set attachTo ""
+        set atNode [lindex [xsearch $msgNode attach-to -ns urn:xmpp:message-attaching:1] 0]
+        if {$atNode ne "" && ![llength $attachments] && [string trim $body] ne ""
+                && ![llength [xsearch $msgNode sources -ns urn:xmpp:sfs:0]]} {
+            set attachTo [string range [xsearch $atNode -get @id] 0 255]
+        }
         # An invitation may come bodyless; it is still something to show.
         set ownId [expr {[dict exists $args -own_id] \
             ? [dict get $args -own_id] : ""}]
@@ -8096,6 +8596,7 @@ snit::type tacky_message {
             sticker_pack $stickerPack \
             sticker_pack_uri $stickerUri \
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}] \
+            attach_to  $attachTo \
             {*}[ParsedJinglepub $msgNode]
     }
 
@@ -8207,7 +8708,12 @@ snit::type tacky_message {
     # only from inside the same encryption (the key of an XEP-0448 source
     # rides in them), and only an attachment with no url yet is filled.
 
-    # {target_id T sources {SFSID URL ...} encryption E sender_fp F}, or "".
+    # {target_id T target_ts TS sources {SFSID URL ...} author A}, or "".
+    # The author A is the sender as a row-shaped dict (AttachAuthorOk). A
+    # share not stored yet (an archive page walked backwards brings its
+    # sources first) is a verdict with `pending 1`: kept in message_patch
+    # and applied when the share is stored, never stored as a file row of
+    # its own (it used to be: the same file twice).
     method ParseLateSources {chatJid msgNode} {
         set at [lindex [xsearch $msgNode attach-to -ns urn:xmpp:message-attaching:1] 0]
         if {$at eq ""} { return "" }
@@ -8222,24 +8728,38 @@ snit::type tacky_message {
             if {$url ne ""} { lappend sources $sfsId $url }
         }
         if {[llength $sources] == 0} { return "" }
-        set auth [$self TargetAuthFields $chatJid $targetId]
-        if {$auth eq ""} { return "" }
-        lassign $auth targetOcc targetFrom targetOwn targetEnc targetFp
         set sender [$self resolveSender $chatJid $msgNode]
-        dict set sender from [xsearch $msgNode -get @from]
-        if {![$self SameAuthor $chatJid $sender $targetOcc $targetFrom $targetOwn]} {
-            return ""
+        set rawFrom [xsearch $msgNode -get @from]
+        set author [dict create own_id [expr {[dict get $sender is_own] ? "own" : ""}] \
+            occupant_id [$self OccupantIdOf $msgNode] \
+            from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
+            encryption [expr {[dict exists $plainNode decrypted] ? "omemo" : ""}] \
+            sender_fp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]]
+        set v [dict create target_id $targetId sources $sources author $author \
+            sender [dict replace $sender from $rawFrom]]
+        set rows [$messagestore rowsByTarget $chatJid $targetId]
+        if {![llength $rows]} {
+            dict set v pending 1
+            return $v
         }
-        set enc [expr {[dict exists $plainNode decrypted] ? "omemo" : ""}]
-        set senderFp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]
-        if {$targetEnc eq "omemo" && $enc ne "omemo"} { return "" }
-        if {$targetFp ne "" && $senderFp ne $targetFp} { return "" }
-        return [dict create target_id $targetId sources $sources \
-            encryption $enc sender_fp $senderFp]
+        foreach row $rows {
+            if {[$self AttachAuthorOk $chatJid $author $row]} {
+                dict set v target_ts [dict get $row timestamp]
+                return $v
+            }
+        }
+        return ""
     }
 
     method ApplySourcesVerdict {chatJid verdict} {
-        set row [$messagestore rowByTarget $chatJid [dict get $verdict target_id]]
+        if {[dict getdef $verdict pending 0]} {
+            $messagestore addPendingPatch $chatJid [dict get $verdict target_id] sources \
+                [dict get $verdict timestamp] [PendingPatch $chatJid $verdict]
+            return
+        }
+        set row [expr {[dict exists $verdict target_ts]
+            ? [$messagestore rowAt $chatJid [dict get $verdict target_ts]]
+            : [$messagestore rowByTarget $chatJid [dict get $verdict target_id]]}]
         if {$row eq ""} return
         set sources [dict get $verdict sources]
         set changed 0
@@ -9422,9 +9942,40 @@ proc MergeMediaKind {att length disposition} {
 # use. Left alone otherwise: a missing thumbnail is the normal case, and the
 # host derives one after downloading, from the bytes `file read` hands it.
 proc MergeThumbnail {msgNode ms att} {
-    set uri [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1 -get @uri]
-    if {$uri eq ""} { return $att }
-    set mime [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1 -get @media-type]
+    set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
+    if {![llength $thumbs]} { return $att }
+    # A `cid:` whose bytes the stanza carries first, else (since 1.1.5) an
+    # inline `data:` picture of at most 16 KiB -- what anotherim-desktop
+    # sends, and only that -- else the first `cid:`, to fetch.
+    set pick ""
+    set inline ""
+    foreach t $thumbs {
+        set u [xsearch $t -get @uri]
+        if {[string match "cid:*" $u]} {
+            if {$pick eq ""} { set pick $t }
+            if {[lindex [BobData $msgNode [string range $u 4 end]] 1] ne ""} {
+                set pick $t
+                set inline ""
+                break
+            }
+        } elseif {$inline eq "" && [regexp {^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$} $u -> dMime dData]
+                && [string length $dData] <= 21848} {
+            set inline [thumb_data_uri $dMime $dData]
+            set inlineNode $t
+        }
+    }
+    if {$inline ne "" && ($pick eq "" || [lindex [BobData $msgNode \
+            [string range [xsearch $pick -get @uri] 4 end]] 1] eq "")} {
+        dict set att thumb $inline
+        foreach {attr key} {@width thumb_width @height thumb_height} {
+            set v [xsearch $inlineNode -get $attr]
+            if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+        }
+        return $att
+    }
+    if {$pick eq ""} { return $att }
+    set uri [xsearch $pick -get @uri]
+    set mime [xsearch $pick -get @media-type]
     # Only a `cid:` is resolved, and only from this stanza (see file.tcl):
     # an http(s) thumbnail would be a second request to the sender's host,
     # made on render, which is exactly what having a thumbnail is meant to
@@ -9439,7 +9990,7 @@ proc MergeThumbnail {msgNode ms att} {
             dict set att thumb_cid $cid
             dict set att thumb_cid_type $mime
             foreach {attr key} {@width thumb_width @height thumb_height} {
-                set v [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1 -get $attr]
+                set v [xsearch $pick -get $attr]
                 if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
             }
         }
@@ -9450,7 +10001,7 @@ proc MergeThumbnail {msgNode ms att} {
     if {$data eq ""} { return $att }
     dict set att thumb $data
     foreach {attr key} {@width thumb_width @height thumb_height} {
-        set v [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1 -get $attr]
+        set v [xsearch $pick -get $attr]
         if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
     }
     return $att
@@ -9660,6 +10211,12 @@ proc ShareAttachment {args} {
     return [dict merge $thumb [dict create path "" \
         type [attachment_kind $name] \
         name $name size $opts(-size) mime $mime]]
+}
+
+# Whether $h is a SHA-256 in base64 (XEP-0300): 32 bytes.
+proc ValidSha256 {h} {
+    if {$h eq "" || ![regexp {^[A-Za-z0-9+/]{43}=$} $h]} { return 0 }
+    return 1
 }
 
 # A fresh XEP-0447 file-sharing id.

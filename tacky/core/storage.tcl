@@ -327,6 +327,20 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- docs/protocol/silent-0.md; SILENT_COLUMNS, since 1.1.4): its
         -- alert is quiet.
         silent         INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1)),
+        -- Attached captions and richer content (CONTENT_COLUMNS, since
+        -- 1.1.5): a caption's <attach-to/> id (XEP-0367) and, once folded
+        -- into the media row it names, that row's stamp (the caption row is
+        -- then hidden from pages, unread counts and the chat list); our own
+        -- media row's caption and album sources still to send (`attach`, a
+        -- Tcl dict); a poll, a contact card, a die and spans
+        -- (urn:tacky:poll:0, contact:0, dice:0, spans:0) as Tcl dicts.
+        attach_to      TEXT   NOT NULL DEFAULT '',
+        attached_ts    INTEGER NOT NULL DEFAULT 0,
+        attach         TEXT   NOT NULL DEFAULT '',
+        poll           TEXT   NOT NULL DEFAULT '',
+        contact        TEXT   NOT NULL DEFAULT '',
+        dice           TEXT   NOT NULL DEFAULT '',
+        spans          TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -348,6 +362,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @INVITE_INDEX@
     @PENDING_INDEX@
     @OWN_UNREAD_INDEX@
+    @CONTENT_SQL@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -457,7 +472,7 @@ set ::tacky::core::storage::MESSAGE_PATCH_SQL {
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         chat_jid   TEXT    NOT NULL,
         target_id  TEXT    NOT NULL,
-        kind       TEXT    NOT NULL CHECK (kind IN ('edit','retract')),
+        kind       TEXT    NOT NULL CHECK (kind IN ('edit','retract','sources')),
         ts         INTEGER NOT NULL,
         patch      TEXT    NOT NULL DEFAULT '',
         seq        INTEGER PRIMARY KEY
@@ -548,6 +563,44 @@ set ::tacky::core::storage::FAIL_COLUMNS {
 # (message.tcl IsSilent, the sends' -silent).
 set ::tacky::core::storage::SILENT_COLUMNS {
     silent {INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1))}
+}
+# chat_message's caption and content columns (HISTORY_SQL), added in place
+# the same way (1.1.5): XEP-0367 captions folded into the row they name
+# (message.tcl FoldCaption), our own media row's caption and album sources
+# still to send (SendAttachTail), and the urn:tacky content kinds.
+set ::tacky::core::storage::CONTENT_COLUMNS {
+    attach_to   {TEXT NOT NULL DEFAULT ''}
+    attached_ts {INTEGER NOT NULL DEFAULT 0}
+    attach      {TEXT NOT NULL DEFAULT ''}
+    poll        {TEXT NOT NULL DEFAULT ''}
+    contact     {TEXT NOT NULL DEFAULT ''}
+    dice        {TEXT NOT NULL DEFAULT ''}
+    spans       {TEXT NOT NULL DEFAULT ''}
+}
+# Their indexes, and the votes of polls (modules/polls.tcl,
+# urn:tacky:poll:0, since 1.1.5): one row per (poll, voter), keyed by the
+# wire id the vote named so a vote that arrives before its poll is kept
+# (as a reaction is); the poll's row decides at read time which count
+# (in range, before its close, the same encryption). `voter` is the bare
+# JID in a 1:1 chat, the occupant id in a room; `choices` a Tcl list of
+# option indexes, empty for a withdrawn vote.
+set ::tacky::core::storage::CONTENT_SQL {
+    CREATE INDEX IF NOT EXISTS chat_message_attached
+        ON chat_message (account_id, chat_jid, attached_ts) WHERE attached_ts != 0;
+    CREATE INDEX IF NOT EXISTS chat_message_attach_to
+        ON chat_message (account_id, chat_jid, attach_to) WHERE attach_to != '';
+    CREATE TABLE IF NOT EXISTS poll_vote (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        poll_id    TEXT    NOT NULL,
+        voter      TEXT    NOT NULL,
+        choices    TEXT    NOT NULL DEFAULT '',
+        ts         INTEGER NOT NULL,
+        is_own     INTEGER NOT NULL DEFAULT 0 CHECK (is_own IN (0,1)),
+        encryption TEXT    NOT NULL DEFAULT '',
+        sender_fp  TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, chat_jid, poll_id, voter)
+    ) STRICT;
 }
 # Scheduled messages (modules/schedule.tcl, urn:tacky:schedule:0, since
 # 1.1.4), made in place like the sticker tables, with no version step: one
@@ -797,6 +850,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
     @OWN_UNREAD_INDEX@ $::tacky::core::storage::OWN_UNREAD_INDEX \
+    @CONTENT_SQL@ $::tacky::core::storage::CONTENT_SQL \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -947,9 +1001,10 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
+        variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
-                                   $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS] {
+                                   $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
@@ -959,6 +1014,18 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
+            $db eval $CONTENT_SQL
+            # message_patch's kinds before 1.1.5 (edit, retract): rebuilt to
+            # take late XEP-0447 sources too, its rows kept.
+            set patchSql [$db onecolumn {SELECT sql FROM sqlite_master
+                                         WHERE type = 'table' AND name = 'message_patch'}]
+            if {$patchSql ne "" && [string first 'sources' $patchSql] < 0} {
+                $db eval {ALTER TABLE message_patch RENAME TO message_patch_old;
+                          DROP INDEX IF EXISTS message_patch_target}
+                $db eval $MESSAGE_PATCH_SQL
+                $db eval {INSERT INTO message_patch SELECT * FROM message_patch_old;
+                          DROP TABLE message_patch_old}
+            }
             # mtproto_file keyed by the file id alone (before 2026-10-26):
             # rebuilt under (account, chat, id), its rows kept (#13).
             if {[$db exists {SELECT 1 FROM sqlite_master

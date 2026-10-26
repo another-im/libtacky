@@ -808,10 +808,14 @@ namespace eval ::xmpp::client::omemo {
     # (message.tcl MergeP2pAnnouncement, which takes it only from the
     # device that session was with). The <fallback/> kept is an older
     # direct file's (for='urn:xmpp:sfs:0', the whole body) and a reply's
-    # quote marker.
+    # quote marker. And since 1.1.5 a caption's XEP-0367 <attach-to/>, which
+    # anotherim-desktop (Dino) puts beside a 0.3 ciphertext with the sfs
+    # fallback: a pointer, the words the ratchet's; message.tcl folds it
+    # only into an encrypted media row of the same sender's device.
     variable LEGACY_OUTSIDE {
         urn:xmpp:message-correct:0            replace
         urn:xmpp:reply:0                      reply
+        urn:xmpp:message-attaching:1          attach-to
         jabber:client                         thread
         {}                                    thread
         urn:xmpp:sfs:0                        file-sharing
