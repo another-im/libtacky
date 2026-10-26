@@ -35,16 +35,18 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# EJABBERD_MOD_SCHEDULE (with_ejabberd.sh: a mod_schedule.beam for
-# test_schedule.tcl) reaches every ejabberd rig through the environment;
-# made absolute here, since the rigs start from the checkout root, and
-# checked once rather than by each rig. Every rig mounts the one file
-# read-only.
+# EJABBERD_MOD_SCHEDULE (with_ejabberd.sh: the mod_schedule beams for
+# test_schedule.tcl, a directory, a list or one beam) reaches every ejabberd
+# rig through the environment; each word made absolute here, since the rigs
+# start from the checkout root, and checked once rather than by each rig.
+# Every rig mounts the same files read-only.
 if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
-  [ -f "$EJABBERD_MOD_SCHEDULE" ] \
-    || { echo "sharded.sh: EJABBERD_MOD_SCHEDULE: no file $EJABBERD_MOD_SCHEDULE" >&2; exit 1; }
-  EJABBERD_MOD_SCHEDULE=$(cd "$(dirname "$EJABBERD_MOD_SCHEDULE")" && pwd)/$(basename "$EJABBERD_MOD_SCHEDULE")
-  export EJABBERD_MOD_SCHEDULE
+  abs=""
+  for b in $EJABBERD_MOD_SCHEDULE; do
+    [ -e "$b" ] || { echo "sharded.sh: EJABBERD_MOD_SCHEDULE: no file or directory $b" >&2; exit 1; }
+    abs="$abs${abs:+ }$(cd "$(dirname "$b")" && pwd)/$(basename "$b")"
+  done
+  export EJABBERD_MOD_SCHEDULE=$abs
 fi
 cd "$root"
 

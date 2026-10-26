@@ -148,17 +148,42 @@ if [ "${XMPP_COMPONENT_PRIVILEGE:-0}" = "1" ]; then
 fi
 
 # Scheduled messages (urn:tacky:schedule:0, tests/integration/
-# test_schedule.tcl): EJABBERD_MOD_SCHEDULE names a mod_schedule.beam built
-# by anotherim-server (ejabberd/modules/mod_schedule), mounted into the
-# pinned image's ebin and turned on with its defaults; XMPP_SCHEDULE=1 then
-# tells the suites. Off by default: the release image has no such module.
+# test_schedule.tcl): EJABBERD_MOD_SCHEDULE names the mod_schedule beams
+# built by anotherim-server (ejabberd/modules/mod_schedule: mod_schedule,
+# and since feat/schedule a41fe22 its stores mod_schedule_mnesia, the
+# default, and mod_schedule_sql), each mounted into the pinned image's ebin
+# and the module turned on with its defaults (Mnesia: no SQL to configure);
+# XMPP_SCHEDULE=1 then tells the suites. Off by default: the release image
+# has no such module. The variable is a directory (every mod_schedule*.beam
+# in it), a list of beams, or one mod_schedule.beam (the mod_schedule_*.beam
+# beside it come along).
 SCHEDULE_YAML=""
 SCHEDULE_MOUNT=()
 if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
-  [ -f "$EJABBERD_MOD_SCHEDULE" ] \
-    || { echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE: no file $EJABBERD_MOD_SCHEDULE" >&2; exit 1; }
+  beams=()
+  for b in $EJABBERD_MOD_SCHEDULE; do
+    if [ -d "$b" ]; then
+      for f in "$b"/mod_schedule*.beam; do [ -f "$f" ] && beams+=("$f"); done
+    elif [ -f "$b" ]; then
+      beams+=("$b")
+      if [ "$(basename "$b")" = mod_schedule.beam ]; then
+        for f in "$(dirname "$b")"/mod_schedule_*.beam; do [ -f "$f" ] && beams+=("$f"); done
+      fi
+    else
+      echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE: no file or directory $b" >&2; exit 1
+    fi
+  done
+  have=" "
+  for f in ${beams[@]+"${beams[@]}"}; do
+    name=$(basename "$f")
+    case $have in *" $name "*) continue ;; esac
+    have="$have$name "
+    SCHEDULE_MOUNT+=(-v "$(cd "$(dirname "$f")" && pwd)/$name":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/"$name":ro)
+  done
+  case $have in *" mod_schedule.beam "*) ;; *)
+    echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE ($EJABBERD_MOD_SCHEDULE) holds no mod_schedule.beam" >&2; exit 1 ;;
+  esac
   SCHEDULE_YAML="  mod_schedule: {}"
-  SCHEDULE_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_SCHEDULE")" && pwd)/$(basename "$EJABBERD_MOD_SCHEDULE")":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_schedule.beam:ro)
   export XMPP_SCHEDULE=1
 fi
 

@@ -573,8 +573,10 @@ other devices already spent the key decrypting the listed payload).
 RetrySend's rebuild of a row is `RowParts`, which `ScheduledWire` shares.
 The two specs were committed first, for the server's `mod_schedule` and
 tackygram to build against. `tests/client/test_schedule.tcl` plays the
-scheduler; `tests/integration/test_schedule.tcl` needs the server's beam
-(`EJABBERD_MOD_SCHEDULE`).
+scheduler; `tests/integration/test_schedule.tcl` needs the server's beams
+(`EJABBERD_MOD_SCHEDULE`: since anotherim-server feat/schedule a41fe22
+mod_schedule with its stores mod_schedule_mnesia and mod_schedule_sql, given
+as their directory, a list, or mod_schedule.beam with the others beside it).
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
