@@ -458,6 +458,54 @@ test mentions-explicit-our-own-echo-is-no-mention \
         lmap r [mn_room_rows room@muc.example.com] { dict get $r mentions_me }
     } -result {0}
 
+# A reply to a message of ours is an alert as a mention is, in every room:
+# by the room's stanza-id of our send or of our occupant's message from
+# another device; a reply to someone else's, or one naming our message by
+# any other id, is not.
+test mentions-a-reply-to-our-message-mentions-us \
+    {a room reply whose id is the stanza-id of our send, or of our other device's message, names us; one to another's message or by our message's own id does not} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me -features {http://jabber.org/protocol/muc
+            urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        mn_occupant room@muc.example.com bob occ-bob
+        $::_client conn clear
+        $::_client message send -chat room@muc.example.com?join -body "from here"
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "message" && [xsearch $st -get @type] eq "groupchat"} { set sent $st }
+        }
+        set oid [xsearch $sent -get @id]
+        $::_client conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "from here"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-here
+        }]
+        $::_client conn feed [j message -type groupchat -id other -from room@muc.example.com/me {
+            j body -body "from my phone"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-phone
+        }]
+        mn_occupant room@muc.example.com alice occ-alice
+        $::_client conn feed [j message -type groupchat -id a1 -from room@muc.example.com/alice {
+            j body -body "alice speaking"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-alice
+        }]
+        set n 0
+        foreach id [list s-here s-phone s-alice $oid] {
+            incr n
+            $::_client conn feed [j message -type groupchat -id r$n -from room@muc.example.com/bob {
+                j body -body "right $n"
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+                j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-r$n
+                j reply -ns urn:xmpp:reply:0 -to room@muc.example.com/me -id $id
+            }]
+        }
+        lmap r [mn_room_rows room@muc.example.com] {
+            if {![string match "right*" [dict get $r body]]} continue
+            dict get $r mentions_me
+        }
+    } -result {1 1 0 0}
+
 test mentions-explicit-too-many-are-none \
     {a message with more than 64 <mention/>s is read as mentioning no one} \
     {*}$common -body {
