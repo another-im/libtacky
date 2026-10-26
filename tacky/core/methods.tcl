@@ -751,12 +751,12 @@ namespace eval ::tacky::core::wire {
         message/revisions {timestamp int}
         message/search {before int limit int}
         message/send {at int mentions list_dict reply_to_ts int silent bool}
-        message/send_album {at int files list_dict reply_to_ts int silent bool}
+        message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
         message/send_dice {silent bool}
-        message/send_file {at int duration int height int reply_to_ts int silent bool thumb-height int thumb-width int width int}
+        message/send_file {at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
-        message/set_caption {timestamp int}
+        message/set_caption {mentions list_dict timestamp int}
         message/thread_id {timestamp int}
         message/upload_slot {size int}
         message/uploaded {timestamp int}

@@ -6036,6 +6036,7 @@
             "caption": {"type": "string", "required": false, "doc": "The words sent with the files, as the caption message (see send_file's caption); may be empty."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "files": {"type": "list<AlbumFile>", "required": true, "doc": "Two files or more, in the order shown; each url file should carry its `hash`."},
+            "mentions": {"type": "list<Mention>", "required": false, "doc": "Since 1.1.5. Mentions in caption, offsets into caption as given, as `message send` takes them in body: they ride on the caption message. Ignored without a caption."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461): carried by the caption message when there is a caption, else by the file's own message (an album's announcement; its first file when the files go one by one)."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
@@ -6083,6 +6084,7 @@
             "hash": {"type": "string", "required": false, "doc": "Since 1.1.5. The file's SHA-256 (XEP-0300), base64, for a file given by its url: sent in its XEP-0446 metadata (anotherim-desktop takes a share only with a hash); a path is hashed by tacky."},
             "height": {"type": "int", "required": false, "doc": "The original's height in pixels (XEP-0446 <height/>)."},
             "kind": {"type": "string", "required": false, "doc": "`voice` or `video_note` for a recorded note."},
+            "mentions": {"type": "list<Mention>", "required": false, "doc": "Since 1.1.5. Mentions in caption, offsets into caption as given, as `message send` takes them in body: they ride on the caption message. Ignored without a caption."},
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": false, "doc": "The file name shown."},
             "path": {"type": "string", "required": false, "doc": "The file on the host running Tacky."},
@@ -6124,6 +6126,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "caption": {"type": "string", "required": true, "doc": "The new words; empty removes the caption."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "mentions": {"type": "list<Mention>", "required": false, "doc": "Since 1.1.5. Mentions in caption, offsets into caption as given, as `message send` takes them in body: a new caption message carries them and a caption still waiting to go keeps them; a correction of a caption already sent carries none, as `message edit` sends none."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The media row's stamp."}
           },
           "reply": "string"

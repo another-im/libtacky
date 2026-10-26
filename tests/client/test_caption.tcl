@@ -226,6 +226,45 @@ test caption-set-caption-adds-edits-removes \
              [dict get $row content caption] [dict get $row retracted] [llength [cap_rows bob@example.com]]
     } -result {1 1 one 1 two 1 {} 0 1}
 
+test caption-send-file-caption-carries-its-mentions \
+    {send_file -caption -mentions: the caption message carries the mentions (XEP-0372), offsets moved past the trimmed space} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/m.jpg -name m.jpg -mime image/jpeg -caption "  hi bob" \
+            -mentions {{begin 5 end 8 uri xmpp:bob@example.com}}
+        lassign [cap_written] f c
+        set ref [lindex [xsearch $c reference -ns urn:xmpp:reference:0] 0]
+        list [xsearch $c body -get body] [llength [lsearch -all [lmap r [xsearch $f reference -ns urn:xmpp:reference:0] {xsearch $r -get @type}] mention]] \
+             [xsearch $ref -get @begin] [xsearch $ref -get @end] [xsearch $ref -get @uri]
+    } -result {{hi bob} 0 3 6 xmpp:bob@example.com}
+
+test caption-mentions-out-of-the-caption-send-nothing \
+    {a mention outside the caption is an error, and no file goes} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        list [catch {tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/n.jpg -name n.jpg -mime image/jpeg -caption hi \
+            -mentions {{begin 0 end 9 uri xmpp:bob@example.com}}}] \
+             [llength [cap_written]] [llength [cap_rows bob@example.com]]
+    } -result {1 0 0}
+
+test caption-set-caption-carries-its-mentions \
+    {set_caption -mentions on a file with no caption: the new caption message carries them} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set ts [tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/o.jpg -name o.jpg -mime image/jpeg]
+        $::_client conn clear
+        tacky message set_caption -acc $acc -chat bob@example.com -timestamp $ts -caption "see bob" \
+            -mentions {{begin 4 end 7 uri xmpp:bob@example.com}}
+        set c [lindex [cap_written] end]
+        set ref [lindex [xsearch $c reference -ns urn:xmpp:reference:0] 0]
+        list [llength [xsearch $c attach-to -ns urn:xmpp:message-attaching:1]] [xsearch $ref -get @begin] [xsearch $ref -get @end]
+    } -result {1 4 7}
+
 test caption-reply-kind-album \
     {a reply to a row of two pictures quotes it as an album, with its caption} \
     -body {

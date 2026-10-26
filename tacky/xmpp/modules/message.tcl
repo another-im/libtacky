@@ -3811,7 +3811,7 @@ snit::type tacky_message {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
-            -thread "" -thread_parent "" -silent 0 -at ""}
+            -thread "" -thread_parent "" -silent 0 -at "" -mentions {}}
         array set opts $args
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
@@ -3851,9 +3851,12 @@ snit::type tacky_message {
         set replyId ""
         set replyTo ""
         set attach ""
+        # The caption's mentions (since 1.1.5), checked now as `send` checks
+        # them, so a bad one sends nothing; they ride on the caption.
+        set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         if {$caption ne "" && $at eq ""} {
             set attach [dict create state wait form file caption $caption \
-                reply_ts $opts(-reply_to_ts) silent $silent]
+                reply_ts $opts(-reply_to_ts) silent $silent mentions $mentions]
         } elseif {$opts(-reply_to_ts) ne ""} {
             lassign [$self BuildReplyTarget $chatJid $opts(-reply_to_ts)] replyId replyTo
         }
@@ -3872,7 +3875,7 @@ snit::type tacky_message {
             set key [$client schedule HoldFiles $chatJid $msg \
                 [list [dict replace $att url $opts(-url)]] [list $opts(-path)] $encMode $at]
             if {$caption ne ""} {
-                $self send -chat $chatJid -body $caption -silent $silent \
+                $self send -chat $chatJid -body $caption -silent $silent -mentions $mentions \
                     -reply_to_ts $opts(-reply_to_ts) -at [expr {$at + 1000000}]
             }
             return $key
@@ -3940,7 +3943,7 @@ snit::type tacky_message {
     # one; a scheduled album's key).
     tackymethod send_album {args} {
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
-            -silent 0 -at "" -reply_to_ts ""}
+            -silent 0 -at "" -reply_to_ts "" -mentions {}}
         array set opts $args
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
@@ -3967,6 +3970,7 @@ snit::type tacky_message {
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set caption [string trim [XmlText $opts(-caption)]]
+        set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         # Every file's SHA-256, now: a path is read here (its copy may be gone
         # once it is up), a url's is the host's.
         set hashes {}
@@ -3997,7 +4001,7 @@ snit::type tacky_message {
                 dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
                 if {$h ne ""} { lappend fargs -hash $h }
                 if {$i == $n && $caption ne ""} {
-                    lappend fargs -caption $caption -reply_to_ts $opts(-reply_to_ts)
+                    lappend fargs -caption $caption -reply_to_ts $opts(-reply_to_ts) -mentions $mentions
                 } elseif {$i == 1 && $caption eq ""} {
                     lappend fargs -reply_to_ts $opts(-reply_to_ts)
                 }
@@ -4039,7 +4043,7 @@ snit::type tacky_message {
                     set key [$self send_file {*}$fargs]
                 }
                 if {$caption ne ""} {
-                    $self send -chat $chatJid -body $caption -silent $silent \
+                    $self send -chat $chatJid -body $caption -silent $silent -mentions $mentions \
                         -at [expr {$at + 1000000}]
                 }
                 return $key
@@ -4056,7 +4060,7 @@ snit::type tacky_message {
             set replyTs ""
         }
         set attach [dict create state wait form album caption $caption \
-            reply_ts $replyTs silent $silent]
+            reply_ts $replyTs silent $silent mentions $mentions]
         set msg [dict create \
             timestamp $oid chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
@@ -4260,12 +4264,14 @@ snit::type tacky_message {
         }
         set caption [dict getdef $attach caption ""]
         set replyTs [dict getdef $attach reply_ts ""]
+        set mentions [dict getdef $attach mentions {}]
         dict unset attach caption
+        dict unset attach mentions
         $messagestore setAttach $chatJid $ts $attach
         foreach s $srcs { $self SourceWrite $chatJid $ts $s $silent }
         if {$caption ne ""} {
             $self send -chat $chatJid -body $caption -attach_ts $ts \
-                -reply_to_ts $replyTs -silent $silent
+                -reply_to_ts $replyTs -silent $silent -mentions $mentions
         }
     }
 
@@ -4353,7 +4359,7 @@ snit::type tacky_message {
     # message is attached to the row. Answers the caption row's stamp, ""
     # when there is none.
     tackymethod set_caption {args} {
-        array set opts {-chat "" -timestamp "" -caption ""}
+        array set opts {-chat "" -timestamp "" -caption "" -mentions {}}
         array set opts $args
         set chatJid $opts(-chat)
         $self RefuseSecret $chatJid "a caption"
@@ -4364,9 +4370,11 @@ snit::type tacky_message {
         }
         set ts [dict get $row timestamp]
         set caption [string trim [XmlText $opts(-caption)]]
+        set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         set attach [dict get $row attach]
         if {$attach ne "" && [dict getdef $attach state ""] eq "wait"} {
             dict set attach caption $caption
+            dict set attach mentions $mentions
             $messagestore setAttach $chatJid $ts $attach
             $self EmitMessagePatch $chatJid $ts
             return ""
@@ -4377,6 +4385,7 @@ snit::type tacky_message {
                 $self retract -chat $chatJid -timestamp [dict get $cap timestamp]
                 return ""
             }
+            # A correction carries no mentions (XEP-0308 corrections never do here).
             $self edit -chat $chatJid -timestamp [dict get $cap timestamp] -body $caption
             return [dict get $cap timestamp]
         }
@@ -4385,7 +4394,7 @@ snit::type tacky_message {
             error "set_caption: the file has not reached the room yet"
         }
         return [$self send -chat $chatJid -body $caption -attach_ts $ts \
-            -silent [dict get $row silent]]
+            -silent [dict get $row silent] -mentions $mentions]
     }
 
     # --- Direct transfers (JINGLE-FT.md) ------------------------------------
@@ -9528,6 +9537,29 @@ proc XmlText {text} {
 # moderator, participant or visitor), may leave out its span (or give 0
 # and 0) and its uri, and a uri it gives is an xmpp: JID. Whatever else a
 # mention carries (noping, active) is dropped.
+# A caption's -mentions (send_file, send_album, set_caption; since 1.1.5)
+# as CheckMentions takes them for the caption as sent: offsets into RAW as
+# the host gave it, moved past the white space trimmed off its start; none
+# for an empty caption.
+proc CaptionMentions {raw caption mentions} {
+    if {$caption eq "" || ![llength $mentions]} { return {} }
+    set text [XmlText $raw]
+    set lead [expr {[string length $text] - [string length [string trimleft $text]]}]
+    if {$lead} {
+        set mentions [lmap m $mentions {
+            if {![catch {dict size $m}] && !([dict getdef $m begin 0] == 0 && [dict getdef $m end 0] == 0)} {
+                foreach k {begin end} {
+                    if {[dict exists $m $k] && [string is entier -strict [dict get $m $k]]} {
+                        dict set m $k [expr {[dict get $m $k] - $lead}]
+                    }
+                }
+            }
+            set m
+        }]
+    }
+    return [CheckMentions $caption $mentions]
+}
+
 proc CheckMentions {body mentions} {
     set len [string length $body]
     set out {}
