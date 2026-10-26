@@ -194,6 +194,35 @@ test content-poll-vote-before-the-poll-waits \
         list $before [dict get [ct_last bob@example.com] content poll counts]
     } -result {0 {1 0}}
 
+test content-poll-orphan-cap-spares-votes-on-stored-polls \
+    {votes naming polls not stored are capped at 100 per voter and 500 per chat, and the cap never deletes a vote on a stored poll, ours or a contact's (the audit of 2026-10-26 #10)} \
+    {*}$common -body {
+        ct_plain bob@example.com
+        $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
+            j body -body "📊 Q"
+            j poll -ns urn:tacky:poll:0 {
+                j question -body Q
+                j option -id 0 -body x
+                j option -id 1 -body y
+            }
+        }]
+        tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {1}
+        $::_client conn feed [j message -type chat -id v1 -from bob@example.com/pc {
+            j vote -ns urn:tacky:poll:0 -poll P1 { j choice -body 0 }
+        }]
+        set ts [expr {[clock microseconds] + 1000000}]
+        foreach voter {bob@example.com eve1@x eve2@x eve3@x eve4@x eve5@x} {
+            for {set i 0} {$i < 130} {incr i} {
+                $::_client message messagestore applyVote bob@example.com fake-$voter-$i $voter 0 0 [incr ts] "" ""
+            }
+        }
+        set p [dict get [ct_last bob@example.com] content poll]
+        set db [[$::_client message messagestore cget -store] db]
+        list [dict get $p counts] [dict get $p my_choices] \
+            [$db eval {SELECT count(*) FROM poll_vote WHERE poll_id LIKE 'fake-%'}] \
+            [$db eval {SELECT count(*) FROM poll_vote WHERE poll_id LIKE 'fake-eve5@%'}]
+    } -result {{1 1} 1 500 100}
+
 test content-poll-close-and-results \
     {polls close corrects our poll closed; later votes do not count; a gateway's results correction is the count} \
     {*}$common -body {

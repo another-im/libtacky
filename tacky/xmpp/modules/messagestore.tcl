@@ -1205,6 +1205,7 @@ snit::type tacky_messagestore {
     # encryption. Answers the poll row's stamp, "" when it is not stored (or
     # the vote lost to a newer one).
     typevariable MaxOrphanVotes 500
+    typevariable MaxOrphanVotesPerVoter 100
     method applyVote {chatJid targetId voter isOwn choices ts encryption senderFp {clock server}} {
         if {$targetId eq "" || $voter eq ""} { return "" }
         set ts [Int $ts]
@@ -1229,15 +1230,40 @@ snit::type tacky_messagestore {
                 VALUES ($account, $chatJid, $targetId, $voter, $choices, $ts, $isOwn,
                         $encryption, $senderFp)}
             if {$targetTs eq ""} {
-                # Votes for no poll stored: the oldest go past the cap.
-                set cap $MaxOrphanVotes
-                $db eval {DELETE FROM poll_vote WHERE account_id=$account AND chat_jid=$chatJid
-                    AND rowid NOT IN (SELECT rowid FROM poll_vote WHERE account_id=$account
-                                      AND chat_jid=$chatJid ORDER BY ts DESC LIMIT $cap)}
+                # Votes for no poll stored: the oldest orphans go past the
+                # caps, one voter's and the chat's. A vote on a stored poll
+                # is never one of them (the audit of 2026-10-26 #10: the cap
+                # once counted every vote in the chat, so 501 votes naming
+                # made-up polls wiped the real ones, ours included).
+                CapOrphanVotes $db $account $chatJid $voter \
+                    $MaxOrphanVotesPerVoter $MaxOrphanVotes
             }
             set out $targetTs
         }
         return $out
+    }
+
+    # The rowids of the votes in a chat (one voter's, when $voter is given)
+    # whose poll id names no stored message, the newest first.
+    proc OrphanVotes {db account chatJid {voter ""}} {
+        set byVoter [expr {$voter ne ""}]
+        $db eval {SELECT rowid FROM poll_vote v
+            WHERE account_id=$account AND chat_jid=$chatJid
+              AND (NOT $byVoter OR voter=$voter)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.server_id=v.poll_id)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.origin_id=v.poll_id)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.own_id=v.poll_id)
+            ORDER BY ts DESC}
+    }
+    proc CapOrphanVotes {db account chatJid voter perVoter perChat} {
+        foreach {cap who} [list $perVoter $voter $perChat ""] {
+            foreach rowid [lrange [OrphanVotes $db $account $chatJid $who] $cap end] {
+                $db eval {DELETE FROM poll_vote WHERE rowid=$rowid}
+            }
+        }
     }
 
     # Every vote filed under one of the ids of the poll at $ts, the newest
@@ -2224,7 +2250,7 @@ snit::type tacky_messagestore {
     }
 
     # clearChat with `preserve_history` off: one chat's rows (messages,
-    # holes, call logs, their reactions, patches, aliases and revisions,
+    # holes, call logs, their reactions, poll votes, patches, aliases and revisions,
     # the read watermark), or every chat's with "", deleted. The
     # notification policy stays: a muted chat emptied is still muted. The
     # full-text index follows through the delete trigger; the WebXDC tables
@@ -2237,7 +2263,7 @@ snit::type tacky_messagestore {
             set n [$db changes]
             foreach table {message_reaction message_patch message_alias chat_archive_mark
                     chat_unreadable_msg message_revision message_archive chat_own_read
-                    webxdc_update webxdc_instance} {
+                    webxdc_update webxdc_instance poll_vote} {
                 $db eval "DELETE FROM $table WHERE account_id=\$account
                     AND (\$chatJid = '' OR chat_jid=\$chatJid)"
             }
