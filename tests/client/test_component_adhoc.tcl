@@ -138,7 +138,7 @@ set ::H ""
 # -- building and reading <command/> ------------------------------------------------
 
 proc commandXml {id node args} {
-    array set a {-sessionid "" -action "" -from u@example.test -values {}}
+    array set a {-sessionid "" -action "" -from u@example.test -to comp.example.test -values {}}
     array set a $args
     set attrs "node='$node'"
     if {$a(-sessionid) ne ""} { append attrs " sessionid='$a(-sessionid)'" }
@@ -149,7 +149,7 @@ proc commandXml {id node args} {
         foreach {var val} $a(-values) { append fields "<field var='$var'><value>$val</value></field>" }
         set x "<x xmlns='jabber:x:data' type='submit'>$fields</x>"
     }
-    return "<iq type='set' id='$id' from='$a(-from)' to='comp.example.test'>\
+    return "<iq type='set' id='$id' from='$a(-from)' to='$a(-to)'>\
         <command xmlns='$::NS_COMMANDS' $attrs>$x</command></iq>"
 }
 
@@ -485,6 +485,58 @@ test adhoc-an-allow-that-throws-denies-and-spares-the-others {an -allow that thr
     settle 50
     list [condition $denied] $items [expr {[llength [logs warn]] > 0}] [llength $::calls]
 } -result {{auth forbidden} fine 1 0}
+
+# -- where a command lives: -at, REQ's to, items FROM TO ------------------------------
+
+# Rooms are the entity's user@D addresses; D itself is no room.
+proc atRooms {h from node to} { return [string match *@comp.example.test $to] }
+proc atThrows {h from node to} { error "at broke" }
+
+test adhoc-a-command-lives-where-at-says {a command with -at runs only at the addresses it admits, REQ naming the address; one without lives at D alone; D lists its own, items FROM TO another address's} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command greet -name Greet -command scriptedCmd
+    tacky::xmpp::component adhoc $::H command leave -name Leave -command scriptedCmd -at atRooms
+    pushStage {status completed}
+    peer send-xml [commandXml a1 leave -to -100123@comp.example.test]
+    set atRoom [lrange [readReply] 2 2]
+    set req [lindex $::calls 0]
+    peer send-xml [commandXml a2 leave]
+    set atD [condition [got]]
+    peer send-xml [commandXml a3 greet -to -100123@comp.example.test]
+    set greetAtRoom [condition [got]]
+    peer send-xml [discoQuery items a4 comp.example.test -node $::NS_COMMANDS]
+    set listedAtD [discoItemNodes]
+    list $atRoom [dict get $req to] $atD $greetAtRoom $listedAtD [llength $::calls] \
+        [tacky::xmpp::component adhoc $::H items u@example.test -100123@comp.example.test] \
+        [tacky::xmpp::component adhoc $::H items u@example.test comp.example.test]
+} -result {completed -100123@comp.example.test {cancel item-not-found} {cancel item-not-found} greet 1 {{jid -100123@comp.example.test name Leave node leave}} {{jid comp.example.test name Greet node greet}}}
+
+test adhoc-a-session-is-bound-to-its-address {a session opened at one address and continued at another is bad-sessionid, CMD hearing nothing; at its own it goes on, REQ naming it} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command leave -name Leave -command scriptedCmd -at atRooms
+    pushStage {status executing actions {complete} default complete}
+    peer send-xml [commandXml b1 leave -to -1@comp.example.test]
+    set sid [lindex [readReply] 1]
+    peer send-xml [commandXml b2 leave -to -2@comp.example.test -sessionid $sid -action complete]
+    set other [got]
+    pushStage {status completed}
+    peer send-xml [commandXml b3 leave -to -1@comp.example.test -sessionid $sid -action complete]
+    set own [lrange [readReply] 2 2]
+    list [condition $other] [appcond $other] $own [llength $::calls] [dict get [lindex $::calls end] to]
+} -result {{modify bad-request} bad-sessionid completed 2 -1@comp.example.test}
+
+test adhoc-an-at-that-throws-denies {an -at that throws keeps the command off every address (item-not-found, logged at warn) and out of the listings} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command flaky -name Flaky -command scriptedCmd -at atThrows
+    peer send-xml [commandXml c1 flaky -to -1@comp.example.test]
+    set r [got]
+    settle 50
+    list [condition $r] [tacky::xmpp::component adhoc $::H items u@example.test -1@comp.example.test] \
+        [expr {[llength [logs warn]] > 0}] [llength $::calls]
+} -result {{cancel item-not-found} {} 1 0}
 
 test adhoc-registering-a-command-again-replaces-its-features {a command registered again under its node keeps its identity and the commands and data features, and its own -features are replaced} {*}$common -body {
     up

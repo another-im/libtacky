@@ -9,7 +9,8 @@
 # session-expired, the cancel rules, STAGE `data` written inline from the bob
 # module, the commands node on disco -- is the module's. This file only puts
 # the handle in front of the host's callbacks (`{*}CMD H REQ`, `{*}ALLOW H
-# FROM NODE`, as the README has them; the module calls them without one) and
+# FROM NODE`, `{*}AT H FROM NODE TO`, as the README has them; the module
+# calls them without one) and
 # turns the module's argument errors into the component's TACKY COMPONENT
 # ARG.
 
@@ -30,7 +31,7 @@ proc ::tacky::xmpp::component::adhoc::Module {H} {
 }
 
 proc ::tacky::xmpp::component::adhoc::Cmd {H args} {
-    if {![llength $args]} { Arg "wrong # args: should be \"adhoc H command|forget|resume|fail ...\"" }
+    if {![llength $args]} { Arg "wrong # args: should be \"adhoc H command|forget|items|resume|fail ...\"" }
     set rest [lassign $args sub]
     switch -- $sub {
         command {
@@ -40,7 +41,7 @@ proc ::tacky::xmpp::component::adhoc::Cmd {H args} {
             if {[llength $opts] % 2 == 0} {
                 set i 0
                 foreach {k v} $opts {
-                    if {$k in {-command -allow} && $v ne ""} { lset opts $i+1 [linsert $v end $H] }
+                    if {$k in {-command -allow -at} && $v ne ""} { lset opts $i+1 [linsert $v end $H] }
                     incr i 2
                 }
             }
@@ -49,6 +50,10 @@ proc ::tacky::xmpp::component::adhoc::Cmd {H args} {
         forget {
             if {[llength $rest] != 1} { Arg "wrong # args: should be \"adhoc H forget NODE\"" }
             set call [list forget {*}$rest]
+        }
+        items {
+            if {[llength $rest] != 2} { Arg "wrong # args: should be \"adhoc H items FROM TO\"" }
+            set call [list items {*}$rest]
         }
         resume {
             if {[llength $rest] != 2} { Arg "wrong # args: should be \"adhoc H resume TICKET STAGE\"" }

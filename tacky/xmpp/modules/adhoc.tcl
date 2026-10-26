@@ -54,18 +54,33 @@
 # puts H in front of the host's callbacks); a client through the module, Tcl
 # API only:
 #
-#   $E adhoc command NODE -name NAME -command CMD ?-allow ALLOW? ?-features {VAR ..}?
+#   $E adhoc command NODE -name NAME -command CMD ?-allow ALLOW? ?-at AT? ?-features {VAR ..}?
 #   $E adhoc forget NODE
+#   $E adhoc items FROM TO                         -> {{jid TO name N node X} ..}
 #   $E adhoc resume TICKET STAGE                   -> 1 | 0
 #   $E adhoc fail TICKET CONDITION ?-type T? ?-text T? ?-app NODE?   -> 1 | 0
 #   $E adhoc sessions                              -> the live sessions
 #
-#   {*}CMD REQ -> STAGE, once per stage, and {*}ALLOW FROM NODE -> boolean
-#   (FROM the requester's prepared bare JID; none allows everyone):
+#   {*}CMD REQ -> STAGE, once per stage, {*}ALLOW FROM NODE -> boolean
+#   (FROM the requester's prepared bare JID; none allows everyone) and
+#   {*}AT FROM NODE TO -> boolean (TO the prepared bare JID the request was
+#   addressed to):
 #
 #   REQ   {node N sessionid S action execute|next|prev|complete|cancel
-#          from JID first 0|1 form FORMDICT|"" values {var {v ..} ..} state X
-#          ticket T}                     (`timeout 1` on a session timed out)
+#          from JID to JID first 0|1 form FORMDICT|"" values {var {v ..} ..}
+#          state X ticket T}             (`timeout 1` on a session timed out)
+#
+# Where a command lives: without -at, at the entity's own address alone (a
+# component's D, a client's JID); with it, at every address AT admits, the
+# entity's own included, so a component can offer commands on the entities
+# it serves (a gateway's room@D: "leave on Telegram", "invite link") and
+# keep them off D. A command is run only where it lives (item-not-found
+# elsewhere, as for an unknown node), REQ's `to` naming the address as it
+# came, and a session is bound to that address as to its requester. The
+# commands node lists, at D, the commands living there; `items FROM TO`
+# answers the same list for another address, which the host's disco entity
+# callback hands out for the commands node of TO (the disco module sends
+# requests to other addresses to that callback, never here).
 #   STAGE {status executing|completed|canceled|deferred
 #          actions {next prev complete ..} default ACTION
 #          form FORMDICT|"" notes {{type info|warn|error text T} ..}
@@ -143,9 +158,9 @@ snit::type tacky_adhoc {
     typevariable MEDIA_MAX 1048576
 
     # The responder's state:
-    #   commands  node -> {name NAME cmd CMD allow ALLOW features {VAR ..}}
-    #   sessions  sid -> {node N requester BARE from JID timer T actions {..}
-    #                     default A state X cmd CMD busy TICKET|""}
+    #   commands  node -> {name NAME cmd CMD allow ALLOW at AT features {VAR ..}}
+    #   sessions  sid -> {node N requester BARE from JID to JID at BARE timer T
+    #                     actions {..} default A state X cmd CMD busy TICKET|""}
     #   tickets   ticket -> {request IQ sid S cnode N cmd CMD bare B from F
     #                        fresh 0|1 timer T}
     #   ended     sid -> {requester BARE node N at MS}, oldest first
@@ -378,11 +393,11 @@ snit::type tacky_adhoc {
     method command {node args} {
         if {$node eq ""} { Arg "adhoc command: NODE is required" }
         if {[llength $args] % 2} {
-            Arg "wrong # args: should be \"adhoc command NODE -name NAME -command CMD ?-allow CMD? ?-features {VAR ..}?\""
+            Arg "wrong # args: should be \"adhoc command NODE -name NAME -command CMD ?-allow CMD? ?-at CMD? ?-features {VAR ..}?\""
         }
-        array set opts {-name "" -command "" -allow "" -features {}}
+        array set opts {-name "" -command "" -allow "" -at "" -features {}}
         foreach {k v} $args {
-            if {$k ni {-name -command -allow -features}} { Arg "adhoc command: unknown option $k" }
+            if {$k ni {-name -command -allow -at -features}} { Arg "adhoc command: unknown option $k" }
             set opts($k) $v
         }
         if {$opts(-name) eq ""} { Arg "adhoc command: -name is required" }
@@ -390,7 +405,8 @@ snit::type tacky_adhoc {
         set old [expr {[dict exists $commands $node] ? [dict get $commands $node] : ""}]
         set first [expr {![dict size $commands]}]
         dict set commands $node [dict create \
-            name $opts(-name) cmd $opts(-command) allow $opts(-allow) features $opts(-features)]
+            name $opts(-name) cmd $opts(-command) allow $opts(-allow) at $opts(-at) \
+            features $opts(-features)]
         if {!$routed} {
             $client iq handler set $NS_COMMANDS [mymethod Handler]
             set routed 1
@@ -440,15 +456,43 @@ snit::type tacky_adhoc {
     method sessions {} { return [dict size $sessions] }
 
     # disco#items of the commands node, for one asker (FROM, as it came):
-    # the commands its ALLOW admits.
+    # the commands living at the entity's own address that its ALLOW admits.
     method Items {from args} {
+        return [$self items $from [$client cget -jid]]
+    }
+
+    # items FROM TO: the commands living at TO that FROM may run there, as
+    # disco#items of TO's commands node, jid TO as given.
+    method items {from to} {
         set bare [Bare $from]
+        set at [$self Address $to]
         set out {}
         dict for {cnode reg} $commands {
-            if {![$self Allowed $reg $bare $cnode]} continue
-            lappend out [dict create jid [$client cget -jid] name [dict get $reg name] node $cnode]
+            if {![$self LivesAt $reg $bare $cnode $at] || ![$self Allowed $reg $bare $cnode]} continue
+            lappend out [dict create jid $to name [dict get $reg name] node $cnode]
         }
         return $out
+    }
+
+    # The address a request went to, as sessions and AT compare it: its
+    # prepared bare JID, the entity's own when it names none.
+    method Address {to} {
+        set at [Bare $to]
+        if {$at eq ""} { set at [Bare [$client cget -jid]] }
+        return $at
+    }
+
+    # Whether REG at CNODE lives at AT (a prepared bare JID) for FROM: at
+    # the entity's own address without -at, wherever -at admits with it. An
+    # AT that throws, or answers anything but a boolean, denies (logged).
+    method LivesAt {reg from cnode at} {
+        set where [Get $reg at]
+        if {$where eq ""} { return [expr {$at eq [Bare [$client cget -jid]]}] }
+        if {[catch {{*}$where $from $cnode $at} ok] || ![string is boolean -strict $ok]} {
+            $self Log warn "the -at of command \"$cnode\" failed or answered no boolean: denied"
+            return 0
+        }
+        return [expr {$ok ? 1 : 0}]
     }
 
     # Whether FROM (a prepared bare JID) may run REG at CNODE. An ALLOW that
@@ -559,7 +603,8 @@ snit::type tacky_adhoc {
         set sess [dict get $sessions $sid]
         $self DropSession $sid
         set req [dict create node [dict get $sess node] sessionid $sid action cancel \
-            from [dict get $sess from] first 0 form "" values {} state [dict get $sess state] timeout 1]
+            from [dict get $sess from] to [dict get $sess to] first 0 form "" values {} \
+            state [dict get $sess state] timeout 1]
         {*}[dict get $sess cmd] $req
         return
     }
@@ -616,13 +661,15 @@ snit::type tacky_adhoc {
     # timer restarted, the reply sent. OLDTIMER is the continuing session's
     # timer to cancel ("" for none).
     method Apply {request sid cnode cmd bare from stage oldTimer} {
+        set to [xsearch $request -get @to]
         set status [dict get $stage status]
         set data [expr {$status eq "canceled" ? {} : [$self StageData $stage]}]
         $self Cancel $oldTimer
         if {$status eq "executing"} {
             lassign [NormalizeActions $stage] xmlActions xmlDefault validActions validDefault
             set timer [$self After $options(-session-timeout) [mymethod SessionTimeout $sid]]
-            dict set sessions $sid [dict create node $cnode requester $bare from $from timer $timer \
+            dict set sessions $sid [dict create node $cnode requester $bare from $from \
+                to $to at [$self Address $to] timer $timer \
                 actions $validActions default $validDefault state [Get $stage state] cmd $cmd busy ""]
         } else {
             set xmlActions {}
@@ -716,6 +763,8 @@ snit::type tacky_adhoc {
     method Handler {iq} {
         set from [xsearch $iq -get @from]
         set bare [Bare $from]
+        set to [xsearch $iq -get @to]
+        set at [$self Address $to]
         set cmdNode [xsearch $iq command -ns $NS_COMMANDS -get node]
         if {$cmdNode eq ""} { Refuse bad-request }
 
@@ -731,6 +780,7 @@ snit::type tacky_adhoc {
             # A fresh run: the command's own registration (and ALLOW) gates it.
             if {![dict exists $commands $cnode]} { Refuse item-not-found }
             set reg [dict get $commands $cnode]
+            if {![$self LivesAt $reg $bare $cnode $at]} { Refuse item-not-found }
             if {![$self Allowed $reg $bare $cnode]} { Refuse forbidden }
             if {$action ni {execute cancel}} { Refuse bad-request -app [AppCondition bad-action] }
 
@@ -738,7 +788,7 @@ snit::type tacky_adhoc {
             set cmd [dict get $reg cmd]
 
             if {$action eq "cancel"} {
-                set req [dict create node $cnode sessionid "" action cancel from $from \
+                set req [dict create node $cnode sessionid "" action cancel from $from to $to \
                     first 1 form $form values $values state ""]
                 set stage [{*}$cmd $req]
                 if {![llength [info commands $self]]} return
@@ -757,7 +807,7 @@ snit::type tacky_adhoc {
             }
 
             set ticket [NewId]
-            set req [dict create node $cnode sessionid "" action execute from $from \
+            set req [dict create node $cnode sessionid "" action execute from $from to $to \
                 first 1 form $form values $values state "" ticket $ticket]
             set stage [{*}$cmd $req]
             if {![llength [info commands $self]]} return
@@ -774,7 +824,8 @@ snit::type tacky_adhoc {
         # requester on this node; one of theirs that ended is not-allowed
         # <session-expired/>, anything else bad-request <bad-sessionid/>.
         set sess [expr {[dict exists $sessions $sessionid] ? [dict get $sessions $sessionid] : ""}]
-        if {$sess eq "" || [dict get $sess node] ne $cnode || [dict get $sess requester] ne $bare} {
+        if {$sess eq "" || [dict get $sess node] ne $cnode || [dict get $sess requester] ne $bare
+                || [dict get $sess at] ne $at} {
             if {$sess eq "" && [$self Expired $sessionid $bare $cnode]} {
                 Refuse not-allowed -app [AppCondition session-expired]
             }
@@ -795,7 +846,7 @@ snit::type tacky_adhoc {
             }
             $self Cancel [dict get $sess timer]
             $self DropSession $sid
-            set req [dict create node $cnode sessionid $sid action cancel from $from \
+            set req [dict create node $cnode sessionid $sid action cancel from $from to $to \
                 first 0 form $form values $values state [dict get $sess state]]
             set stage [{*}$cmd $req]
             if {![llength [info commands $self]]} return
@@ -817,7 +868,7 @@ snit::type tacky_adhoc {
         if {$action ni [dict get $sess actions]} { Refuse bad-request -app [AppCondition bad-action] }
 
         set ticket [NewId]
-        set req [dict create node $cnode sessionid $sid action $action from $from \
+        set req [dict create node $cnode sessionid $sid action $action from $from to $to \
             first 0 form $form values $values state [dict get $sess state] ticket $ticket]
         set stage [{*}$cmd $req]
         if {![llength [info commands $self]]} return

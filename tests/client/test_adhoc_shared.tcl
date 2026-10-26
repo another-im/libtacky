@@ -254,7 +254,7 @@ test adhoc-shared-cmd-is-called-with-req-alone {CMD is {*}CMD REQ (no handle in 
     list [E handled] [xsearch $r -get @type] [xsearch $r -get @id] [lindex [reply $r] 0] \
         [regexp {^[0-9a-f]{32}$} [lindex [reply $r] 1]] [lsort [dict keys $req]] [dict get $req from] \
         [xsearch $r command note -get body]
-} -result {set,http://jabber.org/protocol/commands result c1 completed 1 {action first form from node sessionid state ticket values} u@example.test/r done}
+} -result {set,http://jabber.org/protocol/commands result c1 completed 1 {action first form from node sessionid state ticket to values} u@example.test/r done}
 
 proc wizard {req} {
     lappend ::calls [list [dict get $req action] [dict get $req state] [dict get $req values]]

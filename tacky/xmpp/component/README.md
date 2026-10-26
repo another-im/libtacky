@@ -364,20 +364,36 @@ is item-not-found again, as if never registered.
 ## Ad-hoc commands (XEP-0050)
 
     tacky::xmpp::component adhoc H command NODE -name NAME -command CMD
-        ?-allow CMD? ?-features {VAR ..}?
+        ?-allow CMD? ?-at CMD? ?-features {VAR ..}?
     tacky::xmpp::component adhoc H forget NODE
+    tacky::xmpp::component adhoc H items FROM TO                          -> LIST
     tacky::xmpp::component adhoc H resume TICKET STAGE                    -> 1|0
     tacky::xmpp::component adhoc H fail TICKET CONDITION ?-type T? ?-text T? ?-app NODE?  -> 1|0
 
 CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 
     REQ   {node N sessionid S action execute|next|prev|complete|cancel
-           from JID first 0|1 form FORMDICT|"" values {var {v ..} ..} state X
-           ticket T}
+           from JID to JID first 0|1 form FORMDICT|"" values {var {v ..} ..}
+           state X ticket T}
     STAGE {status executing|completed|canceled|deferred actions {next prev complete ..}
            default ACTION form FORMDICT|"" notes {{type info|warn|error text T} ..}
            data {CID ..} state X}
 
+- **Where a command lives.** Without `-at`, a command lives at D alone (D
+  with or without a resource). With `-at`, `{*}AT H FROM NODE TO -> 0|1`
+  (FROM and TO prepared bare JIDs, TO the address the request went to)
+  decides each address, D included: a gateway offers commands on the
+  entities it serves (a room `room@D`: leave, invite link, mute) and keeps
+  them off D. A request to an address the command does not live at is
+  `item-not-found`, as for an unknown node, before `-allow` is asked; an
+  `-at` that throws or answers no boolean denies, logged at warn. REQ's
+  `to` is the request's `to` as it came (the timeout's REQ included), and a
+  session is bound to its address as to its requester: continued at
+  another address it is `bad-request` with `<bad-sessionid/>`. The
+  commands node at D lists the commands living at D; another address's
+  commands node reaches the entity callback (disco), which answers it with
+  `adhoc H items FROM TO`: `{{jid TO name N node X} ..}`, the commands
+  living at TO that FROM's `-allow` admits, `jid` TO as given.
 - A `<command/>` iq set with no sessionid is a fresh run (`first 1`), gated
   by the command's own registration and `-allow` (`{*}CMD H FROM NODE ->
   0|1`, FROM the prepared bare JID, default allows everyone; a denial
