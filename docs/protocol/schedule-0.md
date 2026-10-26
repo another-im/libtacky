@@ -199,6 +199,7 @@ Each in an `<iq type='set'/>`, answered by an empty result or an error.
 | `feature-not-implemented` | a gateway asked to change an attachment |
 | `service-unavailable` | the network behind a gateway is down: retry later |
 | `not-allowed` | a gateway's chat that cannot be scheduled (an end-to-end chat) |
+| `not-allowed` | a `groupchat` submit for a room of the scheduler's own server whose MUC/Sub subscriber the user is not, or a room that does not exist there (the room takes a bare JID's message only from a subscriber, so the release would fail); another server's room cannot be asked and is taken, its error at the release making the item failed |
 
 ## 5. Changes are told
 
