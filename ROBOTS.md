@@ -626,9 +626,9 @@ Swift);
 `check-core-header.py`. There are no tests of the tools: check-api and the
 `--check` modes are the guard. `docs/` is for people: short sections,
 lists, examples, no cross-links and no asides. Dense detail lives here.
-README stats: the total row splits code by language (Tcl, C/C++, Rust),
-leaves *everything else* out, and lists components tacky/, then ext/, then
-the rest (`display_order`, `TOTAL_LANGS` in stats.py).
+README stats: one group of rows per component, alphabetical, one row per
+language (`COMPONENTS` in stats.py); the total row splits code by language
+(Tcl, C/C++, Rust, `TOTAL_LANGS`) and leaves *everything else* out.
 
 **One tree under `tacky::*` (2026-10-07).** The Tcl tree was renamed in one
 pass; internal identifiers (the `tacky_*` snit types, the `::xmpp::client::`

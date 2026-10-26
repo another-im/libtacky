@@ -8,7 +8,7 @@
   <Project>
     <name>libtacky</name>
     <shortdesc>An XMPP client library</shortdesc>
-    <description>An XMPP client library in Tcl 9, Rust and C. The protocol, the local store, end-to-end encryption, calls and file transfer live here, behind one JSON wire API that apps speak, and as Tcl packages that programs and gateways load directly. No client of libtacky speaks XMPP itself.</description>
+    <description>An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the local store, end-to-end encryption, calls and file transfer. Apps talk to it through one JSON API. Tcl programs and gateways load its packages directly.</description>
     <homepage rdf:resource="https://dev.another.im/another-im/libtacky"/>
     <bug-database rdf:resource="https://dev.another.im/another-im/libtacky/issues"/>
     <license rdf:resource="https://spdx.org/licenses/GPL-3.0-or-later.html"/>
@@ -39,7 +39,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0012.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Last Activity</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -610,7 +610,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0367.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Message Attaching</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -709,7 +709,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0394.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Message Markup</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -835,7 +835,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0447.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Stateless File Sharing</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

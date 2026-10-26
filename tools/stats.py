@@ -239,53 +239,31 @@ def file_counts(root):
 COMPONENTS = [
     # (component, {language: what it is}, path prefixes), listed alphabetically.
     ('core', {
-        'Tcl': "`tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's "
-               'allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the '
-               '`sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed '
-               "layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out",
-        'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
-             'fragments crossing as node dicts, `json` over serde_json, and the keyring\'s native calls '
-             'and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the '
-             'SQLCipher provider on tacky-crypto (the `sqlite3` package itself is the SQLCipher '
-             'amalgamation, built and not counted)',
-        'Rust': '`tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket '
-                'over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, '
-                'which also carries the keyring\'s; `tacky-keyring`: the key vault: Argon2id, '
-                'XChaCha20-Poly1305',
+        'Tcl': '`tacky/core`: the wire API dispatch, the per-account store, the keyring layer',
+        'C': '`ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider',
+        'Rust': '`tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; '
+                '`tacky-keyring`: the key vault',
     }, ('tacky/core/', 'ext/core/', 'ext/', 'tacky-core/', 'tacky-keyring/', 'tacky-crypto/sqlcipher/')),
     ('crypto', {
-        'Rust': '`tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over '
-                'the RustCrypto crates, with a C ABI',
-        'C': '`ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, '
-             'digests, HMAC, PBKDF2',
+        'Rust': '`tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI',
+        'C': '`ext/crypto`: the `tacky::crypto` binding',
     }, ('tacky-crypto/', 'ext/crypto/')),
     ('http', {
-        'Tcl': '`tacky/http`: `tacky::http`, HTTP/1.1 for uploads and downloads over '
-               '`tacky::core::net`\'s socket and a pluggable TLS wrap (rustls by default): handles, '
-               'transfers side by side on the event loop, redirects, the loopback rule for plain '
-               'http, the one-call verbs',
+        'Tcl': '`tacky/http`: HTTP/1.1 client for uploads and downloads',
     }, ('tacky/http/',)),
     ('media', {
-        'Tcl': '`tacky/media`: the `tacky::media` contract calls run on, and its backends: the native '
-               'adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
-        'C': "`ext/media`: `tacky::media::rtc` over tacky-media's C ABI and `tacky::media::view`, the Tk "
-             "viewer of a frame stream; `tacky-media`: libtackymedia, the media library's C API "
-             '(`tacky_media.h`) over libdatachannel, rtc-ma (miniaudio devices, Opus, the jitter buffer, '
-             'RTP) and rtc-mv (V4L2 and test cameras, VP8 over libvpx, RTP, frame streams)',
-        'C++': '`tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame '
-               'stream writer',
+        'Tcl': '`tacky/media`: the call media contract and its backends',
+        'C': '`ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, '
+             'with audio (Opus) and video (VP8) engines',
+        'C++': '`tacky-media/webrtc`: the same C API over libwebrtc',
     }, ('tacky/media/', 'ext/media/', 'tacky-media/')),
     ('omemo', {
-        'C': "`ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's",
-        'Rust': '`tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and '
-                'payload cipher of OMEMO 0.3 and OMEMO 2, under one identity, with a C ABI',
+        'C': '`ext/omemo`: the `tacky::omemo` binding',
+        'Rust': '`tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2',
     }, ('ext/omemo/', 'tacky-omemo/')),
     ('xmpp', {
-        'Tcl': '`tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420\'s envelope; `session`, the '
-               'XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
-               'liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, '
-               'messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and '
-               'the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process',
+        'Tcl': '`tacky/xmpp`: the session, the client modules, the XEP-0114 component, '
+               'the in-process test driver',
     }, ('tacky/xmpp/', 'tests/driver/')),
 ]
 # Whatever no component claims, and the build and tool files inside one:
@@ -293,9 +271,7 @@ COMPONENTS = [
 # notifier), examples/, tools/, the build files, and tests/'s runner
 # (run.tcl, cov.tcl), build check and server scripts.
 REST = ('everything else', 'C, Tcl, Python, sh, make, CMake',
-        'embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, '
-        'tools/, the test runner and server scripts, the build files (tacky-media\'s among them); '
-        'not in the total')
+        'embed/, examples/, tools/, test runner, build files; not in the total')
 
 # The shared tests/ tree and the extensions' suites, before the prefixes;
 # first match wins. (regex, component or None, language or None): None
@@ -495,16 +471,10 @@ def architecture(root, cells, run):
     out.append('| **total** (without *everything else*) | %s | | **%s** | **%s** | %s |' % (
         split, format(code, ','), format(tests, ','), cells.get('**total**', '--')))
     out += ['',
-            'One row per component and language, the component named on its first row. '
-            '*code*: lines of code, without blank lines, comments and generated files; '
-            'the total counts the components alone, by language in its second column, '
-            'and leaves the *everything else* row out. '
-            '*tests*: the lines of test code that exercise that part '
-            '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where; '
-            'an extension\'s Tcl suites count as tests of its C). '
-            'The total and the summary count the library alone, its Tcl, C, C++ and Rust '
-            'and their tests; the *everything else* row is shown but not counted. '
-            '*coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run'
+            '*code*: lines of code, no blanks, comments or generated files. '
+            '*tests*: lines of test code for that part. '
+            'The total leaves out *everything else*. '
+            '*coverage*: Tcl counts procedures called, Rust and C count lines run'
             + (', from the `make coverage-all` run %s.' % run if run else ' (%s).' % NO_RUN)]
     return '\n'.join(out) + '\n', code, tests, integration
 
@@ -750,12 +720,11 @@ def splice(text, name, body):
 
 
 def summary_line(code, tests, integration, cases, total_cell, run):
-    line = ('%s lines of code and %s lines of tests (the table under Architecture), '
-            '%s of them the integration suites run against a real server; '
-            '%s test cases defined (below).' % (format(code, ','), format(tests, ','),
-                                                format(integration, ','), format(cases, ',')))
+    line = ('%s lines of code, %s lines of tests (%s of them integration suites), '
+            '%s test cases.' % (format(code, ','), format(tests, ','),
+                                format(integration, ','), format(cases, ',')))
     if run:
-        line += ' Coverage: %s (the `make coverage-all` run %s).' % (total_cell, run)
+        line += ' Coverage: %s (`make coverage-all` %s).' % (total_cell, run)
     return line + '\n'
 
 
