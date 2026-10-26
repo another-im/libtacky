@@ -1404,12 +1404,15 @@ test-tacky-mongooseim: $(INTEGRATION_TREE)
 ##   own server, OMEMO bot and ports (from PORT_BASE, default 20000, a block
 ##   of a thousand per rig), the suites split between the rigs of a server by
 ##   their earlier times and the results merged. Every suite still runs alone
-##   on a server of its own, once.
+##   on a server of its own, once. EJABBERD_MOD_SCHEDULE (a mod_schedule.beam,
+##   as for test-tacky-ejabberd) reaches every ejabberd rig.
 SHARDS    ?= 3
 PORT_BASE ?= 20000
 .PHONY: test-tacky-rigs gate
 test-tacky-rigs: $(INTEGRATION_TREE)
-	cd $(TACKY_DIR) && SHARDS=$(SHARDS) PORT_BASE=$(PORT_BASE) tests/servers/sharded.sh prosody ejabberd
+	cd $(TACKY_DIR) && SHARDS=$(SHARDS) PORT_BASE=$(PORT_BASE) \
+	    $(if $(EJABBERD_MOD_SCHEDULE),EJABBERD_MOD_SCHEDULE=$(abspath $(EJABBERD_MOD_SCHEDULE))) \
+	    tests/servers/sharded.sh prosody ejabberd
 
 ## gate: the release gate from the host (docker/gate.sh): both MEDIA_BACKEND
 ##   lanes at once, each in its own container and build tree (webrtc in

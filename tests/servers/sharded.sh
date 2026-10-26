@@ -29,9 +29,23 @@
 # say). Prosody's community modules are cached in PROSODY_MODULES_CACHE,
 # by default _build/prosody-cache (the launcher's /tmp default may belong to
 # another user); each rig unpacks them into a directory of its own.
+# EJABBERD_MOD_SCHEDULE, as with_ejabberd.sh takes it, turns mod_schedule on
+# in every ejabberd rig (test_schedule.tcl's cases then run on whichever rig
+# the plan gives it; without it they skip, as on one rig).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# EJABBERD_MOD_SCHEDULE (with_ejabberd.sh: a mod_schedule.beam for
+# test_schedule.tcl) reaches every ejabberd rig through the environment;
+# made absolute here, since the rigs start from the checkout root, and
+# checked once rather than by each rig. Every rig mounts the one file
+# read-only.
+if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
+  [ -f "$EJABBERD_MOD_SCHEDULE" ] \
+    || { echo "sharded.sh: EJABBERD_MOD_SCHEDULE: no file $EJABBERD_MOD_SCHEDULE" >&2; exit 1; }
+  EJABBERD_MOD_SCHEDULE=$(cd "$(dirname "$EJABBERD_MOD_SCHEDULE")" && pwd)/$(basename "$EJABBERD_MOD_SCHEDULE")
+  export EJABBERD_MOD_SCHEDULE
+fi
 cd "$root"
 
 shards=${SHARDS:-3}
