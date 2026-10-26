@@ -3233,6 +3233,7 @@ snit::type tacky_muc {
     # gives, rather than taken at its word. A join not yet echoed has
     # nothing to ping and gives up as before.
     method OnRoomError {roomJid stanza {fromOccupant 0}} {
+        $self FailRoomSend $roomJid $stanza
         set mucX [lindex [xsearch $stanza x \
             -ns http://jabber.org/protocol/muc#user] 0]
         if {$mucX eq ""} return
@@ -3251,6 +3252,25 @@ snit::type tacky_muc {
         # would undo the request.
         $self SelfLeft $roomJid \
             [expr {![dict get $Rooms($roomJid) leaving]}] $codes
+    }
+
+    # A room's refusal of a message of ours (a gateway's room: Telegram's
+    # slow mode, a member barred from writing; any room: not-acceptable,
+    # forbidden for a visitor) comes back as an error with the message's
+    # id: the row in the room's chat goes to failed with the condition and
+    # the room's text, as a 1:1 bounce does (message MarkOutgoingFailed,
+    # within its bounce window). An id that names no row of ours changes
+    # nothing.
+    method FailRoomSend {roomJid stanza} {
+        set id [xsearch $stanza -get @id]
+        if {$id eq ""} return
+        set serr [stanza_error $stanza]
+        set condition [dict get $serr condition]
+        if {$condition eq "unknown"} { set condition delivery }
+        if {[catch {$client message MarkOutgoingFailed $roomJid?join $id \
+                $condition 1 [dict get $serr text]} err]} {
+            jlog debug "$roomJid: a refused send not marked: $err"
+        }
     }
 
     # We are out of this room: drop its state and say so. `involuntary` is 1

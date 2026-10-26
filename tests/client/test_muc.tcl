@@ -3557,6 +3557,34 @@ test muc-error-without-removal-notice-stays {an error with no 110 leaves us join
              [c message messagestore count]
     } -result {1 0}
 
+# A room refusing a message of ours (a gateway's room: slow mode, a member
+# barred from writing) answers with the message's id: the row fails with
+# the condition and the room's text, and nothing else changes.
+test muc-error-fails-the-refused-send {a room's error with the id of our message fails that row with its condition and text} \
+    {*}$muc_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] [dict getdef $ev -error ""] }}}
+        muc_join room@muc.example.com me
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "too fast"
+        set sent ""
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @type] eq "groupchat"} { set sent $w }
+        }
+        c.conn feed [j message -type error -from room@muc.example.com -id [xsearch $sent -get @id] {
+            j body -body "too fast"
+            j error -type wait {
+                j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Slow mode: wait 25 s"
+            }
+        }]
+        set row [lindex [c message messagestore rows room@muc.example.com?join] end]
+        list [dict get $row server_status] [dict get $row fail_reason] [dict get $row fail_text] \
+            [lrange $::st end-2 end] [c muc is_joined -jid room@muc.example.com] \
+            [c message messagestore count room@muc.example.com]
+    } -result {failed resource-constraint {Slow mode: wait 25 s} {failed resource-constraint {Slow mode: wait 25 s}} 1 0}
+
 test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
     {*}$muc_common \
     -body {
