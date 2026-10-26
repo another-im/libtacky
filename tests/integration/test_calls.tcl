@@ -110,8 +110,13 @@ namespace eval ::test::calls_int {
             if {$remaining <= 0} {
                 error "waitUntil timeout: $body"
             }
-            set done 0
-            set afterId [after $remaining [list set [namespace current]::_wakeup 1]]
+            # A tick of at most 50 ms, as test_groupcall.tcl's: until
+            # 2026-10-26 the one timer was the whole remaining time, so
+            # every wait whose condition was not already true slept out
+            # its full timeout (15 or 30 s) before looking again, and
+            # three of these tests took 30, 30 and 60 s of fixed sleep.
+            set afterId [after [expr {min($remaining, 50)}] \
+                [list set [namespace current]::_wakeup 1]]
             vwait [namespace current]::_wakeup
             after cancel $afterId
             set [namespace current]::_wakeup 0
