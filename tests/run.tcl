@@ -1,6 +1,7 @@
 # Run Tacky's backend test suites, one per interpreter, and report totals.
 #
-#   tclsh9.0 tests/run.tcl ?-v? ?-skips? ?-j N? ?-integration? ?pattern?
+#   tclsh9.0 tests/run.tcl ?-v? ?-skips? ?-j N? ?-integration? ?-slowest N?
+#                          ?-plan N? ?pattern ...?
 #
 # The suites are the test_*.tcl files of the suite directories: tests/client
 # (the client's, and the HTTP conformance suite test_https.tcl) and
@@ -8,6 +9,8 @@
 # chooses among them: `test_http*.tcl` matches file names in every suite
 # directory, `http` runs one directory's suites, `http/test_http_url.tcl`
 # (or any glob after the slash) the matching ones of that directory only.
+# Several patterns run the suites any of them chooses, each once (until
+# 2026-10-26 a second pattern was ignored without a word).
 # Each suite runs in its own directory, where its helpers are found.
 #
 # -v prints each failing test's expected/actual result and stack trace as
@@ -39,6 +42,25 @@
 # `make test-tacky` passes JOBS. A suite that opens a fixed port would fail
 # beside itself -- none does today; the loopback peers take port 0.
 #
+# Longest first. Every suite's wall time is kept in _build/suite-times.tsv
+# (SUITE_TIMES names another file; integration suites per server), and the
+# next run starts the suites in the order of those times, longest first, a
+# suite with no time yet before all of them: with -j N the run then ends
+# when its longest suite does rather than when the one that happened to be
+# last alphabetically does. Only the start order changes; every suite still
+# runs, and the report stays in the suites' own order, now with each one's
+# time.
+#
+# -slowest N prints the N slowest single tests of the run (each test is
+# timed in its child: tcltest's `test`, through an execution trace), for
+# finding the fixed sleeps worth a condition wait.
+#
+# -plan N runs nothing: it splits the chosen suites into N shards of about
+# equal time by those same times (longest first, each to the shard with the
+# least so far) and prints one line per shard, its suites' paths relative to
+# tests/ -- what tests/servers/sharded.sh gives each of N integration rigs.
+# With -integration the times are the server's that XMPP_SERVER names.
+#
 # One process per suite, on purpose. The suites install global commands (`c`,
 # `store`, `::_client`) and snit types with fixed names; sourcing them all into
 # one interpreter makes an earlier suite's leftovers decide a later suite's
@@ -54,6 +76,8 @@ set verbose 0
 set skips 0
 set integration 0
 set loadOnly 0
+set slowest 0
+set plan 0
 # Every core by default (the user, 2026-09-29: "use all cores while running
 # tcltests"); -j N still names a count, -j 1 the old serial run.
 set jobs [expr {[catch {exec nproc} n] || ![string is integer -strict $n] ? 4 : $n}]
@@ -66,24 +90,27 @@ while {[llength $args] && [string match -* [lindex $args 0]]} {
         -integration { set integration 1 }
         -load-only   { set loadOnly 1 }
         -j           { set jobs [lindex $args 1]; set jobsGiven 1; set args [lrange $args 1 end] }
+        -slowest     { set slowest [lindex $args 1]; set args [lrange $args 1 end] }
+        -plan        { set plan [lindex $args 1]; set args [lrange $args 1 end] }
         default      { error "unknown option [lindex $args 0]" }
     }
     set args [lrange $args 1 end]
 }
-set pattern [expr {[llength $args] ? [lindex $args 0] : "test_*.tcl"}]
+set patterns [expr {[llength $args] ? $args : {test_*.tcl}}]
 
 set server ""
 if {$integration} {
     set suiteDirs [list [file join $here integration]]
     foreach v {XMPP_SERVER SPOOF_SSL_CERT} {
-        if {$loadOnly} break
+        if {$loadOnly || $plan} break
         if {![info exists env($v)] || $env($v) eq ""} {
             puts stderr "run.tcl -integration: $v is not set; start a server with\
                 tests/servers/with_prosody.sh or with_ejabberd.sh, which set it"
             exit 2
         }
     }
-    if {!$loadOnly} { set server $env(XMPP_SERVER) }
+    if {!$loadOnly && !$plan} { set server $env(XMPP_SERVER) }
+    if {$plan && [info exists env(XMPP_SERVER)]} { set server $env(XMPP_SERVER) }
     # One suite at a time unless -j says otherwise: every suite logs in as
     # the same few accounts on the one server (romeo, juliet, test), so two
     # at once take each other's sessions, messages and PEP nodes, and on
@@ -108,7 +135,71 @@ proc suitesOf {dirs pattern} {
     }
     return $suites
 }
-set suites [suitesOf $suiteDirs $pattern]
+set suites {}
+foreach pattern $patterns {
+    foreach suite [suitesOf $suiteDirs $pattern] {
+        if {$suite ni $suites} { lappend suites $suite }
+    }
+}
+
+# The suites' wall times from earlier runs (see the header): one line per
+# suite, its path under tests/ (with "@server" for an integration suite)
+# and seconds.
+set timesFile [expr {[info exists env(SUITE_TIMES)] && $env(SUITE_TIMES) ne ""
+    ? [file normalize $env(SUITE_TIMES)] : [file join $root _build suite-times.tsv]}]
+proc timesRead {file} {
+    set times [dict create]
+    if {![catch {open $file r} f]} {
+        foreach line [split [read $f] \n] {
+            if {[llength [split $line \t]] == 2} {
+                lassign [split $line \t] k v
+                if {[string is double -strict $v]} { dict set times $k $v }
+            }
+        }
+        close $f
+    }
+    return $times
+}
+proc suiteKey {suite} {
+    global here server
+    set rel [string range $suite [string length $here]+1 end]
+    return [expr {$server ne "" ? "$rel@$server" : $rel}]
+}
+set times [timesRead $timesFile]
+# Longest first, a suite with no time yet before them all (in its own order).
+proc byTime {a b} {
+    global times
+    set ta [expr {[dict exists $times [suiteKey $a]] ? [dict get $times [suiteKey $a]] : Inf}]
+    set tb [expr {[dict exists $times [suiteKey $b]] ? [dict get $times [suiteKey $b]] : Inf}]
+    expr {$ta > $tb ? -1 : $ta < $tb ? 1 : 0}
+}
+
+if {$plan} {
+    # Longest-processing-time first: each suite, longest first, to the shard
+    # with the least time so far. A suite with no time counts as the median
+    # of the known ones (60 s when none is known).
+    set known [lsort -real [lmap s $suites {
+        if {![dict exists $times [suiteKey $s]]} continue
+        dict get $times [suiteKey $s]
+    }]]
+    set guess [expr {[llength $known] ? [lindex $known [expr {[llength $known] / 2}]] : 60}]
+    set bins [lrepeat $plan {}]
+    set load [lrepeat $plan 0.0]
+    foreach s [lsort -command byTime $suites] {
+        set t [expr {[dict exists $times [suiteKey $s]] ? [dict get $times [suiteKey $s]] : $guess}]
+        set i 0
+        for {set j 1} {$j < $plan} {incr j} {
+            if {[lindex $load $j] < [lindex $load $i]} { set i $j }
+        }
+        lset bins $i [concat [lindex $bins $i] [list [string range $s [string length $here]+1 end]]]
+        lset load $i [expr {[lindex $load $i] + $t}]
+    }
+    foreach b $bins l $load {
+        puts stderr [format "shard: %d suites, about %.0f s" [llength $b] $l]
+        puts [join $b " "]
+    }
+    exit 0
+}
 
 # The child script. Written once to a temp file and re-run per suite; the suite
 # name arrives in the environment because tcltest parses argv itself and rejects
@@ -190,6 +281,17 @@ puts $f {
             incr ::_tackyCounted($k) [dict get $::_tackyHeld $k]
         }
     }}]
+    # -slowest: each test's wall time, as "@@TIME <ms> <name>" lines.
+    if {$::env(TACKY_TEST_TIMES)} {
+        trace add execution ::tcltest::test enter [list apply {{cmd op} {
+            lappend ::_tackyTestStart [clock microseconds]
+        }}]
+        trace add execution ::tcltest::test leave [list apply {{cmd code result op} {
+            set t0 [lindex $::_tackyTestStart end]
+            set ::_tackyTestStart [lrange $::_tackyTestStart 0 end-1]
+            puts "@@TIME [expr {([clock microseconds] - $t0) / 1000}] [lindex $cmd 1]"
+        }}]
+    }
     if {[catch {source $::env(TACKY_SUITE)} e]} {
         puts "@@LOAD $::env(TACKY_SUITE) [string map [list \n { }] [string range $e 0 120]]"
         exit 2
@@ -204,6 +306,7 @@ close $f
 set env(TACKY_VERBOSE) $verbose
 set env(TACKY_SKIPS) $skips
 set env(TACKY_SERVER) $server
+set env(TACKY_TEST_TIMES) [expr {$slowest > 0}]
 # TACKY_COVER=DIR in the environment: every suite's child records which of
 # tacky/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; deps.mk
 # `coverage-tcl` reads them).
@@ -245,7 +348,7 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
 "]
 
 set total 0; set passed 0; set failed 0; set skipped 0
-set broken {}; set losers {}
+set broken {}; set losers {}; set testTimes {}
 set tclsh [info nameofexecutable]
 
 # Each suite's child is spawned with the suite's name and tmpdir in its
@@ -256,8 +359,9 @@ set tclsh [info nameofexecutable]
 set tmpRoot [file join [lindex $suiteDirs 0] .tmp run-[pid]-[clock microseconds]]
 file mkdir $tmpRoot
 array set out {}
+array set took {}
 set running {}
-set queue $suites
+set queue [lsort -command byTime $suites]
 proc spawn {suite} {
     global env tclsh childScript tmpRoot
     set name [file tail $suite]
@@ -273,16 +377,17 @@ proc spawn {suite} {
 while {[llength $queue] || [llength $running]} {
     while {[llength $queue] && [llength $running] < $jobs} {
         set suite [lindex $queue 0]; set queue [lrange $queue 1 end]
-        lappend running [list $suite [spawn $suite]]
+        lappend running [list $suite [spawn $suite] [clock milliseconds]]
         set out($suite) ""
     }
     set still {}
     foreach pair $running {
-        lassign $pair suite ch
+        lassign $pair suite ch t0
         append out($suite) [read $ch]
         if {[eof $ch]} {
             fconfigure $ch -blocking 1
             catch {close $ch}
+            set took($suite) [expr {([clock milliseconds] - $t0) / 1000.0}]
         } else {
             lappend still $pair
         }
@@ -309,6 +414,9 @@ foreach suite $suites {
         if {[string match "@@LOAD *" $line]} {
             lappend broken [list $name [string range $line 7 end]]
         }
+        if {[regexp {^@@TIME (\d+) (.*)$} $line -> ms test]} {
+            lappend testTimes [list $ms $name $test]
+        }
     }
     if {!$sawDone} {
         if {![llength $broken] || [lindex $broken end 0] ne $name} {
@@ -318,9 +426,38 @@ foreach suite $suites {
     }
     incr total $t; incr passed $p; incr failed $fl; incr skipped $sk
     if {$fl > 0} { lappend losers [list $name $p $fl] }
-    puts [format "%-28s %4d tests  %4d passed  %4d failed" $name $t $p $fl]
+    puts [format "%-28s %4d tests  %4d passed  %4d failed  %6.1f s" $name $t $p $fl $took($suite)]
+    # Only a suite that ran to its end has a time worth starting by.
+    dict set times [suiteKey $suite] $took($suite)
 }
 file delete -force $childScript
+
+# The times, merged into what the file holds now (another runner may have
+# written it meanwhile) and put in place by a rename, never half-written.
+if {[llength $suites] && [catch {
+    set merged [timesRead $timesFile]
+    foreach suite $suites {
+        if {[info exists took($suite)] && [dict exists $times [suiteKey $suite]]} {
+            dict set merged [suiteKey $suite] [dict get $times [suiteKey $suite]]
+        }
+    }
+    file mkdir [file dirname $timesFile]
+    set tmp $timesFile.[pid].[clock microseconds]
+    set f [open $tmp w]
+    dict for {k v} $merged { puts $f "$k\t$v" }
+    close $f
+    file rename -force $tmp $timesFile
+} e]} {
+    puts stderr "run.tcl: suite times not kept: $e"
+}
+
+if {$slowest > 0 && [llength $testTimes]} {
+    puts "\nslowest tests:"
+    foreach row [lrange [lsort -integer -index 0 -decreasing $testTimes] 0 $slowest-1] {
+        lassign $row ms name test
+        puts [format "  %8.1f s  %-28s %s" [expr {$ms / 1000.0}] $name $test]
+    }
+}
 
 puts ""
 puts "suites  [llength $suites] found, [llength $broken] would not load"
