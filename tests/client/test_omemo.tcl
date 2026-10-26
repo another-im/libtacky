@@ -3458,6 +3458,114 @@ test omemo-v2-sent-carbon-envelope-is-addressed-to-the-peer {a :2 message of our
         xsearch $mam body -get body
     } -result {sent from my phone}
 
+# -- the audit of 2026-10-26: a scheduler's listed message (#1), and a key
+# taken under blind trust with no session (#19) ---------------------------------
+
+# Our other device 999 (::J2) on our own list, its bundle fetched: a row
+# pinning its key, and a session of ours with it.
+proc ::test::omemo::ownPhone {} {
+    variable JBARE; variable ROMEO
+    set ::J2 [omemo_peer $JBARE 999]
+    set dev [c omemo device_id]
+    srv put $JBARE [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $dev 999]]
+    srv put $JBARE [::xmpp::client::omemo::bundlesNode legacy 999] current \
+        [::xmpp::client::omemo::bundleToNode [$::J2 bundle legacy]]
+    romeoOffers legacy
+    c disconnect
+    up
+    catch {c omemo encrypt $ROMEO x}
+    settle
+}
+
+# A message as a scheduler lists it (schedule.tcl RowFromWire): from our
+# bare JID, to romeo, carrying $r's <encrypted/>.
+proc ::test::omemo::listed {r} {
+    variable JBARE; variable ROMEO
+    j message -from $JBARE -to $ROMEO -type chat -id l[incr ::test::omemo::seq] {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+    }
+}
+
+# What a read must not move: our own devices' rows, the session with 999, our
+# keys (a spent pre-key shows as a bundle republished), the stored session.
+proc ::test::omemo::ownState {} {
+    variable JBARE
+    set sess [c omemo Session $JBARE 999 legacy]
+    list [c omemo trust_list -jid $JBARE] \
+        [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}] \
+        [llength [srv publishes]] \
+        [[c store] module_get [c account_id] omemo session/legacy/$JBARE/999]
+}
+
+test omemo-a-listed-message-of-our-own-device-is-read-with-no-side-effect {a scheduler's listed message from our other device (a key exchange) is read by decryptListed on copies: the same message reads twice, and no row, session, key or pre-key moves, nothing is written or told} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::ownPhone
+        ::test::omemo::romeoLearnsJuliet legacy $::J2
+        set msg [::test::omemo::listed [$::J2 encrypt legacy [list $::test::omemo::JBARE] "from my phone"]]
+        set before [::test::omemo::ownState]
+        c clear
+        set one [xsearch [c omemo decryptListed $msg] body -get body]
+        set two [xsearch [c omemo decryptListed $msg] body -get body]
+        update
+        list $one $two [expr {[::test::omemo::ownState] eq $before}] [llength [c written]] [c emitted]
+    } -result {{from my phone} {from my phone} 1 0 {}}
+
+test omemo-a-listed-key-exchange-under-another-key-for-our-device-moves-nothing {a scheduler's listed key exchange claiming our device 999 under another identity (anyone can build one from our bundle) is unreadable, and our own device's pin, trust and session stay as they were, blind trust on} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::ownPhone
+        set ::R2 [omemo_peer $::test::omemo::JBARE 999]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        set msg [::test::omemo::listed [$::R2 encrypt legacy [list $::test::omemo::JBARE] "planted"]]
+        set before [::test::omemo::ownState]
+        c clear
+        set out [c omemo decryptListed $msg]
+        update
+        set row [lindex [lmap r [c omemo trust_list -jid $::test::omemo::JBARE] {
+            if {[dict get $r device] != 999} continue; set r }] 0]
+        list [expr {[xsearch $out body -get body] ne "planted"}] \
+            [expr {[::test::omemo::ownState] eq $before}] \
+            [expr {[dict get $row fingerprint] eq [$::J2 fingerprint]}] [llength [c written]] \
+            [c events <FingerprintChanged>]
+    } -result {1 1 1 0 {}}
+
+test omemo-a-key-change-for-our-own-device-is-never-taken-blind {a key exchange claiming our device 999 under another identity, even one a server delivered, does not replace 999's pin under blind trust: our devices' keys come from our own list and bundles only} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::ownPhone
+        set ::R2 [omemo_peer $::test::omemo::JBARE 999]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        set msg [::test::omemo::listed [$::R2 encrypt legacy [list $::test::omemo::JBARE] "planted"]]
+        set out [c omemo decryptForwarded $msg]
+        set row [lindex [lmap r [c omemo trust_list -jid $::test::omemo::JBARE] {
+            if {[dict get $r device] != 999} continue; set r }] 0]
+        list [expr {[xsearch $out body -get body] ne "planted"}] \
+            [expr {[dict get $row fingerprint] eq [$::J2 fingerprint]}] \
+            [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}]
+    } -result {1 1 1}
+
+test omemo-a-key-taken-blind-with-no-session-keeps-the-session-it-accepted {under blind trust a key exchange from a device we pin another key for but hold no session with (a reinstall that kept its id) is read, the device pinned to the new key, and the session the exchange made is the one kept: a reply reaches the new identity (no freed handle)} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        c omemo FetchBundle $::test::omemo::ROMEO $::test::omemo::RDEV legacy [list apply {args {}}]
+        ::test::omemo::settle
+        set none [c omemo Session $::test::omemo::ROMEO $::test::omemo::RDEV legacy]
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::learnsJulietWithPrekey $::R2 0
+        c clear
+        c feed [::test::omemo::romeoSends "after the reinstall" legacy $::R2]
+        set row [::test::omemo::romeoRow]
+        catch {c omemo encrypt $::test::omemo::ROMEO warm-up}
+        ::test::omemo::settle
+        set node [c omemo encrypt $::test::omemo::ROMEO "welcome back"]
+        set d [$::R2 decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $node]]
+        list $none [::test::omemo::bodies] [expr {[dict get $row fingerprint] eq [$::R2 fingerprint]}] \
+            [dict get $d status]
+    } -result {{} {{after the reinstall}} 1 ok}
+
 test omemo-v2-mode-defaults-to-auto-and-is-kept-per-chat {mode is auto until set_mode, kept per chat (a room under its bare JID, its ?join chat included), and an unknown mode is refused} \
     {*}$common -body {
         ::test::omemo::up

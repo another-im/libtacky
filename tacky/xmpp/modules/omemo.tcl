@@ -3149,7 +3149,7 @@ snit::type tacky_omemo {
                     set key [pinOf $p \
                         [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
                     if {$row ne "" && [dict get $row key] ne $key} {
-                        if {![$self AutoAcceptKey $jid $dev $key]} {
+                        if {![$self MayAutoAccept $jid $dev $key]} {
                             set changed [$self KeyChanged $jid $dev $key]
                             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                                 trust_changed $changed key_changed $changed sender_fingerprint $key]
@@ -3201,9 +3201,11 @@ snit::type tacky_omemo {
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]
         set key [pinOf $p $remote]
-        if {$row ne "" && [dict get $row key] ne $key && [$self AutoAcceptKey $jid $dev $key]} {
+        if {$row ne "" && [dict get $row key] ne $key && [$self MayAutoAccept $jid $dev $key $sess $p]} {
             # Taken under blind trust: the old key's sessions went with it,
-            # and the one just read is the device's now.
+            # and the one just read is the device's now (held out of
+            # ForgetDevice's reach, which freed it and left its dead handle
+            # behind: the audit of 2026-10-26, #19).
             $self SetSession $jid $dev $sess $p
             set row [$self Row $jid $dev]
             dict set d trust_changed 1
@@ -3350,6 +3352,20 @@ snit::type tacky_omemo {
     # and bundles go and the device starts over undecided under $key. Refused
     # (0) once the user verified a device of $jid, and for a device the user
     # checked or refused; KeyChanged keeps those. 1 when taken.
+    # AutoAcceptKey as Unwrap asks it: never for our own JID, whose devices'
+    # keys come from our own device list and bundles only (the audit of
+    # 2026-10-26, #1: a message from "our own device" is whoever can put one
+    # before us); $keep, the session Unwrap is reading under $p, is held out
+    # of ForgetDevice's reach and put back.
+    method MayAutoAccept {jid dev key {keep ""} {p ""}} {
+        if {$jid eq $accountJid} { return 0 }
+        if {$keep eq ""} { return [$self AutoAcceptKey $jid $dev $key] }
+        dict unset Sessions [list $jid $dev $p]
+        set taken [$self AutoAcceptKey $jid $dev $key]
+        dict set Sessions [list $jid $dev $p] $keep
+        return $taken
+    }
+
     method AutoAcceptKey {jid dev key} {
         if {![$self blind_trust] || [$self AnyVerified $jid]} { return 0 }
         set row [$self Row $jid $dev]
@@ -4473,6 +4489,103 @@ snit::type tacky_omemo {
             0 [$self NoticeChatOf $msgNode $peerJid]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         return [$self PlainOf $msgNode $r]
+    }
+
+    # A <message/> a scheduler lists as ours (schedule.tcl RowFromWire),
+    # read with no side effect at all (the audit of 2026-10-26, #1): no
+    # server delivered it, so nothing in it is anyone's word. Only one of our
+    # own devices on our own device list that we hold a row for may have
+    # written it, and only under the key that row pins; the ratchet works on
+    # copies of the session and of our keys, which are freed after, so no
+    # session, pre-key, row, trust or chain moves, nothing is saved, healed
+    # or answered, and the released copy can still be read with the real
+    # session. A key exchange is read the same way, on a copy. What does not
+    # open is a bodyless placeholder marked `omemo_unreadable`.
+    method decryptListed {msgNode} {
+        if {![::xmpp::client::omemo::hasSealParts $msgNode]} { return $msgNode }
+        set encNode [$self FindEncrypted $msgNode]
+        if {$encNode eq ""} {
+            set foreign [$self ForeignEncryption $msgNode]
+            if {$foreign eq ""} { return $msgNode }
+            return [$self SynthesiseUnreadable $msgNode {*}$foreign]
+        }
+        set p [profileOf $encNode]
+        set sid [xsearch $encNode header -get @sid]
+        if {![isDeviceId $sid]} { set sid 0 }
+        if {$Keys eq "" || $p ni $::xmpp::client::omemo::PROFILES
+                || [dict exists $encNode refused]} {
+            return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]]
+        }
+        set group [expr {[xsearch $msgNode -get @type] eq "groupchat"}]
+        set d [$self Peek $accountJid [encFromNode $encNode]]
+        set r [$self Outcome $d $p [expr {[llength [xsearch $encNode payload]] > 0}] \
+            $accountJid [$self ExpectedTo $msgNode $accountJid] $group]
+        if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
+        return [$self PlainOf $msgNode $r]
+    }
+
+    # Unwrap's reading of an <encrypted/> from our own device, with none of
+    # its side effects (decryptListed): an Unwrap-shaped answer whose status
+    # is ok, not_for_us, unlisted, no_session, untrusted, crypto or payload.
+    method Peek {jid enc} {
+        set dev [dict get $enc sender_device]
+        set p [dict get $enc profile]
+        set popt [popt $p]
+        set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
+            refused "" trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
+            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
+        if {![isDeviceId $dev]} { return [dict set d status crypto] }
+        set mine [$self OurKey $enc]
+        if {$mine eq "" || $dev == $Device || [dict get $mine data] eq ""} {
+            return [dict set d status not_for_us]
+        }
+        if {$dev ni [dict getdef $Lists [list $jid $p] {}]} {
+            return [dict set d status unlisted]
+        }
+        set row [$self Row $jid $dev]
+        if {$row eq ""} { return [dict set d status no_session] }
+        dict set d sender_fingerprint [dict get $row key]
+        dict set d sender_trust [dict get $row trust]
+        set data [dict get $mine data]
+        set kex [expr {![catch {tacky::omemo::ratchet session prekey_identity $data {*}$popt} ik]}]
+        # Another key than the pin is shown unreadable, never taken
+        # (trust_changed only makes Outcome say so).
+        if {$kex && [catch {pinOf $p $ik} claimed] == 0 && $claimed ne [dict get $row key]} {
+            return [dict replace $d status untrusted trust_changed 1]
+        }
+        set live [expr {$kex ? "" : [$self Session $jid $dev $p]}]
+        if {!$kex && $live eq ""} { return [dict set d status no_session] }
+        set keys [tacky::omemo::ratchet store from_bytes [tacky::omemo::ratchet store to_bytes $Keys]]
+        set sess ""
+        try {
+            if {$kex} {
+                set r [tacky::omemo::ratchet session accept $keys $data {*}$popt]
+                set sess [dict get $r session]
+            } else {
+                set sess [tacky::omemo::ratchet session from_bytes \
+                    [tacky::omemo::ratchet session to_bytes $live]]
+                set r [tacky::omemo::ratchet session decrypt_key $sess $keys $data 0]
+            }
+            if {[pinOf $p [tacky::omemo::ratchet session remote_identity $sess]] ne [dict get $row key]} {
+                return [dict replace $d status untrusted trust_changed 1]
+            }
+        } trap {TACKY tacky::omemo} {} {
+            return [dict set d status crypto]
+        } finally {
+            if {$sess ne ""} { tacky::omemo::ratchet session free $sess }
+            tacky::omemo::ratchet store free $keys
+        }
+        set material [dict get $r key_material]
+        if {![dict getdef $enc has_payload [expr {[dict get $enc payload] ne ""}]]} {
+            dict set d is_key_transport 1
+            dict set d key $material
+        } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
+                [dict get $enc payload] {*}$popt} pt]} {
+            dict set d status payload
+        } else {
+            dict set d plaintext $pt
+        }
+        return $d
     }
 
     # =====================================================================
