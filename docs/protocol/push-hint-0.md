@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:push-hint:0` (an element on a `<message/>`) |
 | **Status** | Implemented (written by libtacky; read by anotherim-server's `mod_apush`) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`NoPushNode`), its writers in `polls.tcl` (votes, closes) and `message.tcl` (captions under OMEMO) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers in `polls.tcl` (votes, closes) and `message.tcl` (album sources, `SendAttachTail`; captions under OMEMO, `send`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0357 (the push it suppresses) |
 
@@ -35,7 +35,9 @@ elements are inside the envelope, so the sender adds this marker beside it.
   the XEP-0420 envelope).
 - `kind` (informative): `vote`, `poll-results` (a correction with results or
   the close), `live-location`, `caption`, `sources`. A reader ignores it.
-- libtacky writes it on every message of these kinds, in the clear too.
+- libtacky writes it on its votes and poll closes and on an album's source
+  messages, in the clear too, and on a caption under OMEMO (§4). It sends no
+  live location and no results.
 
 ## 4. Processing
 
@@ -48,6 +50,12 @@ elements are inside the envelope, so the sender adds this marker beside it.
   the user), `<vote xmlns='urn:tacky:poll:0'/>`, a `<replace/>` with
   `<poll><results/></poll>`, a `<replace/>` with `<live
   xmlns='urn:tacky:live-location:0'/>` or `<geoloc/>`.
+- A hinted message still pushes when it mentions the user or is a XEP-0461
+  reply to one of the user's messages (in a one-to-one chat a reply to the
+  account, in a room a reply to the user's nick or occupant id), as far as
+  the server can see either in the clear (anotherim-server 708cc6c). So
+  libtacky leaves the hint off an encrypted caption that carries a reply or
+  mentions, which the server could not see inside the envelope.
 - A client never reads it: a message's kind is what its (decrypted) content
   says.
 

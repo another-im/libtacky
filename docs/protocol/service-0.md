@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:service:0` (an element on a `<message/>`) |
 | **Status** | Implemented (read only: a gateway writes them) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`ParseService`, `ServiceBody`), `tacky/xmpp/modules/message.tcl` (ParseMessage's hook), `tacky/xmpp/modules/messagestore.tcl` (the `notice` column, content `service`) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_service`, `service_body`), `tacky/xmpp/modules/message.tcl` (ParseMessage's hook, `ServiceFromChat`, `ServiceCall`), `tacky/xmpp/modules/messagestore.tcl` (the `notice` column, content `service`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0428, XEP-0461 (a pin's target) |
 
@@ -56,9 +56,9 @@ kept and shown by its body.
 - A service message is stored as a notice row (the `notice` column, content
   `service {kind actor attrs body}`), never unread, never notified, never the
   chat list's preview, kept in history and read from the archive like any
-  other. `body` is tacky's English line from `kind` (the same table as
-  Telegram secret chats' `mtproto_ttl` and `mtproto_screenshot` notices),
-  else the sender's body.
+  other. `body` is the sender's English body, which names who did it, else
+  tacky's own line from `kind` (content::service_body); a host words the
+  notice in the user's language from `kind`, `actor` and `attrs`.
 - `kind='call'` is stored as a call record (content `call`: direction `in`,
   state `missed` for `missed` and `busy`, else `ended` with the duration),
   which a missed call counts as unread as a Jingle missed call does.

@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:dice:0` (an element on a `<message/>`, and a disco feature) |
 | **Status** | Implemented |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`DiceRange`, `DiceNode`, `ParseDice`), `tacky/xmpp/modules/message.tcl` (`send_dice`, ParseMessage's hook), `tacky/xmpp/modules/messagestore.tcl` (content `dice`) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::dice_range`, `dice_node`, `dice_body`, `roll`, `parse_dice`), `tacky/xmpp/modules/message.tcl` (`send_dice`, ParseMessage's hook), `tacky/xmpp/modules/message.tcl` (ParseCorrection: a re-roll), `tacky/xmpp/modules/messagestore.tcl` (content `dice`) |
 | **Disco feature** | `urn:tacky:dice:0` |
 | **Depends on** | XEP-0428, XEP-0308 (a gateway's re-roll) |
 

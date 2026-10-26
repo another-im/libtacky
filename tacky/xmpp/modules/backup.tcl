@@ -187,6 +187,7 @@ namespace eval ::tacky_backup {
         remote_status encryption sender_fp fail_reason mentions_me attachments call
         forward thread thread_parent media mentions invite invite_room invite_id
         invite_state sticker sticker_pack sticker_pack_uri
+        attach_to attached_ts poll contact dice spans
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -497,6 +498,17 @@ proc ::tacky_backup::RowExtension {row} {
     }
     if {[dict get $row invite] ne ""} {
         lappend children [Node invite $NS_AIM {} [dict get $row invite]]
+    }
+    # Since 1.1.5: an attached caption's id and the row it is folded into,
+    # and a poll, a card, a die and spans, Tcl values as the store keeps them.
+    if {[dict get $row attach_to] ne ""} { dict set attrs attach-to [dict get $row attach_to] }
+    if {[dict get $row attached_ts] ne "" && [dict get $row attached_ts] != 0} {
+        dict set attrs attached-ts [dict get $row attached_ts]
+    }
+    foreach col {poll contact dice spans} {
+        if {[dict get $row $col] ne ""} {
+            lappend children [Node $col $NS_AIM {} [dict get $row $col]]
+        }
     }
     return [Node row $NS_AIM $attrs "" $children]
 }
@@ -1954,6 +1966,7 @@ proc ::tacky_backup::EmptyRow {} {
     dict set row timestamp 0; dict set row edited_ts 0; dict set row retracted 0
     dict set row mentions_me 0; dict set row kind message; dict set row remote_status none
     dict set row sticker 0
+    dict set row attached_ts 0
     return $row
 }
 
@@ -2018,12 +2031,14 @@ proc ::tacky_backup::InsertRow {row} {
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
             forward, thread, thread_parent, media, mentions, invite, invite_room,
-            invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri)
+            invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
+            attach_to, attached_ts, poll, contact, dice, spans)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
-            $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri)}
+            $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
+            $attach_to, $attached_ts, $poll, $contact, $dice, $spans)}
     }
 }
 
@@ -2089,10 +2104,12 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row attachments [expr {$atts eq "" ? "" : [Text $atts]}]
         set fwd [Child $ext $NS_AIM forward]
         dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
-        foreach col {mentions invite} {
+        foreach col {mentions invite poll contact dice spans} {
             set el [Child $ext $NS_AIM $col]
             dict set row $col [expr {$el eq "" ? "" : [Text $el]}]
         }
+        dict set row attach_to [Attr $ext attach-to]
+        dict set row attached_ts [IntAttr $ext attached-ts 0]
         dict set row thread [expr {[HasAttr $ext thread] ? [Attr $ext thread] : $stanzaThread}]
         dict set row thread_parent [expr {[HasAttr $ext thread-parent] ? [Attr $ext thread-parent] : $stanzaParent}]
         return $row

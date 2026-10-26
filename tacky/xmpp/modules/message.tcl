@@ -3489,7 +3489,9 @@ snit::type tacky_message {
             if {$attachRef eq ""} { error "send: nothing to attach the caption to" }
             set attachTs [dict get $target timestamp]
             dict set more attach_to $attachRef
-            if {$encMode ne ""} {
+            # Not on one that answers someone or names someone: the push
+            # service pushes those, which it cannot see under encryption.
+            if {$encMode ne "" && $replyId eq "" && ![llength $mentions]} {
                 dict set more outside [list [content::no_push_node caption]]
             }
         }
@@ -5284,7 +5286,7 @@ snit::type tacky_message {
         # encryption says beside it that it needs no push.
         if {$dbRow ne "" && [dict getdef $dbRow attach_to ""] ne ""} {
             dict set more attach_to [dict get $dbRow attach_to]
-            if {$encMode ne ""} {
+            if {$encMode ne "" && $replyId eq "" && [dict getdef $dbRow mentions ""] eq ""} {
                 dict set more outside [list [content::no_push_node caption]]
             }
         }

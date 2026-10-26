@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:live-location:0` (an element beside a XEP-0080 `<geoloc/>` in a `<message/>`) |
 | **Status** | Implemented (read only: libtacky sends no live location) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`ParseLive`), `tacky/xmpp/modules/message.tcl` (`ParseLocation`, the correction path for a location), `tacky/xmpp/modules/messagestore.tcl` (content `location`) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_live`), `tacky/xmpp/modules/geoloc.tcl` (`geoloc_parse`), `tacky/xmpp/modules/message.tcl` (`ParseLocation`, ParseCorrection's columns), `tacky/xmpp/modules/messagestore.tcl` (applyEditAt's `norevision`), `tacky/xmpp/modules/messagestore.tcl` (content `location`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0080 (1.10), XEP-0308, XEP-0428, RFC 5870 |
 

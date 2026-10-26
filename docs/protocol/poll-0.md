@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:poll:0` (elements on a `<message/>`, and a disco feature) |
 | **Status** | Implemented |
 | **Since** | v1.1.5 (reserved in the API since v0.9.9-alpha6; urn:tacky: name since v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/polls.tcl` (send, vote, close, `ParsePoll`, `ParseVote`, `ApplyVote`, `PollOf`), `tacky/xmpp/modules/message.tcl` (Classify's vote verdict, ParseMessage's and ParseCorrection's hooks), `tacky/xmpp/modules/messagestore.tcl` (the `poll` column, `poll_vote`), `tacky/core/storage.tcl` |
+| **Code** | `tacky/xmpp/modules/polls.tcl` (send, vote, close, `ParsePoll`, `ParseVote`, `ApplyVote`, `MergePoll`, `PollNode`, `FallbackBody`), `tacky/xmpp/modules/message.tcl` (ParsePatch's vote verdict, ParseMessage's and ParseCorrection's hooks), `tacky/xmpp/modules/messagestore.tcl` (the `poll` column, `applyVote`, `votesFor`, `poll_view`), `tacky/core/storage.tcl` (`poll_vote`, CONTENT_SQL) |
 | **Disco feature** | `urn:tacky:poll:0` |
 | **Depends on** | RFC 6121, XEP-0308, XEP-0359, XEP-0421 (rooms), XEP-0428, XEP-0334 (`<store/>`) |
 
@@ -130,7 +130,8 @@ fallback body of a poll and nothing of a vote.
   without one is dropped, as a reaction is), the poll is not closed and the
   choices are valid; the last vote per voter (by stamp) wins. A vote whose
   poll is not stored yet (an archive page walked backwards) is kept in
-  `message_patch` and applied when the poll arrives. Under OMEMO, a vote
+  `poll_vote` under the id it named, as a reaction is (at most 500 such per
+  chat), and counts once the poll arrives. Under OMEMO, a vote
   for an encrypted poll is taken only from inside the same encryption.
 - A correction of the poll is taken only from its author (the rule of every
   correction, XEP-0308 and the same encryption and fingerprint for an

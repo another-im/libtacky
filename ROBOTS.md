@@ -572,6 +572,33 @@ tackygram to build against. `tests/client/test_schedule.tcl` plays the
 scheduler; `tests/integration/test_schedule.tcl` needs the server's beam
 (`EJABBERD_MOD_SCHEDULE`).
 
+**Albums, captions and richer content (2026-10-26, for 1.1.5).** The specs
+are /data/another-im/albums-captions-spec.md and content-spec.md with the
+user's answers at their ends; the wire API (schema) and the docs/protocol
+pages were committed first for the app and tackygram. Albums go in
+anotherim-desktop's form in the clear (announcement, per-file source
+messages, caption: AlbumAnnouncement, SendAttachTail), the one-message form
+only scheduled and still read; encrypted ones go file by file, the caption
+attached to the last (no encrypted album, no grouping marker). Our media
+row's caption and sources wait in the row's `attach` dict until its message
+is out (a room: its reflection, HandleConfirmation; a connect:
+FlushAttachTails). A caption is a row of its own (`attach_to`) folded into
+the media row by `attached_ts` (FoldCaption, OnInserted, AttachAuthorOk);
+folded rows are hidden by `attached_ts=0` in the page, unread, chat-list
+and tail queries and by `get ids`, so every emitter of a row guards an empty
+answer and EmitMessagePatch/EmitRetracted redirect a caption to its media
+row. Late sources wait in message_patch (kind `sources`, the table rebuilt
+in place for its CHECK). The content kinds live in modules/content.tcl
+(pure procs), polls.tcl and new chat_message columns (`poll contact dice
+spans`, CONTENT_COLUMNS); `send` and `edit` take an internal `-content`
+{nodes columns outside}; a correction carries columns (ParseCorrection) and
+`norevision` for a live move or a poll's state. Votes are never rows:
+poll_vote, counted at read time by poll_view. Service messages are notice
+rows taken only from the chat's own JID. XEP-0394 marks share the spans
+column and are drawn by styling::marked_blocks. urn:tacky:push-hint:0's
+`<no-push/>` (anotherim-server's mod_apush) goes beside the envelope.
+Suites: test_album.tcl, test_caption.tcl, test_content.tcl.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt

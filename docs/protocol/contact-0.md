@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:contact:0` (an element on a `<message/>`, and a disco feature) |
 | **Status** | Implemented |
 | **Since** | v1.1.5 (reserved in the API since v0.9.9-alpha6; urn:tacky: name since v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`ContactNode`, `ContactBody`, `ParseContact`), `tacky/xmpp/modules/message.tcl` (`send_contact`, ParseMessage's hook), `tacky/xmpp/modules/messagestore.tcl` (RowToDict: content `contact`); schema: `message send_contact`, `MessageContent` `contact` |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::contact_node`, `contact_body`, `contact_card`, `parse_contact`), `tacky/xmpp/modules/message.tcl` (`send_contact`, ParseMessage's hook), `tacky/xmpp/modules/messagestore.tcl` (RowToDict: content `contact`); schema: `message send_contact`, `MessageContent` `contact` |
 | **Disco feature** | `urn:tacky:contact:0`: this client reads cards |
 | **Depends on** | RFC 6121, RFC 5122 (the `xmpp:` URI of the fallback), XEP-0428 |
 
