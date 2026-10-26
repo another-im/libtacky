@@ -17,6 +17,12 @@
 #     that does not read, or is served under an item id its hash does not
 #     make, is left out), with `uri` its URI there and `held`. A service or
 #     node that is not there is the empty list; another refusal the error.
+#     Since 1.1.5 the node must be the server's: where its meta-data names
+#     owners (ejabberd), each is the service's domain, a component under
+#     it, or an admin address the domain lists (XEP-0157), and its
+#     publish_model is not open; else the list is empty. A deployment lets
+#     an admin (or its gateway) make the node before any user can, or
+#     lists that admin in its admin-addresses.
 #     Nothing is cached: each call reads the node (-refresh changes
 #     nothing). An admin publishes to it with `tackyd stickers publish`
 #     (tacky/programs/stickers.tcl).
@@ -320,7 +326,108 @@ snit::type tacky_stickers {
             lappend seen $itemId
             lappend out [PackView $info [StickerPackUri $service $NS $itemId] [$self HeldVerified $itemId]]
         }
+        if {![llength $out]} {
+            Answer $command $out
+            return
+        }
+        # Whose node it is, before anything of it is listed (CatalogueOwners).
+        $client iq request -type get -to $service \
+            -payload [j query -ns http://jabber.org/protocol/disco#info -node $NS] \
+            -command [mymethod OnCatalogueMeta $service $out $command]
+    }
+
+    # The catalogue is the server's: a node any local user could make first
+    # (ejabberd's `pubsub_createnode: allow: local`) is theirs, and was
+    # listed to every user as the server's (the audit of 2026-10-26 #17).
+    # Where the node's meta-data (XEP-0060 5.4) names its owners, as
+    # ejabberd's does, each must be the server's (CatalogueOwnerOk): the
+    # service's domain or a component under it (a gateway, the pubsub
+    # service) as such, else an admin address the domain lists (XEP-0157
+    # admin-addresses); and its publish_model must not be open. A node
+    # that fails is listed as no catalogue at all. Where the meta-data
+    # names none (Prosody's, whose nodes only admins make by default), or
+    # cannot be read, the node is taken as the server's.
+    method OnCatalogueMeta {service out command stanza} {
+        set owners {}
+        set model ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach x [xsearch $stanza query x -ns jabber:x:data] {
+                if {[lindex [FormValues $x FORM_TYPE] 0] ne "http://jabber.org/protocol/pubsub#meta-data"} continue
+                set owners [FormValues $x pubsub#owner]
+                set model [lindex [FormValues $x pubsub#publish_model] 0]
+            }
+        }
+        if {![llength $owners]} {
+            Answer $command $out
+            return
+        }
+        set domain [CatalogueDomain $service]
+        if {$model eq "open"} {
+            jlog warn "stickers: the catalogue node on $service lets anyone publish (publish_model open); not listed"
+            Answer $command {}
+            return
+        }
+        set others [lmap o $owners {
+            if {[CatalogueOwnerOk $o $domain {}]} continue
+            set o
+        }]
+        if {![llength $others]} {
+            Answer $command $out
+            return
+        }
+        $client iq request -type get -to $domain \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnCatalogueAdmins $service $domain $others $out $command]
+    }
+
+    method OnCatalogueAdmins {service domain others out command stanza} {
+        set admins {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach x [xsearch $stanza query x -ns jabber:x:data] {
+                if {[lindex [FormValues $x FORM_TYPE] 0] ne "http://jabber.org/network/serverinfo"} continue
+                foreach a [FormValues $x admin-addresses] {
+                    if {[regexp -nocase {^xmpp:([^?#]+)} $a -> who]
+                            && ![catch {jid norm [jid bare $who]} who]} {
+                        lappend admins $who
+                    }
+                }
+            }
+        }
+        foreach o $others {
+            if {![CatalogueOwnerOk $o $domain $admins]} {
+                jlog warn "stickers: the catalogue node on $service is owned by $o, who is none of $domain's admins; not listed"
+                Answer $command {}
+                return
+            }
+        }
         Answer $command $out
+    }
+
+    # The domain a catalogue service is the server's of: pubsub.example.org's
+    # example.org (its first label off), a bare domain's itself.
+    proc CatalogueDomain {service} {
+        set d [jid domain $service]
+        set parts [split $d .]
+        expr {[llength $parts] > 2 ? [join [lrange $parts 1 end] .] : $d}
+    }
+
+    # Whether $owner may own the catalogue of $domain: the domain or a
+    # component under it (no localpart), or one of $admins.
+    proc CatalogueOwnerOk {owner domain admins} {
+        if {[catch {jid norm [jid bare $owner]} o] || $o eq ""} { return 0 }
+        set domain [string tolower $domain]
+        if {[jid username $o] eq ""} {
+            return [expr {$o eq $domain || [string match *.$domain $o]}]
+        }
+        expr {$o in $admins}
+    }
+
+    # The values of field $var in data form $x, as a list; {} when absent.
+    proc FormValues {x var} {
+        foreach f [xsearch $x field] {
+            if {[xsearch $f -get @var] eq $var} { return [xsearch $f value -gather body] }
+        }
+        return {}
     }
 
     # Verify, keep, publish (unless restricted) and announce a pack fetched

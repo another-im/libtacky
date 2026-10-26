@@ -311,7 +311,15 @@ ${SCHEDULE_YAML}
   mod_caps: {}
   mod_carboncopy: {}
   mod_client_state: {}
-  mod_disco: {}
+  # XEP-0157: romeo is the admin a client trusts with the sticker
+  # catalogue node he makes (stickers.tcl, the audit of 2026-10-26 #17).
+  mod_disco:
+    server_info:
+      -
+        modules: all
+        name: admin-addresses
+        urls:
+          - "xmpp:romeo@${DOMAIN}"
   mod_http_api: {}
   # MUC/Sub (urn:xmpp:mucsub:0, test_mucsub.tcl) puts a subscribed room's
   # messages in the subscriber's own archive. default: always archives

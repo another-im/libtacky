@@ -9453,7 +9453,7 @@
         },
         "catalogue": {
           "kind": "request",
-          "doc": "The public sticker packs: the items of node urn:xmpp:stickers:0 on a pubsub service, by default pubsub.<the account's domain>, each read as import_pack reads a pack (one that does not read, or that is served under an item id its hash does not make, is left out), with `uri` its item's URI there and `held` whether the account holds it. A service or node that is not there (item-not-found, service-unavailable, remote-server-not-found, feature-not-implemented) is the empty list; any other refusal is the error. Nothing is cached: every call reads the node.",
+          "doc": "The public sticker packs: the items of node urn:xmpp:stickers:0 on a pubsub service, by default pubsub.<the account's domain>, each read as import_pack reads a pack (one that does not read, or that is served under an item id its hash does not make, is left out), with `uri` its item's URI there and `held` whether the account holds it. A service or node that is not there (item-not-found, service-unavailable, remote-server-not-found, feature-not-implemented) is the empty list; any other refusal is the error. Since 1.1.5 the node must be the server's: where its XEP-0060 meta-data names owners (ejabberd's does), each must be the service's domain, a component under it or an admin address the domain lists (XEP-0157 admin-addresses), and its publish_model must not be open, else the list is empty (a node a local user made first is theirs, not the server's). Nothing is cached: every call reads the node.",
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

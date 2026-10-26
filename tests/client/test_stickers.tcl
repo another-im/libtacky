@@ -751,6 +751,51 @@ proc st_sticker_msg {from id attrs {type chat} {extra {}}} {
         uplevel 1 $extra
     }
 }
+# Answer the catalogue node's disco#info (its XEP-0060 meta-data): $owners
+# the pubsub#owner values ({} for no such field, as Prosody's), $model the
+# publish_model; and, when $admins is given, the domain's disco#info after
+# it with those as XEP-0157 admin-addresses.
+proc st_answer_meta {{owners {}} {model publishers} {admins NONE}} {
+    set iq ""
+    foreach st [lreverse [$::_client conn get_written]] {
+        if {[dict get $st tag] eq "iq"
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info -get @node] eq "urn:xmpp:stickers:0"} {
+            set iq $st
+            break
+        }
+    }
+    set ::st_meta [list $owners $model]
+    st_answer $iq result {
+        j query -ns http://jabber.org/protocol/disco#info -node urn:xmpp:stickers:0 {
+            j identity -category pubsub -type leaf
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#meta-data }
+                if {[llength [lindex $::st_meta 0]]} {
+                    j field -var pubsub#owner { foreach o [lindex $::st_meta 0] { j value -body $o } }
+                }
+                j field -var pubsub#publish_model { j value -body [lindex $::st_meta 1] }
+            }
+        }
+    }
+    if {$admins eq "NONE"} return
+    set ::st_admins $admins
+    foreach st [lreverse [$::_client conn get_written]] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq "test.example.com"
+                && [llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} {
+            st_answer $st result {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category server -type im
+                    j x -ns jabber:x:data -type result {
+                        j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/network/serverinfo }
+                        j field -var admin-addresses { foreach a $::st_admins { j value -body $a } }
+                    }
+                }
+            }
+            return
+        }
+    }
+}
+
 proc st_uri {jid item {node urn:xmpp:stickers:0}} {
     StickerPackUri $jid $node $item
 }
@@ -926,6 +971,7 @@ test stickers-catalogue-lists-the-services-packs {catalogue reads urn:xmpp:stick
                 }
             }
         }
+        st_answer_meta
         lassign $::st_r ok packs
         set json [::tacky::core::wire::jsonify convert stickers/catalogue $packs]
         list [xsearch $get -get @to] [xsearch $get pubsub items -get @node] $ok \
@@ -954,6 +1000,7 @@ test stickers-a-forged-pack-under-a-real-id-is-kept-unheld-and-unpublished \
                 j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
             }
         }
+        st_answer_meta pubsub.test.example.com
         set heldBefore [dict get [lindex $::st_r 1 0] held]
         st_call $::_client stickers import_pack -acc $acc \
             -uri "xmpp:pubsub.test.example.com?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $::XEP_ID]"
@@ -969,6 +1016,33 @@ test stickers-a-forged-pack-under-a-real-id-is-kept-unheld-and-unpublished \
             [dict get [lindex [tacky stickers packs -acc $acc] 0] name] \
             [$::_client stickers HeldVerified $::XEP_ID]
     } -result {1 0 0 1 {Marsey the Cat} {Marsey the Cat} 1}
+
+test stickers-catalogue-is-the-servers-or-nothing \
+    {where the node's meta-data names its owners each must be the domain, a component under it or one of the domain's XEP-0157 admin addresses, and anyone-may-publish is refused; a node squatted by a local user, or owned by another server's user, lists nothing; meta-data naming no owner (Prosody) lists as before (the audit of 2026-10-26 #17)} \
+    {*}$common -body {
+        set out {}
+        foreach {owners model admins} {
+            {} publishers NONE
+            telegram.test.example.com publishers NONE
+            {pubsub.test.example.com test.example.com} publishers NONE
+            mallory@test.example.com publishers {xmpp:admin@test.example.com}
+            admin@test.example.com publishers {xmpp:admin@test.example.com mailto:x@y}
+            {telegram.test.example.com admin@test.example.com} publishers {xmpp:admin@test.example.com}
+            telegram.test.example.com open NONE
+            telegram.evil.example publishers {}
+            admin@test.example.com publishers {}
+        } {
+            st_call $::_client stickers catalogue -acc $acc
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                }
+            }
+            st_answer_meta $owners $model $admins
+            lappend out [lindex $::st_r 0] [llength [lindex $::st_r 1]]
+        }
+        set out
+    } -result {ok 1 ok 1 ok 1 ok 0 ok 1 ok 1 ok 0 ok 0 ok 0}
 
 test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
     {*}$common -body {
