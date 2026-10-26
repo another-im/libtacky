@@ -560,8 +560,12 @@ never inside an envelope (omemo.tcl SERVER_SIDE), added by WriteOrFail to
 every stanza of a row with `silent` 1, read in Classify off the stanza as
 it came; XEP-0334's proposed `<no-notify/>` is read, never written.
 Scheduled is `urn:tacky:schedule:0` (schedule-0.md), the module
-`schedule.tcl`: the scheduler is the chat's domain when its disco#info says
-so (a gateway), else the account's server (whose disco#info is caps'
+`schedule.tcl`: the scheduler is the chat's domain only when the account is
+registered with it (roster to/both) and its disco#info names a gateway
+identity and the feature (`Registered`, `Trusted`; the audit of 2026-10-26
+#1: any federated domain could otherwise hold, drop or plant our scheduled
+messages and feed its payloads to OMEMO as our own device's), else the
+account's server (whose disco#info is caps'
 answer; the suites that answer "the newest disco#info to the domain"
 depend on that); a send with `-at` is built as any send and handed to
 `schedule Hold`/`HoldFiles` instead of the stream, its row in
@@ -569,7 +573,12 @@ depend on that); a send with `-at` is built as any send and handed to
 comes through Classify, which asks `schedule Released` by origin-id before
 decrypting (omemo.tcl's OnMessage hands a live copy of ours naming a held
 row to message.tcl undecrypted: our own echo is otherwise dropped, and our
-other devices already spent the key decrypting the listed payload).
+other devices read the listed payload). A listed payload is read by
+`omemo decryptListed` alone, on copies of the session and keys (`Peek`),
+never through Unwrap: no server delivered it, so it must move no OMEMO
+state. A submit left waiting is resubmitted only after its chat's list
+answered (origin-id match), and a row gone from a list is kept `released`,
+never deleted, unless a `cancelled` headline or our own cancel says so.
 RetrySend's rebuild of a row is `RowParts`, which `ScheduledWire` shares.
 The two specs were committed first, for the server's `mod_schedule` and
 tackygram to build against. `tests/client/test_schedule.tcl` plays the
