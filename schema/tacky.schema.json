@@ -9737,7 +9737,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "deviceKey": {"type": "base64", "required": false, "doc": "A device key to add in the same step."},
-            "mainDeviceKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. K2 to bind the main tier's PIN slot to (split store)."},
+            "mainDeviceKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. K2 to bind the main tier's PIN slot to; a split store refuses set_pin without it (since 1.1.5), so a PIN alone never opens data.keys."},
             "pin": {"type": "string", "required": true, "doc": "The new PIN."}
           },
           "reply": "string"
@@ -9748,10 +9748,10 @@
           "since": "1.0.4",
           "args": {
             "deviceKey": {"type": "base64", "required": false, "doc": "The device key the call tier's PIN slot is bound to (K1), to check pin with; goes with pin."},
-            "mainDeviceKey": {"type": "base64", "required": false, "doc": "K2 to bind the main tier's PIN slot to; goes with pin."},
+            "mainDeviceKey": {"type": "base64", "required": false, "doc": "K2 to bind the main tier's PIN slot to; goes with pin, which is refused without it (since 1.1.5)."},
             "mainKey": {"type": "base64", "required": false, "doc": "The 32-byte presence key K2, for the main tier's device slot."},
             "passphrase": {"type": "string", "required": false, "doc": "The store's passphrase, checked against the call keyring, for the main tier's passphrase slot."},
-            "pin": {"type": "string", "required": false, "doc": "The store's PIN, checked against the call keyring, for the main tier's PIN slot (bound to mainDeviceKey when given)."}
+            "pin": {"type": "string", "required": false, "doc": "The store's PIN, checked against the call keyring, for the main tier's PIN slot, bound to mainDeviceKey."}
           },
           "reply": "string"
         },

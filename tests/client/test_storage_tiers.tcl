@@ -189,12 +189,13 @@ test storage-tiers-split-checks-the-call-secrets-before-writing-anything \
         lappend results [catch {t storage split -mainKey short} err] $err
         t storage set_device_key -key $tierstest_k1
         lappend results [catch {t storage split -pin 1234 -mainKey $tierstest_k1} err] $err
+        lappend results [catch {t storage split -pin 1234 -mainKey $tierstest_k2} err] $err
         lappend results keys=[file exists [file join $cfg data.keys]] \
             stage=[file exists [file join $cfg .storage-migrate]] \
             aps=[tierstest_opens [file join $data foo@example.com.aps] $dek] \
             [t storage status] [dict get [t storage info] split]
         # The right PIN splits, and a second split is refused.
-        t storage split -pin 1234 -mainKey $tierstest_k2
+        t storage split -pin 1234 -mainKey $tierstest_k2 -mainDeviceKey $tierstest_k2
         lappend results split=[dict get [t storage info] split] \
             mainSlots=[dict get [t storage info] mainSlots]
         lappend results [catch {t storage split -pin 1234 -mainKey $tierstest_k2} err] $err
@@ -204,6 +205,7 @@ test storage-tiers-split-checks-the-call-secrets-before-writing-anything \
         1 {split needs at least one of -passphrase, -pin or -mainKey} \
         1 {mainKey must be exactly 32 bytes} \
         1 {mainKey must not be the key that opens the call tier} \
+        1 {a split needs -mainDeviceKey for the main PIN slot} \
         keys=0 stage=0 aps=opens unlocked 0 split=1 {mainSlots=pin device} \
         1 {storage is already split}]
 
@@ -314,6 +316,35 @@ test storage-tiers-pin-with-both-device-keys-opens-both-tiers-at-once \
         set results
     } -result [list hardware=pin mainHardware=pin unlocked row=hello \
         {events={<Unlocked> -tier main}}]
+
+# A split store's main PIN slot is bound to K2: set_pin without
+# -mainDeviceKey (a "change PIN" screen of a host not holding K2 then) is
+# refused before either keyring is written, and the bound slot stays, so a
+# copy of data.keys never opens to the six digits alone (the audit of
+# 2026-10-26 #11).
+test storage-tiers-set-pin-without-the-main-device-key-is-refused-on-a-split-store \
+    {set_pin -pin N -deviceKey K1 on a split store is refused, writes neither keyring, and data.keys' PIN slot still needs K2} \
+    -setup {
+        tierstest_stub_tacky
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_create $cfg $data $cache
+        t storage encrypt -pin 1234
+        tierstest_populate ::t $data
+        t storage set_pin -pin 1234 -deviceKey $tierstest_k1
+        t storage split -pin 1234 -deviceKey $tierstest_k1 -mainKey $tierstest_k2 \
+            -mainDeviceKey $tierstest_k2
+    } {*}$tierstest_common -body {
+        set callKeys [file join $cfg accounts.db.keys]
+        set mainKeys [file join $cfg data.keys]
+        set before [list [file mtime $callKeys] [file size $callKeys] [file size $mainKeys]]
+        set r [catch {t storage set_pin -pin 999999 -deviceKey $tierstest_k1} err]
+        list $r $err \
+            [expr {[list [file mtime $callKeys] [file size $callKeys] [file size $mainKeys]] eq $before}] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin secret 1234]}] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin secret 999999]}] \
+            [expr {[dict get [::tacky::core::keyring::unwrap $mainKeys \
+                [dict create kind pin_device secret 1234 device $tierstest_k2]] dek] ne ""}]
+    } -result {1 {a split store needs -mainDeviceKey for its main PIN slot} 1 1 1 1}
 
 test storage-tiers-a-wrong-main-secret-leaves-the-store-in-call \
     {a wrong main-tier secret fails the unlock in the usual words with the call tier open; from call, a request without one is refused} \
@@ -619,7 +650,7 @@ test storage-tiers-autolock-is-vouched-in-both-keyrings \
         tierstest_create $cfg $data $cache
         t storage encrypt -pin 1234
         tierstest_populate ::t $data
-        t storage split -pin 1234 -mainKey $tierstest_k2
+        t storage split -pin 1234 -mainKey $tierstest_k2 -mainDeviceKey $tierstest_k2
     } {*}$tierstest_common -body {
         set results {}
         set callKeys [file join $cfg accounts.db.keys]
@@ -688,7 +719,7 @@ test storage-tiers-a-pin-slot-change-moves-both-delays \
         set results {}
         set mainKeys [file join $cfg data.keys]
         lappend results [dict get [t storage info] autolock]
-        t storage set_pin -pin 1234
+        t storage set_pin -pin 1234 -mainDeviceKey $tierstest_k2
         set info [t storage info]
         lappend results [dict get $info autolock] [dict get $info autolockVerified] \
             [dict get [::tacky::core::keyring::info $mainKeys] autolock]

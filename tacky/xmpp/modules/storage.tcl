@@ -1306,9 +1306,11 @@ snit::type tacky_storage {
     # slot bound to -deviceKey (K1) as before, data.keys' bound to
     # -mainDeviceKey (K2), the key only the person's presence releases, so
     # the PIN opens the archives only together with the person. Without
-    # -mainDeviceKey the main slot is the PIN alone -- allowed, so a host
-    # that knows nothing of the tiers can still set a PIN that opens both,
-    # though a host holding K2 always passes it.
+    # -mainDeviceKey it is refused there: the main slot would be the PIN
+    # alone, replacing the bound one, and a copy of data.keys would open to
+    # a million offline guesses with neither K2 nor the person, which is
+    # what the split is for (the audit of 2026-10-26 #11; HealMainSlots
+    # never adds such a slot either). A store not split takes it as before.
     tackymethod set_pin {args} {
         $self RequireUnlocked
         set pin [dict get $args -pin]
@@ -1333,6 +1335,9 @@ snit::type tacky_storage {
             }
         }
         set split [$self IsSplit]
+        if {$split && $mainDevice eq ""} {
+            error "a split store needs -mainDeviceKey for its main PIN slot"
+        }
         if {$split && [$self IsCallKey $mainDevice $device]} {
             error "mainDeviceKey must not be the key that opens the call tier"
         }
@@ -1759,9 +1764,11 @@ snit::type tacky_storage {
     #
     #   -passphrase P        data.keys' passphrase slot; P must open the
     #                        call keyring's (it is the same passphrase)
-    #   -pin N               data.keys' pin slot, bound to -mainDeviceKey
-    #                        when given; N must open the call keyring's pin
-    #                        slot, with -deviceKey (K1) when that is bound
+    #   -pin N               data.keys' pin slot, bound to -mainDeviceKey,
+    #                        which it needs (an unbound main PIN slot opens
+    #                        the archives to six digits alone; since 1.1.5);
+    #                        N must open the call keyring's pin slot, with
+    #                        -deviceKey (K1) when that is bound
     #   -mainKey K2          data.keys' device slot
     #
     # At least one main slot, or nothing would open the archives. Every
@@ -1833,6 +1840,9 @@ snit::type tacky_storage {
         }
         if {$pin ne "" && [$self IsCallKey $mainDeviceKey $deviceKey]} {
             error "mainDeviceKey must not be the key that opens the call tier"
+        }
+        if {$pin ne "" && $mainDeviceKey eq ""} {
+            error "a split needs -mainDeviceKey for the main PIN slot"
         }
         set dek $Dek
         $self FinishMigration split dek $dek unlocked [dict create slots $slots]
