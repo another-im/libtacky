@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# sharded.sh -- the integration suites over several rigs at once: for each
+# server named, SHARDS rigs of it (the server, the OMEMO echo bot and the
+# suites' image, each rig on its own ports and with its own containers), the
+# suites split between them by their earlier times, the results merged.
+#
+#   tests/servers/sharded.sh [-n SHARDS] [-base PORT_BASE] server... [-- pattern...]
+#
+#   server     prosody, ejabberd or mongooseim (with_<server>.sh)
+#   -n         rigs per server (default $SHARDS, else 3)
+#   -base      the first port block (default $PORT_BASE, else 20000): rig i
+#              of the run (counted over all servers) takes the thousand
+#              ports from PORT_BASE + 1000*i, its client port at +222, HTTP
+#              at +280 and the component listener at +347 (and so, by the
+#              launchers' own offsets, ejabberd's Erlang distribution port at
+#              +210, its uploads at +443 and its XEP-0065 proxy at +777)
+#   pattern    the suites, as tests/run.tcl takes them (default: all)
+#
+# Why it is the same check as one rig: the suites run one at a time on each
+# rig (run.tcl -integration), because they share the server's accounts and
+# PEP nodes; a rig is its own server, so N rigs share nothing and every suite
+# still runs alone on a server of its own, exactly once. tests/run.tcl -plan
+# splits them (longest first, each to the least loaded rig) by the times
+# _build/suite-times.tsv holds from earlier runs, one set per server.
+#
+# The logs: _build/shards/<server>-<i>.log, the whole of each rig's output
+# (SHARD_OUT names another directory). The exit status is 0 only when every
+# rig's was. RUN_TCL_ARGS adds options to every rig's run.tcl (-slowest 20,
+# say). Prosody's community modules are cached in PROSODY_MODULES_CACHE,
+# by default _build/prosody-cache (the launcher's /tmp default may belong to
+# another user); each rig unpacks them into a directory of its own.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+cd "$root"
+
+shards=${SHARDS:-3}
+base=${PORT_BASE:-20000}
+out=${SHARD_OUT:-$root/_build/shards}
+servers=()
+patterns=()
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -n)    shards=$2; shift 2 ;;
+    -base) base=$2; shift 2 ;;
+    --)    shift; patterns=("$@"); break ;;
+    prosody|ejabberd|mongooseim) servers+=("$1"); shift ;;
+    *) echo "sharded.sh: unknown argument $1 (servers: prosody ejabberd mongooseim)" >&2; exit 2 ;;
+  esac
+done
+[ "${#servers[@]}" -gt 0 ] || { echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] server... [-- pattern...]" >&2; exit 2; }
+case $shards in ''|*[!0-9]*|0) echo "sharded.sh: -n wants a positive count" >&2; exit 2 ;; esac
+export PROSODY_MODULES_CACHE="${PROSODY_MODULES_CACHE:-$root/_build/prosody-cache}"
+read -r -a run_args <<< "${RUN_TCL_ARGS-}"
+
+mkdir -p "$out"
+rm -f "$out"/*.log "$out"/*.plan
+
+# run.tcl's name for a server (its per-server constraints and times).
+server_name() { case $1 in mongooseim) echo mongoose ;; *) echo "$1" ;; esac; }
+
+# The plan: one line of suites per rig, in the image (run.tcl needs only tclsh).
+for s in "${servers[@]}"; do
+  LIBTACKY_RUN_ARGS="-e XMPP_SERVER=$(server_name "$s")${SUITE_TIMES:+ -e SUITE_TIMES=$SUITE_TIMES}" \
+    docker/run.sh tclsh9.0 tests/run.tcl -integration -plan "$shards" \
+      ${patterns[@]+"${patterns[@]}"} > "$out/$s.plan"
+done
+
+pids=() logs=()
+i=0
+for s in "${servers[@]}"; do
+  k=0
+  while IFS= read -r suites || [ -n "$suites" ]; do
+    k=$((k + 1))
+    block=$((base + 1000 * i))
+    i=$((i + 1))
+    [ -n "$suites" ] || continue
+    log="$out/$s-$k.log"
+    logs+=("$log")
+    read -r -a list <<< "$suites"
+    echo ">>> $s rig $k of $shards on $((block + 222)): ${#list[@]} suites -> $log"
+    XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
+    XMPP_COMPONENT_PORT=$((block + 347)) \
+      "tests/servers/with_$s.sh" tests/servers/omemo-bot/with_bot.sh \
+      tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v \
+      ${run_args[@]+"${run_args[@]}"} -integration "${list[@]}" \
+      > "$log" 2>&1 < /dev/null &
+    pids+=($!)
+  done < "$out/$s.plan"
+done
+
+status=0
+for n in "${!pids[@]}"; do
+  if ! wait "${pids[$n]}"; then
+    status=1
+    echo ">>> FAILED: ${logs[$n]} (exit status nonzero)"
+  fi
+done
+
+# The merged report: each rig's per-suite lines, then the sums.
+for s in "${servers[@]}"; do
+  echo ""
+  echo "=== $s: ${shards} rigs"
+  set -- "$out/$s"-*.log
+  [ -e "$1" ] || { echo "  no rig ran"; continue; }
+  grep -hE '^test_[^ ]+\.tcl +[0-9]+ tests' "$@" | sort || true
+  awk '
+    /^suites +[0-9]+ found/ { found += $2; broken += $4 }
+    /^total +[0-9]+$/   { total += $2 }
+    /^passed +[0-9]+$/  { passed += $2 }
+    /^failed +[0-9]+$/  { failed += $2 }
+    /^skipped +[0-9]+$/ { skipped += $2 }
+    END {
+      printf "\nsuites  %d found, %d would not load\ntotal   %d\npassed  %d\nfailed  %d\nskipped %d\n",
+             found, broken, total, passed, failed, skipped
+    }' "$@"
+  # With RUN_TCL_ARGS=-slowest N: the slowest tests over every rig.
+  if grep -qh '^slowest tests:' "$@"; then
+    echo ""
+    echo "slowest tests:"
+    grep -hE '^ +[0-9]+\.[0-9] s  test_' "$@" | sort -rn | head -n 20
+  fi
+  for f in "$@"; do
+    if grep -qE '^suites (with failures|that would not load):' "$f"; then
+      echo ""
+      echo "--- $(basename "$f"):"
+      # run.tcl's two lists: the header and its indented lines only (the
+      # bot's log follows a failing run).
+      awk '/^suites (with failures|that would not load):$/ { on = 1; print; next }
+           on && /^  / { print; next }
+           { on = 0 }' "$f"
+    fi
+  done
+done
+exit $status

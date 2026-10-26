@@ -1399,6 +1399,18 @@ test-tacky-mongooseim: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && $(MONGOOSEIM_PORTS) tests/servers/with_mongooseim.sh \
 		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
+## test-tacky-rigs: the integration suites on Prosody and ejabberd at once,
+##   SHARDS rigs of each (default 3; tests/servers/sharded.sh), every rig its
+##   own server, OMEMO bot and ports (from PORT_BASE, default 20000, a block
+##   of a thousand per rig), the suites split between the rigs of a server by
+##   their earlier times and the results merged. Every suite still runs alone
+##   on a server of its own, once.
+SHARDS    ?= 3
+PORT_BASE ?= 20000
+.PHONY: test-tacky-rigs
+test-tacky-rigs: $(INTEGRATION_TREE)
+	cd $(TACKY_DIR) && SHARDS=$(SHARDS) PORT_BASE=$(PORT_BASE) tests/servers/sharded.sh prosody ejabberd
+
 ## test-integration: the integration suites against a server already running
 ##   (every suite stays under tests/,
 ##   `make test` is the ones that need no server, this is the ones that do).

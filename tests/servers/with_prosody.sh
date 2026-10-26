@@ -100,18 +100,22 @@ lib_generate_certs "$TEST_DIR"
 
 # ─── Community modules ───────────────────────────────────────────────────────
 
-# Fetched once and kept (see the header); unpacked afresh each run into the
-# cache's modules/ (the directory mounted), so a new archive replaces it whole.
+# Fetched once and kept (see the header); unpacked afresh each run into this
+# rig's own TEST_DIR (the directory mounted), so a new archive replaces it
+# whole and rigs side by side on one cache (tests/servers/sharded.sh) never
+# unpack over each other's mounted tree: until 2026-10-26 every run emptied
+# and refilled the cache's one modules/ under any other rig still reading it.
+# The download goes to a part file of this shell's own for the same reason.
 mkdir -p "$MODULES_CACHE"
 if [ "${PROSODY_MODULES_REFRESH:-0}" = 1 ] || [ ! -s "$MODULES_CACHE/tip.tar.gz" ]; then
   echo ">>> Fetching prosody-modules: ${MODULES_URL}"
-  curl -fsSL -m 300 -o "$MODULES_CACHE/tip.tar.gz.part" "$MODULES_URL"
-  mv "$MODULES_CACHE/tip.tar.gz.part" "$MODULES_CACHE/tip.tar.gz"
+  curl -fsSL -m 300 -o "$MODULES_CACHE/tip.tar.gz.part.$$" "$MODULES_URL"
+  mv "$MODULES_CACHE/tip.tar.gz.part.$$" "$MODULES_CACHE/tip.tar.gz"
 fi
-rm -rf "$MODULES_CACHE/modules"
-mkdir -p "$MODULES_CACHE/modules"
-tar xzf "$MODULES_CACHE/tip.tar.gz" -C "$MODULES_CACHE/modules" --strip-components=1
-chmod -R a+rX "$MODULES_CACHE/modules"
+MODULES_DIR="${TEST_DIR}/prosody-modules"
+mkdir -p "$MODULES_DIR"
+tar xzf "$MODULES_CACHE/tip.tar.gz" -C "$MODULES_DIR" --strip-components=1
+chmod -R a+rX "$MODULES_DIR"
 OAUTH2_REGISTRATION_KEY=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 
 # ─── Prosody config ──────────────────────────────────────────────────────────
@@ -206,7 +210,7 @@ lib_pull_image "$IMAGE"
   --network host \
   -v "${TEST_DIR}/conf/prosody.cfg.lua":/etc/prosody/prosody.cfg.lua:ro \
   -v "${TEST_DIR}/certs":/etc/prosody/certs:ro \
-  -v "${MODULES_CACHE}/modules":/opt/prosody-modules:ro \
+  -v "${MODULES_DIR}":/opt/prosody-modules:ro \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
