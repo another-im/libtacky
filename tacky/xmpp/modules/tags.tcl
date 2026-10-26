@@ -24,6 +24,18 @@
 #   kind      chat (a contact or a room PM) | muc (a room)
 #   muted     1: only muted chats; 0: only chats that are not muted
 #   unread    1: only chats with unread messages; 0: only chats with none
+#   chats     a list of chat bare JIDs always shown (Telegram's "Included
+#             chats"), whatever the selectors below say
+#   exclude   a list of chat bare JIDs never shown (Telegram's "Excluded
+#             chats"), whatever else holds
+# The criteria come in three kinds (Matches): `exclude`, `accounts`,
+# `muted` and `unread` hold for every chat, a listed one too (Telegram's
+# "exclude muted" and "exclude read" leave out an included chat as well);
+# a chat in `chats` is then shown; any other is shown when the selectors
+# (`groups`, `jid`, `kind`) all hold, and -- with no selector -- only when
+# the tag lists no chats (a tag of three chosen chats is those three, not
+# every chat). Without `chats` and `exclude` this is the plain AND of
+# v1.0.0-beta2.
 # `set` refuses any other key, so a host cannot store a criterion nothing
 # applies; a key another device's newer client wrote is kept as it came and
 # ignored by `match` here, so it survives this device's edits. The rule is
@@ -63,6 +75,7 @@
 #   tacky tags select -id I                  -> ""
 #   tacky tags set ?-id I? -name N -filter F -> the Tag
 #   tacky tags remove -id I                  -> ""
+#   tacky tags order -ids L                  -> list of Tag
 #   tacky tags match -id I ?-acc A?          -> list of {acc A jid J}
 # Event:
 #   tags <Changed> -tags {...} -active I     the list or the active tag moved
@@ -80,8 +93,12 @@ snit::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts groups jid kind muted unread}
-    typevariable LIST_KEYS {accounts groups}
+    typevariable FILTER_KEYS {accounts chats exclude groups jid kind muted unread}
+    # The list criteria and the element each value is written as.
+    typevariable LIST_KEYS {accounts account chats chat exclude exclude groups group}
+    # The criteria that pick chats; with none of them a tag that lists
+    # chats shows those alone.
+    typevariable SELECTOR_KEYS {groups jid kind}
 
     variable backend
     # The custom tags, each {id I name N filter F}, as made.
@@ -207,6 +224,33 @@ snit::type tacky_tags {
         return ""
     }
 
+    # Put the custom tags in the order of $ids (built-ins stay first and are
+    # not named); a custom tag $ids leaves out keeps its place after the
+    # named ones, in the order it had. An id that is no custom tag is
+    # refused. Synced as any other change.
+    tackymethod order {args} {
+        if {![dict exists $args -ids]} { error "tags order needs -ids" }
+        set ids [dict get $args -ids]
+        set seen {}
+        set out {}
+        foreach id $ids {
+            if {[IsBuiltin $id]} { error "a built-in tag cannot be moved: $id" }
+            set at [$self CustomIndex $id]
+            if {$at < 0} { error "no such tag: $id" }
+            if {$id in $seen} continue
+            lappend seen $id
+            lappend out [lindex $Custom $at]
+        }
+        foreach t $Custom {
+            if {[dict get $t id] ni $seen} { lappend out $t }
+        }
+        if {$out ne $Custom} {
+            set Custom $out
+            $self Changed
+        }
+        return [$self All]
+    }
+
     proc IdArg {verb opts} {
         if {![dict exists $opts -id] || [dict get $opts -id] eq ""} {
             error "tags $verb needs -id"
@@ -270,6 +314,17 @@ snit::type tacky_tags {
                     }
                     if {[llength $groups]} { dict set out groups $groups }
                 }
+                chats - exclude {
+                    set jids {}
+                    foreach a $value {
+                        # A room as the list keys it (?join) is the room.
+                        regsub {\?join$} [string trim $a] {} a
+                        set n [NormJid $a]
+                        if {$n eq ""} { set n [string tolower $a] }
+                        if {$n ne "" && $n ni $jids} { lappend jids $n }
+                    }
+                    if {[llength $jids]} { dict set out $key $jids }
+                }
                 accounts {
                     set accounts {}
                     foreach a $value {
@@ -325,6 +380,11 @@ snit::type tacky_tags {
     # Whether one chat row (a chatlist entry of account $acc) satisfies every
     # criterion of $filter. The one rule, mirrored by the hosts.
     proc Matches {filter acc entry} {
+        regsub {\?join$} [dict get $entry jid] {} bare
+        set bare [string tolower $bare]
+        if {[dict exists $filter exclude] && $bare in [dict get $filter exclude]} {
+            return 0
+        }
         if {[dict exists $filter accounts] && [llength [dict get $filter accounts]]
                 && [NormJid $acc] ni [dict get $filter accounts]} {
             return 0
@@ -333,12 +393,24 @@ snit::type tacky_tags {
             set has [expr {[dict get $entry unread] > 0}]
             if {$has != [AsBool [dict get $filter unread]]} { return 0 }
         }
+        if {[dict exists $filter muted]} {
+            set muted [expr {[dict exists $entry muted] && [AsBool [dict get $entry muted]]}]
+            if {$muted != [AsBool [dict get $filter muted]]} { return 0 }
+        }
+        set listed [expr {[dict exists $filter chats] ? [dict get $filter chats] : {}}]
+        if {$bare in $listed} { return 1 }
+        if {[llength $listed]} {
+            set selectors 0
+            foreach key $SELECTOR_KEYS {
+                if {[dict exists $filter $key] && [dict get $filter $key] ne ""} { incr selectors }
+            }
+            if {!$selectors} { return 0 }
+        }
         if {[dict exists $filter kind] && [dict get $filter kind] ne ""
                 && [dict get $entry kind] ne [dict get $filter kind]} {
             return 0
         }
         if {[dict exists $filter jid] && [dict get $filter jid] ne ""} {
-            regsub {\?join$} [dict get $entry jid] {} bare
             if {![string match -nocase [Glob [dict get $filter jid]] $bare]} { return 0 }
         }
         if {[dict exists $filter groups] && [llength [dict get $filter groups]]} {
@@ -348,10 +420,6 @@ snit::type tacky_tags {
                 if {$g in $mine} { set hit 1; break }
             }
             if {!$hit} { return 0 }
-        }
-        if {[dict exists $filter muted]} {
-            set muted [expr {[dict exists $entry muted] && [AsBool [dict get $entry muted]]}]
-            if {$muted != [AsBool [dict get $filter muted]]} { return 0 }
         }
         return 1
     }
@@ -450,8 +518,8 @@ snit::type tacky_tags {
             foreach t $custom {
                 j tag -id [dict get $t id] -name [dict get $t name] {
                     dict for {key value} [dict get $t filter] {
-                        if {$key in $LIST_KEYS} {
-                            set one [string range $key 0 end-1]
+                        if {[dict exists $LIST_KEYS $key]} {
+                            set one [dict get $LIST_KEYS $key]
                             foreach v $value { j $one -body $v }
                         } else {
                             j $key -body $value
@@ -485,6 +553,8 @@ snit::type tacky_tags {
                 switch -- $key {
                     group   { dict lappend filter groups $value }
                     account { dict lappend filter accounts $value }
+                    chat    { dict lappend filter chats $value }
+                    exclude { dict lappend filter exclude $value }
                     default { dict set filter $key $value }
                 }
             }

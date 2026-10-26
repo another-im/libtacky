@@ -1818,11 +1818,13 @@
       }
     },
     "TagFilter": {
-      "doc": "The display filters a tag is made of, each optional and all of them required to hold (AND). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
+      "doc": "The display filters a tag is made of, each optional. `exclude`, `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown; any other is shown when the selectors `groups`, `jid` and `kind` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
       "kind": "object",
       "open": true,
       "fields": {
         "accounts": {"type": "list<jid>", "doc": "Only chats of these accounts (bare JIDs); absent or empty for any account."},
+        "chats": {"type": "list<jid>", "doc": "Chats always shown, whatever the selectors say (Telegram's included chats): bare JIDs, lowercased, a room without its `?join`. A tag with chats and no selector shows these alone. Since 1.1.5; an older version keeps the key and ignores it."},
+        "exclude": {"type": "list<jid>", "doc": "Chats never shown, a chosen one or one the selectors pick (Telegram's excluded chats): bare JIDs, lowercased, a room without its `?join`. Since 1.1.5; an older version keeps the key and ignores it."},
         "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups."},
         "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. Only `*` (any run) and `?` (any one character) are wildcards; every other character, `[`, `]` and `\\` among them, stands for itself."},
         "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
@@ -9914,7 +9916,7 @@
         },
         "list": {
           "kind": "request",
-          "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made.",
+          "doc": "Every tag in the order a host draws them: the three built-in ones first, then the custom ones as made or as `order` put them.",
           "since": "1.0.0-beta2",
           "args": {},
           "reply": "list<Tag>"
@@ -9929,6 +9931,15 @@
           },
           "reply": "list<TagMatch>",
           "notes": "Fails on an id that is no tag."
+        },
+        "order": {
+          "kind": "request",
+          "doc": "Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
+          "since": "1.1.5",
+          "args": {
+            "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
+          },
+          "reply": "list<Tag>"
         },
         "remove": {
           "kind": "request",

@@ -743,3 +743,82 @@ test tags-account-removed-mid-sync {an account removed while its node read is st
         list $before $after [tags_publishes $::_client] [tag_ids] \
             [llength [lsearch -all -glob $::tags_log "*invalid command*"]]
     } -result {2 1 1 {all unread groupchats tphone001} 0}
+
+# -- chosen chats: included and excluded (Telegram's folder editor) -------------
+
+test tags-chats-and-exclude-are-kept-canonical {chats and exclude are lists of bare JIDs, lowercased, a room's ?join and a resource taken off, trimmed and unique} \
+    {*}$tags_env -body {
+        set t [tacky tags set -name X -filter {chats {" Alice@Example.com/phone " alice@example.com room@muc.example.com?join ""} \
+            exclude {Bob@Example.org}}]
+        dict get $t filter
+    } -result {chats {alice@example.com room@muc.example.com} exclude bob@example.org}
+
+test tags-match-chosen-chats-alone {a tag of chosen chats and no selector shows those chats alone, a room by its bare JID; with no chats and no selector it is every chat} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster bob@example.org name Bob
+        tags_bookmark room@muc.example.com
+        set two [dict get [tacky tags set -name T -filter {chats {Bob@example.org room@muc.example.com}}] id]
+        set gone [dict get [tacky tags set -name G -filter {chats {nobody@example.com}}] id]
+        list [tags_match $two] [tags_match $gone]
+    } -result {{bob@example.org room@muc.example.com?join} {}}
+
+test tags-match-chosen-chats-beside-selectors {a chosen chat is shown beside the chats the selectors pick, though it fits none of them} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster bob@example.org name Bob
+        tags_bookmark room@muc.example.com
+        set id [dict get [tacky tags set -name R -filter {kind muc chats {alice@example.com}}] id]
+        tags_match $id
+    } -result {alice@example.com room@muc.example.com?join}
+
+test tags-match-exclude-wins {an excluded chat is never shown, whether the selectors pick it or it is chosen; unread and muted leave out a chosen chat too} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster bob@example.org name Bob
+        tags_roster carol@example.com name Carol
+        tags_message carol@example.com
+        tacky chats mute -acc $acc -jid bob@example.org
+        set privates [dict get [tacky tags set -name P -filter {kind chat exclude {alice@example.com}}] id]
+        set both [dict get [tacky tags set -name B -filter {chats {alice@example.com} exclude {alice@example.com}}] id]
+        set loud [dict get [tacky tags set -name L -filter {chats {alice@example.com bob@example.org} muted 0}] id]
+        set unread [dict get [tacky tags set -name U -filter {chats {alice@example.com carol@example.com} unread 1}] id]
+        set notThem [dict get [tacky tags set -name N -filter {exclude {bob@example.org}}] id]
+        list [tags_match $privates] [tags_match $both] [tags_match $loud] [tags_match $unread] [tags_match $notThem]
+    } -result {{bob@example.org carol@example.com} {} alice@example.com carol@example.com {alice@example.com carol@example.com}}
+
+test tags-chosen-chats-round-trip {chats and exclude are written one <chat/> and <exclude/> per JID, read back so by a fresh module and from another device} \
+    {*}$tags_env -body {
+        tacky tags set -name C -filter {chats {a@example.com b@example.com} exclude {c@example.com}}
+        set xml [tacky setting get -key tags_custom]
+        tacky_tags fresh -owner tacky
+        set filter [dict get [lindex [fresh list] end] filter]
+        fresh destroy
+        list [regexp {<chat>a@example.com</chat><chat>b@example.com</chat><exclude>c@example.com</exclude>} $xml] $filter
+    } -result {1 {chats {a@example.com b@example.com} exclude c@example.com}}
+
+# -- the order of the custom tags ---------------------------------------------
+
+test tags-order-moves-custom-tags {order puts the named custom tags first in the order given, the rest after as they were; says so and keeps it across a restart} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set b [dict get [tacky tags set -name B -filter {}] id]
+        set c [dict get [tacky tags set -name C -filter {}] id]
+        set ::tag_events {}
+        set got [lmap t [tacky tags order -ids [list $c $a]] {dict get $t name}]
+        tacky_tags fresh -owner tacky
+        set kept [lmap t [fresh list] {dict get $t name}]
+        fresh destroy
+        list $got $kept [llength $::tag_events]
+    } -result {{{All chats} Unread {Group chats} C A B} {{All chats} Unread {Group chats} C A B} 1}
+
+test tags-order-refuses-what-it-cannot-move {a built-in or an unknown id is refused and nothing moves; the same order again announces nothing} \
+    {*}$tags_env -body {
+        set a [dict get [tacky tags set -name A -filter {}] id]
+        set b [dict get [tacky tags set -name B -filter {}] id]
+        set ::tag_events {}
+        list [catch {tacky tags order -ids [list all $a]} e1] $e1 \
+            [catch {tacky tags order -ids [list $b tnothere]} e2] $e2 \
+            [catch {tacky tags order} e3] $e3 \
+            [lmap t [tacky tags order -ids [list $a $b]] {dict get $t name}] [llength $::tag_events]
+    } -result {1 {a built-in tag cannot be moved: all} 1 {no such tag: tnothere} 1 {tags order needs -ids} {{All chats} Unread {Group chats} A B} 0}
