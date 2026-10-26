@@ -188,12 +188,12 @@ namespace eval ::test::catchup_int {
         } -result 600
 
     # A brand-new account (no archive position in the store): its first
-    # walk waits for the bookmarks' answer (FirstWalkWaitMs), and until
-    # 2026-10-26 the initial presence went out before it -- Prosody then
-    # handed the session its offline store live, ahead of the walk. The
-    # presence now waits for the walk's first query (client
-    # holdInitialPresence): every missed message is the walk's, none comes
-    # live as a <New>.
+    # walk's page waits for the bookmarks' answer (FirstWalkWaitMs), and
+    # until 2026-10-26 the query waited with it while the initial presence
+    # went out at the bind -- Prosody then handed the session its offline
+    # store live, ahead of the walk. The query now goes at the <Ready>,
+    # ahead of the presence (message.tcl FirstWalk): every missed message
+    # is the walk's, none comes live as a <New>.
     test catchup-int-fresh-account-walk-before-presence \
         {a fresh account whose first walk waits for the bookmarks still asks the archive before its initial presence: the offline backlog comes by the walk, none of it live} \
         -setup {
@@ -236,6 +236,47 @@ namespace eval ::test::catchup_int {
             }
             list $live [expr {$firstQuery ne "" && $firstPresence ne "" && $firstQuery < $firstPresence}] $stored
         } -result {0 1 30}
+
+    # The presence goes in the same turn as the <Ready>, right behind the
+    # query (client.tcl InitialPresence): by the account's <State>
+    # connected both are on the wire, the query first, so the session is
+    # reachable at its bare JID from the first moment a host can act on it.
+    # From 2026-10-26 to 2026-10-27 a fresh account's walk held the
+    # presence until the bookmarks fetch answered, and a call proposed at
+    # connected (test_calls.tcl) went to the archive and never rang on
+    # either rig.
+    test catchup-int-fresh-account-is-available-at-connected \
+        {a fresh account's first query and its initial presence are both written, in that order, by the time its connection says connected} \
+        -setup {
+            set ::tacky_message::FirstWalkWaitMs 3000
+            ::test::catchup_int::setupFresh
+        } -cleanup {
+            ::test::catchup_int::cleanup
+        } -constraints withServer -body {
+            variable ME
+            variable TIMEOUT
+            set c [tacky client $ME]
+            $c conn console_backlog 4000
+            tacky account enable -acc $ME
+            wait_events [list [list conn <State> -acc $ME -state connected]] $TIMEOUT
+            set firstQuery ""
+            set firstPresence ""
+            set i 0
+            foreach e [$c conn console 1] {
+                incr i
+                if {![string match out* [dict get $e dir]]} continue
+                set xml [dict get $e xml]
+                if {$firstQuery eq "" && [string match "*<query*urn:xmpp:mam:2*" $xml]} {
+                    set firstQuery $i
+                }
+                if {$firstPresence eq "" && [string match "<presence*" $xml]
+                        && ![string match "*<presence*to=*" $xml]} {
+                    set firstPresence $i
+                }
+            }
+            list [expr {$firstQuery ne ""}] [expr {$firstPresence ne ""}] \
+                [expr {$firstQuery ne "" && $firstPresence ne "" && $firstQuery < $firstPresence}]
+        } -result {1 1 1}
 
     test catchup-int-backlog-in-big-pages \
         {on ejabberd, which answers 250 a page, the walk takes the 600 missed messages in at most four pages} \
