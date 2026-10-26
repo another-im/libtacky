@@ -640,9 +640,10 @@ snit::type tacky_chatlist {
     # peer's full JID: kind `secret`, the contact's name and presence (peer
     # the bare JID, resource the device), its own last message, unread count,
     # mute, draft, pin and closed state, the OTR state and trust the lock is
-    # drawn from. It is this device's alone: its pin is kept out of the
-    # synced list (PinsItem) and kept through another device's list
-    # (applyRemotePins), and `otr forget` drops pin and close with the row.
+    # drawn from, and whether the peer's key changed unseen. It is this
+    # device's alone: its pin is kept out of the synced list (PinsItem) and
+    # kept through another device's list (applyRemotePins), and `otr
+    # forget` drops pin and close with the row.
 
     method Secret {chatJid} {
         expr {[$client privateChat $chatJid] ne ""}
@@ -682,6 +683,7 @@ snit::type tacky_chatlist {
             set otr [$client otr entryState $chatJid]
             dict set entry otr_state [dict get $otr state]
             dict set entry otr_trust [dict get $otr trust]
+            dict set entry otr_fingerprint_changed [dict get $otr fingerprint_changed]
         }
         if {$tail ne ""} {
             dict set entry last_message $tail
