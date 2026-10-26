@@ -1709,6 +1709,19 @@ snit::type tacky_muc {
               && "urn:xmpp:occupant-id:0" in [dict get $info features]}
     }
 
+    # Whether the room shows every occupant's real JID to every occupant:
+    # its disco#info has answered and lists muc_nonanonymous. A semi-
+    # anonymous room (the servers' default) shows them to moderators
+    # alone, and what a moderator sees there is not ours to repeat to the
+    # room (a mention's jid); a room that has not answered counts as one.
+    method ShowsRealJids {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {![info exists Rooms($roomJid)] && ![info exists SubRooms($roomJid)]} { return 0 }
+        set info [$self InfoOf $roomJid]
+        expr {[dict get $info fetched]
+              && "muc_nonanonymous" in [dict get $info features]}
+    }
+
     # The room's disco#info as a MucRoomInfo: what it is (members-only,
     # non-anonymous, moderated, ...) and what it does. `fetched` is 0 until
     # the room has answered, and then every other field is from its answer.

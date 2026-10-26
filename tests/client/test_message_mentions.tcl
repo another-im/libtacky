@@ -228,11 +228,11 @@ test mentions-explicit-send-names-the-occupant-id-the-caller-gave \
     } -result {{{{3 8 xmpp:room@muc.example.com/Alice}} {{begin 3 end 8 occupantid occ-given}}} {{begin 3 end 8 uri xmpp:room@muc.example.com/Alice occupant_id occ-given kind user}}}
 
 test mentions-explicit-send-resolves-the-occupant-from-the-room \
-    {with no id given, a mention of room/nick names the occupant id of whoever is there where the room vouches for ids, their real JID where it does not and shows it, and nobody (the reference alone) where it shows neither} \
+    {with no id given, a mention of room/nick names the occupant id of whoever is there where the room vouches for ids, their real JID where it does not and is non-anonymous, and nobody (the reference alone) where it shows neither} \
     {*}$common -body {
         mn_join_room room@muc.example.com me
         mn_occupant room@muc.example.com Alice occ-alice alice@example.com/phone
-        mn_join_room plain@muc.example.com me -features {http://jabber.org/protocol/muc}
+        mn_join_room plain@muc.example.com me -features {http://jabber.org/protocol/muc muc_nonanonymous}
         mn_occupant plain@muc.example.com Bob occ-bob bob@example.com/pc
         mn_occupant plain@muc.example.com Carol occ-carol
         tacky message send -acc $acc -chat room@muc.example.com?join -body "hi Alice" \
@@ -243,6 +243,26 @@ test mentions-explicit-send-resolves-the-occupant-from-the-room \
         list [lindex [mn_wire room@muc.example.com] 1] [lindex [mn_wire plain@muc.example.com] 1] \
             [llength [lindex [mn_wire plain@muc.example.com] 0]]
     } -result {{{begin 3 end 8 occupantid occ-alice}} {{begin 3 end 6 jid bob@example.com}} 2}
+
+test mentions-explicit-send-never-repeats-a-real-jid-a-semi-anonymous-room-hides \
+    {in a room that neither vouches for occupant ids nor is non-anonymous (or has not answered its disco#info), a moderator's mention of room/nick carries no jid even though presence showed them the real JID, and a caller's jid beside a room/nick uri is dropped; a bare-JID uri still names its own JID} \
+    {*}$common -body {
+        mn_join_room semi@muc.example.com me -role moderator -features {http://jabber.org/protocol/muc}
+        mn_occupant semi@muc.example.com Bob "" bob@example.com/pc
+        tacky message send -acc $acc -chat semi@muc.example.com?join -body "hi Bob" \
+            -mentions [list [dict create begin 3 end 6 uri xmpp:semi@muc.example.com/Bob]]
+        set a [mn_wire semi@muc.example.com]
+        tacky message send -acc $acc -chat semi@muc.example.com?join -body "hi Bob" \
+            -mentions [list [dict create begin 3 end 6 uri xmpp:semi@muc.example.com/Bob \
+                jid bob@example.com]]
+        set b [mn_wire semi@muc.example.com]
+        tacky message send -acc $acc -chat semi@muc.example.com?join -body "hi Carl" \
+            -mentions [list [dict create begin 3 end 7 uri xmpp:carl@example.com]]
+        set c [lindex [mn_wire semi@muc.example.com] 1]
+        set row [lindex [mn_room_rows semi@muc.example.com] 1]
+        list [lindex $a 1] [llength [lindex $a 0]] [lindex $b 1] $c \
+            [string match *bob@example.com* [dict get $row mentions]]
+    } -result {{} 1 {} {{begin 3 end 7 jid carl@example.com}} 0}
 
 test mentions-explicit-send-everyone-and-a-role \
     {kind everyone goes out as #channel and kind role as the role's group, with no reference and no span unless given; the row's uri is the room's} \
