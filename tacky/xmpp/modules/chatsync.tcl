@@ -132,6 +132,12 @@ snit::type tacky_chatsync {
     typevariable MUTES_KEY chatsync_mutes
     # node -> the account setting its list's stamp is kept under.
     typevariable STAMP_KEYS {urn:tacky:mute:0 chatsync_mutes_ts urn:tacky:pins:0 chatsync_pins_ts}
+    # When the node's list was first found not readable here (seconds), kept
+    # in the account's settings across restarts until a list is read; and
+    # how long changes made here wait for another device to seal the list
+    # to this one before they go up over it (UnreadableWait).
+    typevariable UNREAD_KEYS {urn:tacky:mute:0 chatsync_mutes_unread urn:tacky:pins:0 chatsync_pins_unread}
+    typevariable HELD_WAIT_S 3600
 
     variable client
     # chat_jid -> {muted M mentions N until U}, U "" | never | epoch seconds
@@ -174,6 +180,8 @@ snit::type tacky_chatsync {
     # list was not known: put back over that list once it is, and published.
     variable HeldMutes {}
     variable HeldPins {}
+    # node -> the timer that ends the wait of what is held (UnreadableWait).
+    variable HeldTimers {}
     # 1 when a draft on the server was not readable here this connection.
     variable DraftsUnread 0
     # The pending re-read of what was not readable (after idle); "" for none.
@@ -198,6 +206,7 @@ snit::type tacky_chatsync {
         $client caps addFeature $NS_MUTE+notify
         $client caps addFeature $NS_DRAFT+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Disconnect> [mymethod CancelHeldTimers]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
         $client bus subscribe $self <Settling> [mymethod OnSettling]
@@ -210,6 +219,7 @@ snit::type tacky_chatsync {
 
     destructor {
         after cancel $RereadToken
+        $self CancelHeldTimers
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
         catch {$client pubsub unhandler $NS_PINS}
@@ -290,6 +300,7 @@ snit::type tacky_chatsync {
         dict set NodeState $NS_PINS pending
         after cancel $RereadToken
         set RereadToken ""
+        $self CancelHeldTimers
         $self Read $NS_MUTE OnMuteResult
         $self Read $NS_DRAFT OnDraftResult
         $self Read $NS_PINS OnPinsResult
@@ -427,11 +438,63 @@ snit::type tacky_chatsync {
         expr {![dict exists $NodeState $node] || [dict get $NodeState $node] eq "known"}
     }
 
+    # A list not readable here (sealed by an own device still listed, but not
+    # to this one) holds what changes here until another device seals it
+    # again to this one. One that never does -- the phone the user replaced,
+    # listed for PruneIdleOwn's 90 days -- would hold them for good (the
+    # audit of 2026-10-26 #9): from the first time the node was found so,
+    # kept across restarts, HELD_WAIT_S on the node is taken as known and
+    # what is held goes up over it, merged with the list here. A list read
+    # here ends the wait.
+    method UnreadableWait {node state} {
+        set key [dict get $UNREAD_KEYS $node]
+        if {[dict exists $HeldTimers $node]} {
+            after cancel [dict get $HeldTimers $node]
+            dict unset HeldTimers $node
+        }
+        if {$state eq "known"} {
+            if {[$client setting get -key $key] ne ""} { $client setting set -key $key -value "" }
+            return
+        }
+        if {$state ne "unreadable"} return
+        set now [clock seconds]
+        set since [$client setting get -key $key]
+        if {![string is entier -strict $since] || $since > $now} {
+            set since $now
+            $client setting set -key $key -value $since
+        }
+        set left [expr {$since + $HELD_WAIT_S - $now}]
+        dict set HeldTimers $node [after [expr {max(0, $left) * 1000}] [mymethod HeldWaitOver $node]]
+    }
+
+    method HeldWaitOver {node} {
+        dict unset HeldTimers $node
+        if {[dict getdef $NodeState $node ""] ne "unreadable"} return
+        set held [expr {$node eq $NS_MUTE ? $HeldMutes : $HeldPins}]
+        jlog inform "chatsync: the [expr {$node eq $NS_MUTE ? {mute list} : {pins list}}] on the server\
+            stayed unreadable here; [llength $held] chat(s) changed here go up over it"
+        dict set NodeState $node known
+        if {![llength $held]} return
+        if {$node eq $NS_MUTE} {
+            set HeldMutes {}
+            $self PublishMutes
+        } else {
+            set HeldPins {}
+            $self PublishPins
+        }
+    }
+
+    method CancelHeldTimers {args} {
+        dict for {node tok} $HeldTimers { after cancel $tok }
+        set HeldTimers {}
+    }
+
     # The pins node's list is now known, or not readable here: what changed
     # here meanwhile goes up once it is known (ApplyPinsItem put it back
     # over a list it applied).
     method PinsState {state} {
         dict set NodeState $NS_PINS $state
+        $self UnreadableWait $NS_PINS $state
         if {$state ne "known" || ![llength $HeldPins]} return
         set HeldPins {}
         $self PublishPins
@@ -659,6 +722,12 @@ snit::type tacky_chatsync {
         return $payload
     }
 
+    # Whether this device has an OMEMO identity to seal and check with.
+    method Sealing {} {
+        if {[catch {$client omemo handle} h]} { return 0 }
+        expr {$h ne ""}
+    }
+
     # The stamp of $node's list here, 0 for none; and setting it, kept in
     # the account's settings.
     method StampOf {node} { dict getdef $Stamps $node 0 }
@@ -684,14 +753,25 @@ snit::type tacky_chatsync {
     # "unmute" from before the mute); an equal one is ours, or the same list
     # sealed again for a new device. What carries no stamp -- a list in
     # clear, an item with neither, a purge -- is applied only while no stamp
-    # is kept here: a device that has read or sealed a list has nothing
-    # older to learn from one, and the server can write one of those as it
-    # likes. Either ignored is {skip}; one unstamped is logged.
+    # is kept here and this device has no OMEMO identity: a device that has
+    # read or sealed a list has nothing older to learn from one, one that
+    # seals would sign what it took for every device, and the server can
+    # write one of those as it likes. Either ignored is {skip}; one
+    # unstamped is logged.
     method StatePayloadIn {node itemNode tag what} {
         set enc [expr {$itemNode eq "" ? "" : [::xmpp::client::pte::find $itemNode]}]
         if {$enc eq ""} {
             if {[$self StampOf $node] > 0} {
                 jlog inform "chatsync: $what on the server was ignored: not stamped, and a newer list was read here"
+                return {skip "" 0}
+            }
+            # A device with an OMEMO identity seals its own lists, and the
+            # next change here would seal, stamp and sign whatever it took
+            # in clear for every device: a list in clear, an empty item or
+            # a purge, which the server can write as it likes, is never
+            # taken here, stamp or none (the audit of 2026-10-26 #7).
+            if {[$self Sealing]} {
+                jlog inform "chatsync: $what on the server was ignored: not sealed, and this device seals"
                 return {skip "" 0}
             }
             if {$itemNode eq ""} { return {apply "" 0} }
@@ -754,6 +834,7 @@ snit::type tacky_chatsync {
     # As PinsState, for the mute list.
     method MutesState {state} {
         dict set NodeState $NS_MUTE $state
+        $self UnreadableWait $NS_MUTE $state
         if {$state ne "known" || ![llength $HeldMutes]} return
         set HeldMutes {}
         $self PublishMutes

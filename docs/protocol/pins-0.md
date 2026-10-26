@@ -65,14 +65,16 @@ resolving to its timestamp). The list is kept in the account's settings
 which it becomes, the account setting `chatsync_pins_ts`), and
 `chats <PinnedMessages>` is emitted per chat. As
 with the mute list, a change made before the node's list is known is held
-(`HeldPins`) and goes up over it once known.
+(`HeldPins`) and goes up over it once known, or after the same bounded
+wait as the mute list's (`chatsync_pins_unread`).
 
 Reader (`StatePayloadIn`, `ApplyPinsItem`): the same rules as the
 [mute list](mute-0.md#5-processing), stamp order included (`chatsync_pins_ts`). The remote list replaces the local one,
 held chats excepted; entries whose `jid` is no chat key, and `<message/>`s
 without an `id`, are dropped; an unparseable `at` reads as 0. Every chat
 whose pins moved is told (`<PinnedMessages>`). A purge or delete empties
-the list while no stamp is kept here.
+the list while no stamp is kept here, and, like a list in clear, never on a
+device with an OMEMO identity.
 
 ## 6. Business rules
 

@@ -715,13 +715,14 @@ test otr-verify-marks-only-the-fingerprint-compared \
 # A device with another key at romeo's full JID (whoever sits on the path):
 # it runs a key exchange with c over the wire, as a re-key while encrypted.
 # -> {session key}, the caller's to free.
-proc ::otrt::mitm {} {
+proc ::otrt::mitm {{from ""}} {
+    if {$from eq ""} { set from $::otrt::RFULL }
     set k [::tacky::crypto::otr::dsa_generate]
     set m [::tacky::xmpp::otr::new -key $k]
     set out [::tacky::xmpp::otr::start $m]
     for {set i 0} {$i < 10 && [llength $out]} {incr i} {
         c conn clear
-        foreach b $out { c conn feed [::otrt::chat $::otrt::RFULL $b] }
+        foreach b $out { c conn feed [::otrt::chat $from $b] }
         update
         set out {}
         foreach s [c conn get_written] {
@@ -762,6 +763,44 @@ test otr-a-changed-fingerprint-holds-the-chat-until-seen \
         ::tacky::crypto::otr::dsa_free $k
         set out
     } -result {1 1 1 encrypted 1 {OTR FINGERPRINT_CHANGED} failed otr_fingerprint_changed {OTR FINGERPRINT_CHANGED} 0 0 after 1 1}
+
+# The change is the store's word as well as the chat's: after a restart,
+# or at another resource of the JID, the chat holds no fingerprint, and a
+# key that is not trusted where another of the JID is holds the chat all
+# the same (the audit of 2026-10-26 #18).
+test otr-a-changed-fingerprint-holds-after-a-restart \
+    {romeo's key verified, a restart, then another key at the same JID: fingerprint_changed and a send held, until the new one is seen} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr verify -jid $::otrt::RFULL -fingerprint [d otr fingerprint] -value 1
+        ::otrt::restart c
+        c otr start -jid $::otrt::RFULL
+        lassign [::otrt::mitm] m k
+        set out [list [::otrt::state c $::otrt::RFULL] \
+            [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed] \
+            [::otrt::code {c message send -chat $::otrt::RFULL -body "held"}]]
+        c otr verify -jid $::otrt::RFULL -fingerprint [c otr fingerprint -jid $::otrt::RFULL] -value 0
+        lappend out [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed]
+        ::tacky::xmpp::otr::close $m
+        ::tacky::crypto::otr::dsa_free $k
+        set out
+    } -result {encrypted 1 {OTR FINGERPRINT_CHANGED} 0}
+
+test otr-a-changed-fingerprint-holds-at-another-resource \
+    {romeo's key verified at one resource; another key at another resource of his JID: fingerprint_changed there, the first resource's chat untouched} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr verify -jid $::otrt::RFULL -fingerprint [d otr fingerprint] -value 1
+        set other $::otrt::RBARE/hall
+        c otr start -jid $other
+        lassign [::otrt::mitm $other] m k
+        set out [list [::otrt::state c $other] \
+            [dict get [c otr state -jid $other] fingerprint_changed] \
+            [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed]]
+        ::tacky::xmpp::otr::close $m
+        ::tacky::crypto::otr::dsa_free $k
+        set out
+    } -result {encrypted 1 0}
 
 test otr-a-replace-or-retract-beside-the-body-touches-nothing \
     {a <retract/> or <replace/> a server adds to the peer's next real message is ignored: the earlier row stays as it was and each new text is a row of its own (AUDIT-2026-10-22 item 7)} \

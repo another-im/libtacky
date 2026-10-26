@@ -215,13 +215,50 @@ test pte-item-not-for-this-device-changes-nothing {a PTE mute list sealed to the
             [llength [pte_logged "chatsync: the mute list on the server is not readable here: no key for this device"]]
     } -result {1 0 1}
 
-test pte-plaintext-mutes-still-read {a mute list in clear, as v0.9.9-alpha3 and a device without OMEMO publish it, is still applied} \
+
+# A list sealed by an own device still listed but not to this one holds
+# what changes here until another device seals it again to this one; the
+# wait is bounded, from the first time the node was found so, across
+# restarts (the audit of 2026-10-26 #9: the replaced phone listed 90 days).
+proc pte_mute_publishes {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] eq $::NS_MUTE} { incr n }
+    }
+    return $n
+}
+
+proc pte_unreadable_item {acc other} {
+    ::xmpp::client::pte::wrap $acc $::NS_SEALED1 [::xmpp::client::pte_seal::seal [list $::NS_MUTE current] [pte_later] \
+        [pte_mutes_xml {carol@example.com 1}] [list [list 777 [dict get $other pub]]] [dict get $other h] $::NS_SEALED1]
+}
+
+test pte-unreadable-mutes-hold-changes-for-the-wait {a mute change made while the list is not readable here is held, and the first time the node was found so is kept} \
     {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::event $::_client $acc $NS_MUTE current \
-            [::tacky::core::xml::parse [pte_mutes_xml {bob@example.com 1}]]
-        pte_muted bob@example.com
-    } -result 1
+        ::drafts_h::event $::_client $acc $NS_MUTE current [pte_unreadable_item $acc $other]
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid bob@example.com
+        update
+        list [pte_mute_publishes] [string is entier -strict [$::_client setting get -key chatsync_mutes_unread]]
+    } -result {0 1}
+
+test pte-unreadable-mutes-go-up-after-the-wait {once the list stayed unreadable past the wait (counted from a time kept across a restart), what was held goes up over it, sealed, and it is said} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        $::_client setting set -key chatsync_mutes_unread -value [expr {[clock seconds] - 3600}]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [pte_unreadable_item $acc $other]
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid bob@example.com
+        set before [pte_mute_publishes]
+        update
+        list $before [pte_mute_publishes] [pte_muted bob@example.com] \
+            [llength [pte_logged "chatsync: the mute list on the server stayed unreadable here; 1 chat(s) changed here go up over it"]]
+    } -result {0 1 1 1}
 
 # -- the replay rule (mute list, pins) -------------------------------------
 
@@ -291,7 +328,7 @@ test pte-mutes-change-after-a-future-stamp-stays-newer {a list from a device who
         list [expr {$out > $ts}] [expr {[$::_client setting get -key chatsync_mutes_ts] == $out}]
     } -result {1 1}
 
-test pte-mutes-unstamped-list-only-while-none-is-kept {a list in clear, an item with neither, or a purge carries no stamp: applied while no stamp is kept here (a 1.0.x device, one without OMEMO), ignored and logged once a sealed list was read} \
+test pte-mutes-unstamped-list-only-while-none-is-kept {a list in clear, an item with neither, or a purge carries no stamp: ignored by a device with an OMEMO identity, and logged as not stamped once a sealed list was read} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
@@ -308,7 +345,37 @@ test pte-mutes-unstamped-list-only-while-none-is-kept {a list in clear, an item 
         }]
         list $before [pte_muted bob@example.com] [pte_muted carol@example.com] \
             [llength [pte_logged "chatsync: the mute list on the server was ignored: not stamped, and a newer list was read here"]]
-    } -result {1 1 0 3}
+    } -result {0 1 0 3}
+
+# A device with an OMEMO identity takes no list in clear, no empty item and
+# no purge, even before it has read or sealed a list (stamp 0: a fresh
+# install, a device upgraded from 1.0): the server can write any of them,
+# and the next change here would seal, stamp and sign them for every device
+# (the audit of 2026-10-26 #7). A device without one still reads them
+# (test_mute.tcl, test_pins.tcl).
+test pte-unsealed-lists-ignored-with-an-identity {with an OMEMO identity and no stamp kept, a mute list or pins in clear, an empty item and a purge change nothing and are logged; the next change here publishes the list without what the server planted} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set stamp0 [$::_client chatsync StampOf $NS_MUTE]
+        ::drafts_h::event $::_client $acc $NS_MUTE current \
+            [::tacky::core::xml::parse [pte_mutes_xml {bob@example.com 1}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [j nothing -ns urn:example:0]
+        $::_client conn feed [j message -from $acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event { j purge -node $NS_MUTE }
+        }]
+        ::drafts_h::event $::_client $acc $NS_PINS current \
+            [::tacky::core::xml::parse [pte_pins_xml alice@example.com sid-planted]]
+        tacky chats mute -acc $acc -jid dan@example.com
+        ::drafts_h::settle $acc
+        set item [::drafts_srv item $acc $NS_MUTE current]
+        set list [::tacky::core::xml::parse [pte_open $NS_MUTE current $item $other]]
+        list $stamp0 [pte_muted bob@example.com] [pte_pinned alice@example.com] \
+            [xsearch $list chat -get @jid] \
+            [llength [pte_logged "chatsync: the mute list on the server was ignored: not sealed, and this device seals"]] \
+            [llength [pte_logged "chatsync: the pins list on the server was ignored: not sealed, and this device seals"]]
+    } -result {0 0 {} dan@example.com 3 1}
 
 test pte-pins-older-list-is-not-applied {as the mute list, the pins: an older or equal sealed list changes nothing, a newer one applies, and a list in clear is ignored once a sealed one was read} \
     {*}$pte_env -body {

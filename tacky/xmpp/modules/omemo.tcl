@@ -1127,6 +1127,7 @@ snit::type tacky_omemo {
         }
         $client bus subscribe $self <Ready>        [mymethod OnReady]
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
+        $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
         $client bus subscribe $self mam:<QueryEnd> [mymethod OnMamQueryEnd]
         $client bus subscribe $self muc:<Joining>   [mymethod OnMucJoining]
         $client bus subscribe $self muc:<Joined>    [mymethod OnMucJoined]
@@ -1317,6 +1318,34 @@ snit::type tacky_omemo {
         set Rotated [dict get $own rotated]
         $self LoadDevices
         return 1
+    }
+
+    # A burst's commit failed and rolled back what it wrote (client.tcl
+    # RolledBack): the sessions in memory are past the rows the store
+    # holds, and a message the server delivers again would meet a chain
+    # that already spent its key, fail, heal and be lost (the audit of
+    # 2026-10-26 #6). The cache goes, the sessions load again from their
+    # rows as they are used, and the identity (a pre-key a message used
+    # up) and the device rows are read again; an identity the store does
+    # not hold yet (made in the burst) is kept as it is.
+    method OnRolledBack {} {
+        dict for {key sess} $Sessions { catch {tacky::omemo::ratchet session free $sess} }
+        set Sessions {}
+        if {$Keys eq "" || $accountJid eq ""} return
+        if {[catch {
+            set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
+            if {$bytes ne ""} {
+                set own [$store module_get_text $accountId $::xmpp::client::omemo::MODULE own]
+                set keys [tacky::omemo::ratchet store from_bytes $bytes]
+                catch {tacky::omemo::ratchet store free $Keys}
+                set Keys $keys
+                set Device [dict get $own device]
+                set Rotated [dict get $own rotated]
+            }
+            $self LoadDevices
+        } err]} {
+            jlog error "OMEMO: the identity could not be read again after a rollback: $err"
+        }
     }
 
     method LoadDevices {} {

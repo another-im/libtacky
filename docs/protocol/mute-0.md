@@ -21,8 +21,9 @@ The whole list is one item; the last writer wins.
   from v0.9.9-alpha6; sealed under `sealed:1` since v1.0.0-alpha5;
   `urn:tacky:mute:0` since v1.0.0-alpha7. Old names are not read.
 - `back` added in v1.0.5; a list without it is read as before (§5).
-- An item in clear is still read (while no stamp is kept here, §5) and,
-  from a device without an OMEMO identity, still written.
+- An item in clear is still read by a device without an OMEMO identity
+  (while no stamp is kept here, §5) and, from such a device, still written.
+  Since 1.1.5 a device with an OMEMO identity reads none, stamp or not.
 - Since 1.1.0-beta1 a sealed list is applied only when newer than the one
   here (§5). The wire is unchanged: every sealed list ever written carries
   its stamp on `<sealed/>`, covered by the signature, so the lists of
@@ -76,15 +77,22 @@ Writer:
 - Nothing is published over a list not yet known (`Known`): until the
   node's read answers, or while its item is not readable here, a change is
   held (`HeldMutes`) and goes up over the account's list once it is read,
-  the list's other chats kept (`MutesState`).
+  the list's other chats kept (`MutesState`). An item that stays not
+  readable here (sealed by an own device that never seals it to this one,
+  a replaced phone still listed) holds them for one hour from the first
+  time the node was found so (`chatsync_mutes_unread`, kept across
+  restarts, cleared once a list is read); then the node counts as known
+  and what is held goes up over it, logged (`UnreadableWait`, since 1.1.5).
 
 Reader (`StatePayloadIn`, `ApplyMuteItem`):
 
 - No PTE element, so no stamp: the `<chats/>` in clear is applied, and an
   item with neither (or a purge or delete event) empties the list, only
   while no stamp is kept here (`chatsync_mutes_ts` 0: nothing sealed was
-  read or written on this device). Otherwise it is ignored and logged
-  ("not stamped, and a newer list was read here").
+  read or written on this device) and this device has no OMEMO identity.
+  Otherwise it is ignored and logged ("not stamped, and a newer list was
+  read here", or "not sealed, and this device seals"): a device that seals
+  would sign what it took in clear for every device at its next change.
 - A PTE element: well formed and by this account (`pteEnvelope`), with a
   stamp (else refused). A stamp no newer than the one here is ignored: an
   older one is a replay, an equal one this device's own publish or the
@@ -118,8 +126,8 @@ Reader (`StatePayloadIn`, `ApplyMuteItem`):
 - The server cannot replay an older list the account signed once a device
   holds a stamp (since 1.1.0-beta1). A device that holds none yet (a fresh
   install, a device upgraded from 1.0.x before it reads or seals a list)
-  takes the newest it is shown, or a list in clear, which the server could
-  have written. It can withhold the item or empty the node; a device holding
+  takes the newest sealed list it is shown; a list in clear, which the
+  server could have written, only when it has no OMEMO identity itself. It can withhold the item or empty the node; a device holding
   a stamp keeps its list.
 
 ## 8. Interoperability

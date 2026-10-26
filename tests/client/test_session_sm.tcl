@@ -116,6 +116,31 @@ test sm-r11-resume-offers-the-durable-count {a resume offers the h the host made
     regexp -inline {<resume[^>]*/>} [rig::wire]
 } -result {{<resume xmlns='urn:xmpp:sm:3' h='2' previd='sid-1'/>}}
 
+# A burst handled and never made durable (its commit failed and was rolled
+# back) is redelivered after the resume; the first durable on the resumed
+# stream acks only what was handled again (the audit of 2026-10-26 #6).
+test sm-r11-a-resume-forgets-what-was-handled-and-not-durable {handled 3 with 1 durable, then a resume: the server sends 2 and 3 again; once 2 is handled and durable the <a/> says 2, not 3} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    in a; in b; in c
+    rig::events
+    tacky::xmpp::session::handled $S 1
+    tacky::xmpp::session::durable $S
+    tacky::xmpp::session::handled $S 3
+    drop
+    rig::advance 100
+    set ::rig::Server(resume_h) 0
+    rig::open
+    rig::login
+    set offer [regexp -inline {<resume[^>]*/>} [rig::wire]]
+    rig::events
+    in b
+    set h [ev_h [rig::events]]
+    tacky::xmpp::session::handled $S $h
+    tacky::xmpp::session::durable $S
+    rig::el "<r xmlns='urn:xmpp:sm:3'/>"
+    list $offer $h [rig::st durable_h] [rig::wire]
+} -result {{{<resume xmlns='urn:xmpp:sm:3' h='1' previd='sid-1'/>}} 2 2 {<a xmlns='urn:xmpp:sm:3' h='2'/>}}
+
 test sm-r11-handled-ignores-going-back {a handled count below the last one is ignored, in 32-bit arithmetic} -body {
     set S [ready]
     in a; in b; in c

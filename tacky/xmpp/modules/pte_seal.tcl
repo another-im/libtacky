@@ -972,7 +972,12 @@ snit::type tacky_pte_list {
                 UNVERIFIED {
                     # What changes OMEMO itself comes only from a device the
                     # user verified; read again once one is (OnTrustList).
+                    # The node holds a newer list all the same: ours does not
+                    # go up over it at every connect (Ahead), which the
+                    # devices that can read it would miss (the audit of
+                    # 2026-10-26 #8).
                     jlog debug "pte_seal: $options(-list) on the server was ignored: $xml"
+                    $self SawStamp $ts
                     set Unread 1
                 }
                 default { $self Refused $xml }

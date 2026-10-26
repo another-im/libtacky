@@ -102,6 +102,13 @@ proc ::tacky::xmpp::session::sm::Connected {S} {
         set h [SessionDurable $S]
         P $S resume [dict create id $id h $h]
         P $S received $h
+        # What was handled and never made durable (a burst whose commit
+        # failed and was rolled back, client.tcl AckHeld) comes again from
+        # the server: the count handled goes back to the durable one, else
+        # the first durable on the resumed stream would ack every stanza up
+        # to the old handled count before it is handled again (the audit of
+        # 2026-10-26 #6).
+        P $S handled_h [G $S durable_h]
         # The id is a credential: its length says one is held, nothing more.
         session::Log $S verbose "resuming session (id of [string length $id] chars) with inbound h=$h"
     } else {

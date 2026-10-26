@@ -273,6 +273,9 @@ snit::type tacky_mtproto {
         $client iq handler get $::tacky::xmpp::client::mtproto::NS [mymethod OnIq]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        # Any burst's commit that failed, a send's or the durable's
+        # (client.tcl RolledBack), rolled the chats' counters back too.
+        $client bus subscribe $self <RolledBack> [mymethod Reload]
         if {[$self Enabled]} { $client caps addFeature $::tacky::xmpp::client::mtproto::NS }
         $self ArmAllTtl
     }
@@ -730,11 +733,11 @@ snit::type tacky_mtproto {
     # The burst committed (client Settle) before a secret chat's answer
     # or iq leaves: a result tells the gateway to forget the item, a
     # <send> spends a seq_out. A commit that failed rolled the burst back,
-    # so the chats are read again from the store, which is what holds now,
-    # and the caller hears {MTPROTO STORE}.
+    # so the chats are read again from the store, which is what holds now
+    # (the client's <RolledBack>, Reload), and the caller hears
+    # {MTPROTO STORE}.
     method Settle {} {
         if {[catch {$client Settle mtproto} err]} {
-            $self Reload
             return -code error -errorcode {MTPROTO STORE} $err
         }
     }

@@ -94,6 +94,9 @@ keep the call tier's device key ungated. Then:
   and the store stays in `call`.
 - Never send the call tier's key as `mainKey` or `mainDeviceKey`: `split`,
   `set_pin` and `set_device_key` refuse it, and an unlock does not store it.
+- On a split store a PIN always goes with `mainDeviceKey`: `set_pin`, and
+  `split` with a `pin`, refuse one without it (since 1.1.5), since data.keys'
+  PIN slot would then open to the six digits alone.
 - `storage info` says `split`, `tier` and the main tier's slots.
 - `storage close_main` closes the main tier again, from `unlocked` to
   `call`: for a host that drops the main tier's key when the device locks

@@ -1604,6 +1604,54 @@ test omemo-client-legacy-notice-again-after-a-reconnect {after a reconnect the n
         [list in $::test::omemoclient::ROMEO 4343 legacy]] \
         {before {after, same session} {after, new device}}]
 
+# A burst whose commit fails is rolled back and the server hands it over
+# again (client.tcl AckHeld); the ratchet in memory had already taken the
+# message's key, so the redelivery must meet the sessions and the identity
+# as the store holds them (<RolledBack>, the audit of 2026-10-26 #6).
+proc ::test::omemoclient::failingFeed {m} {
+    set db [[c store] db]
+    $db commit_hook {expr 1}
+    # A pre-key message is answered at once (a heartbeat), whose write
+    # settles the burst and hears the failure.
+    catch {c conn feed $m}
+    update idletasks
+    $db commit_hook {}
+}
+
+test omemo-client-a-rolled-back-key-exchange-reads-again \
+    {a pre-key message whose burst's commit fails is read when the server delivers it again, and the chain after it too} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        set m1 [::test::omemoclient::romeoSends "first"]
+        ::test::omemoclient::failingFeed $m1
+        set lost [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+        c conn feed $m1
+        ::test::omemoclient::settleClient
+        c conn feed [::test::omemoclient::romeoSends "second"]
+        ::test::omemoclient::settleClient
+        list $lost [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result {{} {first second}}
+
+test omemo-client-a-rolled-back-chain-message-reads-again \
+    {a message on an established session whose burst's commit fails is read when the server delivers it again} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c conn feed [::test::omemoclient::romeoSends "first"]
+        ::test::omemoclient::settleClient
+        set m2 [::test::omemoclient::romeoSends "second"]
+        ::test::omemoclient::failingFeed $m2
+        set lost [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+        c conn feed $m2
+        ::test::omemoclient::settleClient
+        c conn feed [::test::omemoclient::romeoSends "third"]
+        ::test::omemoclient::settleClient
+        list $lost [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result {first {first second third}}
+
 test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::romeoUpAndSends v2 "hello"
