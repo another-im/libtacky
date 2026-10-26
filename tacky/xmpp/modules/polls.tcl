@@ -44,4 +44,9 @@ snit::type tacky_polls {
     tackymethod close {args} {
         tacky_not_implemented "polls close" urn:tacky:poll:0
     }
+
+    # A poll changed: the whole poll, and its row's stamp.
+    method Emit {chatJid ts poll} {
+        $options(-client) emit polls <Updated> -jid $chatJid -timestamp $ts -poll $poll
+    }
 }

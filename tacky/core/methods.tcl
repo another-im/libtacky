@@ -121,8 +121,8 @@ namespace eval ::tacky::core::wire {
             goto_reply history mark_displayed mark_own_read media media_counts
             moderate own_read p2p_target pending_uploads pull raw_xml react
             resend retract retry retry_upload revisions search send send_album
-            send_contact send_file send_location thread_id threads upload_slot
-            uploaded
+            send_contact send_dice send_file send_location set_caption
+            thread_id threads upload_slot uploaded
         }
         microblog {
             comment comments posts publish retract subscribe unsubscribe
@@ -439,9 +439,11 @@ namespace eval ::tacky::core::wire {
         message/search {acc query}
         message/send {acc body chat}
         message/send_album {acc chat files}
-        message/send_contact {acc contact_jid jid}
+        message/send_contact {acc jid}
+        message/send_dice {acc emoji jid}
         message/send_file {acc chat}
         message/send_location {acc jid lat lon}
+        message/set_caption {acc caption chat timestamp}
         message/thread_id {acc chat timestamp}
         message/threads {acc chat}
         message/upload_slot {acc chat name size}
@@ -572,7 +574,7 @@ namespace eval ::tacky::core::wire {
         payment/invoices {acc}
         payment/pay {acc session}
         polls/close {acc id jid}
-        polls/send {acc jid multiple options question}
+        polls/send {acc jid options question}
         polls/vote {acc choices id jid}
         presence/get {acc jid}
         presence/idle {acc jid}
@@ -749,9 +751,12 @@ namespace eval ::tacky::core::wire {
         message/revisions {timestamp int}
         message/search {before int limit int}
         message/send {at int mentions list_dict reply_to_ts int silent bool}
-        message/send_album {at int files list_dict silent bool}
-        message/send_file {at int duration int height int silent bool thumb-height int thumb-width int width int}
+        message/send_album {at int files list_dict reply_to_ts int silent bool}
+        message/send_contact {silent bool tel list}
+        message/send_dice {silent bool}
+        message/send_file {at int duration int height int reply_to_ts int silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
+        message/set_caption {timestamp int}
         message/thread_id {timestamp int}
         message/upload_slot {size int}
         message/uploaded {timestamp int}
@@ -779,7 +784,7 @@ namespace eval ::tacky::core::wire {
         omemo/wipe_own_device {device int}
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}
-        polls/send {multiple bool options list}
+        polls/send {anonymous bool multiple bool options list silent bool}
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
         presence/set_idle {since int}

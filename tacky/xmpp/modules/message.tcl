@@ -3602,6 +3602,16 @@ snit::type tacky_message {
         tacky_not_implemented "message send_contact" urn:tacky:contact:0
     }
 
+    # Since 1.1.5 (docs/protocol/dice-0.md): a die rolled here.
+    tackymethod send_dice {args} {
+        error "message send_dice: not implemented yet"
+    }
+
+    # Since 1.1.5: set, change or remove the caption of a media row of ours.
+    tackymethod set_caption {args} {
+        error "message set_caption: not implemented yet"
+    }
+
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
     #   1. store now as 'uploading' (attachment path = local file, url still
     #      empty) and emit <New> so it shows immediately;

@@ -75,6 +75,7 @@
       "open": true,
       "fields": {
         "duration": {"type": "int", "doc": "A note's length in milliseconds."},
+        "hash": {"type": "string", "doc": "Since 1.1.5. The file's SHA-256 (XEP-0300), base64, for a file given by its url: the album's announcement carries a hash for every file (anotherim-desktop shows no album otherwise), and a file with a path is hashed by tacky. When a url file has none and tacky cannot read its bytes, the album goes as separate files (send_file each) with the caption attached to the last."},
         "height": {"type": "int", "doc": "The original's height in pixels (XEP-0446)."},
         "kind": {"type": "string", "doc": "`voice` or `video_note` for a recorded note."},
         "mime": {"type": "string", "doc": "The MIME type."},
@@ -113,11 +114,11 @@
         "path": {"type": "string", "required": true},
         "sfs_id": {"type": "string", "doc": "The XEP-0447 <file-sharing/> id: what a later <sources/> for the file names ('' for a share that had none)."},
         "size": {"type": "int", "required": true},
-        "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`."},
+        "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends."},
         "thumb_height": {"type": "int", "required": true},
         "thumb_width": {"type": "int", "required": true, "doc": "The thumbnail's size, as XEP-0264 defines those attributes."},
         "type": {"type": "string", "required": true},
-        "url": {"type": "string", "required": true},
+        "url": {"type": "string", "required": true, "doc": "Where the file can be had. '' on a share announced before its source (XEP-0447 with no <sources/>: anotherim-desktop's album announcement, our own while it uploads): draw it as a waiting tile from name, size, mime and thumb; the url arrives later as `message <Edited>` of the row (a <sources/> attached to it), and autofetch then fetches it as any other."},
         "verified": {"type": "bool", "doc": "Whether the file's bytes on disk were checked: true when a hash its sender gave, in a function Tacky computes, matched them (a share's XEP-0300 hash for an HTTP or SFS download, a direct offer's or <checksum/>'s for a Jingle file), when an OMEMO (aesgcm) or JET file's GCM tag held, or for our own file; false when the file is not on disk, or was kept with nothing to check it by (an HTTP or SFS share with no hash, or only hashes in functions Tacky lacks; a direct file whose sender gave no hash in a function Tacky computes). A file that fails a check is never kept. On the attachments `message media` returns (the `file describe` fact), and on a direct file's row once it is received; absent elsewhere."},
         "width": {"type": "int", "doc": "The original's width in pixels as its share states it (XEP-0446 <width/>), 0 when unknown -- not the thumbnail's."}
       }
@@ -709,10 +710,10 @@
       }
     },
     "LastActivity": {
-      "doc": "A XEP-0012 Last Activity answer (roster last_activity). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A XEP-0012 Last Activity answer (roster last_activity, since 1.1.5).",
       "kind": "object",
       "fields": {
-        "seconds": {"type": "int", "required": true, "doc": "How many seconds ago the contact was last online (0 when one of its resources is online now)."},
+        "seconds": {"type": "int", "required": true, "doc": "How many seconds ago the entity was last online (a bare JID), has been idle (a full JID) or up (a server); 0 when one of a contact's resources is online now."},
         "status": {"type": "string", "required": true, "doc": "The status text of its last unavailable presence, empty when none."}
       }
     },
@@ -812,6 +813,7 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that stamp, or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
@@ -819,10 +821,10 @@
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "Since 1.1.3, on a row of a Telegram secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: when it ends. It starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Otherwise reserved (XEP-0466 ephemeral messages, module `ephemeral`) and unset."},
         "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (a Telegram secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
-        "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here."},
+        "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original (the name the sender gave, else its JID; since 1.1.5 a name alone, from a XEP-0172 <nick/> on an inner message with no from: a hidden Telegram author or a channel's signature), and when -- in seconds, unlike every other stamp here."},
         "forward_chat": {"type": "jid", "doc": "On a forward of ours, the chat the original is kept in on this device, for a view to go back to it; absent on a forward received."},
         "forward_date": {"type": "int"},
-        "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own."},
+        "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own; '' when the forward named only a name."},
         "forward_timestamp": {"type": "timestamp_us", "doc": "On a forward of ours, the original's stamp in `forward_chat`."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
         "has_history": {"type": "bool", "doc": "Since 1.0.0-rc1. True on an edited or retracted row whose earlier forms were kept: `message revisions` lists them. Since 1.1.3 they are kept while the installation setting `preserve_history` is on (the default), so it is true on an edited or retracted row patched while it was on; absent otherwise, and on every row once the setting is turned off, which deletes what was kept."},
@@ -846,7 +848,7 @@
         "reply_author_jid": {"type": "jid"},
         "reply_body": {"type": "string", "doc": "The XEP-0461 target, as tacky resolved it from its own row: one line of the quoted body and who wrote it (`\"\"` for a reply to ourselves)."},
         "reply_id": {"type": "string", "doc": "What `message goto_reply` needs to find the target again."},
-        "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
+        "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, since 1.1.5 `album` (two attachments or more that are all pictures or clips), or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
         "reply_to": {"type": "jid"},
         "reply_to_ts": {"type": "timestamp_us", "required": true},
         "retracted": {"type": "bool", "required": true},
@@ -856,6 +858,7 @@
         "server_id": {"type": "string", "doc": "The XEP-0359 ids as stored: what a reply, or a thread (THREADS.md §2), names a row by."},
         "server_status": {"type": "string", "doc": "Not in the typed table, so a string: `sent`, `delivered`, ... On a row of `schedule list` (since 1.1.4): `uploading` (its files going up), `pending` (on its way to the scheduler), `scheduled`, or `failed` with its `error`."},
         "silent": {"type": "bool", "doc": "Since 1.1.4. 1 on a message sent or received quietly (urn:tacky:silent:0, or XEP-0334's proposed <no-notify/>; docs/protocol/silent-0.md): draw a small bell-off mark by its time; its alert was quiet. Absent when it was not."},
+        "spans": {"type": "list<Span>", "doc": "Since 1.1.5. urn:tacky:spans:0 (docs/protocol/spans-0.md): hidden links and spoilers over the shown text, offsets in code points of `body` as stored (the fallback ` (url)` after a link already gone from it); absent when there are none."},
         "sticker": {"type": "bool", "required": true, "doc": "Since 1.0.6. The row is a XEP-0449 sticker: a <sticker xmlns='urn:xmpp:stickers:0'/> came (or went, stickers send) beside the XEP-0447 share that is its attachment. Draw the attachment inline as the sticker, not as a file to download; the body (content caption) is its text, an emoji most often, for a reader without the image. 0 on every other row and on a tombstone."},
         "sticker_pack": {"type": "string", "doc": "Since 1.0.6. On a sticker row only: the pack id its <sticker/> named (an item of the sender's urn:xmpp:stickers:0 node, xmpp:<sender>?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=<id> to import it), '' when it named none. Absent on every other row."},
         "sticker_pack_uri": {"type": "string", "doc": "Since 1.0.8. On a sticker row only: the import URI of the sticker's pack, what stickers fetch_pack and import_pack take: xmpp:<JID>?pubsub;action=retrieve;node=<NODE>;item=<ID>, from the <sticker/>'s pack, its jid (else the sender's bare JID: the contact's in a 1:1, in a room the real JID the room shows for the sender, else none) and its node (else urn:xmpp:stickers:0), the id percent-encoded (+ as %2B). Our own sticker's names our own node. '' when the sticker named no pack or there is no JID to ask (a room that hides real JIDs, and the sender gave none). Absent on every other row."},
@@ -876,34 +879,45 @@
       "fields": {
         "accuracy": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): horizontal accuracy in metres, absent when not known."},
         "active": {"type": "bool", "doc": "`call_invite`: whether we are in that call right now."},
+        "actor": {"type": "jid", "doc": "`service` only (since 1.1.5): who did it, as its sender named it; '' when it did not say."},
+        "address": {"type": "string", "doc": "`location` only (since 1.1.5): the place's address, its XEP-0080 street, locality, postal code and country joined, else its text; '' for none."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
-        "body": {"type": "string", "doc": "`text`, which since 1.0.0-rc5 may be '' (a message sent with an empty <body/>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
+        "attrs": {"type": "dict", "doc": "`service` only (since 1.1.5): the kind's own attributes as sent: `period` (seconds, `ttl`), `emoji` (`theme`), `text` (`custom`, `gift`)."},
+        "body": {"type": "string", "doc": "`text`, which since 1.0.0-rc5 may be '' (a message sent with an empty <body/>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite). Since 1.1.5 also `contact`, `dice` and `poll` (the fallback text a client without them shows) and `service` (an English line tacky words from kind and attrs, else the sender's body)."},
         "caption": {"type": "string", "doc": "`media` only."},
         "count": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`."},
         "crypto": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt."},
         "device": {"type": "int", "doc": "Since 1.0.0-beta4. `omemo_session` only: the device id."},
         "direction": {"type": "string", "doc": "`call`: `in` or `out`. Since 1.0.0-beta4 `omemo_session`: always `in` since 1.1.1 (told at the device's first message to us in the session), kept for compatibility; before 1.1.1 also `out` when this device started the session from the device's OMEMO 0.3 bundle for a message to the chat, told at that send."},
         "duration_ms": {"type": "int", "doc": "`call` only: milliseconds connected, 0 unless `state` is `ended`."},
+        "emoji": {"type": "string", "doc": "`dice` only (since 1.1.5, urn:tacky:dice:0): the die, one of 🎲 🎯 🏀 ⚽ 🎳 🎰."},
         "first_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the oldest message counted; the newest is `last_ts`, which is also the row's own timestamp (the run moves there as newer ones join it, told as `message <Removed>` and `<New>`)."},
+        "heading": {"type": "int", "doc": "`location` only (since 1.1.5): a live location's heading in degrees from north, 0..359, absent when not told."},
         "id": {"type": "string", "doc": "`call_invite`: the XEP-0482 invite id the answers to it name."},
         "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides). For a relayed (XEP-0045) invite it is only the room's word."},
-        "jid": {"type": "jid", "doc": "`contact` only (reserved): the shared contact's bare JID. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member)."},
+        "jid": {"type": "jid", "doc": "`contact` only (since 1.1.5): the shared contact's bare JID, '' when the card names only phones. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member)."},
+        "kind": {"type": "string", "doc": "`service` only (since 1.1.5, urn:tacky:service:0, docs/protocol/service-0.md): what happened: `pin` (the row's reply_to_ts is the pinned message), `ttl`, `screenshot`, `joined`, `theme`, `gift`, `photo-suggested`, `custom`, or another a newer gateway sends, which a host shows as `body`."},
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
         "lat": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84."},
         "live": {"type": "bool", "doc": "`call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has."},
+        "live_stopped": {"type": "bool", "doc": "`location` only (since 1.1.5): a live location that its sender stopped (or that ran out); absent while it runs and on a still one."},
+        "live_until": {"type": "timestamp_us", "doc": "`location` only (since 1.1.5): on a live location (urn:tacky:live-location:0, docs/protocol/live-location-0.md), when it ends; its moves arrive as `message <Edited>` of the row, whose `edited_ts` says when it was last updated, without adding to its history. Absent on a still one."},
         "lon": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): longitude in decimal degrees, WGS84."},
         "matches": {"type": "list<TextRange>", "doc": "Only on a search hit."},
-        "name": {"type": "string", "doc": "`contact` only (reserved): the name the sender gave the contact, '' for none."},
+        "name": {"type": "string", "doc": "`contact` only: the name the sender gave the contact, '' for none. Since 1.1.5 `location` too: the place's name (XEP-0080 <description/>, a venue's title), '' for none."},
         "not_for_us": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device."},
-        "poll": {"type": "Poll", "doc": "`poll` only (reserved): the poll as it stands, votes folded in."},
+        "poll": {"type": "Poll", "doc": "`poll` only (since 1.1.5): the poll as it stands, votes and the author's results folded in."},
         "profile": {"type": "string", "doc": "Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today)."},
         "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty. `invite`: the inviter's reason, often empty."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`."},
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
+        "tel": {"type": "list<string>", "doc": "`contact` only (since 1.1.5): the card's phone numbers as given, at most 8, possibly none."},
         "text": {"type": "string", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in a Telegram secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. A host shows an unknown type as its fallback body."},
+        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (urn:tacky:poll:0; poll, body), `contact` (urn:tacky:contact:0; jid, name, tel, body), `dice` (urn:tacky:dice:0; emoji, value, body) and `service` (urn:tacky:service:0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in a Telegram secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. A host shows an unknown type as its fallback body."},
         "unknown_sender": {"type": "int", "doc": "Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0."},
+        "uri": {"type": "string", "doc": "`location` only (since 1.1.5): a page about the place (XEP-0080 <uri/>, http or https only), '' for none."},
+        "value": {"type": "int", "doc": "`dice` only (since 1.1.5): the roll, 1..6 for 🎲 🎯 🎳, 1..5 for 🏀 ⚽, 1..64 for 🎰."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."}
       }
     },
@@ -1390,16 +1404,25 @@
       }
     },
     "Poll": {
-      "doc": "A poll in a chat (reserved at 0.9.9-alpha6; module `polls`). No XEP covers polls: Tacky will carry them in its own namespace, urn:tacky:poll:0, with a plain-text fallback body.",
+      "doc": "A poll in a chat (module `polls`, urn:tacky:poll:0, docs/protocol/poll-0.md; since 1.1.5): MessageContent.poll of a row of type `poll`.",
       "kind": "object",
       "open": true,
       "fields": {
+        "anonymous": {"type": "bool", "required": true, "doc": "Whether the author asked for the voters not to be shown; honoured by a gateway (Telegram), while a vote sent here is seen by the chat."},
+        "close_date": {"type": "timestamp_us", "doc": "When its author said it closes, absent when not told."},
         "closed": {"type": "bool", "required": true, "doc": "Whether its author closed it; a closed poll takes no votes."},
-        "id": {"type": "string", "required": true, "doc": "The poll message's id, which votes and the close name."},
+        "correct": {"type": "list<int>", "doc": "A quiz's right option, once its author revealed it; absent otherwise."},
+        "counts": {"type": "list<int>", "required": true, "doc": "How many chose each option, in option order: the author's <results/> when it sent some, else the votes folded here."},
+        "id": {"type": "string", "required": true, "doc": "The id votes name the poll by: the poll message's own id in a 1:1 chat, its room's stanza-id in a room; what `polls vote` and `polls close` take."},
         "multiple": {"type": "bool", "required": true, "doc": "Whether a vote may choose more than one option."},
+        "my_choices": {"type": "list<int>", "required": true, "doc": "Our own current choices, empty when we have not voted (or withdrew)."},
         "options": {"type": "list<string>", "required": true, "doc": "The answers offered, in order; a vote names them by index from 0."},
         "question": {"type": "string", "required": true},
-        "votes": {"type": "map<list<int>>", "required": true, "doc": "Each voter's current choices (option indexes), keyed by the voter's bare JID in a 1:1 chat and occupant id in a room; a voter who withdrew is absent."}
+        "quiz": {"type": "bool", "required": true, "doc": "Whether it is a quiz with one right answer (Telegram's); tacky creates none."},
+        "results": {"type": "bool", "required": true, "doc": "Whether `counts` and `total` are the author's word (its <results/>, a gateway's tally) rather than tacky's count of the votes."},
+        "solution": {"type": "string", "doc": "A quiz's explanation, once revealed; absent otherwise."},
+        "total": {"type": "int", "required": true, "doc": "How many voted: the author's total, else the voters folded here."},
+        "votes": {"type": "map<list<int>>", "required": true, "doc": "Each voter's current choices (option indexes), keyed by the voter's bare JID in a 1:1 chat and occupant id in a room; a voter who withdrew is absent. Empty on a poll whose counts are its author's (`results`)."}
       }
     },
     "Presence": {
@@ -1649,6 +1672,17 @@
         "rooms": {"type": "list<jid>", "required": true, "doc": "The bare JIDs of the rooms in it, in the space's order."}
       }
     },
+    "Span": {
+      "doc": "A hidden link or a spoiler over a message's text (urn:tacky:spans:0, since 1.1.5).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "begin": {"type": "int", "required": true, "doc": "Where it starts in the body, in code points from 0."},
+        "end": {"type": "int", "required": true, "doc": "Where it ends, in code points, exclusive."},
+        "href": {"type": "string", "doc": "`link` only: the http(s), mailto, tel, geo or xmpp URI the text stands for; draw the text as a link and show this URI before opening it."},
+        "kind": {"type": "string", "required": true, "doc": "`link` (the text is a link to `href`) or `spoiler` (draw it hidden until tapped); a host draws an unknown kind as plain text."}
+      }
+    },
     "Sticker": {
       "doc": "One sticker of a XEP-0449 pack: an image file named by its XEP-0300 hash, with the XEP-0447 source it is fetched from. Returned since 1.0.6 (reserved at 0.9.9-alpha6).",
       "kind": "object",
@@ -1857,7 +1891,7 @@
       }
     },
     "VcardCard": {
-      "doc": "The common fields of a vCard (XEP-0054); every field is empty when the card lacks it.",
+      "doc": "The common fields of a vCard (XEP-0054); every field is empty when the card lacks it. A gateway's contact (tackygram since 0.3.5) fills desc (the bio), tel, bday, nickname (@username) and url.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -5994,40 +6028,55 @@
         },
         "send_album": {
           "kind": "request",
-          "doc": "Send several files as one message (an album, as anotherim-desktop sends them): one row holding every attachment and one stanza with a XEP-0447 file-sharing per file, the caption as its body. Files with a path are uploaded here one after another under the row's id; files with a url are already up. Into an encrypted chat each file goes as a send_file of its own and the caption as a message after them. A failed upload fails the row, and `retry_upload` goes on from the first file still without a url.",
+          "doc": "Send several files as one album. Since 1.1.5, in the clear, anotherim-desktop's form (XEP-0447 with XEP-0367): every file is uploaded first (progress under the row's id), then one announcement carries a <file-sharing/> per file with its metadata and a SHA-256 and no source, then one message per file attaches its source (body url and OOB, so a client without XEP-0447 shows N files; recorded as aliases of the row, so retracting the album retracts them too), then the caption as its own message attached to the announcement (Message.caption_ts); in a room the sources and caption wait for the announcement's reflection and name its stanza-id. One row holds every attachment. A room that does not advertise urn:xmpp:sid:0 and urn:xmpp:mam:2, or a url file with no hash, sends the files one by one instead. Into an encrypted chat each file goes as a send_file of its own and the caption as one encrypted message attached to the last. A failed upload fails the row, and `retry_upload` goes on from the first file still without a url. The one-message form sent before 1.1.5 (the caption and urls as the body) is still read.",
           "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once. Into an OMEMO chat, where an album goes as its files one by one and the caption after them, each is scheduled so (the caption a second later); the answer is then empty, as the album's is."},
-            "caption": {"type": "string", "required": false, "doc": "The words sent with the files; may be empty."},
+            "caption": {"type": "string", "required": false, "doc": "The words sent with the files, as the caption message (see send_file's caption); may be empty."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "files": {"type": "list<AlbumFile>", "required": true, "doc": "Two files or more, in the order shown."},
+            "files": {"type": "list<AlbumFile>", "required": true, "doc": "Two files or more, in the order shown; each url file should carry its `hash`."},
+            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461), carried by the caption message (sent even when the caption is empty, so the reply is not lost)."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
           },
-          "reply": "string"
+          "reply": "timestamp_us"
         },
         "send_contact": {
           "kind": "request",
-          "doc": "Share a contact card in a chat: the contact's JID and a name, stored with content type `contact`. No XEP covers it; Tacky will use urn:tacky:contact:0, with the contact's xmpp: URI as the body a client without it shows.",
+          "doc": "Share a contact card in a chat (urn:tacky:contact:0, docs/protocol/contact-0.md, since 1.1.5): a <contact/> with the contact's JID, name and phones, inside the OMEMO envelope in an encrypted chat, and a body for a client without it (\"👤 Name\", the phones, the xmpp: URI) marked as its fallback. Stored with content type `contact`. Answers the stored row's timestamp, as `send` does.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "contact_jid": {"type": "jid", "required": true, "doc": "The bare JID of the contact shared."},
+            "contact_jid": {"type": "jid", "required": false, "doc": "The bare JID of the contact shared; one of contact_jid or tel is needed."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "name": {"type": "string", "required": false, "doc": "The name to show for it."}
+            "name": {"type": "string", "required": false, "doc": "The name to show for it, at most 256 characters."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
+            "tel": {"type": "list<string>", "required": false, "doc": "Phone numbers, at most 8."}
           },
-          "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_contact (urn:tacky:contact:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id."
+          "reply": "timestamp_us"
+        },
+        "send_dice": {
+          "kind": "request",
+          "doc": "Since 1.1.5. Roll a die into a chat (urn:tacky:dice:0, docs/protocol/dice-0.md): tacky rolls with the secure RNG in the die's range and sends <dice/> with \"🎲 4\" as the fallback body; stored with content type `dice`. In a gateway's chat the network may roll again and correct the message with its own value, which the row then shows. Answers the stored row's timestamp.",
+          "since": "1.1.5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "emoji": {"type": "string", "required": true, "doc": "The die: 🎲, 🎯, 🏀, ⚽, 🎳 or 🎰; anything else is an error."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."}
+          },
+          "reply": "timestamp_us"
         },
         "send_file": {
           "kind": "request",
-          "doc": "Send a file: upload it, then send the message that carries it. Answers the stored row's timestamp, the key its <New> carries (it used to answer \"\").",
+          "doc": "Send a file: upload it, then send the message that carries it, and since 1.1.5 the caption after it. Answers the stored row's timestamp, the key its <New> carries (it used to answer \"\").",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once."},
+            "caption": {"type": "string", "required": false, "doc": "Since 1.1.5. Words shown under the file: sent after the file's message as a message of their own with <attach-to/> naming it (XEP-0367) and the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, as anotherim-desktop sends a caption; in a room after the file's reflection, naming its stanza-id. The caption's row is folded into the file's (Message.caption_ts) and a client without XEP-0367 shows a file and a text. Empty: no caption."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "desc": {"type": "string", "required": false, "doc": "A description of the file (XEP-0446 <desc/>), sent with its metadata; not the caption."},
             "duration": {"type": "int", "required": false, "doc": "A note's length in milliseconds."},
@@ -6036,6 +6085,7 @@
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": false, "doc": "The file name shown."},
             "path": {"type": "string", "required": false, "doc": "The file on the host running Tacky."},
+            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461), carried by the caption message (sent even when the caption is empty, so the reply is not lost)."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "size": {"type": "int|string", "required": false, "doc": "The size in bytes; empty when unknown."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
@@ -6050,18 +6100,32 @@
         },
         "send_location": {
           "kind": "request",
-          "doc": "Share a location in a chat (XEP-0080 User Location): a <geoloc/> in the message (inside the OMEMO envelope in an encrypted chat) with a geo: URI (RFC 5870, `u=` the accuracy) as the body other clients show, stored with content type `location`. Answers the stored row's timestamp, as `send` does. A received message with a <geoloc/>, or whose body is only a geo: URI, is stored as `location` too.",
+          "doc": "Share a location in a chat (XEP-0080 User Location): a <geoloc/> in the message (inside the OMEMO envelope in an encrypted chat) with a geo: URI (RFC 5870, `u=` the accuracy) as the body other clients show, stored with content type `location`. Answers the stored row's timestamp, as `send` does. A received message with a <geoloc/>, or whose body is only a geo: URI, is stored as `location` too. Since 1.1.5 it carries the XEP-0428 fallback for the geoloc namespace over the whole body, reads a venue's name, address and page, and a live location (urn:tacky:live-location:0) whose moves are corrections of it; sending a live location is not offered.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "accuracy": {"type": "double", "required": false, "doc": "Horizontal accuracy in metres."},
+            "address": {"type": "string", "required": false, "doc": "Since 1.1.5. The place's address, as one line (XEP-0080 <text/>)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
             "lat": {"type": "double", "required": true, "doc": "Latitude in decimal degrees, WGS84."},
             "lon": {"type": "double", "required": true, "doc": "Longitude in decimal degrees, WGS84."},
+            "name": {"type": "string", "required": false, "doc": "Since 1.1.5. The place's name (XEP-0080 <description/>), sent beside the geo: URI; the body then reads \"Name, Address\" and the URI on the next line."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "text": {"type": "string", "required": false, "doc": "A description of the place."}
           },
           "reply": "timestamp_us"
+        },
+        "set_caption": {
+          "kind": "request",
+          "doc": "Since 1.1.5. Set, change or remove the caption of one of our own media rows (a file or an album): with no caption attached it sends a new caption message attached to the row (XEP-0367), with one it corrects that message (XEP-0308), and an empty caption retracts it (XEP-0424; kept as history under preserve_history). The row comes again as `message <Edited>`. Answers the caption row's stamp, \"\" once removed.",
+          "since": "1.1.5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "caption": {"type": "string", "required": true, "doc": "The new words; empty removes the caption."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The media row's stamp."}
+          },
+          "reply": "string"
         },
         "thread_id": {
           "kind": "request",
@@ -8404,39 +8468,39 @@
       }
     },
     "polls": {
-      "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:tacky:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
+      "doc": "Polls in a chat (urn:tacky:poll:0, docs/protocol/poll-0.md; implemented since 1.1.5, reserved at 0.9.9-alpha6). A poll is a message with content type `poll` (MessageContent.poll) and a fallback body listing its options; votes are bodyless messages naming it, folded into it like reactions (the last per voter wins, an empty one withdraws; a room's by occupant id, refused without one), never rows, unread or notified; its author's corrections close it or bring its <results/> (a gateway's tally). Each change is announced as <Updated> and the row's `message <Edited>`. The disco feature urn:tacky:poll:0 is advertised.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/polls.tcl"],
       "methods": {
         "close": {
           "kind": "request",
-          "doc": "Close a poll of ours: it takes no more votes.",
+          "doc": "Close a poll of ours: a correction of it (XEP-0308) with closed='1'; it takes no more votes.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "id": {"type": "string", "required": true, "doc": "The poll (Poll.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
-          "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls close (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         },
         "send": {
           "kind": "request",
-          "doc": "Send a poll.",
+          "doc": "Send a poll: 2 to 12 options of at most 100 characters, a question of at most 300. Answers the stored row's timestamp; the poll's id (Poll.id) is in its content once known (in a room, after its reflection).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "anonymous": {"type": "bool", "required": false, "doc": "Ask for the voters not to be shown: honoured by a gateway (Telegram); a vote sent by tacky is seen by the chat whatever this says."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "multiple": {"type": "bool", "required": true, "doc": "Whether a vote may choose more than one option."},
+            "multiple": {"type": "bool", "required": false, "doc": "Whether a vote may choose more than one option."},
             "options": {"type": "list<string>", "required": true, "doc": "The answers offered, at least two, in order."},
-            "question": {"type": "string", "required": true, "doc": "The question asked."}
+            "question": {"type": "string", "required": true, "doc": "The question asked."},
+            "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."}
           },
-          "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls send (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the poll message's id (Poll.id)."
+          "reply": "timestamp_us"
         },
         "vote": {
           "kind": "request",
-          "doc": "Vote in a poll, replacing our earlier vote.",
+          "doc": "Vote in a poll, replacing our earlier vote: a bodyless message naming the poll, inside the OMEMO envelope in an encrypted chat. Refused for a closed poll, choices out of range or more than one where the poll is not multiple.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8444,21 +8508,19 @@
             "id": {"type": "string", "required": true, "doc": "The poll (Poll.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
-          "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: polls vote (urn:tacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         }
       },
       "events": {
         "Updated": {
-          "doc": "A poll changed: a vote, a withdrawal or its close.",
+          "doc": "A poll changed: a vote, a withdrawal, its author's results or its close.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
-            "poll": {"type": "Poll", "doc": "The whole poll as it now stands."}
-          },
-          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
+            "poll": {"type": "Poll", "doc": "The whole poll as it now stands."},
+            "timestamp": {"type": "timestamp_us", "doc": "Since 1.1.5. The poll row's stamp."}
+          }
         }
       }
     },
@@ -8852,14 +8914,13 @@
         },
         "last_activity": {
           "kind": "request",
-          "doc": "Ask a contact how long ago it was last online (XEP-0012 Last Activity, jabber:iq:last to its bare JID); RosterItem.last_seen is filled from the answer.",
+          "doc": "Ask a JID how long ago it was last online (XEP-0012 jabber:iq:last), implemented since 1.1.5: a contact's bare JID (its server answers, or a gateway for its users), a full JID (that client's idle time) or a server. Errors with the entity's refusal in words.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
           },
-          "reply": "LastActivity",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: roster last_activity (XEP-0012; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "LastActivity"
         },
         "preapprove": {
           "kind": "request",
