@@ -4435,6 +4435,14 @@ snit::type tacky_message {
                     server_status [dict get $row server_status]]
             }
         }
+        # A scheduled message's files (schedule.tcl), until they are up:
+        # held in scheduled_message, never in the history.
+        if {[$client has schedule]} {
+            lappend out {*}[$client schedule PendingUploads]
+            set out [lsort -command {apply {{a b} {
+                expr {[dict get $a timestamp] - [dict get $b timestamp]}
+            }}} $out]
+        }
         return $out
     }
 

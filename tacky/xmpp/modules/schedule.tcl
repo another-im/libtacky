@@ -271,6 +271,34 @@ snit::type tacky_schedule {
         return [dict get $msg timestamp]
     }
 
+    # The files of scheduled messages still only on this device (message
+    # pending_uploads): every attachment with no url yet of a row whose
+    # files are going up (`uploading`), or that failed before they were
+    # all up (`failed`: send_now or an edit uploads them again).
+    method PendingUploads {} {
+        set out {}
+        set acc [$self Acc]
+        foreach chat [[$self Db] eval {SELECT DISTINCT chat_jid FROM scheduled_message
+                WHERE account_id = $acc}] {
+            foreach r [$self RowsOf [list $chat] {preparing failed}] {
+                if {[dict get $r state] eq "failed" && [dict get $r stanza] ne ""} continue
+                set row [dict get $r msg]
+                set paths [dict getdef $row _paths {}]
+                set i 0
+                foreach att [dict getdef $row attachments {}] {
+                    set path [dict getdef $att path ""]
+                    if {$path eq ""} { set path [lindex $paths $i] }
+                    incr i
+                    if {$path eq "" || [dict getdef $att url ""] ne ""} continue
+                    lappend out [dict create chat $chat timestamp [dict get $row timestamp] \
+                        path $path server_status [expr {[dict get $r state] eq "failed"
+                            ? "failed" : "uploading"}]]
+                }
+            }
+        }
+        return $out
+    }
+
     method UploadNext {chatJid oid} {
         set r [$self Get $chatJid $oid]
         if {$r eq "" || [dict get $r state] ne "preparing"} return

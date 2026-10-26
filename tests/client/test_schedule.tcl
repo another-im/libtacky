@@ -571,6 +571,36 @@ test schedule-a-file-is-uploaded-then-submitted {send_file with -at uploads the 
             [dict get $row server_status] [dict get $row content type] [sch_written_messages]
     } -result {{0 uploading} 1 https://up.example/sched.png https://up.example/sched.png scheduled media 0}
 
+test schedule-a-files-local-copy-is-a-pending-upload-until-it-is-up {message pending_uploads lists a scheduled file while it uploads and after its upload failed, so a host that trims its outbox keeps it, and not once it is up} \
+    {*}$sch_env -body {
+        sch_ready
+        set f [makeFile "picture bytes" pend.png]
+        set ::uploads {}
+        rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
+        proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+            lappend ::uploads $args
+        }
+        try {
+            set ts [tacky message send_file -acc $acc -chat alice@example.com -path $f \
+                -at [expr {[clock microseconds] + $hour}]]
+            set going [tacky message pending_uploads -acc $acc]
+            {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 503"
+            set failed [tacky message pending_uploads -acc $acc]
+            # send_now uploads it again, and this time it goes up.
+            sch_call send_now -chat alice@example.com -timestamp $ts
+            {*}[dict get [lindex $::uploads 1] -command] https://up.example/pend.png
+        } finally {
+            rename ::tacky_file::Snit_methodupload {}
+            rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+        }
+        ::fs::serve
+        set one [lindex $going 0]
+        list [llength $going] [dict get $one chat] [expr {[dict get $one timestamp] == $ts}] \
+            [expr {[dict get $one path] eq $f}] [dict get $one server_status] \
+            [lmap e $failed { dict get $e server_status }] \
+            [tacky message pending_uploads -acc $acc]
+    } -result {1 alice@example.com 1 1 uploading failed {}}
+
 test schedule-a-chat-with-a-resource-is-never-scheduled {a send with -at to a full JID (a secret chat, a room's private message) is refused UNSUPPORTED} \
     {*}$sch_env -body {
         sch_ready
