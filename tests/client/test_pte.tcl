@@ -216,6 +216,50 @@ test pte-item-not-for-this-device-changes-nothing {a PTE mute list sealed to the
     } -result {1 0 1}
 
 
+# A list sealed by an own device still listed but not to this one holds
+# what changes here until another device seals it again to this one; the
+# wait is bounded, from the first time the node was found so, across
+# restarts (the audit of 2026-10-26 #9: the replaced phone listed 90 days).
+proc pte_mute_publishes {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] eq $::NS_MUTE} { incr n }
+    }
+    return $n
+}
+
+proc pte_unreadable_item {acc other} {
+    ::xmpp::client::pte::wrap $acc $::NS_SEALED1 [::xmpp::client::pte_seal::seal [list $::NS_MUTE current] [pte_later] \
+        [pte_mutes_xml {carol@example.com 1}] [list [list 777 [dict get $other pub]]] [dict get $other h] $::NS_SEALED1]
+}
+
+test pte-unreadable-mutes-hold-changes-for-the-wait {a mute change made while the list is not readable here is held, and the first time the node was found so is kept} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::event $::_client $acc $NS_MUTE current [pte_unreadable_item $acc $other]
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid bob@example.com
+        update
+        list [pte_mute_publishes] [string is entier -strict [$::_client setting get -key chatsync_mutes_unread]]
+    } -result {0 1}
+
+test pte-unreadable-mutes-go-up-after-the-wait {once the list stayed unreadable past the wait (counted from a time kept across a restart), what was held goes up over it, sealed, and it is said} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        $::_client setting set -key chatsync_mutes_unread -value [expr {[clock seconds] - 3600}]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [pte_unreadable_item $acc $other]
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid bob@example.com
+        set before [pte_mute_publishes]
+        update
+        list $before [pte_mute_publishes] [pte_muted bob@example.com] \
+            [llength [pte_logged "chatsync: the mute list on the server stayed unreadable here; 1 chat(s) changed here go up over it"]]
+    } -result {0 1 1 1}
+
 # -- the replay rule (mute list, pins) -------------------------------------
 
 proc pte_pins_xml {jid ids} {

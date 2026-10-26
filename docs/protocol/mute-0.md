@@ -77,7 +77,12 @@ Writer:
 - Nothing is published over a list not yet known (`Known`): until the
   node's read answers, or while its item is not readable here, a change is
   held (`HeldMutes`) and goes up over the account's list once it is read,
-  the list's other chats kept (`MutesState`).
+  the list's other chats kept (`MutesState`). An item that stays not
+  readable here (sealed by an own device that never seals it to this one,
+  a replaced phone still listed) holds them for one hour from the first
+  time the node was found so (`chatsync_mutes_unread`, kept across
+  restarts, cleared once a list is read); then the node counts as known
+  and what is held goes up over it, logged (`UnreadableWait`, since 1.1.5).
 
 Reader (`StatePayloadIn`, `ApplyMuteItem`):
 
