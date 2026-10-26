@@ -3984,18 +3984,20 @@ snit::type tacky_message {
                 server_status uploading silent $silent]
             if {$encMode ne ""} {
                 # Into an OMEMO chat each file is scheduled as itself, the
-                # caption a second after them.
+                # caption a second after them; the answer is the last file's
+                # key.
+                set key ""
                 foreach f $files {
                     set fargs [list -chat $chatJid -thread $opts(-thread) \
                         -thread_parent $opts(-thread_parent) -silent $silent -at $at]
                     dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
-                    $self send_file {*}$fargs
+                    set key [$self send_file {*}$fargs]
                 }
                 if {$caption ne ""} {
                     $self send -chat $chatJid -body $caption -silent $silent \
                         -at [expr {$at + 1000000}]
                 }
-                return
+                return $key
             }
             return [$client schedule HoldFiles $chatJid $msg $atts \
                 [lmap f $files {dict getdef $f path ""}] "" $at]
