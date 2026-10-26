@@ -1562,18 +1562,24 @@ snit::type tacky_messagestore {
         set out ""
         set preserve [$self preserving]
         $db transaction {
-            lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
+            set held [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted,
+                    poll, location FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
-                  AND kind='message'}] \
-                heldTs heldClock heldAfter retracted
-            if {$retracted eq ""} { return "" }
+                  AND kind='message'}]
+            if {![llength $held]} { return "" }
+            lassign $held heldTs heldClock heldAfter retracted heldPoll heldLocation
             # Kept even when it loses to a newer one already applied: an
             # archive walked backwards brings the newest correction first,
             # and the older ones are still part of what was said. With
             # `preserve_history` off the correction overwrites, keeping none.
             # A live location's move and a poll's new tally (since 1.1.5)
-            # are no revision of what was said.
-            set norevision [string is true -strict [dict getdef $stamp norevision 0]]
+            # are no revision of what was said -- only where the row is that
+            # live location or that poll already and the correction moves
+            # the place or changes the tally or the close alone
+            # (NoRevisionChange); any other correction carrying a <poll/> or
+            # a live <geoloc/> keeps one (the audit of 2026-10-26 #13).
+            set norevision [expr {[string is true -strict [dict getdef $stamp norevision 0]]
+                && [NoRevisionChange $heldPoll $heldLocation [dict getdef $stamp columns {}]]}]
             if {$preserve && !$norevision && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
                 $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
             }
@@ -1591,6 +1597,41 @@ snit::type tacky_messagestore {
             }
             set out $targetTs
         }
+        return $out
+    }
+
+    # Whether a correction's content $columns only moves the live location
+    # $oldLocation or updates the poll $oldPoll (its tally, its close): the
+    # poll's question, options and settings and the place's other fields
+    # as they were, and nothing else in the correction but its spans.
+    proc NoRevisionChange {oldPoll oldLocation columns} {
+        set other [dict keys [dict remove $columns poll location spans]]
+        if {[llength $other]} { return 0 }
+        if {[dict exists $columns poll]} {
+            if {[dict exists $columns location]} { return 0 }
+            set new [dict get $columns poll]
+            if {$oldPoll eq "" || [catch {dict size $oldPoll}] || [catch {dict size $new}]} {
+                return 0
+            }
+            set moving {results closed closed_ts}
+            return [expr {[SortedDict [dict remove $oldPoll {*}$moving]]
+                          eq [SortedDict [dict remove $new {*}$moving]]}]
+        }
+        if {[dict exists $columns location]} {
+            set new [dict get $columns location]
+            if {$oldLocation eq "" || [catch {dict size $oldLocation}] || [catch {dict size $new}]
+                    || ![dict exists $oldLocation live_until] || ![dict exists $new live_until]} {
+                return 0
+            }
+            set moving {lat lon accuracy heading live_until live_stopped}
+            return [expr {[SortedDict [dict remove $oldLocation {*}$moving]]
+                          eq [SortedDict [dict remove $new {*}$moving]]}]
+        }
+        return 0
+    }
+    proc SortedDict {d} {
+        set out {}
+        foreach k [lsort [dict keys $d]] { lappend out $k [dict get $d $k] }
         return $out
     }
 
