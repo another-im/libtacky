@@ -378,6 +378,50 @@ test omemo-muc-switched-off-and-on {a private room can be switched off, and back
         list $off [llength [xsearch $s encrypted]] [c omemo is_enabled -jid $::t::ROOM]
     } -result {0 0 1}
 
+# The room's service answers whether it is a gateway (roster IfGateway's
+# disco#info to the room's domain), with $identities {category type ...}.
+proc ::t::serviceSays {identities} {
+    variable ROOM
+    set domain [jid domain $ROOM]
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] eq "iq" && [xsearch $s -get @to] eq $domain
+                && [xsearch $s query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            c conn feed [j iq -type result -from $domain -id [xsearch $s -get @id] {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    foreach {cat type} $identities { j identity -category $cat -type $type }
+                }
+            }]
+        }
+    }
+    ::t::settle
+}
+
+# A gateway serving its network's groups as rooms relays their text there
+# and could not read it encrypted: such a room, eligible or not, is never
+# switched on by default; the user may still switch it on.
+test omemo-muc-gateway-room-is-off-by-default {an eligible room whose service is a gateway is off until the user switches it on, and so on the next connection} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set before [c omemo is_enabled -jid $::t::ROOM]
+        ::t::serviceSays {gateway telegram conference text}
+        set after [c omemo is_enabled -jid $::t::ROOM]
+        set reason [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+        set enabled [lmap e [::t::events <Enabled>] { dict get $e -value }]
+        set s [::t::say "in the clear"]
+        set kept [[c store] module_get_text [c account_id] omemo_muc gateway/$::t::ROOM]
+        c omemo set_enabled -jid $::t::ROOM -value 1
+        list $before $after $reason [lindex $enabled end] [llength [xsearch $s encrypted]] \
+            [xsearch $s body -get body] $kept [c omemo is_enabled -jid $::t::ROOM]
+    } -result {1 0 peer_unsupported 0 0 {in the clear} 1 1}
+
+test omemo-muc-room-of-a-plain-service-stays-on {an eligible room whose service is no gateway stays on} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::serviceSays {conference text}
+        list [c omemo is_enabled -jid $::t::ROOM] \
+            [[c store] module_get_text [c account_id] omemo_muc gateway/$::t::ROOM]
+    } -result {1 0}
+
 # -- Sending ------------------------------------------------------------------
 
 foreach ::p $::xmpp::client::omemo::PROFILES {

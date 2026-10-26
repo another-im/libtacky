@@ -4804,12 +4804,38 @@ snit::type tacky_omemo {
 
     # Whether OMEMO is on for a room: eligible, and not switched off. On by
     # default, as in Conversations: a members-only room whose members are all
-    # known is the conversation its members expect to be private.
+    # known is the conversation its members expect to be private. Never by
+    # default in a room a gateway serves (its service's disco names a
+    # gateway identity, RoomGateway): the gateway relays the text to its
+    # network and could not read an encrypted one; the user may still
+    # switch it on.
     method IsRoomEnabled {room} {
         if {!$HaveExtension} { return 0 }
         if {[llength [$self RoomReasons $room]]} { return 0 }
         set v [$self ExplicitChoice $room]
-        expr {$v eq "" ? 1 : $v}
+        if {$v ne ""} { return $v }
+        expr {[$self RoomMemory gateway/$room] ne "1"}
+    }
+
+    # Whether $room's service is a gateway, asked of the service once a
+    # session (roster IfGateway) when the room is eligible and kept with the
+    # room, so the next connection knows before the answer.
+    method RoomGateway {room} {
+        if {[catch {
+            $client roster IfGateway [jid domain $room] \
+                [mymethod OnRoomGateway $room 1] [mymethod OnRoomGateway $room 0]
+        } err]} {
+            jlog debug "OMEMO $room: whether its service is a gateway not known: $err"
+        }
+    }
+
+    method OnRoomGateway {room gateway} {
+        set was [$self IsRoomEnabled $room]
+        $self SetRoomMemory gateway/$room [expr {$gateway ? 1 : 0}]
+        if {[$self IsRoomEnabled $room] != $was} {
+            $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
+            $self EmitRoomStatus $room
+        }
     }
 
     # Whether $jid is a member of a room we know (one a message to it is
@@ -4907,6 +4933,7 @@ snit::type tacky_omemo {
         set reasons [roomReasons $info]
         set before [$self RoomMemory eligible/$room]
         $self SetRoomMemory eligible/$room [expr {[llength $reasons] ? $reasons : "ok"}]
+        if {![llength $reasons]} { $self RoomGateway $room }
         if {![llength $reasons] && [dict exists $Rooms $room]
                 && [dict get $Rooms $room list] eq "none"
                 && ![catch {$client muc is_joined -jid $room} joined] && $joined} {
