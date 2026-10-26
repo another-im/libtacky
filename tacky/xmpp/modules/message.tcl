@@ -2219,6 +2219,11 @@ snit::type tacky_message {
                 # The server's copy of a row stored at a wake (its
                 # <delay/> trusted: the flush, the resumed queue).
                 if {[dict getdef $verdict delayed 0]} { $self Relocate $chatJid $verdict }
+                # A room's reflection of ours that SM had confirmed first:
+                # its stanza-id is in now, and what waited for it goes.
+                if {[dict getdef $verdict sid_filled 0]} {
+                    $self SendAttachTail $chatJid [dict get $verdict stored_ts]
+                }
             }
             new {
                 set msg [dict get $verdict msg]
@@ -7755,7 +7760,14 @@ snit::type tacky_message {
         # Pass the echo's occupant-id (a room's XEP-0421 id) so confirming our own
         # send backfills it (the original send stored occupant_id empty).
         set occ [$self OccupantIdOf $msgNode]
-        set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn]
+        # A copy from the room itself (its reflection, its archive) may give
+        # an acked send of ours the room's stanza-id (messagestore reconcile).
+        set fromRoom 0
+        if {[IsRoomChatJid $chatJid] && ![catch {jid bare [xsearch $msgNode -get @from]} fb]} {
+            regsub {\?join$} $chatJid {} roomBare
+            set fromRoom [expr {[jid norm $fb] eq [jid norm $roomBare]}]
+        }
+        set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn $fromRoom]
         switch [dict get $v verdict] {
             confirmed {
                 return [dict create verdict confirmed \
@@ -7763,7 +7775,8 @@ snit::type tacky_message {
             }
             duplicate {
                 return [dict create verdict duplicate timestamp $ts \
-                    stored_ts [dict get $v stored_ts] clock $clock]
+                    stored_ts [dict get $v stored_ts] clock $clock \
+                    sid_filled [dict getdef $v sid_filled 0]]
             }
         }
         # A scheduled message of ours that its scheduler released (a carbon,

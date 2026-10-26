@@ -133,6 +133,67 @@ namespace eval ::test::album_int {
             set p [dict get [latest $JULIET $ROMEO] content poll]
             list [dict get $p closed] [dict get $p counts] [dict get $p my_choices]
         } -result {1 {0 1} 1}
+
+    # A room both join, the first creating it (an instant room).
+    variable ROOM albumroom@conference.example.local
+    proc joinRoom {acc nick {unlock 0}} {
+        variable ROOM
+        variable TIMEOUT
+        set var [namespace current]::joined[incr [namespace current]::n]
+        set $var 0
+        set tag [tacky listen muc <Joined> -acc $acc -jid $ROOM [list apply {{v args} { set $v 1 }} $var]]
+        [tacky client $acc] muc join -jid $ROOM -nick $nick
+        wait_var $var $TIMEOUT
+        tacky unlisten $tag
+        if {$unlock} {
+            set done [namespace current]::unlock[incr [namespace current]::n]
+            set $done 0
+            [tacky client $acc] muc create_instant -jid $ROOM -command [list apply {{v args} { set $v 1 }} $done]
+            wait_var $done $TIMEOUT
+        }
+    }
+    variable n 0
+
+    test album-int-room-desktop-form \
+        {in a room with stanza-ids and an archive, romeo's album with a caption goes in the desktop's form (sources and caption after the reflection, naming its stanza-id) and is one row with both urls and the caption on both sides} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            joinRoom $ROMEO romeo 1
+            joinRoom $JULIET juliet
+            set chat $ROOM?join
+            set info [[tacky client $ROMEO] muc room_info -jid $ROOM]
+            set feats [dict get $info features]
+            lassign [files 2] a b
+            tacky message send_album -acc $ROMEO -chat $chat \
+                -files [list [dict create path $a] [dict create path $b]] -caption "room trip"
+            foreach acc [list $JULIET $ROMEO] {
+                if {[catch {until [string map [list ACC $acc CHAT $chat] {[set r [latest ACC CHAT]] ne ""
+                    && [dict exists $r content attachments]
+                    && [llength [lsearch -all -inline -not [lmap x [dict get $r content attachments] {
+                        dict get $x url }] ""]] == 2
+                    && [dict get $r content caption] eq "room trip"}]} err]} {
+                    set diag [list FAIL $acc feats $feats]
+                    foreach who [list $ROMEO $JULIET] {
+                        foreach r [[tacky client $who] message messagestore rows $chat] {
+                            lappend diag [list $who [dict get $r timestamp] body=[string range [dict get $r body] 0 40] \
+                                sid=[dict get $r server_id] own=[dict get $r own_id] occ=[dict get $r occupant_id] \
+                                from=[dict get $r from_jid] att=[dict get $r attached_ts] at=[dict get $r attach_to] \
+                                st=[dict get $r server_status] attach=[dict get $r attach] \
+                                urls=[lmap x [dict get $r attachments] {dict getdef $x url ""}]]
+                        }
+                        lappend diag patches=[[tacky client $who] message messagestore pendingPatchCount $chat]
+                    }
+                    return $diag
+                }
+            }
+            set rows [lmap acc [list $JULIET $ROMEO] {
+                llength [dict get [[tacky client $acc] message messagestore get latest $chat] messages]
+            }]
+            list [expr {"urn:xmpp:sid:0" in $feats || "urn:xmpp:mam:2" in $feats}] $rows \
+                [dict get [latest $JULIET $chat] content caption]
+        } -result {1 {1 1} {room trip}}
 }
 
 namespace delete ::test::album_int

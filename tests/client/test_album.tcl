@@ -360,3 +360,26 @@ test album-sources-go-again-after-a-fresh-stream \
         }]
         expr {[lsort $sent] eq [lsort $ids]}
     } -result 1
+
+test album-in-a-room-acked-before-the-reflection \
+    {SM's ack of the announcement coming before the room's reflection: the reflection still brings the stanza-id, and the sources and caption go then} \
+    {*}$common -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        album_join room2@muc.example.com me
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat room2@muc.example.com?join -files [album_files] \
+            -caption hi
+        set a [lindex [album_messages] 0]
+        set aid [xsearch $a -get @id]
+        $::_client message OnSmAck -stanzas [list $a]
+        set before [llength [album_messages]]
+        $::_client conn feed [j message -type groupchat -id $aid -from room2@muc.example.com/me {
+            j origin-id -ns urn:xmpp:sid:0 -id $aid
+            j stanza-id -ns urn:xmpp:sid:0 -by room2@muc.example.com -id SID-B
+            foreach n [xsearch $a file-sharing -ns urn:xmpp:sfs:0] { j #as-is $n }
+        }]
+        set msgs [lrange [album_messages] $before end]
+        list $before [llength $msgs] \
+             [lsort -unique [lmap m $msgs { xsearch $m attach-to -ns urn:xmpp:message-attaching:1 -get @id }]] \
+             [dict get [album_row room2@muc.example.com?join] server_id]
+    } -result {1 3 SID-B SID-B}

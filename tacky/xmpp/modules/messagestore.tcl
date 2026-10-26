@@ -1755,7 +1755,7 @@ snit::type tacky_messagestore {
     # cursor name it by that id. Nothing else of the row changes (its
     # stamp stays this device's), and the verdict is still duplicate. A
     # peer's row, which has no own_id, is never matched by our own id.
-    method reconcile {jid serverId ownId originId timestamp {occupantId ""} {archivedOwn 0}} {
+    method reconcile {jid serverId ownId originId timestamp {occupantId ""} {archivedOwn 0} {fromRoom 0}} {
         if {$serverId eq "" && $ownId eq ""} {
             return [dict create verdict new]
         }
@@ -1780,13 +1780,24 @@ snit::type tacky_messagestore {
             }
             if {$dupTs eq ""} { return [dict create verdict new] }
             if {$status ne "pending"} {
-                if {$archivedOwn && $status eq "" && $rowSid eq ""
+                # A room's own copy ($fromRoom: its reflection, its archive;
+                # never our account's copy, whose stanza-id is no room's
+                # word) of our send that SM acked first (the
+                # ack confirmed the row, so this copy is a duplicate) brings
+                # the room's stanza-id all the same: what a reply, a
+                # reaction, a retraction and an album's sources and caption
+                # name the message by (1.1.5; before, such a row never had
+                # one).
+                set filled 0
+                if {($archivedOwn || $fromRoom) && $status eq "" && $rowSid eq ""
                         && $serverId ne "" && $ownId ne ""} {
-                    $db eval {UPDATE chat_message SET server_id=$serverId
+                    $db eval {UPDATE chat_message SET server_id=$serverId,
+                            occupant_id=CASE WHEN occupant_id='' THEN $occupantId ELSE occupant_id END
                         WHERE account_id=$account AND chat_jid=$jid AND timestamp=$dupTs
                           AND own_id=$ownId AND server_id=''}
+                    set filled [$db changes]
                 }
-                return [dict create verdict duplicate stored_ts $dupTs]
+                return [dict create verdict duplicate stored_ts $dupTs sid_filled $filled]
             }
             set newTs [ConfirmPending $db $account $jid $dupTs $timestamp $serverId $occupantId]
             set out [dict create verdict confirmed chat_jid $jid timestamp $dupTs newtimestamp $newTs]
