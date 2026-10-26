@@ -301,10 +301,16 @@ pub fn kdf(key: &[u8; KEY_LEN], x: usize, msg_key: &[u8; MSG_KEY_LEN]) -> Result
 pub fn seal(key: &[u8; KEY_LEN], x: usize, tl: &[u8]) -> Result<Vec<u8>, Error> {
     let mut extra = [0u8; 1];
     random::fill(&mut extra)?;
-    let pad_len = (16 - (4 + tl.len()) % 16) % 16 + 16 * (1 + usize::from(extra[0] & 3));
-    let mut pad = Zeroizing::new(vec![0u8; pad_len]);
+    let mut pad = Zeroizing::new(vec![0u8; pad_len(tl.len(), extra[0])]);
     random::fill(&mut pad)?;
     seal_padded(key, x, tl, &pad)
+}
+
+/// [`seal`]'s padding length for a TL object of `tl_len` bytes: to the next
+/// multiple of 16, then one to four blocks more as the low two bits of the
+/// random byte `r` pick (16 to 79 bytes).
+fn pad_len(tl_len: usize, r: u8) -> usize {
+    (16 - (4 + tl_len) % 16) % 16 + 16 * (1 + usize::from(r & 3))
 }
 
 /// [`seal`] with the padding given: 12 to 1024 bytes that make the whole a
@@ -637,21 +643,36 @@ mod tests {
     #[test]
     fn seal_pads_16_to_79_bytes_at_random() {
         let key = [9u8; KEY_LEN];
+        // Every length and every random byte: the padding stays in bounds,
+        // the whole is whole blocks, and all five block counts occur.
         let mut seen = std::collections::BTreeSet::new();
+        for len in 0..100 {
+            let mut lens = std::collections::BTreeSet::new();
+            for r in 0..=u8::MAX {
+                let pad = pad_len(len, r);
+                assert!((16..=79).contains(&pad), "{len} {r}: {pad}");
+                assert_eq!((4 + len + pad) % 16, 0);
+                assert!(MSG_KEY_LEN + 4 + len + pad <= len + SEAL_OVERHEAD);
+                seen.insert(pad.div_ceil(16));
+                lens.insert(pad);
+            }
+            assert_eq!(lens.len(), 4, "{len}: one to four blocks beyond the next 16: {lens:?}");
+        }
+        assert_eq!(seen.len(), 5, "one to four blocks beyond the next 16 (plus a rounding one): {seen:?}");
+        // seal itself, with its random byte: each sample in bounds and opening again.
         for x in [0, 8] {
             for len in 0..100 {
                 let tl = vec![1u8; len];
                 let sealed = seal(&key, x, &tl).unwrap();
                 let pad = sealed.len() - 16 - 4 - len;
                 assert!((16..=79).contains(&pad), "{pad}");
+                assert_eq!((pad + 4 + len) % 16, 0);
                 assert_eq!((sealed.len() - 16) % 16, 0);
                 assert!(sealed.len() <= len + SEAL_OVERHEAD);
-                seen.insert(pad.div_ceil(16));
                 let (mk, ct) = split(&sealed);
                 assert_eq!(open(&key, x, &mk, ct).unwrap(), tl);
             }
         }
-        assert_eq!(seen.len(), 5, "one to four blocks beyond the next 16 (plus a rounding one): {seen:?}");
         assert_ne!(seal(&key, 0, b"same").unwrap(), seal(&key, 0, b"same").unwrap(), "the padding is random");
     }
 
