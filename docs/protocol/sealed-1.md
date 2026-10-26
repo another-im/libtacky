@@ -198,7 +198,10 @@ Failures carry an errorcode and one fixed reason, never the content
   the signer may be ours but its key is not known yet (`mayBeOwn`).
   Remembered and read again on `omemo <TrustList>` for our own JID.
 - `UNVERIFIED`: signed by an own device that is trusted but not verified,
-  under `-signer verified`. Read again once one is verified.
+  under `-signer verified`. Read again once one is verified. Its stamp
+  counts as the node's all the same, as an `UNREADABLE` item's does: a
+  synced list here that is older does not go up over it at a connect
+  (since 1.1.5).
 
 ### 5.3 Ordering and replay
 

@@ -248,6 +248,26 @@ test chatpins-list-from-an-own-device-not-verified-is-ignored {a newer list sign
         list $ignored [$::_client setting get -key chatlist_pinned]
     } -result {{alice@example.com {} 1 1} bob@example.com}
 
+# A device that cannot verify the list's signer takes its stamp as the
+# node's all the same: it does not publish its own list over a newer one
+# at every connect, which the verified devices would miss in between (the
+# audit of 2026-10-26 #8).
+test chatpins-an-unverified-newer-list-is-not-published-over-at-connect {at a connect the node holds a newer list signed by an own device not verified here: ignored, and this device's older list does not go up over it} \
+    {*}$chatpins_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        chatpins_roster alice@example.com bob@example.com
+        $::_client chatlist pin -jid alice@example.com
+        ::drafts_h::settle $acc
+        set item [chatpins_from_other $other [expr {[chatpins_ts] + 5000000}] {bob@example.com}]
+        ::drafts_srv put $acc $NS_PINS current $item
+        $::_client conn fire_disconnect "link lost"
+        $::_client conn clear
+        ::drafts_h::up $::_client $acc laptop
+        list [chatpins_publishes] [expr {[chatpins_stored] eq $item}] \
+            [$::_client setting get -key chatlist_pinned]
+    } -result {0 1 alice@example.com}
+
 test chatpins-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
