@@ -136,11 +136,12 @@ snit::type tacky_message {
     # the processing: 2,000 missed messages are 8 pages rather than 40.
     typevariable ForwardPageMax 250
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
-    # The first walk waits at most this long for the bookmarks fetch to
-    # answer (with rooms, with none or with an error: bookmarks:<Fetched>),
-    # so the rooms appear before the account archive floods the list
-    # (CHATLIST.md §3);
-    # 0 walks at once, which is what the suites set.
+    # The first walk's first page waits at most this long for the bookmarks
+    # fetch to answer (with rooms, with none or with an error:
+    # bookmarks:<Fetched>), so the rooms appear before the account archive
+    # floods the list (CHATLIST.md §3); the query itself goes at the
+    # <Ready> (FirstWalk). 0 processes the page as it comes, which is what
+    # the suites set.
     typevariable FirstWalkWaitMs 3000
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
@@ -236,10 +237,11 @@ snit::type tacky_message {
     # Whether the bookmarks fetch has answered this session
     # (bookmarks:<Fetched>, or a <Changed>).
     variable BookmarksSeen 0
-    # The first walk's wait, while it runs.
+    # The first walk's wait for the bookmarks, while it runs.
     variable FirstWalkTimer ""
-    # Whether the first walk holds the initial presence (FirstWalk).
-    variable FirstWalkHolds 0
+    # The first walk's first page, answered while the wait ran: {acc page
+    # mamResult}, processed when the wait ends (FirstWalkWaitOver).
+    variable FirstWalkHeld ""
     # Whether a new account's first walk is under way. Its archive was
     # written before this device had OMEMO keys, so what of it this device
     # cannot read never could be: counted in its day's run as anywhere
@@ -548,7 +550,12 @@ snit::type tacky_message {
         if {![dict exists $CatchupInFlight $jid]} return
         dict unset CatchupInFlight $jid
         dict unset AheadAcc $jid
-        if {$jid eq ""} { set FirstWalkLive 0 }
+        if {$jid eq ""} {
+            set FirstWalkLive 0
+            # A first page still held belongs to this run (a second
+            # <Ready>'s SettleStale): the new stream asks for its own.
+            set FirstWalkHeld ""
+        }
         $self FlushSyncMarkers
         if {$jid eq ""} {
             # Settled short (SettleCatchup has emptied it otherwise): each
@@ -691,36 +698,31 @@ snit::type tacky_message {
         return $acc
     }
 
-    # A new account's first walk (§5, CHATLIST.md §3): the bookmarks first,
-    # so the rooms appear before the archive floods the list, then the last
-    # 30 days newest-first.
+    # A new account's first walk (§5, CHATLIST.md §3): the last 30 days
+    # newest-first, asked at the <Ready> like any catch-up, so the query is
+    # on the wire ahead of the initial presence (client.tcl InitialPresence)
+    # and a server that hands a session its offline store at that presence
+    # unless it has asked the archive (Prosody's mod_mam) leaves the backlog
+    # to the walk; its first page is processed once the bookmarks fetch has
+    # answered, so the rooms appear before the archive floods the list, or
+    # after FirstWalkWaitMs without an answer (OnFirstWalkPage). From
+    # 2026-10-26 to 2026-10-27 the query itself waited for the bookmarks
+    # and the presence was held until it was written: the session then had
+    # no available resource for two round trips (its disco#info and the
+    # fetch), the whole wait at worst, and what was sent to its bare JID
+    # meanwhile -- a call's <propose/> above all -- went to the archive or
+    # the offline store and never rang (tests/integration/test_calls.tcl).
     method FirstWalk {} {
         if {$BookmarksSeen || $FirstWalkWaitMs <= 0} {
             $self StartFirstWalk
             return
         }
         # A second <Ready> inside the wait (a rebind after a resource
-        # conflict) re-arms; the old timer would start a walk of its own
+        # conflict) re-arms; the old timer would release a page of its own
         # under the same bracket (reviews/2026-09-28/tacky.md L1).
-        if {$FirstWalkTimer ne ""} {
-            after cancel $FirstWalkTimer
-        } else {
-            # The initial presence waits for the walk's first query (client
-            # holdInitialPresence): a fresh account's offline store is then
-            # the walk's to bring, not Prosody's to push live at the
-            # presence (the coordinator, 2026-10-26).
-            catch {$client holdInitialPresence}
-            set FirstWalkHolds 1
-        }
-        set FirstWalkTimer [after $FirstWalkWaitMs [mymethod StartFirstWalk]]
-    }
-
-    # The presence the first walk held goes once its query is written, or
-    # when the walk does not run at all.
-    method ReleaseFirstWalkHold {} {
-        if {!$FirstWalkHolds} return
-        set FirstWalkHolds 0
-        catch {$client releaseInitialPresence}
+        if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
+        set FirstWalkTimer [after $FirstWalkWaitMs [mymethod FirstWalkWaitOver]]
+        $self StartFirstWalk
     }
 
     method OnBookmarksChanged {args} {
@@ -736,22 +738,38 @@ snit::type tacky_message {
         set BookmarksSeen 1
         if {$FirstWalkTimer eq ""} return
         after cancel $FirstWalkTimer
-        $self StartFirstWalk
+        $self FirstWalkWaitOver
+    }
+
+    # The wait is over (the bookmarks answered, or FirstWalkWaitMs passed
+    # without them): the first page is processed now when it has answered
+    # already, else as it comes (OnFirstWalkPage).
+    method FirstWalkWaitOver {} {
+        set FirstWalkTimer ""
+        if {$FirstWalkHeld eq ""} return
+        set held $FirstWalkHeld
+        set FirstWalkHeld ""
+        $self OnCatchup {*}$held
+    }
+
+    # The first walk's first page: held while the wait runs, processed
+    # otherwise. A page of a run settled meanwhile is OnCatchup's to drop.
+    method OnFirstWalkPage {acc page mamResult} {
+        if {$FirstWalkTimer ne ""} {
+            set FirstWalkHeld [list $acc $page $mamResult]
+            return
+        }
+        $self OnCatchup $acc $page $mamResult
     }
 
     method StartFirstWalk {} {
-        set FirstWalkTimer ""
-        # Settled while it waited (an interruption): the next connect asks.
-        if {![dict exists $CatchupInFlight ""]} {
-            $self ReleaseFirstWalkHold
-            return
-        }
+        # Settled already (an interruption): the next connect asks.
+        if {![dict exists $CatchupInFlight ""]} return
         set FirstWalkLive 1
         set from [expr {[clock microseconds] - $FirstWalkWindowUs}]
         set acc [dict create counts {} mins {} floor "" mode backward \
             start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""]]
-        $self CatchupQuery $acc 1
-        $self ReleaseFirstWalkHold
+        $self CatchupQuery $acc 1 [mymethod OnFirstWalkPage $acc 1]
     }
 
     # One page of the account run, from the cursor $acc carries: `-after`
@@ -1399,8 +1417,9 @@ snit::type tacky_message {
             after cancel $FirstWalkTimer
             set FirstWalkTimer ""
         }
-        # The held presence went with the stream (client.tcl OnDisconnect).
-        set FirstWalkHolds 0
+        # A first page held for the bookmarks belongs to the run the drop
+        # settles (OnCatchup would drop it too).
+        set FirstWalkHeld ""
         set FirstWalkLive 0
         # The chats opened so far fill again on the next connection.
         $gwhistory reset

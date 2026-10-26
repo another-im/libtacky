@@ -212,10 +212,6 @@ snit::type tacky_client {
     # 2026-10-23). The stream's resume offers the count made durable before
     # it, and the server sends them again. Cleared on the next ready stream.
     variable AckHeld 0
-    # The fresh session's initial presence held back (holdInitialPresence):
-    # how many hold it, and whether it is still to go.
-    variable PresenceHolds 0
-    variable PresencePending 0
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
     variable Replaying 0
@@ -571,42 +567,21 @@ snit::type tacky_client {
     # The initial presence: our stored show, status and priority with the
     # caps node (presencemod.tcl ownStanza). Not on a resume: the server
     # kept the one this session sent. Written once the <Ready> subscribers
-    # have run, so the account's catch-up query (message.tcl DoCatchup) is
-    # on the wire before it: Prosody (mod_mam, without
-    # send_legacy_offline_messages_to_mam_clients) hands a session its
-    # offline store at the initial presence only when the session has not
-    # asked the archive yet, and until 2026-10-26, with the presence written
-    # at the bind, every missed message came live ahead of the walk that was
-    # to bring it, the walk then storing none of them.
+    # have run, so the account's catch-up query (message.tcl DoCatchup, a
+    # new account's first walk included) is on the wire before it: Prosody
+    # (mod_mam, without send_legacy_offline_messages_to_mam_clients) hands
+    # a session its offline store at the initial presence only when the
+    # session has not asked the archive yet, and until 2026-10-26, with the
+    # presence written at the bind, every missed message came live ahead of
+    # the walk that was to bring it, the walk then storing none of them.
+    # Written at once all the same, in the same turn as the <Ready>: the
+    # session is reachable at its bare JID only from this presence on, and
+    # a call proposed to it before (XEP-0353, to the bare JID) goes to the
+    # archive or the offline store and never rings, as it did from
+    # 2026-10-26 to 2026-10-27, when a first walk waiting for the bookmarks
+    # held the presence for its query (tests/integration/test_calls.tcl).
     method InitialPresence {} {
         $conn writeImmediate [$presence ownStanza]
-    }
-
-    # A <Ready> subscriber that cannot ask the archive at once (message.tcl's
-    # first walk of an account with no archive position, which waits for
-    # the bookmarks' answer) holds the initial presence until its query is
-    # on the wire (releaseInitialPresence): else Prosody hands the session
-    # its offline store live at the presence, ahead of the walk. Only
-    # during a fresh <Ready>; the last release writes it.
-    method holdInitialPresence {} {
-        incr PresenceHolds
-    }
-
-    # Whether the initial presence is held now: a broadcast presence
-    # written meanwhile would be the initial one (presencemod SendOwn
-    # leaves it to the release, which writes the own presence as it is
-    # then).
-    method initialPresenceHeld {} {
-        expr {$PresencePending || $PresenceHolds > 0}
-    }
-
-    method releaseInitialPresence {} {
-        if {$PresenceHolds <= 0} return
-        incr PresenceHolds -1
-        if {$PresenceHolds == 0 && $PresencePending} {
-            set PresencePending 0
-            $self InitialPresence
-        }
     }
 
     method OnReady {resumed} {
@@ -627,14 +602,8 @@ snit::type tacky_client {
                 $iq request -type set \
                     -payload [j enable -ns urn:xmpp:carbons:2]
             }
-            set PresenceHolds 0
-            set PresencePending 0
             $bus publish <Ready>
-            if {$PresenceHolds > 0} {
-                set PresencePending 1
-            } else {
-                $self InitialPresence
-            }
+            $self InitialPresence
         } else {
             # XEP-0410: a resumed stream may have dropped MUC membership
             # server-side while we were away. Modules that care (muc.tcl)
@@ -650,9 +619,6 @@ snit::type tacky_client {
     }
 
     method OnDisconnect {msg} {
-        # A held presence belongs to the stream that went.
-        set PresenceHolds 0
-        set PresencePending 0
         $iq live 0
         $bus publish <Disconnect>
     }

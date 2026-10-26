@@ -4659,67 +4659,92 @@ test message-first-walk-live-only-while-it-runs \
         list $during [set [$::_client message info vars FirstWalkLive]]
     } -result {1 0}
 
-test message-first-walk-waits-for-bookmarks {the first walk waits for the bookmarks result} \
+# The first walk asks at the ready and holds its first page for the
+# bookmarks (2026-10-27: until then the query itself waited, with the
+# initial presence held behind it, and a call proposed meanwhile never
+# rang; message.tcl FirstWalk).
+test message-first-walk-asks-at-once-and-holds-its-first-page-for-the-bookmarks {the first walk's query goes at the ready; its first page is processed once the bookmarks answer} \
     {*}$msg_common \
     -body {
         set ::tacky_message::FirstWalkWaitMs 3000
         try {
             msg_ready
-            set beforeBookmarks [msg_mam_query_count]
+            set atReady [msg_mam_query_count]
+            msg_mam_respond [list [list id w1 from alice@example.com/phone body hello]]
+            set beforeBookmarks [llength [msg_store_latest alice@example.com]]
             $::_client emit bookmarks <Changed> -action clear
-            set afterBookmarks [msg_mam_query_count]
-            # A second connect in the same session does not wait again.
-            msg_mam_fail [mam_catchup_iq] remote-server-timeout
-            msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+            set afterBookmarks [llength [msg_store_latest alice@example.com]]
+            # A second connect in the same session does not wait again:
+            # the store has its position now, and the walk goes forward.
             msg_ready_resumed
-            list $beforeBookmarks $afterBookmarks [msg_mam_query_count]
+            list $atReady $beforeBookmarks $afterBookmarks [msg_mam_query_count]
         } finally {
             set ::tacky_message::FirstWalkWaitMs 0
         }
-    } -result {0 1 3}
+    } -result {1 0 1 2}
 
-test message-first-walk-waits-three-seconds-at-most {without a bookmarks result the first walk starts on its own} \
+test message-first-walk-waits-three-seconds-at-most {without a bookmarks result the first page is processed on its own} \
     {*}$msg_common \
     -body {
         set ::tacky_message::FirstWalkWaitMs 50
         try {
             msg_ready
-            set atOnce [msg_mam_query_count]
+            msg_mam_respond [list [list id w1 from alice@example.com/phone body hello]]
+            set atOnce [llength [msg_store_latest alice@example.com]]
             set ::_tick 0
             after 150 {set ::_tick 1}
             vwait ::_tick
-            list $atOnce [msg_mam_query_count]
+            list [msg_mam_query_count] $atOnce [llength [msg_store_latest alice@example.com]]
         } finally {
             set ::tacky_message::FirstWalkWaitMs 0
         }
-    } -result {0 1}
+    } -result {1 0 1}
 
-test message-first-walk-interrupted-while-waiting {an interruption during the wait cancels the walk} \
+test message-first-walk-page-answers-after-the-wait {a first page answering after the wait is processed as it comes} \
     {*}$msg_common \
     -body {
         set ::tacky_message::FirstWalkWaitMs 50
         try {
             msg_ready
+            set ::_tick 0
+            after 150 {set ::_tick 1}
+            vwait ::_tick
+            msg_mam_respond [list [list id w1 from alice@example.com/phone body hello]]
+            list [msg_mam_query_count] [llength [msg_store_latest alice@example.com]]
+        } finally {
+            set ::tacky_message::FirstWalkWaitMs 0
+        }
+    } -result {1 1}
+
+test message-first-walk-interrupted-while-waiting {an interruption during the wait drops the held page; the next connect asks again} \
+    {*}$msg_common \
+    -body {
+        set ::tacky_message::FirstWalkWaitMs 50
+        try {
+            msg_ready
+            msg_mam_respond [list [list id w1 from alice@example.com/phone body hello]]
             $::_client conn fire_interrupted "connection closed by the server"
             set ::_tick 0
             after 150 {set ::_tick 1}
             vwait ::_tick
-            msg_mam_query_count
+            list [msg_mam_query_count] [llength [msg_store_latest alice@example.com]]
         } finally {
             set ::tacky_message::FirstWalkWaitMs 0
         }
-    } -result {0}
+    } -result {1 0}
 
 # The bookmarks fetch of a new account answers item-not-found (no node
 # yet): the first walk starts on that answer, not 3 s later (2026-10-26:
 # it waited for a <Changed> such an account never sees).
-test message-first-walk-starts-when-the-bookmarks-fetch-finds-none {an item-not-found to the bookmarks fetch starts the first walk at once} \
+test message-first-walk-starts-when-the-bookmarks-fetch-finds-none {an item-not-found to the bookmarks fetch releases the first page at once} \
     {*}$msg_common \
     -body {
         set ::tacky_message::FirstWalkWaitMs 3000
         try {
             msg_ready
-            set before [msg_mam_query_count]
+            set atReady [msg_mam_query_count]
+            msg_mam_respond [list [list id w1 from alice@example.com/phone body hello]]
+            set held [llength [msg_store_latest alice@example.com]]
             # The fetch, as the module makes it once the account's disco#info
             # says the list is in PEP (bookmarks.tcl OnOwnInfo).
             $::_client bookmarks request
@@ -4731,11 +4756,11 @@ test message-first-walk-starts-when-the-bookmarks-fetch-finds-none {an item-not-
                 -from user@test.example.com -to user@test.example.com/res {
                 j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
             }]
-            list [expr {$fetch ne ""}] $before [msg_mam_query_count]
+            list [expr {$fetch ne ""}] $atReady $held [llength [msg_store_latest alice@example.com]]
         } finally {
             set ::tacky_message::FirstWalkWaitMs 0
         }
-    } -result {1 0 1}
+    } -result {1 1 0 1}
 
 # Prosody hands a session its offline store at the initial presence unless
 # the session has asked the archive first: on a fresh session the account's
@@ -4773,8 +4798,15 @@ test message-fresh-ready-asks-the-archive-before-the-initial-presence {the catch
         set order
     } -result {mam presence}
 
-test message-fresh-account-holds-the-presence-for-its-first-walk \
-    {an account with no archive position, whose first walk waits for the bookmarks, holds its initial presence until the walk's query is written} \
+# A session is reachable at its bare JID from its initial presence on, so
+# the presence goes in the same turn as the <Ready>, right behind the
+# query: a call proposed to the bare JID before it (XEP-0353) goes to the
+# archive or the offline store and never rings. From 2026-10-26 to
+# 2026-10-27 a first walk waiting for the bookmarks held the presence for
+# its query, and tests/integration/test_calls.tcl's callee missed every
+# call on both rigs.
+test message-fresh-account-asks-the-archive-at-the-ready-ahead-of-its-presence \
+    {an account with no archive position, whose first page waits for the bookmarks, writes its query and then its initial presence at the ready, nothing held} \
     {*}$msg_common \
     -body {
         set ::tacky_message::FirstWalkWaitMs 5000
@@ -4782,13 +4814,14 @@ test message-fresh-account-holds-the-presence-for-its-first-walk \
             $::_client conn clear
             msg_ready
             set kinds [msg_written_kinds]
-            # The bookmarks' answer starts the walk (OnBookmarksFetched).
+            # The bookmarks' answer releases the page (OnBookmarksFetched);
+            # nothing more is written for it.
             $::_client message OnBookmarksFetched
             list $kinds [msg_written_kinds]
         } finally {
             set ::tacky_message::FirstWalkWaitMs 0
         }
-    } -result {{} {mam presence}}
+    } -result {{mam presence} {mam presence}}
 
 test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward from its newest archived id} \
     {*}$msg_common \
@@ -9152,20 +9185,25 @@ test message-muc-catchup-forward-asks-ahead-in-big-pages {a room's forward walk 
 
 # ---- the first walk's wait (L1) ----------------------------------------------
 
-test message-first-walk-double-ready-walks-once {a second <Ready> inside the first walk's wait re-arms it: one walk, one query} \
+# Since 2026-10-27 the query goes at each <Ready> (the first stream's is
+# dead with it, as a forward walk's would be) and the wait re-arms for
+# the page: one query per stream, and the first page processed once.
+test message-first-walk-double-ready-walks-once {a second <Ready> inside the first walk's wait re-arms it: a query per stream, the first page taken once} \
     {*}$msg_common -body {
         set ::tacky_message::FirstWalkWaitMs 50
         try {
             msg_ready
             msg_ready
+            set queries [msg_mam_query_count]
+            msg_mam_respond [list [list id w1 from alice@example.com/phone body hello]]
             set ::_tick 0
             after 200 {set ::_tick 1}
             vwait ::_tick
-            msg_mam_query_count
+            list $queries [msg_mam_query_count] [llength [msg_store_latest alice@example.com]]
         } finally {
             set ::tacky_message::FirstWalkWaitMs 0
         }
-    } -result {1}
+    } -result {2 2 1}
 
 # =============================================================================
 # MUC private messages the MUC module does not claim (review 2026-09-29 M11)

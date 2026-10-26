@@ -400,14 +400,7 @@ snit::type tacky_presence {
     # Write the own presence now when the stream is up, else at the bind
     # or the resume, and announce <Own>.
     method SendOwn {} {
-        # Held at a fresh session's start (client holdInitialPresence: the
-        # first archive walk asks first), the presence goes at the release,
-        # as it then is: one written now -- our vCard's photo hash, an idle
-        # time -- would be the initial presence, and Prosody would hand the
-        # session its offline store live at it.
-        if {![catch {$client initialPresenceHeld} held] && $held} {
-            set OwnDirty 0
-        } elseif {[$client conn state] eq "connected"} {
+        if {[$client conn state] eq "connected"} {
             set OwnDirty 0
             $client write [$self ownStanza]
         } else {
