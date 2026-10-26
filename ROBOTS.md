@@ -507,7 +507,8 @@ version 3 only) with no XMPP, so the interop harness drives it bare; and
 the peer's full JID (so chatlist, author, chatsync, notify, backup and
 message.tcl ask `otr isSecretChat` wherever a JID with a resource would read
 as a room PM), every stanza off the record on the wire (XEP-0334 hints,
-`<private/>`, XEP-0380, no receipts, markers or chat states), its rows
+`<private/>`, XEP-0380, push-hint's `<no-push kind='otr'/>` since 1.1.5, no
+receipts, markers or chat states), its rows
 `encryption otr` kept out of the full-text index (storage.tcl's
 FTS_TRIGGERS), backups, the chat sync and notification text, an incoming
 offer a pending request (`-accept 0` holds it in the engine) the user

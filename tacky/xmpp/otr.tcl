@@ -61,7 +61,8 @@
 #          awaiting_dhkey | awaiting_revealsig | awaiting_sig), tag, their_tag,
 #          fingerprint (the peer's, 40 upper-case hex; "" before an AKE),
 #          ssid (16 hex; "" before), ssid_bold (first | second | ""), smp
-#          (expect1..expect4 | asked), held (1 while an offer is held)
+#          (expect1..expect4 | asked), smp_question (the peer's question
+#          while asked, "" otherwise), held (1 while an offer is held)
 #   ::tacky::xmpp::otr::hex BYTES       -> upper-case hex, a fingerprint's form
 #   ::tacky::xmpp::otr::is_otr BODY     -> 1 for a body the protocol owns: an
 #          encoded message, a fragment, a query, an error message
@@ -277,6 +278,7 @@ proc ::tacky::xmpp::otr::describe {s} {
         ssid [expr {[dict get $st ssid] eq "" ? "" : [string tolower [binary encode hex [dict get $st ssid]]]}] \
         ssid_bold $bold \
         smp $smp \
+        smp_question [expr {[dict get $st smp_asked] ? [dict get $st smp_question] : ""}] \
         held [expr {[dict get $st held] ne ""}]]
 }
 

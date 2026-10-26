@@ -13,8 +13,9 @@
 # `type='chat'` to that full JID with XEP-0334's <no-copy/>, <no-store/> and
 # <no-permanent-store/>, XEP-0280's <private/> and XEP-0380's
 # <encryption namespace='urn:xmpp:otr:0' name='OTR'/> beside the OTR body
-# (XEP-0364), so no archive keeps it and no carbon copies it to our other
-# devices. Nothing else is sent to it: no receipt, no chat marker, no chat
+# (XEP-0364) and urn:tacky:push-hint:0's <no-push kind='otr'/>, so no
+# archive keeps it, no carbon copies it to our other devices and no push
+# service hears of it. Nothing else is sent to it: no receipt, no chat marker, no chat
 # state (message.tcl). XEP-0364 carries only the body inside OTR, so a chat
 # state outside it would tell the server and the peer's other devices when
 # we type into a secret chat, and one inside it would be text to every other
@@ -50,7 +51,8 @@
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
 # Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
-# -trust -ssid -ssid_bold -by -fingerprint_changed, <Smp> -jid -phase -question,
+# -trust -ssid -ssid_bold -by -fingerprint_changed -smp -smp_question, <Smp>
+# -jid -phase -question,
 # <Error> -jid -text.
 #
 # Internal (message.tcl, chatlist.tcl, chatsync.tcl, notify.tcl, backup.tcl,
@@ -59,7 +61,8 @@
 #   claimsArchived NODE    1 when an archived message is an OTR body to drop
 #   isSecretChat JID       1 for a secret chat's JID (pending ones too)
 #   chats                  the secret chats' JIDs
-#   entryState JID         {state S trust T peer BARE resource R}
+#   entryState JID         {state S trust T peer BARE resource R
+#                           fingerprint_changed B}
 #   Send -chat JID -body T ?...?   the routed message send: row, then wire
 #   Edit -chat JID -timestamp TS -body T / Retract -chat JID -timestamp TS
 #   Resend MSG             message.tcl RetrySend for a secret chat
@@ -117,6 +120,7 @@ namespace eval ::tacky::xmpp::client::otr {
     variable NS_CARBONS urn:xmpp:carbons:2
     variable NS_EME     urn:xmpp:eme:0
     variable NS_OTR     urn:xmpp:otr:0
+    variable NS_PUSH    urn:tacky:push-hint:0
     variable HINTS {no-copy no-store no-permanent-store}
     variable MODULE otr
     variable KEY_TAG instance_tag
@@ -427,18 +431,27 @@ snit::type tacky_otr {
         set fp [$self PeerFp $jid]
         set ssid ""
         set bold ""
+        set smp none
+        set question ""
         set state [$self StateOf $jid]
         if {$state eq "encrypted"} {
             set d [::tacky::xmpp::otr::describe [dict get $Chats $jid s]]
             set ssid [dict get $d ssid]
             set bold [dict get $d ssid_bold]
+            # Where SMP stands, so a host that missed the <Smp> (a page
+            # reloaded) still finds a question waiting for its answer.
+            switch -- [dict get $d smp] {
+                expect1 {}
+                asked { set smp asked; set question [dict get $d smp_question] }
+                default { set smp running }
+            }
         }
         set by [expr {[dict exists $Chats $jid] && $state eq "finished" ? [dict get $Chats $jid ended] : ""}]
         dict create state $state \
             fingerprint [::tacky::xmpp::client::otr::format_fingerprint $fp] \
             emoji [::tacky::xmpp::client::otr::emoji_of $fp] \
             trust [$self TrustOf $jid $fp] ssid $ssid ssid_bold $bold by $by \
-            fingerprint_changed [$self FpChanged $jid]
+            fingerprint_changed [$self FpChanged $jid] smp $smp smp_question $question
     }
 
     method FpChanged {jid} {
@@ -451,14 +464,16 @@ snit::type tacky_otr {
             -fingerprint [dict get $r fingerprint] -emoji [dict get $r emoji] \
             -trust [dict get $r trust] -ssid [dict get $r ssid] \
             -ssid_bold [dict get $r ssid_bold] -by [dict get $r by] \
-            -fingerprint_changed [dict get $r fingerprint_changed]
+            -fingerprint_changed [dict get $r fingerprint_changed] \
+            -smp [dict get $r smp] -smp_question [dict get $r smp_question]
         $client chatlist EmitEntry $jid
     }
 
     method entryState {jid} {
         set fp [$self PeerFp $jid]
         dict create state [$self StateOf $jid] trust [$self TrustOf $jid $fp] \
-            peer [jid bare $jid] resource [jid resource $jid]
+            peer [jid bare $jid] resource [jid resource $jid] \
+            fingerprint_changed [$self FpChanged $jid]
     }
 
     method isSecretChat {jid} {
@@ -486,6 +501,11 @@ snit::type tacky_otr {
                 j $hint -ns $::tacky::xmpp::client::otr::NS_HINTS
             }
             j private -ns $::tacky::xmpp::client::otr::NS_CARBONS
+            # No push for any of it (push-hint-0.md, kind otr): a push
+            # would tell the account's push service, and through it the
+            # platform's, when a secret chat talks. A device asleep reads
+            # it when its stream resumes.
+            j no-push -ns $::tacky::xmpp::client::otr::NS_PUSH -kind otr
         }]
     }
 
@@ -757,7 +777,9 @@ snit::type tacky_otr {
             dict set Chats $jid fpchanged 0
         }
         $client emit otr <Smp> -jid $jid -phase $phase -question [dict get $smp question]
-        if {$phase eq "succeeded"} { $self EmitState $jid }
+        # <State> carries where SMP stands (smp, smp_question) besides the
+        # trust an SMP success changes.
+        $self EmitState $jid
     }
 
     # The decrypted text as a row of the secret chat, stored straight
@@ -1188,6 +1210,7 @@ snit::type tacky_otr {
         set q [expr {[dict exists $args -question] ? [dict get $args -question] : ""}]
         $self WireAll $jid [::tacky::xmpp::otr::smp_start $s [dict get $args -secret] $q]
         $client emit otr <Smp> -jid $jid -phase progress -question ""
+        $self EmitState $jid
         return ""
     }
 
@@ -1199,6 +1222,7 @@ snit::type tacky_otr {
         }
         $self WireAll $jid [::tacky::xmpp::otr::smp_respond $s [dict get $args -secret]]
         $client emit otr <Smp> -jid $jid -phase progress -question ""
+        $self EmitState $jid
         return ""
     }
 
@@ -1207,6 +1231,7 @@ snit::type tacky_otr {
         set s [$self RequireEncrypted $jid]
         $self WireAll $jid [::tacky::xmpp::otr::smp_abort $s]
         $client emit otr <Smp> -jid $jid -phase aborted -question ""
+        $self EmitState $jid
         return ""
     }
 
