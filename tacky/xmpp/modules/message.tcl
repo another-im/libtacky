@@ -5812,25 +5812,17 @@ snit::type tacky_message {
     # nothing a sibling could resolve. Reading up to our own reply reads
     # the peer's message above it; nothing is published when no message
     # of the other side has an id.
-    #
-    # The item also names that message's origin-id, when it had one, so a
-    # gateway that reads our PEP (tackygram) can tell its network which of
-    # its messages we read (tg-<peer>-<msgid> -> Telegram's readHistory).
-    # That is a read receipt by another road: with send_chat_markers off
-    # it never goes in, anywhere -- the read point alone still syncs our
-    # own devices (the user's ruling, 2026-10-26).
     method PublishDisplayedAt {chatJid ts} {
         set own ""
         if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
-        lassign [$messagestore newestInboundIds $chatJid $ts $own] serverId originId
-        if {$serverId eq ""} return
-        if {![$self MarkersEnabled]} { set originId "" }
-        $self PublishDisplayed $chatJid $serverId $originId
+        set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
+        if {$serverId ne ""} {
+            $self PublishDisplayed $chatJid $serverId
+        }
     }
 
     # XEP-0490 §4.2: one item per chat, id the chat's JID, holding the
-    # stanza-id of the newest message displayed there (and its origin-id,
-    # $originId, when PublishDisplayedAt passes one). Persistent, one item
+    # stanza-id of the newest message displayed there. Persistent, one item
     # per chat, private, and never pushed as last-published (a sibling that
     # comes online would otherwise be told every chat's read point at once
     # through presence rather than through the fetch OnReady makes). A
@@ -5852,7 +5844,7 @@ snit::type tacky_message {
         pubsub#send_last_published_item never
         pubsub#access_model whitelist
     }
-    method PublishDisplayed {chatJid serverId {originId ""}} {
+    method PublishDisplayed {chatJid serverId} {
         $self NeedOwnFeatures
         if {[llength $OwnFeatures] && "http://jabber.org/protocol/pubsub#publish-options" ni $OwnFeatures} {
             jlog debug "XEP-0490: not publishing $chatJid's read point: our PEP service has no publish-options"
@@ -5868,9 +5860,6 @@ snit::type tacky_message {
         $client pubsub publishPrivate urn:xmpp:mds:displayed:0 [j item -id $item {
             j displayed -ns urn:xmpp:mds:displayed:0 {
                 j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
-                if {$originId ne ""} {
-                    j origin-id -ns urn:xmpp:sid:0 -id $originId
-                }
             }
         }] $MdsOptions [mymethod OnMdsPublished $chatJid]
     }

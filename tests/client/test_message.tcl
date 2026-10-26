@@ -7590,51 +7590,6 @@ test message-mds-published-when-markers-are-off \
         list [llength [mds_publishes]] [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
     } -result {1 0}
 
-# The read item's origin-id, "" when it has none.
-proc mds_origin_id {p} {
-    xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 origin-id -ns urn:xmpp:sid:0 -get @id
-}
-
-test message-mds-names-the-origin-id \
-    {the read item names the message's origin-id beside its stanza-id, for a gateway to tell its network what we read (tackygram 0.3.5)} \
-    {*}$msg_common \
-    -body {
-        msg_contact tg-1@telegram.example.com
-        msg_store [list [msg_msg chat_jid tg-1@telegram.example.com from_jid tg-1@telegram.example.com \
-            timestamp 5100000 origin_id tg-1-42 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat tg-1@telegram.example.com -timestamp 5100000
-        set p [lindex [mds_publishes] 0]
-        list [llength [mds_publishes]] \
-            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id] \
-            [mds_origin_id $p]
-    } -result {1 sid1 tg-1-42}
-
-test message-mds-no-origin-id-when-markers-are-off \
-    {with send_chat_markers off the read item carries no origin-id (a gateway would turn it into a read receipt); the read point itself still goes to our devices} \
-    {*}$msg_common \
-    -body {
-        msg_contact tg-1@telegram.example.com
-        [$::_client cget -owner] setting set -key send_chat_markers -value 0
-        msg_store [list [msg_msg chat_jid tg-1@telegram.example.com from_jid tg-1@telegram.example.com \
-            timestamp 5100000 origin_id tg-1-42 server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat tg-1@telegram.example.com -timestamp 5100000
-        set p [lindex [mds_publishes] 0]
-        list [llength [mds_publishes]] \
-            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id] \
-            [llength [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 origin-id]]
-    } -result {1 sid1 0}
-
-test message-mds-no-origin-id-when-the-message-had-none \
-    {a message that came without an origin-id gives the read item only its stanza-id} \
-    {*}$msg_common \
-    -body {
-        msg_store [list [msg_msg timestamp 5100000 origin_id "" server_id sid1]]
-        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
-        set p [lindex [mds_publishes] 0]
-        list [llength [mds_publishes]] \
-            [llength [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 origin-id]]
-    } -result {1 0}
-
 test message-mds-precondition-not-met-configures-the-node-and-publishes-again \
     {a node configured otherwise is configured to the XEP-0490 options (our fields alone, the form refused as MongooseIM may) and the item published again; refused again after that, as MongooseIM does, it goes out without options} \
     {*}$msg_common \
