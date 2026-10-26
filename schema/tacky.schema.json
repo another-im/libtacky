@@ -1722,7 +1722,7 @@
       "open": true,
       "fields": {
         "hash": {"type": "string", "doc": "Since 1.0.6. The pack's hash in base64 as its publisher declares it (XEP-0449 §4.3.2); `id` is its first 24 characters."},
-        "held": {"type": "bool", "doc": "Since 1.0.8. The account holds the pack (stickers packs lists it): always true from packs, and from catalogue and fetch_pack whether a pack of this id is held."},
+        "held": {"type": "bool", "doc": "Since 1.0.8. The account holds the pack (stickers packs lists it): always true from packs, and from catalogue and fetch_pack whether a pack of this id is held (since 1.1.5 one that verifies: a pack whose <hash/> tacky does not confirm is kept but never published and makes no pack of its id held)."},
         "id": {"type": "string", "required": true, "doc": "The pack's id: the pubsub item id it is published under (the first 144 bits of its hash in base64), what remove_pack, add and send take. A pack that changes (stickers add) has a new one."},
         "name": {"type": "string", "required": true, "doc": "The pack's name (its <name/> with no xml:lang, else its first)."},
         "restricted": {"type": "bool", "doc": "Since 1.0.6. The pack says <restricted/>: not to be used or imported by others. Kept here but never published to the account's node, and add does not change it."},
