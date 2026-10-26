@@ -396,6 +396,20 @@ snit::type tacky_otr {
         dict set Chats $jid fp $fp
     }
 
+    # Whether $fp is not trusted for the bare JID of $jid while another of
+    # its fingerprints is (smp or manual).
+    method OtherKeyTrusted {jid fp} {
+        if {[$self TrustOf $jid $fp] ne "untrusted"} { return 0 }
+        set rows {}
+        catch {set rows [$store otr_fingerprints $accountId [jid bare $jid]]}
+        foreach row $rows {
+            if {[dict get $row fingerprint] eq $fp} continue
+            set t [::tacky::xmpp::client::otr::trust_name [dict get $row trust]]
+            if {$t in {smp manual}} { return 1 }
+        }
+        return 0
+    }
+
     method PeerFp {jid} {
         if {![dict exists $Chats $jid]} { return "" }
         set s [dict get $Chats $jid s]
@@ -668,9 +682,14 @@ snit::type tacky_otr {
             # Another key than the one this chat last saw: no trust carries
             # over (rule 3), and nothing more goes to it until the user
             # has seen the change (FpChanged).
+            # A chat that holds no fingerprint (a restart, another resource
+            # of the JID) asks the store: a key neither SMP- nor manually
+            # trusted where another of the JID is, is a change too (the
+            # audit of 2026-10-26 #18).
             set fp [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
             set was [dict get $Chats $jid fp]
-            if {$was ne "" && $fp ne "" && $fp ne $was} {
+            if {$fp ne "" && $fp ne $was
+                    && ($was ne "" || [$self OtherKeyTrusted $jid $fp])} {
                 dict set Chats $jid fpchanged 1
                 jlog warn "OTR: the fingerprint of $jid changed"
             }
