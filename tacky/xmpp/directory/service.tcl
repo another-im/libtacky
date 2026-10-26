@@ -246,6 +246,17 @@ proc ::tacky::xmpp::directory::SelfOpts {H} {
         -self-code [dict get $Served($H) self_code]]
 }
 
+# A listing counts against the searches' buckets (Allowed): its answer
+# tells a code or a registry phone held by another account (conflict) from
+# a free one, so unthrottled it walked the code space at the server's speed
+# and a search per hit named the holder (the audit of 2026-10-26 #15).
+proc ::tacky::xmpp::directory::Throttle {H who} {
+    if {![Allowed $H $who]} {
+        Count $H limited
+        tacky::xmpp::component fail resource-constraint -text "Too many requests; wait a minute"
+    }
+}
+
 proc ::tacky::xmpp::directory::OnListing {H req} {
     variable Served
     set who [Lister $H [Attr $req from]]
@@ -269,6 +280,7 @@ proc ::tacky::xmpp::directory::OnListing {H req} {
                     dict set fields $tag [dict get $c body]
                 }
             }
+            Throttle $H $who
             listing $S $who $fields {*}[SelfOpts $H]
             Count $H listings
         }
@@ -321,6 +333,7 @@ proc ::tacky::xmpp::directory::CmdList {H req} {
             dict set fields $var [join $vals " "]
         }
     }
+    Throttle $H $who
     listing $S $who $fields {*}[SelfOpts $H]
     Count $H listings
     return [dict create status completed form "" \

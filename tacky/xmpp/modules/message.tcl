@@ -400,13 +400,19 @@ snit::type tacky_message {
         # judges that (RetryPending). And what the session just replayed
         # onto a stream without SM is in the same case from now on.
         $self RefreshSmHolds
+        set replayed {}
         dict for {oid held} $WiredNow {
             if {!$held} {
                 dict unset WiredNow $oid
             } elseif {!$SmHolds} {
                 dict set WiredNow $oid 0
+                lappend replayed $oid
             }
         }
+        # An album's source message the session just replayed onto a stream
+        # without SM went out and nothing will ack it: sent, as SourceWrite
+        # takes one written there (the audit of 2026-10-26 #14).
+        if {[llength $replayed]} { $self AckSources $replayed }
         # The bookmarks are asked for again on every fresh session.
         set BookmarksSeen 0
         # What the server stored while we were away comes now (LiveStamp),
@@ -4335,11 +4341,19 @@ snit::type tacky_message {
         if {[catch {$client write $stanza} err]} {
             $self ClearWired $id
             jlog warn "album $chatJid: a source message was not sent: $err"
+        } elseif {![$self WriteHeld]} {
+            # A live stream without SM: nothing will ever ack it, and no row
+            # of the archive settles a source (it is a patch of the
+            # announcement), so written is sent -- else every connect wrote
+            # it again, forever (the audit of 2026-10-26 #14). The cost is
+            # the one a plain message has there: a stream lost under it.
+            $self AckSources [list $id]
         }
     }
 
-    # The server acked these message ids (ConfirmOwnIds): the source
-    # messages among them are off their row's src_pending.
+    # The server acked these message ids (ConfirmOwnIds), or they went out
+    # on a stream without SM (SourceWrite, OnReady): the source messages
+    # among them are off their row's src_pending.
     method AckSources {ids} {
         set byRow [dict create]
         foreach id $ids {
@@ -9275,9 +9289,14 @@ snit::type tacky_message {
     # with neither, a uri naming an occupant of this room (room@service/
     # nick, the chat being room@service?join) takes the occupant id of
     # whoever is here under that nick where the room vouches for ids, else
-    # their real JID where the room shows it, else nothing (the reference
-    # goes out alone); a uri of a room we know names no person; any other
-    # names its bare JID. In a room that vouches for ids a person is never
+    # their real JID where the room is non-anonymous (muc ShowsRealJids:
+    # its disco#info answered muc_nonanonymous; what a moderator alone sees
+    # in a semi-anonymous room never goes to the room), else nothing (the
+    # reference goes out alone); a uri of a room we know names no person;
+    # any other names its bare JID. In a room that neither vouches for ids
+    # nor is non-anonymous a person's jid goes out only where it is the
+    # uri's own bare JID (the reference names it already): a caller's jid
+    # beside a room/nick uri is dropped. In a room that vouches for ids a person is never
     # sent by JID (XEP-0513 3.1: occupantid MUST be used there): a JID, the
     # caller's or the uri's, is looked up among the occupants by real JID
     # for their id, and without one the reference goes out alone. An
@@ -9289,6 +9308,8 @@ snit::type tacky_message {
             ? [jid norm [regsub {\?join$} $chatJid {}]] : ""}]
         set vouches [expr {$room ne ""
             && ![catch {$client muc TrustsOccupantId $room} t] && $t}]
+        set shows [expr {$room ne ""
+            && ![catch {$client muc ShowsRealJids $room} t] && $t}]
         set out {}
         foreach m $mentions {
             set kind [dict getdef $m kind ""]
@@ -9320,13 +9341,19 @@ snit::type tacky_message {
                         lassign $ids occ real
                         if {$occ ne ""} {
                             dict set m occupant_id $occ
-                        } elseif {$real ne "" && !$vouches} {
+                        } elseif {$real ne "" && !$vouches && $shows} {
                             dict set m jid $real
                         }
                     }
                 } elseif {$nick eq "" || [catch {$client muc IsKnown $bare} known] || !$known} {
                     dict set m jid $bare
                 }
+            } elseif {$room ne "" && !$vouches && !$shows
+                    && [MentionUriKey [dict get $m uri]] ne [dict get $m jid]} {
+                # The caller's jid for someone the uri does not name by JID
+                # (room/nick): in a room that hides real JIDs it is what a
+                # moderator alone sees, and it stays here.
+                dict unset m jid
             }
             if {$vouches && [dict getdef $m jid ""] ne ""} {
                 # A person's JID in a room that vouches: their occupant id.

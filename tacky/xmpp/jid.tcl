@@ -75,9 +75,14 @@ namespace eval ::jid {
     # of the same few JIDs again and again (a catch-up walk some 25 times a
     # result), and the parse's regexp alone costs microseconds; a JID's
     # answers never change. Bounded: once MEMO_MAX strings are in, it is
-    # emptied and fills again, so a flood of distinct JIDs costs a reset,
-    # never memory.
+    # emptied and fills again, so a flood of distinct JIDs costs a reset;
+    # and a string longer than any JID can be (MEMO_KEY_MAX, RFC 7622's
+    # 3 x 1023 bytes and the two separators) is answered and not kept, so
+    # the memo holds at most MEMO_MAX x 4 short strings, never the
+    # gigabyte 4096 peer-sent 256 KB "JIDs" made it (the audit of
+    # 2026-10-26 #12).
     variable MEMO_MAX 4096
+    variable MEMO_KEY_MAX 3071
     variable MemoN 0
     variable Parsed
     variable Valid
@@ -104,6 +109,8 @@ proc ::jid::Parse {jid} {
 
 # Remember $value under $key in the memo array $arr; returns $value.
 proc ::jid::Memo {arr key value} {
+    variable MEMO_KEY_MAX
+    if {[string length $key] > $MEMO_KEY_MAX} { return $value }
     variable MemoN
     variable MEMO_MAX
     if {[incr MemoN] > $MEMO_MAX} {
@@ -361,6 +368,8 @@ proc jid {cmd args} {
 
         valid {lassign $args jid
             if {[info exists ::jid::Valid($jid)]} { return $::jid::Valid($jid) }
+            # Longer than any JID: no parse, nothing kept.
+            if {[string length $jid] > $::jid::MEMO_KEY_MAX} { return 0 }
             set p [::jid::Parse $jid]
             if {$p eq ""} {
                 return [::jid::Memo Valid $jid 0]

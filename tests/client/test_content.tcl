@@ -194,6 +194,35 @@ test content-poll-vote-before-the-poll-waits \
         list $before [dict get [ct_last bob@example.com] content poll counts]
     } -result {0 {1 0}}
 
+test content-poll-orphan-cap-spares-votes-on-stored-polls \
+    {votes naming polls not stored are capped at 100 per voter and 500 per chat, and the cap never deletes a vote on a stored poll, ours or a contact's (the audit of 2026-10-26 #10)} \
+    {*}$common -body {
+        ct_plain bob@example.com
+        $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
+            j body -body "📊 Q"
+            j poll -ns urn:tacky:poll:0 {
+                j question -body Q
+                j option -id 0 -body x
+                j option -id 1 -body y
+            }
+        }]
+        tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {1}
+        $::_client conn feed [j message -type chat -id v1 -from bob@example.com/pc {
+            j vote -ns urn:tacky:poll:0 -poll P1 { j choice -body 0 }
+        }]
+        set ts [expr {[clock microseconds] + 1000000}]
+        foreach voter {bob@example.com eve1@x eve2@x eve3@x eve4@x eve5@x} {
+            for {set i 0} {$i < 130} {incr i} {
+                $::_client message messagestore applyVote bob@example.com fake-$voter-$i $voter 0 0 [incr ts] "" ""
+            }
+        }
+        set p [dict get [ct_last bob@example.com] content poll]
+        set db [[$::_client message messagestore cget -store] db]
+        list [dict get $p counts] [dict get $p my_choices] \
+            [$db eval {SELECT count(*) FROM poll_vote WHERE poll_id LIKE 'fake-%'}] \
+            [$db eval {SELECT count(*) FROM poll_vote WHERE poll_id LIKE 'fake-eve5@%'}]
+    } -result {{1 1} 1 500 100}
+
 test content-poll-close-and-results \
     {polls close corrects our poll closed; later votes do not count; a gateway's results correction is the count} \
     {*}$common -body {
@@ -357,6 +386,41 @@ test content-location-live-moves-keep-no-revision \
              [dict get $b lat] [dict get $b lon] [dict get $b live_stopped] \
              [dict getdef $row has_history 0] [llength [ct_rows bob@example.com]]
     } -result {90 1 3.0 4.0 1 0 1}
+
+test content-correction-to-a-poll-or-live-place-keeps-a-revision \
+    {a correction that turns words into a poll or a live location, or rewrites a poll's question, keeps a revision under preserve_history; only a tally, a close or a live move keeps none (the audit of 2026-10-26 #13)} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id T1 -from bob@example.com/pc {
+            j body -body "I owe you 500"
+        }]
+        $::_client conn feed [j message -type chat -id T2 -from bob@example.com/pc {
+            j body -body "ok"
+            j replace -ns urn:xmpp:message-correct:0 -id T1
+            j poll -ns urn:tacky:poll:0 { j question -body ok; j option -id 0 -body x; j option -id 1 -body y }
+        }]
+        set a [dict getdef [ct_last bob@example.com] has_history 0]
+        $::_client conn feed [j message -type chat -id T3 -from bob@example.com/pc {
+            j body -body "see you"
+        }]
+        $::_client conn feed [j message -type chat -id T4 -from bob@example.com/pc {
+            j body -body geo:3,4
+            j replace -ns urn:xmpp:message-correct:0 -id T3
+            j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 3; j lon -body 4 }
+            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z
+        }]
+        set b [dict getdef [ct_last bob@example.com] has_history 0]
+        $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
+            j body -body "Q"
+            j poll -ns urn:tacky:poll:0 { j question -body Q; j option -id 0 -body x; j option -id 1 -body y }
+        }]
+        $::_client conn feed [j message -type chat -id P2 -from bob@example.com/pc {
+            j body -body "Q2"
+            j replace -ns urn:xmpp:message-correct:0 -id P1
+            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y }
+        }]
+        set c [dict getdef [ct_last bob@example.com] has_history 0]
+        list $a $b $c
+    } -result {1 1 1}
 
 test content-geoloc-venue-fields \
     {geoloc_parse keeps a venue's description, address parts and an http(s) page} \

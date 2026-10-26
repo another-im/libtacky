@@ -8,7 +8,8 @@
 # tacky stickers fetch_pack -acc $acc -uri $uri   -> StickerPack
 #     The pack at $uri (as import_pack takes it), read and checked as
 #     import_pack does, but neither kept nor published: a preview. `uri` is
-#     $uri, `held` whether the account holds a pack of that id.
+#     $uri, `held` whether the account holds a pack of that id that
+#     verifies (since 1.1.5: one kept unverified under that id is not).
 # tacky stickers catalogue -acc $acc ?-jid $service? ?-refresh 0|1?
 #                                                -> list of StickerPack
 #     The public packs: the items of node urn:xmpp:stickers:0 on $service,
@@ -16,6 +17,12 @@
 #     that does not read, or is served under an item id its hash does not
 #     make, is left out), with `uri` its URI there and `held`. A service or
 #     node that is not there is the empty list; another refusal the error.
+#     Since 1.1.5 the node must be the server's: where its meta-data names
+#     owners (ejabberd), each is the service's domain, a component under
+#     it, or an admin address the domain lists (XEP-0157), and its
+#     publish_model is not open; else the list is empty. A deployment lets
+#     an admin (or its gateway) make the node before any user can, or
+#     lists that admin in its admin-addresses.
 #     Nothing is cached: each call reads the node (-refresh changes
 #     nothing). An admin publishes to it with `tackyd stickers publish`
 #     (tacky/programs/stickers.tcl).
@@ -27,9 +34,12 @@
 #     every transfer. The pack is kept under the hash its publisher
 #     declares; the item id must be that hash's first 24 characters, and a
 #     pack with no <hash/> is refused. Our own computation (PackHash) is
-#     checked beside it and only warns when it differs.
-#     It is kept, published to the account's own node under the same item
-#     id unless it carries <restricted/>, and <PacksChanged> goes out.
+#     checked beside it and warns when it differs; since 1.1.5 such a pack
+#     is kept here alone, never published, and makes no pack of its id
+#     seen elsewhere `held`, so the real one can still be imported over it.
+#     A pack that verifies is kept, published to the account's own node
+#     under the same item id unless it carries <restricted/>, and
+#     <PacksChanged> goes out.
 #     Answered once kept; the publish follows, and one the server refuses
 #     is tried again at every fresh <Ready> (the pack stays held).
 # tacky stickers add -acc $acc -url $url|-path $path ?-name $text? ?-pack_id $id?
@@ -203,7 +213,7 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack is served as item $itemId, but its <hash/> makes its id [dict get $info id]"
             return
         }
-        Answer $command [PackView $info $uri [$self Has [dict get $info id]]]
+        Answer $command [PackView $info $uri [$self HeldVerified [dict get $info id]]]
     }
 
     # The <pack/> at $uri, an xmpp: pubsub item URI or an https: URL, handed
@@ -314,9 +324,110 @@ snit::type tacky_stickers {
                 continue
             }
             lappend seen $itemId
-            lappend out [PackView $info [StickerPackUri $service $NS $itemId] [$self Has $itemId]]
+            lappend out [PackView $info [StickerPackUri $service $NS $itemId] [$self HeldVerified $itemId]]
+        }
+        if {![llength $out]} {
+            Answer $command $out
+            return
+        }
+        # Whose node it is, before anything of it is listed (CatalogueOwners).
+        $client iq request -type get -to $service \
+            -payload [j query -ns http://jabber.org/protocol/disco#info -node $NS] \
+            -command [mymethod OnCatalogueMeta $service $out $command]
+    }
+
+    # The catalogue is the server's: a node any local user could make first
+    # (ejabberd's `pubsub_createnode: allow: local`) is theirs, and was
+    # listed to every user as the server's (the audit of 2026-10-26 #17).
+    # Where the node's meta-data (XEP-0060 5.4) names its owners, as
+    # ejabberd's does, each must be the server's (CatalogueOwnerOk): the
+    # service's domain or a component under it (a gateway, the pubsub
+    # service) as such, else an admin address the domain lists (XEP-0157
+    # admin-addresses); and its publish_model must not be open. A node
+    # that fails is listed as no catalogue at all. Where the meta-data
+    # names none (Prosody's, whose nodes only admins make by default), or
+    # cannot be read, the node is taken as the server's.
+    method OnCatalogueMeta {service out command stanza} {
+        set owners {}
+        set model ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach x [xsearch $stanza query x -ns jabber:x:data] {
+                if {[lindex [FormValues $x FORM_TYPE] 0] ne "http://jabber.org/protocol/pubsub#meta-data"} continue
+                set owners [FormValues $x pubsub#owner]
+                set model [lindex [FormValues $x pubsub#publish_model] 0]
+            }
+        }
+        if {![llength $owners]} {
+            Answer $command $out
+            return
+        }
+        set domain [CatalogueDomain $service]
+        if {$model eq "open"} {
+            jlog warn "stickers: the catalogue node on $service lets anyone publish (publish_model open); not listed"
+            Answer $command {}
+            return
+        }
+        set others [lmap o $owners {
+            if {[CatalogueOwnerOk $o $domain {}]} continue
+            set o
+        }]
+        if {![llength $others]} {
+            Answer $command $out
+            return
+        }
+        $client iq request -type get -to $domain \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnCatalogueAdmins $service $domain $others $out $command]
+    }
+
+    method OnCatalogueAdmins {service domain others out command stanza} {
+        set admins {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach x [xsearch $stanza query x -ns jabber:x:data] {
+                if {[lindex [FormValues $x FORM_TYPE] 0] ne "http://jabber.org/network/serverinfo"} continue
+                foreach a [FormValues $x admin-addresses] {
+                    if {[regexp -nocase {^xmpp:([^?#]+)} $a -> who]
+                            && ![catch {jid norm [jid bare $who]} who]} {
+                        lappend admins $who
+                    }
+                }
+            }
+        }
+        foreach o $others {
+            if {![CatalogueOwnerOk $o $domain $admins]} {
+                jlog warn "stickers: the catalogue node on $service is owned by $o, who is none of $domain's admins; not listed"
+                Answer $command {}
+                return
+            }
         }
         Answer $command $out
+    }
+
+    # The domain a catalogue service is the server's of: pubsub.example.org's
+    # example.org (its first label off), a bare domain's itself.
+    proc CatalogueDomain {service} {
+        set d [jid domain $service]
+        set parts [split $d .]
+        expr {[llength $parts] > 2 ? [join [lrange $parts 1 end] .] : $d}
+    }
+
+    # Whether $owner may own the catalogue of $domain: the domain or a
+    # component under it (no localpart), or one of $admins.
+    proc CatalogueOwnerOk {owner domain admins} {
+        if {[catch {jid norm [jid bare $owner]} o] || $o eq ""} { return 0 }
+        set domain [string tolower $domain]
+        if {[jid username $o] eq ""} {
+            return [expr {$o eq $domain || [string match *.$domain $o]}]
+        }
+        expr {$o in $admins}
+    }
+
+    # The values of field $var in data form $x, as a list; {} when absent.
+    proc FormValues {x var} {
+        foreach f [xsearch $x field] {
+            if {[xsearch $f -get @var] eq $var} { return [xsearch $f value -gather body] }
+        }
+        return {}
     }
 
     # Verify, keep, publish (unless restricted) and announce a pack fetched
@@ -343,7 +454,11 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack cannot be kept: $err"
             return
         }
-        if {![dict get $info restricted]} {
+        # A pack whose <hash/> tacky's own does not confirm is kept here
+        # alone: published, it served under a real pack's id whatever its
+        # publisher put in it, to our contacts and every device of ours
+        # (the audit of 2026-10-26 #16).
+        if {![dict get $info restricted] && [dict get $info verified]} {
             $self Publish $id $pack
         }
         $client emit stickers <PacksChanged>
@@ -825,8 +940,11 @@ snit::type tacky_stickers {
             if {$id in $onNode} {
                 if {!$published} { $self Published $id $replaces }
             } elseif {!$published} {
+                set pack [::tacky::core::xml::parse $xml]
+                # One that does not verify is never published (Import).
+                if {![PackVerifies $pack]} continue
                 jlog inform "stickers: the pack $id was never taken by our node; publishing it again"
-                $self Publish $id [::tacky::core::xml::parse $xml] $replaces
+                $self Publish $id $pack $replaces
             } elseif {$node} {
                 $self Forget $id
                 set changed 1
@@ -934,6 +1052,16 @@ snit::type tacky_stickers {
     method Has {id} {
         set acc [$client account_id]
         [$self Db] exists {SELECT 1 FROM sticker_pack WHERE account_id = $acc AND id = $id}
+    }
+
+    # Whether the account holds pack $id as a pack that verifies
+    # (PackVerifies): what `held` says of a pack seen elsewhere (fetch_pack,
+    # catalogue). A pack kept unverified under a declared id is no reason
+    # not to offer the real one, whose import replaces it (Import).
+    method HeldVerified {id} {
+        set xml [$self PackXml $id]
+        if {$xml eq "" || [catch {::tacky::core::xml::parse $xml} pack]} { return 0 }
+        PackVerifies $pack
     }
 
     method Restricted {id} {
@@ -1096,10 +1224,26 @@ snit::type tacky_stickers {
     # and never decides: `verified` 1 when it agrees, else 0 with one
     # warning naming the pack (a function we do not compute counts as not
     # agreeing), since a reading of §4.3.2 that differs from ours must not
-    # cost the user a pack. `stickers` is each item's ParseItem, in order.
+    # cost the user a pack; such a pack is kept but never published, and
+    # never makes a pack of its id seen elsewhere `held` (Import,
+    # HeldVerified). `stickers` is each item's ParseItem, in order.
     # Errors, saying why, only on a pack with no <hash/> (or one that is no
     # base64 of at least 24 characters), with no items or too many, and on
     # an item ParseItem refuses.
+    # Whether tacky's own PackHash of a <pack/> is what its first <hash/>
+    # declares (ParsePack's `verified`, quietly); 0 for a function tacky
+    # does not compute.
+    proc PackVerifies {pack} {
+        foreach h [xsearch $pack hash -ns $NS_HASHES] {
+            set algo [string tolower [xsearch $h -get @algo]]
+            if {$algo ni $Algos
+                    || [catch {binary decode base64 -strict [string trim [dict get $h body]]} want]
+                    || [catch {PackHash $pack $algo} made]} { return 0 }
+            return [expr {$made eq $want}]
+        }
+        return 0
+    }
+
     proc ParsePack {pack} {
         set claim ""
         set algo ""

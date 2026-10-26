@@ -153,7 +153,10 @@
 # ours as well (NoteLegDevice). The two announcements alone decide it: a
 # 1:1 chat's OMEMO switch has no say over a leg (WantsOmemo), since our
 # presence announced the device to everyone in the room and a participant
-# who announced theirs fails closed on a fingerprint we left unsealed.
+# who announced theirs fails closed on a fingerprint we left unsealed; nor
+# has its OMEMO mode (since 1.1.5): the draft's seal is OMEMO 0.3 alone, so
+# under "OMEMO 2 alone" every leg with that participant failed as a seal
+# failure and was never dialled again (omemo encryptAnyMode).
 #
 #   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1? ?-device $dev?  ;# -> sid
 #   $client calls LegState $sid   ;# {initiator accepted state jingle}, "" if gone
@@ -1286,7 +1289,12 @@ snit::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[$self WantsOmemo $sid]} {
             set peer [jid bare [dict get $call peer]]
-            if {[catch {$self SealFingerprints $jingle $peer} sealed err]} {
+            # A group-call leg is sealed whatever the 1:1 chat's OMEMO mode:
+            # under "OMEMO 2 alone" the 0.3 seal the draft has was refused
+            # TERMINAL, the leg failed closed as a seal failure and was never
+            # dialled again (the audit of 2026-10-26 #20).
+            set anyMode [expr {[dict get $call group] ne ""}]
+            if {[catch {$self SealFingerprints $jingle $peer $anyMode} sealed err]} {
                 if {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
                     after $KEY_WAIT_STEP_MS \
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
@@ -1406,8 +1414,9 @@ snit::type tacky_calls {
     # namespace with the same hash and setup, holding an OMEMO <encrypted/>
     # whose payload is the fingerprint text. Raises TACKY_OMEMO_NOT_READY or
     # TACKY_OMEMO_TERMINAL exactly as `omemo encrypt` does.
-    method SealFingerprints {jingle peer} {
-        return [jingle_seal_fingerprints $client $jingle $peer]
+    method SealFingerprints {jingle peer {anyMode 0}} {
+        set encrypt [expr {$anyMode ? [list $client omemo encryptAnyMode $peer] : ""}]
+        return [jingle_seal_fingerprints $client $jingle $peer $encrypt]
     }
 
     # The inverse, on a session-initiate or session-accept from the peer. A
@@ -3619,7 +3628,7 @@ namespace eval ::tacky_jingle {
 # namespace with the same hash and setup, holding an OMEMO <encrypted/>
 # whose payload is the fingerprint text. Raises TACKY_OMEMO_NOT_READY or
 # TACKY_OMEMO_TERMINAL exactly as `omemo encrypt` does.
-proc jingle_seal_fingerprints {client jingle peer} {
+proc jingle_seal_fingerprints {client jingle peer {encrypt ""}} {
     set out {}
     foreach content [dict get $jingle children] {
         if {[dict get $content tag] eq "content"} {
@@ -3627,7 +3636,7 @@ proc jingle_seal_fingerprints {client jingle peer} {
             foreach k [dict get $content children] {
                 if {[dict get $k tag] eq "transport"
                         && [dict get $k ns] eq $::tacky_jingle::NS_ICE_UDP} {
-                    set k [jingle_seal_transport $client $k $peer]
+                    set k [jingle_seal_transport $client $k $peer $encrypt]
                 }
                 lappend kids $k
             }

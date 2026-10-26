@@ -3434,17 +3434,21 @@ snit::type tacky_omemo {
     # One <encrypted/> under OMEMO 0.3, for what has no envelope: a call's
     # DTLS fingerprint (calls.tcl), opened by decryptElement. Raises as
     # encrypt_message does, and {TACKY_OMEMO_TERMINAL MODE} for a chat set to
-    # OMEMO 2 alone.
-    method encrypt {chatJid plaintext} {
+    # OMEMO 2 alone -- unless $anyMode: a group-call leg's seal, which the
+    # 1:1 chat's settings have no say over (calls.tcl WantsOmemo; the
+    # audit of 2026-10-26 #20), and which the draft seals under 0.3 alone.
+    method encrypt {chatJid plaintext {anyMode 0}} {
         set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
-        $self Element [$self LegacyPlan $chatJid] legacy $sealed
+        $self Element [$self LegacyPlan $chatJid $anyMode] legacy $sealed
     }
+    method encryptAnyMode {chatJid plaintext} { $self encrypt $chatJid $plaintext 1 }
 
-    # The plan of a send only OMEMO 0.3 can carry: refused under mode modern.
-    method LegacyPlan {chatJid} {
+    # The plan of a send only OMEMO 0.3 can carry: refused under mode
+    # modern unless $anyMode.
+    method LegacyPlan {chatJid {anyMode 0}} {
         set room [string match {*\?join} $chatJid]
         set bare [expr {$room ? [roomOf $chatJid] : [jid bare $chatJid]}]
-        if {"legacy" ni [$self ModeProfiles $bare]} {
+        if {!$anyMode && "legacy" ni [$self ModeProfiles $bare]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
                 "$bare is set to OMEMO 2 alone, and this is sent under OMEMO 0.3"
         }

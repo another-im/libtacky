@@ -190,7 +190,7 @@ test stickers-import-from-a-pubsub-uri {import_pack fetches the item the URI nam
         gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY= \
         https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png]
 
-test stickers-import-keeps-the-declared-hash-and-refuses-a-wrong-item-id {a fetched pack whose declared hash is not what tacky computes is kept and published under it, with a warning; one served under an item id its declared hash does not make is the error and kept nowhere} \
+test stickers-import-keeps-the-declared-hash-and-refuses-a-wrong-item-id {a fetched pack whose declared hash is not what tacky computes is kept under it, with a warning, and never published to our node (the audit of 2026-10-26 #16); one served under an item id its declared hash does not make is the error and kept nowhere} \
     {*}$common -body {
         set out {}
         foreach {item hash} [list EpRv28DHHzFrE4zd+xaNpVb4 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= \
@@ -206,8 +206,8 @@ test stickers-import-keeps-the-declared-hash-and-refuses-a-wrong-item-id {a fetc
         }
         list [lindex $out 0] [lindex $out 1 0] [string match "*makes its id EpRv28DHHzFrE4zd+xaNpVb4*" [lindex $out 1 1]] \
             [lmap p [tacky stickers packs -acc $acc] { dict get $p hash }] \
-            [xsearch [st_last_iq publish] pubsub publish item -get @id] [st_changed]
-    } -result {{ok EpRv28DHHzFrE4zd+xaNpVb4} error 1 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= EpRv28DHHzFrE4zd+xaNpVb4 1}
+            [st_last_iq publish] [st_changed]
+    } -result {{ok EpRv28DHHzFrE4zd+xaNpVb4} error 1 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= {} 1}
 
 test stickers-import-refuses-a-uri-that-names-no-item {an xmpp: URI that is no pubsub item, or a URI of another scheme, is refused before anything is sent} \
     {*}$common -body {
@@ -549,6 +549,13 @@ test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read 
 # -- a publish the server refuses (the audit of 2026-10-21, Medium 1) -------------
 
 # The publishes written so far.
+# A pack that verifies, not the XEP's: its items under another name, made
+# as create_pack makes one.
+proc st_other_pack {{name "Other Cat"}} {
+    ::tacky_stickers::MakePack $name "" [xsearch [xep_pack] item -ns urn:xmpp:stickers:0]
+}
+proc st_other_id {} { dict get [::tacky_stickers::ParsePack [st_other_pack]] id }
+
 proc st_publishes {} {
     llength [lmap st [$::_client conn get_written] {
         if {[llength [xsearch $st pubsub publish @node urn:xmpp:stickers:0]] == 0} continue; set st }]
@@ -568,8 +575,8 @@ proc st_ready_with {args} {
 test stickers-a-refused-import-survives-the-next-login {an imported pack whose publish the server refuses is kept at the next login, though the node lacks it, and published again; once the server has taken it, a node without it forgets it} \
     {*}$common -body {
         $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
-        set B EpRv28DHHzFrE4zd+xaNpVb4
-        set packB [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]
+        set packB [st_other_pack]
+        set B [st_other_id]
         st_call $::_client stickers import_pack -acc $acc \
             -uri "xmpp:romeo@montague.lit?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $B]"
         st_answer [st_last_iq items] result {
@@ -590,9 +597,9 @@ test stickers-a-refused-import-survives-the-next-login {an imported pack whose p
         st_ready_with $::XEP_ID [xep_pack] $B $packB
         set quiet [expr {[st_publishes] - $n}]
         st_ready_with $::XEP_ID [xep_pack]
-        list $imported $kept $again $quiet [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
-    } -result [list {ok EpRv28DHHzFrE4zd+xaNpVb4} [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4] \
-        {1 EpRv28DHHzFrE4zd+xaNpVb4} 0 [list $XEP_ID]]
+        list [expr {$imported eq [list ok $B]}] [expr {$kept eq [list $::XEP_ID $B]}] \
+            [expr {$again eq [list 1 $B]}] $quiet [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
+    } -result [list 1 1 1 0 [list $XEP_ID]]
 
 test stickers-a-refused-add-does-not-bring-the-old-pack-back {after add's refused publish the next login does not take the old item back from the node, publishes the changed pack again, and retracts the old item once the server has it} \
     {*}$common -body {
@@ -623,7 +630,7 @@ test stickers-a-refused-add-does-not-bring-the-old-pack-back {after add's refuse
 test stickers-no-node-forgets-nothing {a login whose node read is item-not-found forgets no pack and publishes the ones the server has not taken; another error does neither} \
     {*}$common -body {
         $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
-        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [st_other_pack]]
         set out {}
         foreach cond {forbidden item-not-found} {
             set n [st_publishes]
@@ -633,8 +640,8 @@ test stickers-no-node-forgets-nothing {a login whose node read is item-not-found
             }
             lappend out [llength [tacky stickers packs -acc $acc]] [expr {[st_publishes] - $n}]
         }
-        lappend out [xsearch [st_last_iq publish] pubsub publish item -get @id]
-    } -result {2 0 2 1 EpRv28DHHzFrE4zd+xaNpVb4}
+        lappend out [expr {[xsearch [st_last_iq publish] pubsub publish item -get @id] eq [st_other_id]}]
+    } -result {2 0 2 1 1}
 
 test stickers-import-of-a-held-id-must-be-the-same-pack {an unverified pack declaring the id of a pack held here is refused when it is another pack, and taken when it is the same} \
     {*}$common -body {
@@ -744,6 +751,51 @@ proc st_sticker_msg {from id attrs {type chat} {extra {}}} {
         uplevel 1 $extra
     }
 }
+# Answer the catalogue node's disco#info (its XEP-0060 meta-data): $owners
+# the pubsub#owner values ({} for no such field, as Prosody's), $model the
+# publish_model; and, when $admins is given, the domain's disco#info after
+# it with those as XEP-0157 admin-addresses.
+proc st_answer_meta {{owners {}} {model publishers} {admins NONE}} {
+    set iq ""
+    foreach st [lreverse [$::_client conn get_written]] {
+        if {[dict get $st tag] eq "iq"
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info -get @node] eq "urn:xmpp:stickers:0"} {
+            set iq $st
+            break
+        }
+    }
+    set ::st_meta [list $owners $model]
+    st_answer $iq result {
+        j query -ns http://jabber.org/protocol/disco#info -node urn:xmpp:stickers:0 {
+            j identity -category pubsub -type leaf
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#meta-data }
+                if {[llength [lindex $::st_meta 0]]} {
+                    j field -var pubsub#owner { foreach o [lindex $::st_meta 0] { j value -body $o } }
+                }
+                j field -var pubsub#publish_model { j value -body [lindex $::st_meta 1] }
+            }
+        }
+    }
+    if {$admins eq "NONE"} return
+    set ::st_admins $admins
+    foreach st [lreverse [$::_client conn get_written]] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq "test.example.com"
+                && [llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} {
+            st_answer $st result {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category server -type im
+                    j x -ns jabber:x:data -type result {
+                        j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/network/serverinfo }
+                        j field -var admin-addresses { foreach a $::st_admins { j value -body $a } }
+                    }
+                }
+            }
+            return
+        }
+    }
+}
+
 proc st_uri {jid item {node urn:xmpp:stickers:0}} {
     StickerPackUri $jid $node $item
 }
@@ -906,7 +958,7 @@ test stickers-fetch-pack-errors-as-import {fetch_pack refuses a URI that names n
 
 test stickers-catalogue-lists-the-services-packs {catalogue reads urn:xmpp:stickers:0 on pubsub.<our domain>, leaves out an item that is no pack or not under its hash's id, and gives each its URI there and whether it is held} \
     {*}$common -body {
-        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
         st_call $::_client stickers catalogue -acc $acc
         set get [st_last_iq items]
         st_answer $get result {
@@ -919,14 +971,78 @@ test stickers-catalogue-lists-the-services-packs {catalogue reads urn:xmpp:stick
                 }
             }
         }
+        st_answer_meta
         lassign $::st_r ok packs
         set json [::tacky::core::wire::jsonify convert stickers/catalogue $packs]
         list [xsearch $get -get @to] [xsearch $get pubsub items -get @node] $ok \
             [lmap p $packs { list [dict get $p id] [dict get $p held] [dict get $p uri] }] \
-            [string match {*"held":false*"held":true*} $json]
+            [string match {*"held":true*"held":false*} $json]
     } -result [list pubsub.test.example.com urn:xmpp:stickers:0 ok \
-        [list [list $XEP_ID 0 [st_uri pubsub.test.example.com $XEP_ID]] \
-              [list EpRv28DHHzFrE4zd+xaNpVb4 1 [st_uri pubsub.test.example.com EpRv28DHHzFrE4zd+xaNpVb4]]] 1]
+        [list [list $XEP_ID 1 [st_uri pubsub.test.example.com $XEP_ID]] \
+              [list EpRv28DHHzFrE4zd+xaNpVb4 0 [st_uri pubsub.test.example.com EpRv28DHHzFrE4zd+xaNpVb4]]] 1]
+
+test stickers-a-forged-pack-under-a-real-id-is-kept-unheld-and-unpublished \
+    {a pack declaring a real pack's hash over other content, imported from a stranger's node, is kept here alone: not published, and the real pack in the catalogue or a preview is not `held`, so its import replaces the forgery and publishes the real one (the audit of 2026-10-26 #16)} \
+    {*}$common -body {
+        set forged [::tacky::core::xml::parse [string map {Marsey Mallory} [::tacky::core::xml::write [xep_pack]]]]
+        set uri "xmpp:mallory@evil.example?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $::XEP_ID]"
+        st_call $::_client stickers import_pack -acc $acc -uri $uri
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is $forged } }
+            }
+        }
+        set imported $::st_r
+        set published [st_publishes]
+        st_call $::_client stickers catalogue -acc $acc
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+            }
+        }
+        st_answer_meta pubsub.test.example.com
+        set heldBefore [dict get [lindex $::st_r 1 0] held]
+        st_call $::_client stickers import_pack -acc $acc \
+            -uri "xmpp:pubsub.test.example.com?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $::XEP_ID]"
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+            }
+        }
+        set real $::st_r
+        set pub [xsearch [st_last_iq publish] pubsub publish item pack name -get body]
+        list [expr {$imported eq [list ok $::XEP_ID]}] $published $heldBefore \
+            [expr {$real eq [list ok $::XEP_ID]}] $pub \
+            [dict get [lindex [tacky stickers packs -acc $acc] 0] name] \
+            [$::_client stickers HeldVerified $::XEP_ID]
+    } -result {1 0 0 1 {Marsey the Cat} {Marsey the Cat} 1}
+
+test stickers-catalogue-is-the-servers-or-nothing \
+    {where the node's meta-data names its owners each must be the domain, a component under it or one of the domain's XEP-0157 admin addresses, and anyone-may-publish is refused; a node squatted by a local user, or owned by another server's user, lists nothing; meta-data naming no owner (Prosody) lists as before (the audit of 2026-10-26 #17)} \
+    {*}$common -body {
+        set out {}
+        foreach {owners model admins} {
+            {} publishers NONE
+            telegram.test.example.com publishers NONE
+            {pubsub.test.example.com test.example.com} publishers NONE
+            mallory@test.example.com publishers {xmpp:admin@test.example.com}
+            admin@test.example.com publishers {xmpp:admin@test.example.com mailto:x@y}
+            {telegram.test.example.com admin@test.example.com} publishers {xmpp:admin@test.example.com}
+            telegram.test.example.com open NONE
+            telegram.evil.example publishers {}
+            admin@test.example.com publishers {}
+        } {
+            st_call $::_client stickers catalogue -acc $acc
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                }
+            }
+            st_answer_meta $owners $model $admins
+            lappend out [lindex $::st_r 0] [llength [lindex $::st_r 1]]
+        }
+        set out
+    } -result {ok 1 ok 1 ok 1 ok 0 ok 1 ok 1 ok 0 ok 0 ok 0}
 
 test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
     {*}$common -body {

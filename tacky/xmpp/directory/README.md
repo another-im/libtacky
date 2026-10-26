@@ -62,7 +62,9 @@ structured space (a national number range, a birth date and a serial), so
 searches are bounded per minute three ways: 30 per searcher's bare JID
 (`-rate`), 90 per searcher's domain (`-domain-rate`) and 300 in all
 (`-global-rate`); beyond any of them the answer is `resource-constraint`,
-and a refused search counts against nothing. `-domain-rate 0` and
+and a refused search counts against nothing. A listing (iq or the `list`
+command) is charged to the same three bounds, since its `conflict` answer
+says whether a code is taken. `-domain-rate 0` and
 `-global-rate 0` lift those two bounds. A server with many users raises
 `-domain-rate` (its own users share one domain) and `-global-rate`;
 `-local-only 0` opens the directory to every federated server, whose
