@@ -27,6 +27,12 @@ namespace eval ::fs {
     variable RefuseNext ""
     # Iqs held unanswered (a scheduler that does not answer yet).
     variable Hold 0
+    # Entities other than the account's server that answer disco#info as a
+    # plain server (identity server/im) rather than as a gateway.
+    variable Plain {}
+    # The next submit is taken, but its answer is lost: a transient error
+    # comes back instead (the link dropped, the iq timed out).
+    variable LoseNext 0
 }
 
 proc ::fs::reset {} {
@@ -36,6 +42,8 @@ proc ::fs::reset {} {
     set ::fs::Schedulers {test.example.com 86400}
     set ::fs::RefuseNext ""
     set ::fs::Hold 0
+    set ::fs::Plain {}
+    set ::fs::LoseNext 0
 }
 
 proc ::fs::answer {iq type {payload ""}} {
@@ -84,7 +92,11 @@ proc ::fs::serve {} {
 
 proc ::fs::info_of {entity} {
     j query -ns http://jabber.org/protocol/disco#info {
-        j identity -category server -type im
+        if {$entity eq $::fs::Domain || $entity in $::fs::Plain} {
+            j identity -category server -type im
+        } else {
+            j identity -category gateway -type telegram
+        }
         if {[dict exists $::fs::Schedulers $entity]} {
             j feature -var urn:tacky:schedule:0
             j x -ns jabber:x:data -type result {
@@ -112,6 +124,14 @@ proc ::fs::handle {iq el entity} {
             set sid S[incr ::fs::Next]
             dict set ::fs::Items $sid [dict create to [xsearch $msg -get @to] \
                 type [xsearch $msg -get @type] at $at msg $msg status scheduled error ""]
+            if {$::fs::LoseNext} {
+                set ::fs::LoseNext 0
+                set e [j error -type wait {
+                    j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                }]
+                answer $iq error $e
+                return
+            }
             answer $iq result [j scheduled -ns $::fs::NS -id $sid -at [FormatTimestampISO $at]]
         }
         list {
@@ -244,6 +264,7 @@ set sch_env [tacky_env -mock conn -capture-emit 1 -account $acc -extra-setup {
     ::fs::reset
     $::_client omemo set_enabled -jid alice@example.com -value 0
     $::_client omemo set_enabled -jid bob@tg.example -value 0
+    foreach j {x@evil.example x@other.example} { $::_client omemo set_enabled -jid $j -value 0 }
 }]
 
 set hour [expr {3600 * 1000000}]
@@ -414,17 +435,19 @@ test schedule-another-devices-item-is-listed-on-its-headline {an item another de
             [dict get $row origin_id] [dict get $row server_status]
     } -result {S9 {from the phone} 1 777 scheduled}
 
-test schedule-a-changed-from-anyone-but-the-scheduler-is-ignored {a <changed/> headline from an entity that is not the chat's scheduler lists nothing} \
+test schedule-a-changed-from-anyone-but-the-scheduler-is-ignored {a <changed/> headline from an entity that is neither our server nor a gateway we are registered with is ignored before anything is asked: no disco#info, no list, to it or to the domains it names} \
     {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 evil.example 86400}
         sch_ready
         set before [llength [$::_client conn get_written]]
         ::fs::headline alice@example.com S1 added evil.example
-        set lists 0
-        foreach st [lrange [$::_client conn get_written] $before end] {
-            if {[xsearch $st list -ns $::NS] ne ""} { incr lists }
+        ::fs::headline x@evil.example S1 added evil.example
+        ::fs::headline y@elsewhere.example S1 added evil.example
+        lmap st [lrange [$::_client conn get_written] $before end] {
+            if {[dict get $st tag] ne "iq"} continue
+            xsearch $st -get @to
         }
-        set lists
-    } -result {0}
+    } -result {}
 
 test schedule-a-ready-lists-every-chat-of-the-account {on <Ready> the module lists the server without `with`, then each chat it holds items for} \
     {*}$sch_env -body {
@@ -499,6 +522,7 @@ test schedule-a-refused-submit-fails-the-row-with-the-reason {a submit the sched
 
 test schedule-a-redirect-goes-to-the-named-scheduler {a server that passes a gateway's contacts through answers redirect, and the submit goes to the gateway it names, asked afresh} \
     {*}$sch_env -body {
+        $::_client roster StoreItem [j item -jid tg.example -subscription both]
         sch_ready
         # The gateway did not say it schedules when this device asked.
         sch_call supported -chat bob@tg.example
@@ -514,9 +538,10 @@ test schedule-a-redirect-goes-to-the-named-scheduler {a server that passes a gat
         list $tos [dict get $row server_status] [dict get $row schedule_id]
     } -result {{test.example.com tg.example} scheduled S1}
 
-test schedule-a-gateway-that-schedules-takes-its-own-contacts {a chat at a domain that advertises the feature is submitted to that domain, not the account's server} \
+test schedule-a-gateway-that-schedules-takes-its-own-contacts {a chat at a gateway the account is registered with (in the roster at both, identity gateway) that advertises the feature is submitted to that gateway, not the account's server} \
     {*}$sch_env -body {
         set ::fs::Schedulers {test.example.com 86400 tg.example 31536000}
+        $::_client roster StoreItem [j item -jid tg.example -subscription both]
         sch_ready
         set r [lindex [sch_call supported -chat bob@tg.example] 1]
         tacky message send -acc $acc -chat bob@tg.example -body hi -at [expr {[clock microseconds] + 30 * 86400 * 1000000}]
@@ -609,3 +634,196 @@ test schedule-a-chat-with-a-resource-is-never-scheduled {a send with -at to a fu
         list $e [lrange [dict get $opts -errorcode] 0 1]
     } -result {1 {SCHEDULE UNSUPPORTED}}
 
+
+# -- the audit of 2026-10-26 ----------------------------------------------------
+
+proc sch_iqs_to {entity {from 0}} {
+    set out {}
+    foreach st [lrange [$::_client conn get_written] $from end] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $entity} {
+            lappend out [dict get [lindex [dict get $st children] 0] tag]
+        }
+    }
+    return $out
+}
+
+proc sch_submits {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st schedule -ns $::NS] ne ""} { incr n }
+    }
+    return $n
+}
+
+test schedule-a-foreign-domain-that-says-it-schedules-is-no-scheduler {a chat at a domain the account is not registered with is scheduled at the account's server, whatever that domain advertises (identity gateway and the feature): it is never asked, and its <changed/> and lists are ignored (#1)} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 evil.example 31536000}
+        sch_ready
+        set r [lindex [sch_call supported -chat x@evil.example] 1]
+        tacky message send -acc $acc -chat x@evil.example -body hi -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        ::fs::headline x@evil.example S1 cancelled evil.example
+        list [dict get $r supported] [xsearch [sch_last_submit] -get @to] [sch_iqs_to evil.example] \
+            [dict get [lindex [sch_list x@evil.example] 0] server_status]
+    } -result {1 test.example.com {} scheduled}
+
+test schedule-a-registered-domain-that-is-no-gateway-is-no-scheduler {a domain in the roster at both that lists the feature but says it is a plain server (another server running the scheduler) is no scheduler for its users' chats: the account's server is (#1)} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 other.example 31536000}
+        set ::fs::Plain {other.example}
+        $::_client roster StoreItem [j item -jid other.example -subscription both]
+        sch_ready
+        tacky message send -acc $acc -chat x@other.example -body hi -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set asked [sch_iqs_to other.example]
+        list [xsearch [sch_last_submit] -get @to] [expr {"schedule" in $asked || "list" in $asked}]
+    } -result {test.example.com 0}
+
+test schedule-a-gateway-at-from-only-is-no-scheduler {a gateway in the roster only at subscription from (not registered: it vouches for nobody) is never asked} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 tg.example 31536000}
+        $::_client roster StoreItem [j item -jid tg.example -subscription from]
+        sch_ready
+        tacky message send -acc $acc -chat bob@tg.example -body hi -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        list [xsearch [sch_last_submit] -get @to] [sch_iqs_to tg.example]
+    } -result {test.example.com {}}
+
+test schedule-our-server-cannot-speak-for-a-gateways-chat {a <changed/> from our own server about a chat a registered gateway schedules is not the gateway's word: no list of that chat goes anywhere} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 tg.example 31536000}
+        $::_client roster StoreItem [j item -jid tg.example -subscription both]
+        sch_ready
+        sch_call supported -chat bob@tg.example
+        set before [llength [$::_client conn get_written]]
+        ::fs::headline bob@tg.example S1 added test.example.com
+        set lists 0
+        foreach st [lrange [$::_client conn get_written] $before end] {
+            if {[xsearch $st list -ns $::NS] ne ""} { incr lists }
+        }
+        set lists
+    } -result {0}
+
+test schedule-a-redirect-to-a-gateway-we-are-not-registered-with-fails {a redirect naming a domain the account is not registered with is not followed: the row fails, nothing is asked of that domain (#1)} \
+    {*}$sch_env -body {
+        set ::fs::Schedulers {test.example.com 86400 tg.example 31536000}
+        sch_ready
+        set ::fs::RefuseNext [list redirect "" xmpp:tg.example]
+        tacky message send -acc $acc -chat bob@tg.example -body hi -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set row [lindex [sch_list bob@tg.example] 0]
+        list [sch_iqs_to tg.example] [dict get $row server_status]
+    } -result {{} failed}
+
+test schedule-send-now-retries-a-refused-submit {send_now on a row the scheduler refused submits it again (Resubmit writes the msg column), and it is scheduled (#3)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::RefuseNext [list resource-constraint [j too-many -ns urn:tacky:schedule:0] ""]
+        set ts [tacky message send -acc $acc -chat alice@example.com -body retry \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set first [dict get [lindex [sch_list] 0] server_status]
+        set a [sch_call send_now -chat alice@example.com -timestamp $ts]
+        set row [lindex [sch_list] 0]
+        list $first $a [sch_submits] [dict get $row server_status] [dict get $row content body] \
+            [dict size $::fs::Items]
+    } -result {failed {ok {}} 2 scheduled retry 1}
+
+test schedule-edit-of-a-row-never-taken-resubmits-it {an edit of a row whose submit was never taken writes the new text (the msg column) and submits it once the chat's list has answered (#3, #4)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::LoseNext 1
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "old text" \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set ::fs::Items {}
+        set a [sch_call edit -chat alice@example.com -timestamp $ts -body "new text"]
+        set row [lindex [sch_list] 0]
+        list $a [dict get $row content body] [dict get $row server_status] [sch_submits] \
+            [lmap {k it} $::fs::Items { xsearch [dict get $it msg] body -get body }]
+    } -result {{ok {}} {new text} scheduled 2 {{new text}}}
+
+test schedule-edit-of-a-submit-whose-answer-was-lost-replaces-the-item {an edit of a row whose submit the scheduler took, its answer lost, is not submitted twice: the list takes the item back by origin-id and the new text replaces it there (#4)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::LoseNext 1
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "old text" \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        set a [sch_call edit -chat alice@example.com -timestamp $ts -body "new text"]
+        set row [lindex [sch_list] 0]
+        list $a [dict get $row content body] [dict get $row server_status] [dict get $row schedule_id] \
+            [sch_submits] [lmap {k it} $::fs::Items { xsearch [dict get $it msg] body -get body }]
+    } -result {{ok {}} {new text} scheduled S1 1 {{new text}}}
+
+test schedule-a-submit-whose-answer-was-lost-is-not-sent-twice {a submit the scheduler took but whose answer was lost (a transient error) is not submitted again at the next sign-in: the chat's list answers first and its item is the row's by origin-id (#4)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::LoseNext 1
+        tacky message send -acc $acc -chat alice@example.com -body once \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set waiting [dict get [lindex [sch_list] 0] server_status]
+        sch_ready
+        set row [lindex [sch_list] 0]
+        list $waiting [sch_submits] [dict size $::fs::Items] [dict get $row server_status] \
+            [dict get $row schedule_id]
+    } -result {pending 1 1 scheduled S1}
+
+test schedule-a-submit-that-never-arrived-goes-at-the-next-sign-in {a submit that never reached the scheduler (no item there) is submitted again once the chat's list has answered (#4)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::LoseNext 1
+        tacky message send -acc $acc -chat alice@example.com -body again \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set ::fs::Items {}
+        sch_ready
+        set row [lindex [sch_list] 0]
+        list [sch_submits] [dict size $::fs::Items] [dict get $row server_status]
+    } -result {2 1 scheduled}
+
+test schedule-an-item-gone-from-the-list-ahead-of-its-time-waits-for-its-copy {an item a list no longer has, its time still ahead (send_now on another device), is kept hidden as released, and its copy moves it into the history (#5)} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body "sent elsewhere" \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        set m [::fs::release S1 archive]
+        ::fs::headline alice@example.com S1 changed
+        set db [[$::_client store] db]
+        set state [$db eval {SELECT state FROM scheduled_message}]
+        set stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+        set res [j result -ns urn:xmpp:mam:2 -id arch-9 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp $stamp
+                j #as-is $m
+            }
+        }]
+        set v [$::_client message ParseResultNode $res alice@example.com]
+        list $state [llength [sch_list]] [dict get $v verdict] [dict get $v msg body]
+    } -result {released 0 new {sent elsewhere}}
+
+test schedule-a-cancel-that-finds-the-item-gone-keeps-the-row-for-its-copy {cancel answered item-not-found (released meanwhile) keeps the row hidden as released, not deleted (#5)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ts [tacky message send -acc $acc -chat alice@example.com -body raced \
+            -at [expr {[clock microseconds] + $hour}]]
+        ::fs::serve
+        dict unset ::fs::Items S1
+        set a [sch_call cancel -chat alice@example.com -timestamp $ts]
+        set db [[$::_client store] db]
+        list $a [$db eval {SELECT state FROM scheduled_message}] [llength [sch_list]]
+    } -result {{ok {}} released 0}
+
+test schedule-a-cancelled-headline-drops-the-row {a <changed what='cancelled'/> from the scheduler naming the item drops its row at once (#5)} \
+    {*}$sch_env -body {
+        sch_ready
+        tacky message send -acc $acc -chat alice@example.com -body dropped \
+            -at [expr {[clock microseconds] + $hour}]
+        ::fs::serve
+        dict unset ::fs::Items S1
+        ::fs::headline alice@example.com S1 cancelled
+        set db [[$::_client store] db]
+        $db eval {SELECT COUNT(*) FROM scheduled_message}
+    } -result {0}

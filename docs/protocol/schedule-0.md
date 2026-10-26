@@ -47,13 +47,19 @@ An entity is a scheduler if its disco#info lists `urn:tacky:schedule:0`.
 For a chat with JID `C` (a contact's or a room's bare JID), the client
 uses (`schedule.tcl SchedulerOf`, `Resolve`):
 
-1. the domain of `C`, when its disco#info lists the feature (a gateway);
+1. the domain of `C`, when it is a gateway the account is registered with:
+   the domain is in the roster at subscription `to` or `both` (XEP-0100
+   §4.1 steps 10 and 11), and its disco#info has an identity of category
+   `gateway` and lists the feature;
 2. otherwise the account's own server (its domain), when it lists the
    feature;
 3. otherwise none: the chat cannot be scheduled.
 
-Never anything else: a headline or a result about a chat from any other
-entity is ignored.
+Never anything else: a plain XMPP server that lists the feature (another
+server running the same scheduler) is no scheduler for its users' chats,
+and no domain but the account's own and a registered gateway's is even
+asked. A headline or a result about a chat from any other entity is
+ignored before anything in it is read.
 
 The scheduler's disco#info carries its limits as an XEP-0128 form:
 
@@ -195,7 +201,7 @@ Each in an `<iq type='set'/>`, answered by an empty result or an error.
 | `resource-constraint` + `<too-many xmlns='urn:tacky:schedule:0'/>` | over `max-per-chat` or `max-total` |
 | `policy-violation` + `<too-large xmlns='urn:tacky:schedule:0'/>` | the message over `max-bytes` |
 | `item-not-found` | no such item of this user |
-| `redirect` (type `modify`), text `xmpp:<gateway domain>` | the recipient is at a domain this server passes through: ask that entity |
+| `redirect` (type `modify`), text `xmpp:<gateway domain>` | the recipient is at a domain this server passes through: ask that entity (the client follows it only to a gateway it is registered with, §3 step 1) |
 | `feature-not-implemented` | a gateway asked to change an attachment |
 | `service-unavailable` | the network behind a gateway is down: retry later |
 | `not-allowed` | a gateway's chat that cannot be scheduled (an end-to-end chat) |
@@ -218,9 +224,12 @@ online resources by a headline from the scheduler:
   `failed` one carries `reason` (as a failed item's `error`).
 - `to` may be the bare JID or each full JID. Headlines are not kept
   offline, which is fine: a device that comes online lists (§6).
-- The client takes it only from the scheduler of the chat `with` (§3) and
-  only to its own account, and re-lists that chat; everything else is
-  ignored (`schedule.tcl OnChanged`).
+- The client takes it only from the account's own server, or from a
+  registered gateway (§3) about a chat at that gateway, and then only from
+  the scheduler of the chat `with`, only to its own account; everything
+  else is ignored before anything is asked (`schedule.tcl OnMessage`,
+  `OnChanged`). It re-lists that chat; a `cancelled` one with an `id`
+  first drops the row of that item.
 
 ## 6. Release
 
@@ -252,11 +261,14 @@ OnMessage`):
   moves into the history as a sent message, stamped at the release, and
   the copy is not decrypted (so no OMEMO message key is used twice, and a
   device that cannot decrypt its own message still has it).
-- An item that a list no longer shows, with its `at` in the future, was
-  cancelled; with its `at` past, it was released (or cancelled while this
-  device was away): the row waits, hidden, for its copy (a carbon, or the
-  archive's catch-up) and moves into the history when it comes. A row that
-  waits more than 30 days is dropped.
+- An item that a list no longer shows, or that a `cancel` finds gone
+  (`item-not-found`), was released (another device's `release`, the
+  scheduler's own time, a release racing the cancel) or cancelled
+  elsewhere, which the list cannot tell apart: the row waits, hidden, for
+  its copy (a carbon, or the archive's catch-up) and moves into the history
+  when it comes. A row that waits more than 30 days is dropped. Only a
+  `cancel` this device made and the scheduler took, or a `<changed
+  what='cancelled'/>` naming the item, drops the row at once.
 - Receipts and markers for the released message come to the user's bare
   JID and are matched by id like any others.
 
@@ -267,6 +279,18 @@ OnMessage`):
   plaintext of each (an OMEMO payload is decrypted once, here).
 - A submit stores the row at once with the plaintext the device has; the
   result gives it the scheduler's id.
+- A submit whose answer never came (the link dropped, the iq timed out) is
+  sent again at the next sign-in or resumption only after the chat's list
+  has answered: an item there with the row's origin-id is the row's, and
+  nothing is submitted twice. A scheduler SHOULD also answer a submit
+  whose origin-id one of the user's items for the same chat already has
+  with that item.
+- A listed item's OMEMO payload is read with no side effect: only a device
+  on the account's own device list, under the identity key the client
+  pins for it, opens it, on copies of the session and keys that are
+  dropped after; no session, pre-key, trust or device row is made or
+  changed, nothing is answered or healed. Anything else is shown
+  unreadable.
 
 ## 8. Security considerations
 
@@ -280,6 +304,13 @@ OnMessage`):
   session the recipient rebuilt, or a device the recipient added after the
   submit, cannot read it; the recipient's client heals as for any message
   it cannot read. Accepted, with no warning.
+- Any domain can say it schedules. Taking one that is neither the
+  account's server nor a gateway the user registered with would let it
+  hold, drop or invent the user's scheduled messages, and feed its
+  "listed" payloads to the client as the user's own (the audit of
+  2026-10-26, #1). Hence §3's rule, and the side-effect-free reading of
+  listed payloads in §7: a listed item is no server's delivery, so it
+  never reaches the OMEMO state of the account's own devices.
 - The headline's sender is checked (§5): any other entity's `<changed/>`
   is ignored. A list answer is taken only from the chat's scheduler, and an
   item whose `to` is not the chat listed is dropped.

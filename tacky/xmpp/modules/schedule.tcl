@@ -2,9 +2,14 @@
 # (docs/protocol/schedule-0.md).
 #
 # A message written now and sent later by a scheduler: the chat's own domain
-# when its disco#info lists the feature (a gateway, which hands the message
-# to its network's own scheduled messages), else the account's server.
-# libtacky names neither: "the entity that serves the chat", found by disco.
+# when it is a gateway the account is registered with (in the roster at
+# subscription to or both, as roster transportUser has it) whose disco#info
+# says it is one (identity category gateway) and lists the feature (it hands
+# the message to its network's own scheduled messages), else the account's
+# server. Never any other domain, whatever it advertises (the audit of
+# 2026-10-26, #1): a <changed/> or a list from anyone else is ignored before
+# anything is asked or read. libtacky names neither: "the entity that serves
+# the chat", found by disco.
 #
 # tacky schedule supported -acc $acc -chat $chat     (async: -command)
 #                                  -> {supported B max_at US reason R}
@@ -60,8 +65,8 @@ snit::type tacky_schedule {
     variable client
     option -client -readonly yes
 
-    # entity -> {scheduler 0|1 limits {max-horizon S ...}}: this session's
-    # disco#info answers.
+    # entity -> {scheduler 0|1 gateway 0|1 limits {max-horizon S ...}}: this
+    # session's disco#info answers.
     variable Info {}
     # entity -> the commands waiting for its answer.
     variable Asking {}
@@ -102,14 +107,32 @@ snit::type tacky_schedule {
         return $bare
     }
 
+    # Whether the account is registered with $domain as a gateway's user is:
+    # the domain in the roster at subscription to or both (XEP-0100 4.1
+    # steps 10 and 11; roster transportUser's rule). Only such a domain, or
+    # the account's own, is ever asked whether it schedules.
+    method Registered {domain} {
+        if {$domain eq "" || [catch {$client roster subscription -jid $domain} sub]} { return 0 }
+        expr {$sub in {to both}}
+    }
+
+    # Whether $entity may schedule for this account at all: the account's
+    # own server, or a registered gateway that says it is one and schedules.
+    # Unasked yet: 0.
+    method Trusted {entity} {
+        if {$entity eq [$self OwnDomain]} { return 1 }
+        if {![$self Registered $entity] || ![dict exists $Info $entity]} { return 0 }
+        expr {[dict get $Info $entity scheduler] && [dict get $Info $entity gateway]}
+    }
+
     # The scheduler of a chat as far as this session knows: its entity, ""
     # for none, or "?" while a disco#info it depends on is unanswered.
     method SchedulerOf {chatJid} {
         set domain [jid domain [WireJid $chatJid]]
         set own [$self OwnDomain]
-        if {$domain ne $own} {
+        if {$domain ne $own && [$self Registered $domain]} {
             if {![dict exists $Info $domain]} { return ? }
-            if {[dict get $Info $domain scheduler]} { return $domain }
+            if {[$self Trusted $domain]} { return $domain }
         }
         if {![dict exists $Info $own]} { return ? }
         expr {[dict get $Info $own scheduler] ? $own : ""}
@@ -122,7 +145,7 @@ snit::type tacky_schedule {
         if {$s ne "?"} { {*}$cmd $s; return }
         set domain [jid domain [WireJid $chatJid]]
         set own [$self OwnDomain]
-        if {$domain ne $own && ![dict exists $Info $domain]} {
+        if {$domain ne $own && [$self Registered $domain] && ![dict exists $Info $domain]} {
             $self Ask $domain [mymethod Resolved $chatJid $cmd]
         } else {
             $self Ask $own [mymethod Resolved $chatJid $cmd]
@@ -149,9 +172,11 @@ snit::type tacky_schedule {
 
     method OnInfo {entity stanza} {
         set has 0
+        set gateway 0
         set limits {}
         if {[xsearch $stanza -get @type] eq "result"} {
             set has [expr {$NS in [xsearch $stanza query feature -gather @var]}]
+            set gateway [expr {"gateway" in [xsearch $stanza query identity -gather @category]}]
             foreach x [xsearch $stanza query x -ns jabber:x:data] {
                 set form [::tacky::forms::parse $x]
                 set ft ""
@@ -168,7 +193,7 @@ snit::type tacky_schedule {
                 }
             }
         }
-        dict set Info $entity [dict create scheduler $has limits $limits]
+        dict set Info $entity [dict create scheduler $has gateway $gateway limits $limits]
         set cmds [dict getdef $Asking $entity {}]
         dict unset Asking $entity
         foreach cmd $cmds { {*}$cmd }
@@ -503,12 +528,18 @@ snit::type tacky_schedule {
         set err [stanza_error $stanza]
         set cond [dict get $err condition]
         # Asked of the wrong entity: the one the redirect names, once, and
-        # only a domain that says it schedules (schedule-0.md §4.4).
+        # only a gateway the account is registered with that says it is one
+        # and schedules (schedule-0.md §4.4; Trusted).
         if {$cond eq "redirect" && [dict get $r scheduler] eq ""} {
             set target [string trim [xsearch $stanza error redirect -ns $NS_STANZAS -get body]]
             regsub {^xmpp:} $target {} target
             if {[jid valid $target] && [jid username $target] eq "" && [jid resource $target] eq ""
                     && $target ne $to} {
+                set target [jid norm $target]
+                if {![$self Registered $target]} {
+                    $self Fail $chatJid $oid redirect "$target, where the scheduler sends it, is no gateway this account is registered with"
+                    return
+                }
                 $db eval {UPDATE scheduled_message SET scheduler = $target
                           WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
                 # Asked afresh: what the server names is the authority now.
@@ -525,8 +556,8 @@ snit::type tacky_schedule {
     }
 
     method Redirected {chatJid oid target} {
-        if {![dict get $Info $target scheduler]} {
-            $self Fail $chatJid $oid redirect "$target does not schedule messages"
+        if {![$self Trusted $target]} {
+            $self Fail $chatJid $oid redirect "$target is no gateway that schedules messages"
             return
         }
         $self Submit $chatJid $oid $target
@@ -558,7 +589,8 @@ snit::type tacky_schedule {
         set entities [list [$self OwnDomain]]
         foreach e [$db eval {SELECT DISTINCT scheduler FROM scheduled_message
                              WHERE account_id = $acc AND scheduler != ''}] {
-            if {$e ni $entities} { lappend entities $e }
+            # Only a gateway the account is registered with is asked (Trusted).
+            if {$e ni $entities && [$self Registered $e]} { lappend entities $e }
         }
         foreach e $entities {
             $self Ask $e [mymethod ListAll $e]
@@ -576,10 +608,30 @@ snit::type tacky_schedule {
     }
 
     # The rows still to be submitted to $entity ("" for those with none).
+    # Such a row may have reached its scheduler already, its answer lost (the
+    # link dropped, the iq timed out): it is submitted again only once its
+    # chat's list has answered, which takes an item of ours back by its
+    # origin-id (ListedBy), so it never goes out twice (the audit of
+    # 2026-10-26, #4).
     method SubmitWaiting {entity} {
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
-        foreach {chat oid} [$db eval {SELECT chat_jid, origin_id FROM scheduled_message
-                WHERE account_id = $acc AND state = 'submitting' AND scheduler = $entity}] {
+        set chats [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
+                WHERE account_id = $acc AND state = 'submitting' AND scheduler = $entity}]
+        foreach chat $chats {
+            $self Resolve $chat [mymethod RecheckThenSubmit $chat]
+        }
+    }
+
+    method RecheckThenSubmit {chat s} {
+        if {$s eq ""} { $self SubmitChat $chat; return }
+        $self ListChat $s [WireJid $chat] [mymethod SubmitChat $chat]
+    }
+
+    # What of a chat is still to be submitted, after its list answered.
+    method SubmitChat {chat args} {
+        set db [$self Db]; set acc [$self Acc]
+        foreach oid [$db eval {SELECT origin_id FROM scheduled_message WHERE account_id = $acc
+                AND chat_jid = $chat AND state = 'submitting'}] {
             $self Submit $chat $oid
         }
     }
@@ -588,7 +640,7 @@ snit::type tacky_schedule {
     # there, or rows here, is listed with its payloads; then what waits to
     # be submitted there goes.
     method ListAll {entity} {
-        if {![dict get $Info $entity scheduler]} {
+        if {![dict get $Info $entity scheduler] || ![$self Trusted $entity]} {
             $self SubmitWaiting $entity
             return
         }
@@ -616,24 +668,31 @@ snit::type tacky_schedule {
         $self SubmitWaiting $entity
     }
 
-    method ListChat {entity with} {
+    # $then, when given, is run once the answer is taken (or refused).
+    method ListChat {entity with {then ""}} {
         $client iq request -type get -to $entity -payload [j list -ns $NS -with $with] \
-            -command [mymethod OnListChat $entity $with]
+            -command [mymethod OnListChat $entity $with $then]
     }
 
     # A chat's items at its scheduler, made the truth here
     # (schedule-0.md §6, §7).
-    method OnListChat {entity with stanza} {
+    method OnListChat {entity with then stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             jlog inform "schedule: $entity would not list $with: [dict get [stanza_error $stanza] condition]"
+            if {$then ne ""} { {*}$then }
             return
         }
         # The chat's scheduler only, once it is known.
         if {[$self SchedulerOf $with] eq "?"} {
-            $self Resolve $with [mymethod ListedBy $entity $with $stanza]
+            $self Resolve $with [mymethod ListedThen $entity $with $stanza $then]
             return
         }
+        $self ListedThen $entity $with $stanza $then
+    }
+
+    method ListedThen {entity with stanza then args} {
         $self ListedBy $entity $with $stanza
+        if {$then ne ""} { {*}$then }
     }
 
     method ListedBy {entity with stanza args} {
@@ -680,7 +739,22 @@ snit::type tacky_schedule {
             }
             if {$local ne ""} {
                 lassign $local lchat loid
-                set row [dict get [$self Get $lchat $loid] msg]
+                set lr [$self Get $lchat $loid]
+                set row [dict get $lr msg]
+                if {[dict get $lr state] eq "submitting"} {
+                    # A submit whose answer was lost, taken back by its
+                    # origin-id (SubmitWaiting): the item is this row's, and
+                    # what this device changed since (an edit) is put to it.
+                    $db eval {UPDATE scheduled_message SET schedule_id = $id, scheduler = $entity,
+                              state = 'scheduled', error = '', changed = $now
+                              WHERE account_id = $acc AND chat_jid = $lchat AND origin_id = $loid}
+                    if {[WireKey $fwd] ne [WireKey [$self StoredStanza $lchat $loid]]
+                            || $at / 1000000 != [dict get $lr at_us] / 1000000} {
+                        $self PutChange $lchat $loid
+                    }
+                    dict set touched $lchat 1
+                    continue
+                }
                 set key [WireKey $fwd]
                 if {$fwd ne "" && $key ne "" && $key ne [dict getdef $row _wirekey ""]
                         && $key ne [WireKey [$self StoredStanza $lchat $loid]]} {
@@ -706,21 +780,22 @@ snit::type tacky_schedule {
                       error = $error WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
             dict set touched $chat 1
         }
-        # This device's rows the list no longer has: cancelled when their
-        # time is still ahead, else released (or cancelled while this device
-        # was away): waiting, hidden, for their copy.
+        # This device's rows the list no longer has: released (send_now on
+        # another device, a release racing a cancel, a clock behind the
+        # scheduler's) or cancelled elsewhere, which the list cannot tell
+        # apart: each waits, hidden, for its copy, and is dropped after
+        # WaitUs if none comes (the audit of 2026-10-26, #5: deleting one
+        # whose time was ahead lost a released OMEMO message from this
+        # device's history). A cancel told by its headline goes at once
+        # (OnChanged).
         set now [clock microseconds]
         foreach k $keys {
-            foreach {oid sid at} [$db eval {SELECT origin_id, schedule_id, at_us FROM scheduled_message
+            foreach {oid sid} [$db eval {SELECT origin_id, schedule_id FROM scheduled_message
                     WHERE account_id = $acc AND chat_jid = $k AND scheduler = $entity
                     AND schedule_id != '' AND state IN ('scheduled', 'failed')}] {
                 if {$sid in $seen} continue
-                if {$at > $now + $NowWindowUs} {
-                    $self Delete $k $oid
-                } else {
-                    $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
-                              WHERE account_id = $acc AND chat_jid = $k AND origin_id = $oid}
-                }
+                $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
+                          WHERE account_id = $acc AND chat_jid = $k AND origin_id = $oid}
                 dict set touched $k 1
             }
         }
@@ -746,15 +821,20 @@ snit::type tacky_schedule {
     }
 
     # A row made of a listed <message/> (another device's, or a gateway's
-    # rendering): decrypted once, here, as our own message to the chat, and
-    # parsed as any message is. "" when it is nothing to show.
+    # rendering): read here as our own message to the chat, and parsed as any
+    # message is. "" when it is nothing to show. No server delivered it, so
+    # its OMEMO is read with no side effect at all (omemo decryptListed: only
+    # a device on our own list, under the key we pin, nothing moved or
+    # saved), never as a message from one of our devices would be (the audit
+    # of 2026-10-26, #1).
     method RowFromWire {chatJid oid msg} {
         set own [$self OwnBare]
         dict set msg ns jabber:client
         dict set msg attrs from $own
         set ts [expr {[string is wide -strict $oid] ? $oid : [clock microseconds]}]
         set plain $msg
-        if {[catch {$client omemo decryptForwarded $msg $ts} plain] || $plain eq ""} {
+        if {[catch {$client omemo decryptListed $msg} plain] || $plain eq ""} {
+            jlog debug "schedule: a listed message not read: $plain"
             set plain $msg
         }
         set row [$client message ParseMessage $plain -chat_jid $chatJid -timestamp $ts \
@@ -790,14 +870,38 @@ snit::type tacky_schedule {
             return 1
         }
         set with [jid norm [jid bare $with]]
-        $self Resolve $with [mymethod OnChanged $from $with]
+        set from [jid norm $from]
+        # Before anything is asked or read: only the account's own server, or
+        # a gateway the account is registered with about a chat at itself,
+        # may tell (the stranger rule; the audit of 2026-10-26, #1 and S5).
+        if {$from ne [$self OwnDomain]
+                && (![$self Registered $from] || [jid domain $with] ne $from)} {
+            jlog warn "schedule: a <changed/> from $from, neither our server nor a gateway we are registered with, ignored"
+            return 1
+        }
+        set what [xsearch $ch -get @what]
+        set id [xsearch $ch -get @id]
+        $self Resolve $with [mymethod OnChanged $from $with $what $id]
         return 1
     }
 
-    method OnChanged {from with scheduler} {
+    method OnChanged {from with what id scheduler} {
         if {$scheduler ne $from} {
             jlog warn "schedule: a <changed/> for $with from $from, not its scheduler ($scheduler), ignored"
             return
+        }
+        # A cancel the scheduler tells is the one sure "gone, never sent":
+        # the row goes (the audit of 2026-10-26, #5). Any other item gone
+        # from the list waits, hidden, for its copy (ListedBy).
+        if {$what eq "cancelled" && $id ne "" && [string length $id] <= 256} {
+            set db [$self Db]; set acc [$self Acc]
+            foreach k [list $with $with?join] {
+                foreach oid [$db eval {SELECT origin_id FROM scheduled_message WHERE account_id = $acc
+                        AND chat_jid = $k AND scheduler = $from AND schedule_id = $id}] {
+                    $self Delete $k $oid
+                    $self Changed $k
+                }
+            }
         }
         $self ListChat $from $with
     }
@@ -986,6 +1090,27 @@ snit::type tacky_schedule {
             -command [mymethod OnEdited $chat $oid $row $stanza $at $cmd $onerror]
     }
 
+    # A row's stanza and time put to its item at the scheduler (a <replace/>),
+    # for a change made while its submit's answer was lost (ListedBy).
+    method PutChange {chat oid} {
+        set r [$self Get $chat $oid]
+        set m [$self StoredStanza $chat $oid]
+        if {$r eq "" || $m eq ""} return
+        set m [dict replace $m ns jabber:client]
+        dict set m attrs [dict remove [dict get $m attrs] from]
+        $client iq request -type set -to [dict get $r scheduler] \
+            -payload [j replace -ns $NS -id [dict get $r schedule_id] \
+                -at [FormatTimestampISO [dict get $r at_us]] {
+                j forwarded -ns $::tacky_schedule::NS_FWD { j #as-is $m }
+            }] -command [mymethod OnPutChange $chat $oid]
+    }
+
+    method OnPutChange {chat oid answer} {
+        if {[xsearch $answer -get @type] eq "result"} return
+        $self Fail $chat $oid [dict get [stanza_error $answer] condition] \
+            [ErrorText $answer [stanza_error $answer]]
+    }
+
     method OnEdited {chat oid row stanza at cmd onerror answer} {
         if {[xsearch $answer -get @type] ne "result"} {
             Refuse $onerror [ErrorText $answer [stanza_error $answer]]
@@ -1025,9 +1150,16 @@ snit::type tacky_schedule {
             return
         }
         $db eval {UPDATE scheduled_message SET at_us = $at, state = 'submitting', error = '',
-                  row = $row, stanza = $xml, schedule_id = ''
+                  msg = $row, stanza = $xml, schedule_id = ''
                   WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
         $self Changed $chat
+        if {[dict get $r state] eq "submitting"} {
+            # Its first submit may have reached the scheduler, its answer
+            # lost: the chat's list first (SubmitWaiting), which takes the
+            # item back and puts this change to it (ListedBy).
+            $self Resolve $chat [mymethod RecheckThenSubmit $chat]
+            return
+        }
         $self Submit $chat $oid
     }
 
@@ -1061,12 +1193,19 @@ snit::type tacky_schedule {
     }
 
     method OnCancelled {chat oid cmd onerror answer} {
-        if {[xsearch $answer -get @type] ne "result"
-                && [dict get [stanza_error $answer] condition] ne "item-not-found"} {
+        if {[xsearch $answer -get @type] eq "result"} {
+            $self Delete $chat $oid
+        } elseif {[dict get [stanza_error $answer] condition] eq "item-not-found"} {
+            # Gone already: released (a release racing this cancel, send_now
+            # elsewhere) or cancelled elsewhere. It waits, hidden, for its
+            # copy, as ListedBy keeps an item gone from the list.
+            set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
+            $db eval {UPDATE scheduled_message SET state = 'released', changed = $now
+                      WHERE account_id = $acc AND chat_jid = $chat AND origin_id = $oid}
+        } else {
             Refuse $onerror [ErrorText $answer [stanza_error $answer]]
             return
         }
-        $self Delete $chat $oid
         $self Changed $chat
         Answer $cmd ""
     }
