@@ -442,6 +442,22 @@ test sm-r14-a-fresh-session-replays-no-broadcast-presence {a refused resume repl
         [string match *id='m1'* $w]
 } -result {0 1 1}
 
+test sm-r14-a-fresh-session-replays-no-answered-request {a refused resume does not replay a request the old stream had answered, and replays one it had not} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [j iq -type get -id q1 -to example.test { j ping -ns urn:xmpp:ping }]
+    tacky::xmpp::session::send $S [j iq -type get -id q2 -to example.test { j ping -ns urn:xmpp:ping }]
+    rig::wire
+    rig::el "<iq type='result' id='q1' from='example.test'/>"
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [string match *id='q1'* $w] [string match *id='q2'* $w]
+} -result {0 1}
+
 test sm-r14-a-refused-resume-then-a-foreign-bind-keeps-no-id {a refused resume, then a fresh bind to someone else's JID: the auth error, and neither id is kept} -body {
     set S [ready]
     tacky::xmpp::session::suspend $S

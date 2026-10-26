@@ -73,7 +73,7 @@ proc ::tacky::xmpp::session::sm::Init {S} {
         unacked {} sent_h 0 max_unacked $MAX_UNACKED \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
-        pinging 0 pings {} ping_seq 0]
+        pinging 0 pings {} ping_seq 0 answered {}]
 }
 
 # 32-bit arithmetic: whether `a` is at or ahead of `b`, and by how much.
@@ -152,9 +152,24 @@ proc ::tacky::xmpp::session::sm::Durable {S} {
     if {$d != 0 && $d < 0x80000000} { P $S durable_h $h }
 }
 
-# An inbound stanza (message, presence, iq) on this stream.
+# An inbound stanza (message, presence, iq) on this stream. The id of an
+# IQ's answer (result or error) is noted while requests wait in the
+# unacked queue: a fresh session does not replay a request already answered
+# (FreshReplay). Bounded: past MAX_ANSWERED the notes start again, which
+# at worst replays an answered request, as before.
+variable ::tacky::xmpp::session::sm::MAX_ANSWERED 4096
 proc ::tacky::xmpp::session::sm::Count {S node} {
+    variable MAX_ANSWERED
     P $S received [expr {([G $S received] + 1) & 0xFFFFFFFF}]
+    if {[dict get $node tag] eq "iq" && [llength [G $S unacked]]} {
+        set attrs [dict get $node attrs]
+        if {[dict getdef $attrs type ""] in {result error} && [dict getdef $attrs id ""] ne ""} {
+            set answered [G $S answered]
+            if {[dict size $answered] >= $MAX_ANSWERED} { set answered {} }
+            dict set answered [dict get $attrs id] 1
+            P $S answered $answered
+        }
+    }
 }
 
 # The h of the stanza being handed to the host, in the host's count.
@@ -491,6 +506,8 @@ proc ::tacky::xmpp::session::sm::Pop {S h} {
         incr i
     }
     if {$i} { P $S unacked [lrange $unacked $i end] }
+    # Nothing waits any more: no answer is worth remembering.
+    if {$i == [llength $unacked]} { P $S answered {} }
     return $acked
 }
 
@@ -541,6 +558,13 @@ proc ::tacky::xmpp::session::sm::TakeUnacked {S} {
     return $out
 }
 
+# The ids of the requests answered on the old stream, taken off (Count).
+proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
+    set a [G $S answered]
+    P $S answered {}
+    return $a
+}
+
 # What of the old session's queue a fresh session replays: all of it but
 # the presence it broadcast (no `to`). A fresh session
 # has a presence of its own, the host's current one (client.tcl), and the
@@ -551,11 +575,19 @@ proc ::tacky::xmpp::session::sm::TakeUnacked {S} {
 # replayed at the head of the new one had the whole offline store flushed
 # live ahead of the catch-up that was to bring it (2026-10-26). A
 # directed presence (a room's join) is the old session's to repeat.
-proc ::tacky::xmpp::session::sm::FreshReplay {replay} {
+#
+# Nor a request (an IQ get or set) the old stream already had answered
+# (Count noted the answer's id, $answered): its answer reached the host,
+# and asking again only makes the server do it twice -- a second MAM page, a
+# second upload slot, a second publish (the coordinator, 2026-10-26).
+proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}}} {
     lmap e $replay {
         set node [lindex $e 0]
-        if {[dict get $node tag] eq "presence"
-                && ![dict exists [dict get $node attrs] to]} continue
+        set tag [dict get $node tag]
+        set attrs [dict get $node attrs]
+        if {$tag eq "presence" && ![dict exists $attrs to]} continue
+        if {$tag eq "iq" && [dict getdef $attrs type ""] in {get set}
+                && [dict exists $answered [dict getdef $attrs id ""]]} continue
         set e
     }
 }

@@ -835,7 +835,8 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     # The unacknowledged stanzas first, then what the host queued while the
     # stream was not ready, all counted afresh.
     set replay [sm::TakeUnacked $S]
-    if {!$resumed} { set replay [sm::FreshReplay $replay] }
+    set answered [sm::TakeAnswered $S]
+    if {!$resumed} { set replay [sm::FreshReplay $replay $answered] }
     if {[llength $replay]} { Set $S pending [concat $replay [Get $S pending]] }
     Flush $S
     if {![Get $S ready]} return
