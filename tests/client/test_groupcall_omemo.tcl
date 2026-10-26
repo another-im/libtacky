@@ -329,6 +329,25 @@ test groupcall-omemo-both-announce-seals-the-leg {a participant announcing a dev
             [dict get $r leg]
     } -result {AA:BB:CC 1 omemo 4242 undecided 1 1 7 7 connecting}
 
+test groupcall-omemo-leg-seals-whatever-the-chats-mode \
+    {a participant whose 1:1 chat is set to OMEMO 2 alone still gets the leg sealed (the draft's 0.3 seal), not a seal failure; a 1:1 call under that mode still refuses it (the audit of 2026-10-26 #20)} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        c omemo set_mode -jid $::test::gcomemo::ROMEO -mode modern
+        ::test::gcomemo::room [::test::gcomemo::presence romeo \
+            -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        ::test::gcomemo::join
+        set sid [::test::gcomemo::offer romeo]
+        set init [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-initiate]
+        set t [::test::gcomemo::transportOf $init]
+        set sealed [xsearch $t fingerprint -ns $::test::gcomemo::NS -get node]
+        set opened [::test::gcomemo::romeoOpens [xsearch $sealed encrypted -get node]]
+        set oneToOne [catch {c omemo encrypt $::test::gcomemo::ROMEO x} e opts]
+        list $opened [dict get [::test::gcomemo::row romeo] leg] \
+            $oneToOne [dict get $opts -errorcode]
+    } -result {AA:BB:CC connecting 1 {TACKY_OMEMO_TERMINAL MODE}}
+
 test groupcall-omemo-inbound-leg-sealed-both-ways {a participant's sealed initiate is opened and our accept goes back sealed} \
     {*}$::test::gcomemo::env -body {
         ::test::gcomemo::up
