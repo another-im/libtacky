@@ -178,7 +178,7 @@ test calltier-tier-is-full-or-call {-tier takes full or call and nothing else} \
 test calltier-initial-presence-carries-the-caps {the call tier's bind sends an available presence with priority 0 and its caps node} \
     {*}$tier_env -body {
         c.conn clear
-        c.conn fire_bound
+        c.conn fire_ready 0
         set p [lindex [c.conn get_written] end]
         set ver [xsearch $p c -ns http://jabber.org/protocol/caps -get @ver]
         list [dict get $p tag] [xsearch $p -get @type] [xsearch $p show -get body] \
@@ -188,7 +188,7 @@ test calltier-initial-presence-carries-the-caps {the call tier's bind sends an a
 
 test calltier-disco-info-names-the-call-features {disco#info on our caps node answers with Jingle and no OMEMO-verified DTLS, and hashes to the ver the presence carries} \
     {*}$tier_env -body {
-        c.conn fire_bound
+        c.conn fire_ready 0
         set p [lindex [c.conn get_written] end]
         set node [xsearch $p c -ns http://jabber.org/protocol/caps -get @node]
         set ver [xsearch $p c -ns http://jabber.org/protocol/caps -get @ver]

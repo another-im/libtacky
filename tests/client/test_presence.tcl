@@ -235,6 +235,16 @@ test presence-offline-shape {an unknown JID reports the full offline shape} \
 set capsNs http://jabber.org/protocol/caps
 
 # The one presence stanza the mock saw last, as {type show status priority caps?}.
+# A set made while the link is down is kept for the bind -- and a resumed
+# stream has no bind: it goes out on
+# <Resumed>, once, and a resume with nothing set writes nothing.
+proc own_presences_written {} {
+    lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "presence" || [xsearch $st -get @to] ne ""} continue
+        list [xsearch $st show -get body] [xsearch $st status -get body]
+    }
+}
+
 proc own_presence_shape {} {
     set st [lindex [c.conn get_written] end]
     if {$st eq "" || [dict get $st tag] ne "presence"} { return "no presence written" }
@@ -334,25 +344,25 @@ test presence-own-garbage-settings-fall-back {a stored show outside the five or 
             -username user -password pass -resource res
         c2.conn configure -bound-jid user@test.example.com/res
         c2.conn clear
-        c2.conn fire_bound
+        c2.conn fire_ready 0
         set st [lindex [c2.conn get_written] end]
         list [c2 presence own] [xsearch $st show -get node] [xsearch $st priority -get body]
     } -result {{show available status kept priority 0 idle_since 0 follow_mood 0 explicit_status kept} {} 0}
 
-test presence-bound-sends-the-stored-presence {a fresh bind sends the stored show and status with the caps node} \
+test presence-bound-sends-the-stored-presence {a fresh session sends the stored show and status with the caps node} \
     {*}$presence_common -body {
         c presence set -show xa -status "afk"
         c.conn configure -bound-jid user@test.example.com/res
         c.conn clear
-        c.conn fire_bound
-        list [llength [c.conn get_written]] [own_presence_shape]
+        c.conn fire_ready 0
+        list [llength [own_presences_written]] [own_presence_shape]
     } -result {1 {{} xa afk 0 1}}
 
 test presence-bound-default-is-bare {with nothing set the bind presence is the bare one: no show, no status, the caps node} \
     {*}$presence_common -body {
         c.conn configure -bound-jid user@test.example.com/res
         c.conn clear
-        c.conn fire_bound
+        c.conn fire_ready 0
         set st [lindex [c.conn get_written] end]
         list [own_presence_shape] [xsearch $st show -get node] [xsearch $st status -get node]
     } -result {{{} {} {} 0 1} {} {}}
@@ -371,16 +381,6 @@ test presence-changed-carries-show-and-status {<Changed> says the best resource'
         c.conn feed [j presence -from peer@example.com/phone -type unavailable]
         set ::changed
     } -result {{peer@example.com away brb} {peer@example.com offline {}}}
-
-# A set made while the link is down is kept for the bind -- and a resumed
-# stream has no bind: it goes out on
-# <Resumed>, once, and a resume with nothing set writes nothing.
-proc own_presences_written {} {
-    lmap st [c.conn get_written] {
-        if {[dict get $st tag] ne "presence" || [xsearch $st -get @to] ne ""} continue
-        list [xsearch $st show -get body] [xsearch $st status -get body]
-    }
-}
 
 test presence-set-during-a-blip-goes-out-on-resume {set while the link waits is written when the stream resumes, and not again on the next resume} \
     {*}$presence_common -body {
@@ -404,7 +404,6 @@ test presence-set-before-a-fresh-bind-is-not-sent-twice {a set while down that t
         c.conn fire_state waiting
         c presence set -show dnd -status "busy"
         c.conn clear
-        c.conn fire_bound
         c.conn fire_ready 0
         set atBind [own_presences_written]
         c.conn fire_state waiting
@@ -446,7 +445,7 @@ test presence-own-bind-says-not-ready-before-the-vcard \
     {*}$presence_common -body {
         c.conn configure -bound-jid user@test.example.com/res
         c.conn clear
-        c.conn fire_bound
+        c.conn fire_ready 0
         own_photo
     } -result not-ready
 

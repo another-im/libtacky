@@ -267,7 +267,7 @@ test mood-own-mood-is-in-the-bind-presence {after a restart the bind presence ca
     {*}$mood_common -body {
         c.conn feed [mood_push user@test.example.com grateful "thanks all"]
         c.conn clear
-        c.conn fire_bound
+        c.conn fire_ready 0
         xsearch [mood_last_presence] status -get body
     } -result {thanks all}
 

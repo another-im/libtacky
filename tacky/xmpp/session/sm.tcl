@@ -541,6 +541,25 @@ proc ::tacky::xmpp::session::sm::TakeUnacked {S} {
     return $out
 }
 
+# What of the old session's queue a fresh session replays: all of it but
+# the presence it broadcast (no `to`). A fresh session
+# has a presence of its own, the host's current one (client.tcl), and the
+# old one is stale at best -- an `unavailable` would sign the new session
+# out -- and at worst ahead of what the host means to say first: Prosody
+# hands the offline store to a session at its initial presence unless the
+# session has asked the archive before, so a dead stream's presence
+# replayed at the head of the new one had the whole offline store flushed
+# live ahead of the catch-up that was to bring it (2026-10-26). A
+# directed presence (a room's join) is the old session's to repeat.
+proc ::tacky::xmpp::session::sm::FreshReplay {replay} {
+    lmap e $replay {
+        set node [lindex $e 0]
+        if {[dict get $node tag] eq "presence"
+                && ![dict exists [dict get $node attrs] to]} continue
+        set e
+    }
+}
+
 # The replay is asked about at once: it is what the server is to confirm
 # before anything else.
 proc ::tacky::xmpp::session::sm::AfterReplay {S} {

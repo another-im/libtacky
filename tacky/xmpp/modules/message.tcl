@@ -136,8 +136,10 @@ snit::type tacky_message {
     # the processing: 2,000 missed messages are 8 pages rather than 40.
     typevariable ForwardPageMax 250
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
-    # The first walk waits this long for the bookmarks result, so the rooms
-    # appear before the account archive floods the list (CHATLIST.md §3);
+    # The first walk waits at most this long for the bookmarks fetch to
+    # answer (with rooms, with none or with an error: bookmarks:<Fetched>),
+    # so the rooms appear before the account archive floods the list
+    # (CHATLIST.md §3);
     # 0 walks at once, which is what the suites set.
     typevariable FirstWalkWaitMs 3000
     # Where the forward walk starts when the anchor has no id the archive
@@ -231,7 +233,8 @@ snit::type tacky_message {
     # parked (ParkedMaxPasses).
     variable ParkedPasses {}
 
-    # Whether a bookmarks result has landed this session (bookmarks:<Changed>).
+    # Whether the bookmarks fetch has answered this session
+    # (bookmarks:<Fetched>, or a <Changed>).
     variable BookmarksSeen 0
     # The first walk's wait, while it runs.
     variable FirstWalkTimer ""
@@ -333,6 +336,7 @@ snit::type tacky_message {
         $client bus subscribe $self <Interrupted> [mymethod OnDisconnect]
         # The first walk of a new account waits for this (§5).
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarksChanged]
+        $client bus subscribe $self bookmarks:<Fetched> [mymethod OnBookmarksFetched]
         # XEP-0490: our other devices' read points arrive as PEP events on
         # this node, and ours go out from mark_displayed.
         $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [mymethod OnMdsEvent]
@@ -696,8 +700,16 @@ snit::type tacky_message {
     }
 
     method OnBookmarksChanged {args} {
-        set BookmarksSeen 1
         $self OnRoomMembership {*}$args
+        $self OnBookmarksFetched
+    }
+
+    # The bookmarks fetch answered (bookmarks.tcl Fetched), whatever it
+    # said: an account with no bookmarks gets item-not-found and never a
+    # <Changed>, and until 2026-10-26 its first walk waited out the whole
+    # FirstWalkWaitMs.
+    method OnBookmarksFetched {args} {
+        set BookmarksSeen 1
         if {$FirstWalkTimer eq ""} return
         after cancel $FirstWalkTimer
         $self StartFirstWalk
