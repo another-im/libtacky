@@ -84,6 +84,33 @@ namespace eval ::test::catchup_int {
         catch {tacky destroy}
     }
 
+    # A sender signed in and 30 messages from it to the recipient, which is
+    # signed out (Prosody keeps them in its offline store too); the
+    # recipient's store is fresh, this run's, so it has no archive
+    # position: its first sign-in takes the first walk.
+    proc setupFresh {} {
+        variable HOST
+        variable ME
+        variable TIMEOUT
+        server_tacky
+        tacky account add -acc romeo@$HOST -password [pass romeo] -domain $HOST -username romeo
+        tacky account enable -acc romeo@$HOST
+        wait_events [list [list message <CatchupDone> -acc romeo@$HOST -jid ""]] $TIMEOUT
+        set tag fresh-[clock milliseconds]
+        for {set i 0} {$i < 30} {incr i} {
+            [tacky client romeo@$HOST] conn writeImmediate [j message -type chat -to $ME {
+                j body -body "fresh $i $tag"
+            }]
+        }
+        set ::test::catchup_int::pinged 0
+        [tacky client romeo@$HOST] iq request -type get -to $HOST \
+            -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{args} { incr ::test::catchup_int::pinged }}}
+        wait_value ::test::catchup_int::pinged 1 $TIMEOUT
+        set ::test::catchup_int::freshTag $tag
+        tacky account add -acc $ME -password search6apass -domain $HOST -username search6a
+    }
+
     # Sign the recipient back in and wait for the walk: {count pages}, the
     # rows it stored and the archive queries it took.
     proc comeBack {} {
@@ -159,6 +186,56 @@ namespace eval ::test::catchup_int {
         } -constraints withServer -body {
             lindex [comeBack] 0
         } -result 600
+
+    # A brand-new account (no archive position in the store): its first
+    # walk waits for the bookmarks' answer (FirstWalkWaitMs), and until
+    # 2026-10-26 the initial presence went out before it -- Prosody then
+    # handed the session its offline store live, ahead of the walk. The
+    # presence now waits for the walk's first query (client
+    # holdInitialPresence): every missed message is the walk's, none comes
+    # live as a <New>.
+    test catchup-int-fresh-account-walk-before-presence \
+        {a fresh account whose first walk waits for the bookmarks still asks the archive before its initial presence: the offline backlog comes by the walk, none of it live} \
+        -setup {
+            set ::tacky_message::FirstWalkWaitMs 3000
+            ::test::catchup_int::setupFresh
+        } -cleanup {
+            ::test::catchup_int::cleanup
+        } -constraints withServer -body {
+            variable ME
+            variable HOST
+            set c [tacky client $ME]
+            # The wire, from the client's side (the server's log is lossy).
+            $c conn console_backlog 4000
+            comeBack
+            after 1000 {set ::test::catchup_int::tick 1}
+            vwait ::test::catchup_int::tick
+            set tag $::test::catchup_int::freshTag
+            set live 0
+            set firstQuery ""
+            set firstPresence ""
+            set i 0
+            foreach e [$c conn console 1] {
+                incr i
+                set xml [dict get $e xml]
+                set out [string match out* [dict get $e dir]]
+                if {!$out && [string match "*$tag*" $xml] && ![string match *urn:xmpp:mam:2* $xml]} {
+                    incr live
+                }
+                if {$out && $firstQuery eq "" && [string match "*<query*urn:xmpp:mam:2*" $xml]} {
+                    set firstQuery $i
+                }
+                if {$out && $firstPresence eq "" && [string match "<presence*" $xml]
+                        && ![string match "*<presence*to=*" $xml]} {
+                    set firstPresence $i
+                }
+            }
+            set stored 0
+            foreach m [dict get [$c message messagestore get latest romeo@$HOST 1000] messages] {
+                if {[string match "fresh * $tag" [::test::helpers::msgText $m]]} { incr stored }
+            }
+            list $live [expr {$firstQuery ne "" && $firstPresence ne "" && $firstQuery < $firstPresence}] $stored
+        } -result {0 1 30}
 
     test catchup-int-backlog-in-big-pages \
         {on ejabberd, which answers 250 a page, the walk takes the 600 missed messages in at most four pages} \

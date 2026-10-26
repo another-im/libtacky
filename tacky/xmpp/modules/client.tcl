@@ -212,6 +212,10 @@ snit::type tacky_client {
     # 2026-10-23). The stream's resume offers the count made durable before
     # it, and the server sends them again. Cleared on the next ready stream.
     variable AckHeld 0
+    # The fresh session's initial presence held back (holdInitialPresence):
+    # how many hold it, and whether it is still to go.
+    variable PresenceHolds 0
+    variable PresencePending 0
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
     variable Replaying 0
@@ -578,6 +582,33 @@ snit::type tacky_client {
         $conn writeImmediate [$presence ownStanza]
     }
 
+    # A <Ready> subscriber that cannot ask the archive at once (message.tcl's
+    # first walk of an account with no archive position, which waits for
+    # the bookmarks' answer) holds the initial presence until its query is
+    # on the wire (releaseInitialPresence): else Prosody hands the session
+    # its offline store live at the presence, ahead of the walk. Only
+    # during a fresh <Ready>; the last release writes it.
+    method holdInitialPresence {} {
+        incr PresenceHolds
+    }
+
+    # Whether the initial presence is held now: a broadcast presence
+    # written meanwhile would be the initial one (presencemod SendOwn
+    # leaves it to the release, which writes the own presence as it is
+    # then).
+    method initialPresenceHeld {} {
+        expr {$PresencePending || $PresenceHolds > 0}
+    }
+
+    method releaseInitialPresence {} {
+        if {$PresenceHolds <= 0} return
+        incr PresenceHolds -1
+        if {$PresenceHolds == 0 && $PresencePending} {
+            set PresencePending 0
+            $self InitialPresence
+        }
+    }
+
     method OnReady {resumed} {
         set options(-jid) [$conn cget -bound-jid]
         set AckHeld 0
@@ -596,8 +627,14 @@ snit::type tacky_client {
                 $iq request -type set \
                     -payload [j enable -ns urn:xmpp:carbons:2]
             }
+            set PresenceHolds 0
+            set PresencePending 0
             $bus publish <Ready>
-            $self InitialPresence
+            if {$PresenceHolds > 0} {
+                set PresencePending 1
+            } else {
+                $self InitialPresence
+            }
         } else {
             # XEP-0410: a resumed stream may have dropped MUC membership
             # server-side while we were away. Modules that care (muc.tcl)
@@ -613,6 +650,9 @@ snit::type tacky_client {
     }
 
     method OnDisconnect {msg} {
+        # A held presence belongs to the stream that went.
+        set PresenceHolds 0
+        set PresencePending 0
         $iq live 0
         $bus publish <Disconnect>
     }

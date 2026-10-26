@@ -238,6 +238,8 @@ snit::type tacky_message {
     variable BookmarksSeen 0
     # The first walk's wait, while it runs.
     variable FirstWalkTimer ""
+    # Whether the first walk holds the initial presence (FirstWalk).
+    variable FirstWalkHolds 0
     # Whether a new account's first walk is under way. Its archive was
     # written before this device had OMEMO keys, so what of it this device
     # cannot read never could be: counted in its day's run as anywhere
@@ -695,8 +697,25 @@ snit::type tacky_message {
         # A second <Ready> inside the wait (a rebind after a resource
         # conflict) re-arms; the old timer would start a walk of its own
         # under the same bracket (reviews/2026-09-28/tacky.md L1).
-        if {$FirstWalkTimer ne ""} { after cancel $FirstWalkTimer }
+        if {$FirstWalkTimer ne ""} {
+            after cancel $FirstWalkTimer
+        } else {
+            # The initial presence waits for the walk's first query (client
+            # holdInitialPresence): a fresh account's offline store is then
+            # the walk's to bring, not Prosody's to push live at the
+            # presence (the coordinator, 2026-10-26).
+            catch {$client holdInitialPresence}
+            set FirstWalkHolds 1
+        }
         set FirstWalkTimer [after $FirstWalkWaitMs [mymethod StartFirstWalk]]
+    }
+
+    # The presence the first walk held goes once its query is written, or
+    # when the walk does not run at all.
+    method ReleaseFirstWalkHold {} {
+        if {!$FirstWalkHolds} return
+        set FirstWalkHolds 0
+        catch {$client releaseInitialPresence}
     }
 
     method OnBookmarksChanged {args} {
@@ -718,12 +737,16 @@ snit::type tacky_message {
     method StartFirstWalk {} {
         set FirstWalkTimer ""
         # Settled while it waited (an interruption): the next connect asks.
-        if {![dict exists $CatchupInFlight ""]} return
+        if {![dict exists $CatchupInFlight ""]} {
+            $self ReleaseFirstWalkHold
+            return
+        }
         set FirstWalkLive 1
         set from [expr {[clock microseconds] - $FirstWalkWindowUs}]
         set acc [dict create counts {} mins {} floor "" mode backward \
             start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""]]
         $self CatchupQuery $acc 1
+        $self ReleaseFirstWalkHold
     }
 
     # One page of the account run, from the cursor $acc carries: `-after`
@@ -1371,6 +1394,8 @@ snit::type tacky_message {
             after cancel $FirstWalkTimer
             set FirstWalkTimer ""
         }
+        # The held presence went with the stream (client.tcl OnDisconnect).
+        set FirstWalkHolds 0
         set FirstWalkLive 0
         # The chats opened so far fill again on the next connection.
         $gwhistory reset

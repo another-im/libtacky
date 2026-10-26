@@ -4743,6 +4743,19 @@ test message-first-walk-starts-when-the-bookmarks-fetch-finds-none {an item-not-
 # come by the walk (2026-10-26: the presence went at the bind, and on
 # Prosody the whole backlog came live ahead of the walk, which then stored
 # none of it).
+# The archive queries and the broadcast presence written so far, in order.
+proc msg_written_kinds {} {
+    set order {}
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} {
+            lappend order mam
+        } elseif {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} {
+            lappend order presence
+        }
+    }
+    return $order
+}
+
 test message-fresh-ready-asks-the-archive-before-the-initial-presence {the catch-up query precedes the initial presence on a fresh session} \
     {*}$msg_common \
     -body {
@@ -4759,6 +4772,23 @@ test message-fresh-ready-asks-the-archive-before-the-initial-presence {the catch
         }
         set order
     } -result {mam presence}
+
+test message-fresh-account-holds-the-presence-for-its-first-walk \
+    {an account with no archive position, whose first walk waits for the bookmarks, holds its initial presence until the walk's query is written} \
+    {*}$msg_common \
+    -body {
+        set ::tacky_message::FirstWalkWaitMs 5000
+        try {
+            $::_client conn clear
+            msg_ready
+            set kinds [msg_written_kinds]
+            # The bookmarks' answer starts the walk (OnBookmarksFetched).
+            $::_client message OnBookmarksFetched
+            list $kinds [msg_written_kinds]
+        } finally {
+            set ::tacky_message::FirstWalkWaitMs 0
+        }
+    } -result {{} {mam presence}}
 
 test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward from its newest archived id} \
     {*}$msg_common \
