@@ -40,7 +40,8 @@
 #         </archive>
 #         <client xmlns='urn:tacky:pie:0'>
 #           <account …/> <read …/>* <notify …/>*
-#           <reaction …>…</reaction>* <module-state …>base64</module-state>*
+#           <reaction …>…</reaction>* <vote …>…</vote>*
+#           <module-state …>base64</module-state>*
 #           <pep-item …>base64</pep-item>*
 #         </client>
 #       </user>
@@ -187,7 +188,7 @@ namespace eval ::tacky_backup {
         remote_status encryption sender_fp fail_reason mentions_me attachments call
         forward thread thread_parent media mentions invite invite_room invite_id
         invite_state sticker sticker_pack sticker_pack_uri
-        attach_to attached_ts poll contact dice spans
+        attach_to attached_ts poll contact dice spans notice location silent
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -505,7 +506,10 @@ proc ::tacky_backup::RowExtension {row} {
     if {[dict get $row attached_ts] ne "" && [dict get $row attached_ts] != 0} {
         dict set attrs attached-ts [dict get $row attached_ts]
     }
-    foreach col {poll contact dice spans} {
+    # And a notice (an OMEMO session's, a gateway's service message), a
+    # shared place, and the silent mark (since 1.1.5 in the document).
+    if {[dict get $row silent] ne "" && [dict get $row silent] != 0} { dict set attrs silent 1 }
+    foreach col {poll contact dice spans notice location} {
         if {[dict get $row $col] ne ""} {
             lappend children [Node $col $NS_AIM {} [dict get $row $col]]
         }
@@ -681,10 +685,12 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     # chat's run of OMEMO messages this device cannot read is a count of
     # this device's, not a message (messagestore absorbUnreadable); a
     # notice is about this device's own sessions, which a restored install,
-    # a new device, does not have.
+    # a new device, does not have -- except a gateway's service message
+    # (since 1.1.5), which is the chat's own history.
     set opened 0
     $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
-              AND unreadable != 'run' AND notice = '' AND encryption NOT IN ('otr', 'mtproto') ORDER BY timestamp, chat_jid" r {
+              AND unreadable != 'run' AND (notice = '' OR notice LIKE 'type service %')
+              AND encryption NOT IN ('otr', 'mtproto') ORDER BY timestamp, chat_jid" r {
         if {$r(chat_jid) in $secret} continue
         if {!$opened} {
             append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
@@ -731,6 +737,17 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
         if {$r(is_own)} { dict set attrs own true }
         lappend client [Node reaction $NS_AIM $attrs $r(emojis)]
+    }
+    # Poll votes (urn:tacky:poll:0, since 1.1.5), one per voter and poll,
+    # the choices as the store keeps them.
+    $db eval {SELECT chat_jid, poll_id, voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote
+              WHERE account_id = $acc ORDER BY chat_jid, poll_id, voter} r {
+        if {$r(chat_jid) in $secret} continue
+        set attrs [dict create chat $r(chat_jid) poll $r(poll_id) voter $r(voter) ts $r(ts)]
+        if {$r(is_own)} { dict set attrs own true }
+        if {$r(encryption) ne ""} { dict set attrs encryption $r(encryption) }
+        if {$r(sender_fp) ne ""} { dict set attrs sender-fp $r(sender_fp) }
+        lappend client [Node vote $NS_AIM $attrs $r(choices)]
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
@@ -1955,6 +1972,14 @@ proc ::tacky_backup::ImportClientChild {el} {
             $db eval {INSERT OR REPLACE INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts)
                 VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts)}
         }
+        vote {
+            set chat [Attr $el chat]; set poll [Attr $el poll]; set voter [Attr $el voter]
+            set own [BoolAttr $el own]; set choices [Text $el]; set ts [IntAttr $el ts 0]
+            set enc [Attr $el encryption]; set fp [Attr $el sender-fp]
+            if {$chat eq "" || $poll eq "" || $voter eq "" || [catch {llength $choices}]} return
+            $db eval {INSERT OR REPLACE INTO poll_vote(account_id, chat_jid, poll_id, voter, choices, ts, is_own, encryption, sender_fp)
+                VALUES ($acc, $chat, $poll, $voter, $choices, $ts, $own, $enc, $fp)}
+        }
     }
 }
 
@@ -1967,6 +1992,7 @@ proc ::tacky_backup::EmptyRow {} {
     dict set row mentions_me 0; dict set row kind message; dict set row remote_status none
     dict set row sticker 0
     dict set row attached_ts 0
+    dict set row silent 0
     return $row
 }
 
@@ -2032,13 +2058,13 @@ proc ::tacky_backup::InsertRow {row} {
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
             forward, thread, thread_parent, media, mentions, invite, invite_room,
             invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
-            attach_to, attached_ts, poll, contact, dice, spans)
+            attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
             $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
-            $attach_to, $attached_ts, $poll, $contact, $dice, $spans)}
+            $attach_to, $attached_ts, $poll, $contact, $dice, $spans, $notice, $location, $silent)}
     }
 }
 
@@ -2104,7 +2130,8 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row attachments [expr {$atts eq "" ? "" : [Text $atts]}]
         set fwd [Child $ext $NS_AIM forward]
         dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
-        foreach col {mentions invite poll contact dice spans} {
+        dict set row silent [expr {[Attr $ext silent] eq "1" ? 1 : 0}]
+        foreach col {mentions invite poll contact dice spans notice location} {
             set el [Child $ext $NS_AIM $col]
             dict set row $col [expr {$el eq "" ? "" : [Text $el]}]
         }

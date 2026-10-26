@@ -1136,6 +1136,38 @@ test backup-format-every-facet-of-a-stored-row-survives \
     } -result [list quoted=1 client-throughout=0 password=1 {facets=5 1 1 hi} raw=1 1 {thread=t1 p0} built=1 1 1 label=Romeo \
         {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
+test backup-format-content-and-votes-travel \
+    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, a die, spans, a notice, a place, the silent mark -- and the poll votes are in the document and back after a restore} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw0]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
+                    attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent)
+                VALUES (1, 'romeo@montague.lit', 1000, 'romeo@montague.lit', 'x', 'c-1',
+                    'a-1', 900, 'question Q options {a b} multiple 0', 'jid r@x name R tel {}',
+                    'emoji 🎲 value 4', '{kind spoiler begin 0 end 1}',
+                    'type service kind pin actor r@x attrs {} text {}', 'lat 1 lon 2 accuracy {} text {}', 1)}
+            $db eval {INSERT INTO poll_vote(account_id, chat_jid, poll_id, voter, choices, ts, is_own, encryption, sender_fp)
+                VALUES (1, 'romeo@montague.lit', 'p-1', 'romeo@montague.lit', '1', 77, 0, 'omemo', 'ab'),
+                       (1, 'romeo@montague.lit', 'p-1', 'juliet@capulet.lit', '0 1', 78, 1, '', '')}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            list [$db eval {SELECT attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent
+                    FROM chat_message WHERE server_id = 'c-1'}] \
+                [$db eval {SELECT voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote ORDER BY voter}]
+        }
+    } -result [list {a-1 900 {question Q options {a b} multiple 0} {jid r@x name R tel {}} {emoji 🎲 value 4} {{kind spoiler begin 0 end 1}} {type service kind pin actor r@x attrs {} text {}} {lat 1 lon 2 accuracy {} text {}} 1} \
+        {juliet@capulet.lit {0 1} 78 1 {} {} romeo@montague.lit 1 77 0 omemo ab}]
+
 test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them, and whether the server took each and the pack it replaces} \
     -setup {
         lassign [bf_dirs] root cfg data
