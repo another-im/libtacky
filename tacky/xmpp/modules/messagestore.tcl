@@ -2119,6 +2119,18 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # Our own album rows with source messages the server has not acked
+    # (message.tcl SourceWrite, AckSources), oldest first.
+    method attachSourcesPending {} {
+        set out {}
+        foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                AND kind='message' AND attach != '' AND own_id != '' AND retracted=0
+                AND attach LIKE '%src_pending%' ORDER BY timestamp}] {
+            if {[llength [dict getdef [dict get $row attach] src_pending {}]]} { lappend out $row }
+        }
+        return $out
+    }
+
     method rowByOwnId {chatJid ownId} {
         if {$ownId eq ""} { return "" }
         lindex [Rows $db {SELECT COLS FROM chat_message

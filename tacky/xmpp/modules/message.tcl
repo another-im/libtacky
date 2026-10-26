@@ -263,6 +263,9 @@ snit::type tacky_message {
     variable OwnFeaturesKnown 0
     variable OwnFeaturesAsked 0
     variable RoomFeatures {}
+    # An album source message's id -> {chat ts} of its row, while the
+    # server has not acked it (SourceWrite, AckSources).
+    variable SourceOwners {}
     # Stanza-ids taken while their archive's features were unknown
     # (ArchiveStanzaId): "" for our account's or the room's bare JID ->
     # {chatJid id ...}, demoted if the answer says the ids were not its own.
@@ -4193,40 +4196,31 @@ snit::type tacky_message {
         }
         set silent [string is true -strict [dict getdef $attach silent 0]]
         dict set attach state sent
-        set srcIds {}
+        # Each source message is kept on the row (`src_pending`, {id sfs_id
+        # url ref}) until the server acks it (AckSources): one a stream lost
+        # without resume took with it -- or a restart -- goes again, the
+        # same id, on the next connect (FlushAttachTails), as a row's
+        # retry does.
+        set srcs {}
         if {[dict getdef $attach form ""] eq "album"} {
-            lassign [$self DeriveAddressing $chatJid] msgType toJid
             foreach att [dict get $row attachments] {
                 set url [dict getdef $att url ""]
                 set sfsId [dict getdef $att sfs_id ""]
                 if {$sfsId eq "" || ![is_remote_attachment_url $url] || [is_aesgcm_url $url]} continue
                 set id [sfs_new_id]
-                set stanza [j message -to $toJid -type $msgType -id $id {
-                    j body -body $url
-                    j x -ns jabber:x:oob { j url -body $url }
-                    j attach-to -ns urn:xmpp:message-attaching:1 -id $ref
-                    j sources -ns urn:xmpp:sfs:0 -id $sfsId {
-                        j url-data -ns http://jabber.org/protocol/url-data -target $url
-                    }
-                    j no-push -ns urn:tacky:push-hint:0 -kind sources
-                    j store -ns urn:xmpp:hints
-                }]
-                if {$silent} { set stanza [WithSilent $stanza] }
-                if {[catch {$client write $stanza} err]} {
-                    jlog warn "album $chatJid: a source message was not sent: $err"
-                    continue
-                }
-                lappend srcIds $id
+                lappend srcs [dict create id $id sfs_id $sfsId url $url ref $ref]
                 # A reaction or a reply to it (a client that shows it as a
                 # url message) is the album's.
                 $messagestore addAlias $chatJid $id $ref
             }
-            dict set attach src_ids $srcIds
+            dict set attach src_ids [lmap s $srcs { dict get $s id }]
+            dict set attach src_pending $srcs
         }
         set caption [dict getdef $attach caption ""]
         set replyTs [dict getdef $attach reply_ts ""]
         dict unset attach caption
         $messagestore setAttach $chatJid $ts $attach
+        foreach s $srcs { $self SourceWrite $chatJid $ts $s $silent }
         if {$caption ne ""} {
             $self send -chat $chatJid -body $caption -attach_ts $ts \
                 -reply_to_ts $replyTs -silent $silent
@@ -4237,6 +4231,20 @@ snit::type tacky_message {
     # reflection after a restart, a one-to-one send acked meanwhile): their
     # caption and sources go now.
     method FlushAttachTails {} {
+        # Source messages the server never acked and no stream holds: again.
+        foreach row [$messagestore attachSourcesPending] {
+            set chatJid [dict get $row chat_jid]
+            if {[IsRoomChatJid $chatJid]} {
+                regsub {\?join$} $chatJid {} roomJid
+                if {[catch {$client muc is_joined -jid $roomJid} j] || !$j} continue
+            }
+            set attach [dict get $row attach]
+            set silent [string is true -strict [dict getdef $attach silent 0]]
+            foreach s [dict getdef $attach src_pending {}] {
+                if {[$self IsWired [dict get $s id]]} continue
+                $self SourceWrite $chatJid [dict get $row timestamp] $s $silent
+            }
+        }
         foreach row [$messagestore attachWaiting] {
             set chatJid [dict get $row chat_jid]
             if {[IsRoomChatJid $chatJid]} {
@@ -4244,6 +4252,55 @@ snit::type tacky_message {
                 if {[catch {$client muc is_joined -jid $roomJid} j] || !$j} continue
             }
             $self SendAttachTail $chatJid [dict get $row timestamp]
+        }
+    }
+
+    # One source message of an album of ours (XEP-0447 §4.2, the desktop's
+    # form): body url and OOB for a client without XEP-0447, <attach-to/>
+    # the announcement, <sources id/>, the push hint and <store/>. Wired
+    # like a row's message, and its ack is waited for (AckSources).
+    method SourceWrite {chatJid ts src silent} {
+        lassign [$self DeriveAddressing $chatJid] msgType toJid
+        set id [dict get $src id]
+        set url [dict get $src url]
+        set stanza [j message -to $toJid -type $msgType -id $id {
+            j body -body $url
+            j x -ns jabber:x:oob { j url -body $url }
+            j attach-to -ns urn:xmpp:message-attaching:1 -id [dict get $src ref]
+            j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
+                j url-data -ns http://jabber.org/protocol/url-data -target $url
+            }
+            j no-push -ns urn:tacky:push-hint:0 -kind sources
+            j store -ns urn:xmpp:hints
+        }]
+        if {$silent} { set stanza [WithSilent $stanza] }
+        dict set SourceOwners $id [list $chatJid $ts]
+        $self MarkWired $id
+        if {[catch {$client write $stanza} err]} {
+            $self ClearWired $id
+            jlog warn "album $chatJid: a source message was not sent: $err"
+        }
+    }
+
+    # The server acked these message ids (ConfirmOwnIds): the source
+    # messages among them are off their row's src_pending.
+    method AckSources {ids} {
+        set byRow [dict create]
+        foreach id $ids {
+            if {![dict exists $SourceOwners $id]} continue
+            dict lappend byRow [dict get $SourceOwners $id] $id
+            dict unset SourceOwners $id
+        }
+        dict for {key acked} $byRow {
+            lassign $key chatJid ts
+            set row [$messagestore rowAt $chatJid $ts]
+            if {$row eq "" || [dict get $row attach] eq ""} continue
+            set attach [dict get $row attach]
+            dict set attach src_pending [lmap s [dict getdef $attach src_pending {}] {
+                if {[dict get $s id] in $acked} continue
+                set s
+            }]
+            $messagestore setAttach $chatJid $ts $attach
         }
     }
 
@@ -4915,6 +4972,8 @@ snit::type tacky_message {
         foreach oid $ownIds {
             $self ClearWired $oid
         }
+        # An album's source messages (SendAttachTail) are no rows.
+        $self AckSources $ownIds
         set confirmed [$messagestore confirmByOwnIds $ownIds]
         foreach c $confirmed {
             # SM-ack never relocates the row (confirmByOwnIds keeps its ts),

@@ -306,3 +306,57 @@ test album-retract-retracts-its-n-plus-2 \
         list [llength $named] [expr {[lsort $named] eq [lsort $ids]}] \
              [dict get [album_row bob@example.com] retracted] [llength [album_rows bob@example.com]]
     } -result {4 1 1 1}
+
+test album-sources-survive-a-stream-lost-without-resume \
+    {the source messages wait for the server's ack: a stream lost with them unacked and not held sends them again, the same ids, on the next connect; acked, they go no more} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files]
+        lassign [album_messages] a s1 s2
+        set ids [list [xsearch $s1 -get @id] [xsearch $s2 -get @id]]
+        set row [album_row bob@example.com]
+        set pending [llength [dict get [$::_client message messagestore rowAt bob@example.com \
+            [dict get $row timestamp]] attach src_pending]]
+        # The stream went and its session with it: nothing holds them.
+        foreach id $ids { $::_client message ClearWired $id }
+        $::_client conn clear
+        $::_client message FlushAttachTails
+        set again [lmap m [album_messages] { xsearch $m -get @id }]
+        set same [lmap m [album_messages] { xsearch $m sources -ns urn:xmpp:sfs:0 url-data -get @target }]
+        # The server acks them now (SM, or the session's ping without it).
+        $::_client message OnSmAck -stanzas [album_messages]
+        foreach id $ids { $::_client message ClearWired $id }
+        $::_client conn clear
+        $::_client message FlushAttachTails
+        list $pending [expr {$again eq $ids}] $same [llength [album_messages]] \
+            [llength [dict get [$::_client message messagestore rowAt bob@example.com \
+                [dict get $row timestamp]] attach src_pending]]
+    } -result {2 1 {https://up.example/a.jpg https://up.example/b.png} 0 0}
+
+test album-sources-go-again-after-a-fresh-stream \
+    {through a fresh stream's catch-up: the sources the session no longer holds go again once the archive walk settles} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn configure -bound-jid user@test.example.com/res
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files]
+        set ids [lmap m [lrange [album_messages] 1 end] { xsearch $m -get @id }]
+        foreach id $ids { $::_client message ClearWired $id }
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        set q ""
+        foreach s [$::_client conn get_written] {
+            if {[xsearch $s query -ns urn:xmpp:mam:2] ne ""} { set q $s }
+        }
+        $::_client iq feed [j iq -type result -id [dict get $q attrs id] {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm
+            }
+        }]
+        set sent [lmap m [album_messages] {
+            if {[xsearch $m sources -ns urn:xmpp:sfs:0] eq ""} continue
+            xsearch $m -get @id
+        }]
+        expr {[lsort $sent] eq [lsort $ids]}
+    } -result 1
