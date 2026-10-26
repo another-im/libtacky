@@ -1407,9 +1407,17 @@ test-tacky-mongooseim: $(INTEGRATION_TREE)
 ##   on a server of its own, once.
 SHARDS    ?= 3
 PORT_BASE ?= 20000
-.PHONY: test-tacky-rigs
+.PHONY: test-tacky-rigs gate
 test-tacky-rigs: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && SHARDS=$(SHARDS) PORT_BASE=$(PORT_BASE) tests/servers/sharded.sh prosody ejabberd
+
+## gate: the release gate from the host (docker/gate.sh): both MEDIA_BACKEND
+##   lanes at once, each in its own container and build tree (webrtc in
+##   _build, datachannel in _build-dc), `all test` with REQUIRE=1 (and wasm in
+##   the webrtc lane), then test-tacky-rigs; logs in _build/gate/ and
+##   _build/shards/. GATE_RIGS=0 leaves out the rigs.
+gate:
+	cd $(TACKY_DIR) && SHARDS=$(SHARDS) PORT_BASE=$(PORT_BASE) docker/gate.sh
 
 ## test-integration: the integration suites against a server already running
 ##   (every suite stays under tests/,

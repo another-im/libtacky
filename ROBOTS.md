@@ -242,7 +242,11 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 1. **Build and test only in the container** (`docker/run.sh …`), with every
    core (`make -j$(nproc)`, `tests/run.tcl -j $(nproc)`). The gate is
    `docker/in-image.sh all test REQUIRE=1`: a missing prerequisite fails,
-   it never skips.
+   it never skips. From the host, `make gate` (`docker/gate.sh`) runs it in
+   both MEDIA_BACKEND lanes at once, webrtc in `_build/` and datachannel in
+   `_build-dc/` (mounted over `/src/_build` in its container, seeded from
+   `_build/` once), then the integration rigs (`make test-tacky-rigs`);
+   logs in `_build/gate/` and `_build/shards/`.
 2. **Never start real XMPP servers or other containers** unless asked. Use
    the in-process peers.
 3. **The wire contract.** A method not in the schema does not exist. Add it
@@ -801,7 +805,8 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   `/src` paths in `_build` stay valid and builds stay incremental. Merge
   into develop afterwards and run the gate once on the merged tree.
 - Never build in a checkout whose tests are running: not a second gate
-  lane, not a second rig (its `make test-tacky-*` builds the integration
+  lane in the same build tree (`make gate` gives the datachannel lane its
+  own), not a second rig (its `make test-tacky-*` builds the integration
   tree first), not another session's make. Build once, then run the rigs,
   or give each its own worktree. Since 2026-10-22 every library the build
   installs is written beside its target and renamed over it, so a process
@@ -824,9 +829,15 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
 - Parallel shell calls share one working directory: use absolute paths and
   `git -C`, never a `cd` another call could race.
 - Integration rigs (`tests/servers/with_prosody.sh`, `with_ejabberd.sh`,
-  `with_mongooseim.sh`) run on the host from the checkout root. `run.tcl -integration` takes one suite
-  name and ignores the rest. The Prosody rig needs `PROSODY_MODULES_CACHE`
-  in a directory you own. The two rigs run side by side with
+  `with_mongooseim.sh`) run on the host from the checkout root. `run.tcl -integration` takes suites
+  by path (`integration/test_x.tcl`, several at once). The Prosody rig needs `PROSODY_MODULES_CACHE`
+  in a directory you own. `tests/servers/sharded.sh -n N -base PORT prosody
+  ejabberd` (`make test-tacky-rigs`, SHARDS=3, PORT_BASE=20000) runs N rigs
+  per server at once, a block of a thousand ports each, the suites split by
+  their times in `_build/suite-times.tsv` (`run.tcl -plan N`); a suite's
+  time depends on what earlier suites left on its rig's server (romeo's and
+  juliet's bookmarks: without them every bring-up that waits for
+  `<CatchupDone>` waits FirstWalkWaitMs, 3 s). The two rigs run side by side with
   `XMPP_PORT=6222 XMPP_HTTP_PORT=6280 XMPP_COMPONENT_PORT=6347` on the
   second; a rig refuses to start while one of its ports is taken. The
   MongooseIM rig (`make test-tacky-mongooseim`, 17222/17280/17347 and

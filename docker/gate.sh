@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# gate.sh -- the release gate from the host, its independent parts at once:
+# both MEDIA_BACKEND lanes side by side, each in a container and a build
+# tree of its own, then the integration suites on Prosody and ejabberd,
+# several rigs of each (tests/servers/sharded.sh).
+#
+#   docker/gate.sh                     the lanes, then the rigs
+#   GATE_RIGS=0 docker/gate.sh         the lanes only
+#   GATE_LANES=0 docker/gate.sh        the rigs only (on the tree as built)
+#
+# The lanes (until 2026-10-26 one after the other in one tree, each
+# switching the media backend's binding, the archive and dist/ back and
+# forth):
+#   webrtc       docker/in-image.sh all test wasm REQUIRE=1, in _build/ and
+#                dist/ as every other build here
+#   datachannel  docker/in-image.sh all test REQUIRE=1 MEDIA_BACKEND=datachannel,
+#                in _build-dc/ and _build-dc-dist/, mounted over /src/_build
+#                and /src/dist in its container, so every path the build
+#                names (EXT_DIR, dist/, the cargo tree) is the same inside and
+#                nothing of the other lane's is in reach; seeded from _build/
+#                on first use (the toolchains and crates are the same), and
+#                incremental after that
+# Each lane is the same goals with the same variables as when run alone;
+# only the trees differ. GATE_VARS adds variables to both (JOBS=16, say).
+#
+# The rigs: SHARDS rigs per server (default 3) on ports from PORT_BASE
+# (default 20000), with omemo-bot/with_bot.sh in every one; see sharded.sh.
+#
+# The logs are in _build/gate/ (webrtc.log, datachannel.log) and
+# _build/shards/; the exit status is 0 only when every part passed.
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+cd "$root"
+logs=$root/_build/gate
+mkdir -p "$logs"
+read -r -a vars <<< "${GATE_VARS-}"
+status=0
+
+lane_report() {
+  local name=$1 log=$2 rc=$3
+  echo ""
+  echo "=== lane $name: exit $rc ($log)"
+  # Each run.tcl's sums on one line (the suites', then the integration
+  # suites' load-only check) and every cargo test binary's result line.
+  awk '/^suites +[0-9]+ found/ { line = $0; n = 4; next }
+       n && /^(total|passed|failed|skipped) / { line = line ", " $1 " " $2; if (!--n) print "tcl     " line }' "$log"
+  grep -E '^test result: ' "$log" | awk '{p += $4; f += $6} END {printf "rust    %d passed, %d failed\n", p, f}'
+  grep -E '^(FAIL|make(\[[0-9]+\])?: \*\*\*)' "$log" | head -n 20
+}
+
+if [ "${GATE_LANES:-1}" != 0 ]; then
+  if [ ! -d _build-dc ]; then
+    echo ">>> seeding _build-dc from _build (once)"
+    mkdir -p _build-dc _build-dc-dist
+    rsync -a --exclude=/cov --exclude=/shards --exclude=/gate --exclude=/prosody-cache \
+      _build/ _build-dc/
+    [ -d dist ] && rsync -a dist/ _build-dc-dist/
+  fi
+  mkdir -p _build-dc-dist
+  start=$(date +%s)
+  echo ">>> lanes: webrtc -> $logs/webrtc.log, datachannel -> $logs/datachannel.log"
+  docker/run.sh docker/in-image.sh all test wasm REQUIRE=1 ${vars[@]+"${vars[@]}"} \
+    > "$logs/webrtc.log" 2>&1 < /dev/null &
+  web=$!
+  LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-v $root/_build-dc:/src/_build -v $root/_build-dc-dist:/src/dist" \
+    docker/run.sh docker/in-image.sh all test REQUIRE=1 MEDIA_BACKEND=datachannel ${vars[@]+"${vars[@]}"} \
+    > "$logs/datachannel.log" 2>&1 < /dev/null &
+  dc=$!
+  wait $web; web_rc=$?
+  wait $dc; dc_rc=$?
+  lane_report webrtc "$logs/webrtc.log" $web_rc
+  lane_report datachannel "$logs/datachannel.log" $dc_rc
+  echo "lanes took $(( $(date +%s) - start )) s"
+  [ $web_rc = 0 ] && [ $dc_rc = 0 ] || status=1
+fi
+
+if [ "${GATE_RIGS:-1}" != 0 ]; then
+  start=$(date +%s)
+  echo ""
+  echo ">>> rigs: tests/servers/sharded.sh prosody ejabberd"
+  # The suites' tree is the webrtc lane's (_build/ext), as for one rig.
+  tests/servers/sharded.sh prosody ejabberd || status=1
+  echo "rigs took $(( $(date +%s) - start )) s"
+fi
+exit $status

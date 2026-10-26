@@ -35,7 +35,7 @@ HOST          ?= 1
 endif
 IN_CONTAINER  := $(or $(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
 HOST_GOALS    := help subtree-push subtree-dry-run docker-windows test-tacky-prosody test-tacky-ejabberd \
-                 test-tacky-mongooseim test-tacky-rigs \
+                 test-tacky-mongooseim test-tacky-rigs gate \
                  test-integration host-swift ios-ext-libs ios-lib \
                  android-ext-libs android-lib webrtc-android webrtc-macos
 WINDOWS_GOALS := win-ext-libs win-lib
