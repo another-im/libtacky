@@ -27,6 +27,8 @@ namespace eval ::t {
     # every list forbidden.
     variable MEMBERS {}
     variable refuse 0
+    # The room's service's identities (answerService), or silent.
+    variable SERVICE {conference text}
     variable answered
     array set answered {}
     # jid,dev -> omemo_test_peer of that device
@@ -84,14 +86,38 @@ proc ::t::answerAdmin {} {
     return $n
 }
 
+# The room's service answering whether it is a gateway (omemo RoomGateway,
+# through roster IfGateway's disco#info), with SERVICE's identities
+# {category type ...}; none while SERVICE is "silent".
+proc ::t::answerService {} {
+    variable SERVICE; variable ROOM; variable answered
+    if {$SERVICE eq "silent"} { return 0 }
+    set domain [jid domain $ROOM]
+    set n 0
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $domain
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        set id [xsearch $st -get @id]
+        if {[info exists answered($id)]} continue
+        set answered($id) 1
+        incr n
+        c conn feed [j iq -type result -from $domain -id $id {
+            j query -ns http://jabber.org/protocol/disco#info {
+                foreach {cat type} $SERVICE { j identity -category $cat -type $type }
+            }
+        }]
+    }
+    return $n
+}
+
 proc ::t::settle {} {
     variable JBARE
     for {set i 0} {$i < 20} {incr i} {
         update
-        set n [expr {[srv answer probe $JBARE] + [answerAdmin]}]
+        set n [expr {[srv answer probe $JBARE] + [answerAdmin] + [answerService]}]
         if {$n == 0} {
             update
-            if {[srv answer probe $JBARE] + [answerAdmin] == 0} return
+            if {[srv answer probe $JBARE] + [answerAdmin] + [answerService] == 0} return
         }
     }
 }
@@ -270,6 +296,7 @@ set ::t::common [tacky_env \
         omemo_client_probe create probe -client c
         set ::t::MEMBERS {}
         set ::t::refuse 0
+        set ::t::SERVICE {conference text}
         array unset ::t::answered *
     } -extra-cleanup {
         foreach k [array names ::t::H] { catch {$::t::H($k) destroy} }
@@ -299,7 +326,6 @@ proc ::t::memberJids {} {
 
 proc ::t::say {text} {
     variable ROOM
-    c conn clear
     c message send -chat $ROOM?join -body $text
     settle
     lindex [sent] end
@@ -378,59 +404,86 @@ test omemo-muc-switched-off-and-on {a private room can be switched off, and back
         list $off [llength [xsearch $s encrypted]] [c omemo is_enabled -jid $::t::ROOM]
     } -result {0 0 1}
 
-# The room's service answers whether it is a gateway (roster IfGateway's
-# disco#info to the room's domain), with $identities {category type ...}.
-proc ::t::serviceSays {identities} {
-    variable ROOM
-    set domain [jid domain $ROOM]
-    foreach s [c conn get_written] {
-        if {[dict get $s tag] eq "iq" && [xsearch $s -get @to] eq $domain
-                && [xsearch $s query -ns http://jabber.org/protocol/disco#info] ne ""} {
-            c conn feed [j iq -type result -from $domain -id [xsearch $s -get @id] {
-                j query -ns http://jabber.org/protocol/disco#info {
-                    foreach {cat type} $identities { j identity -category $cat -type $type }
-                }
-            }]
-        }
-    }
-    ::t::settle
-}
-
 # A gateway serving its network's groups as rooms relays their text there
 # and could not read it encrypted: OMEMO is impossible in such a room, as in
 # a 1:1 chat with a gateway's user, whatever the room says of itself, and
 # the user cannot switch it on.
-test omemo-muc-gateway-room-cannot-use-omemo {an eligible room whose service is a gateway is no room for OMEMO: off, refused when switched on, told as not eligible, and so on the next connection} \
+test omemo-muc-gateway-room-cannot-use-omemo {an eligible room whose service is a gateway is no room for OMEMO: off, refused when switched on, told as not eligible, the answer kept} \
     {*}$::t::common -body {
+        set ::t::SERVICE {gateway telegram conference text}
         ::t::privateRoom v2
-        set before [c omemo is_enabled -jid $::t::ROOM]
-        ::t::serviceSays {gateway telegram conference text}
-        set after [c omemo is_enabled -jid $::t::ROOM]
         set st [c omemo room_status -jid $::t::ROOM]
         set cs [c omemo chat_state -jid $::t::ROOM]
-        set enabled [lmap e [::t::events <Enabled>] { dict get $e -value }]
         set r [catch {c omemo set_enabled -jid $::t::ROOM -value 1} err]
         set s [::t::say "in the clear"]
         set kept [[c store] module_get_text [c account_id] omemo_muc gateway/$::t::ROOM]
-        list $before $after [dict get $st eligible] [dict get $st reasons] \
-            [dict get $cs reason] [dict get $cs peer_supports] [lindex $enabled end] \
-            $r $err [c omemo is_enabled -jid $::t::ROOM] \
-            [llength [xsearch $s encrypted]] [xsearch $s body -get body] $kept \
-            [c omemo RoomReasons $::t::ROOM]
-    } -result {1 0 0 gateway room_not_eligible no 0 1 {OMEMO is not possible in lab@chat.capulet.lit: a gateway serves it, and could not read an encrypted message} 0 0 {in the clear} 1 gateway}
+        list [c omemo is_enabled -jid $::t::ROOM] [dict get $st eligible] [dict get $st reasons] \
+            [dict get $cs reason] [dict get $cs peer_supports] \
+            $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body] $kept
+    } -result {0 0 gateway room_not_eligible no 1 {OMEMO is not possible in lab@chat.capulet.lit: a gateway serves it, and could not read an encrypted message} 0 {in the clear} 1}
 
-test omemo-muc-gateway-room-switched-on-before-stays-off {a room the user had switched on is off once its service turns out a gateway} \
+# The first time a room is seen its service has not said yet whether it is a
+# gateway: a send waits for that answer and then goes as the room does.
+proc ::t::waitingSend {text} {
+    variable ROOM
+    c message send -chat $ROOM?join -body $text
+    set held [llength [::t::sent]]
+    set ::t::SERVICE $::t::later
+    ::t::settle
+    list $held [lindex [::t::sent] end] [dict get [lindex [::t::rows] end] encryption] \
+        [dict get [lindex [::t::rows] end] server_status]
+}
+
+test omemo-muc-send-waits-for-the-service-then-goes-in-the-clear-to-a-gateway {a send to a room whose service has not answered waits; the service a gateway, it goes in the clear, unstamped} \
     {*}$::t::common -body {
+        set ::t::SERVICE silent
+        set ::t::later {gateway telegram conference text}
+        ::t::privateRoom v2
+        set before [c omemo is_enabled -jid $::t::ROOM]
+        lassign [::t::waitingSend "hello gateway"] held s enc status
+        list $before $held [llength [xsearch $s encrypted]] [xsearch $s body -get body] $enc \
+            [c omemo is_enabled -jid $::t::ROOM]
+    } -result {1 0 0 {hello gateway} {} 0}
+
+test omemo-muc-send-waits-for-the-service-then-goes-encrypted-to-a-room {a send to a room whose service has not answered waits; the service no gateway, it goes encrypted} \
+    {*}$::t::common -body {
+        set ::t::SERVICE silent
+        set ::t::later {conference text}
+        ::t::privateRoom v2
+        lassign [::t::waitingSend "hello lab"] held s enc status
+        list $held [llength [xsearch $s encrypted]] $enc
+    } -result {0 1 omemo}
+
+test omemo-muc-switched-on-send-to-a-gateway-room-fails-closed {a send the user switched the room on for, waiting when the service turns out a gateway, fails and never goes in the clear} \
+    {*}$::t::common -body {
+        set ::t::SERVICE silent
+        set ::t::later {gateway telegram conference text}
         ::t::privateRoom v2
         c omemo set_enabled -jid $::t::ROOM -value 1
-        ::t::serviceSays {gateway telegram conference text}
-        c omemo is_enabled -jid $::t::ROOM
-    } -result 0
+        lassign [::t::waitingSend "secret"] held s enc status
+        list $held [llength [::t::sent]] $status [c omemo is_enabled -jid $::t::ROOM]
+    } -result {0 0 failed 0}
 
-test omemo-muc-room-of-a-plain-service-stays-on {an eligible room whose service is no gateway stays on} \
+test omemo-muc-a-silent-service-is-no-gateway {a service whose disco#info errors is taken as no gateway: the waiting send goes encrypted} \
+    {*}$::t::common -body {
+        set ::t::SERVICE silent
+        ::t::privateRoom v2
+        c message send -chat $::t::ROOM?join -body "still private"
+        set held [llength [::t::sent]]
+        foreach st [c conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq [jid domain $::t::ROOM]} {
+                c conn feed [j iq -type error -from [jid domain $::t::ROOM] -id [xsearch $st -get @id] {
+                    j error -type cancel { j remote-server-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+        }
+        ::t::settle
+        list $held [llength [xsearch [lindex [::t::sent] end] encrypted]]
+    } -result {0 1}
+
+test omemo-muc-room-of-a-plain-service-stays-on {an eligible room whose service is no gateway stays on, the answer kept} \
     {*}$::t::common -body {
         ::t::privateRoom v2
-        ::t::serviceSays {conference text}
         list [c omemo is_enabled -jid $::t::ROOM] \
             [[c store] module_get_text [c account_id] omemo_muc gateway/$::t::ROOM]
     } -result {1 0}

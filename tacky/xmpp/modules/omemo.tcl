@@ -4827,26 +4827,38 @@ snit::type tacky_omemo {
     # Whether $room's service is a gateway, asked of the service once a
     # session (roster IfGateway) whenever the room describes itself, and kept
     # with the room, so the next connection knows before the answer.
+    #
+    # Until the first answer a room's sends wait (PlanRoom: NOT_READY) and
+    # are woken by it: a gateway's room then takes a message the default
+    # alone marked `omemo` in the clear (DefaultPlaintext) and fails one the
+    # user switched on; any other room sends it encrypted. A service that
+    # does not answer is no gateway (roster IfGateway: an error or the iq's
+    # timeout is no), so a send never waits past that timeout and is then
+    # encrypted: never plaintext into a room that may be a private one, and
+    # never OMEMO into a room known to be a gateway's.
     method RoomGateway {room} {
         if {[catch {
             $client roster IfGateway [jid domain $room] \
                 [mymethod OnRoomGateway $room 1] [mymethod OnRoomGateway $room 0]
         } err]} {
-            jlog debug "OMEMO $room: whether its service is a gateway not known: $err"
+            jlog debug "OMEMO $room: whether its service is a gateway not asked ($err); taken as no"
+            $self OnRoomGateway $room 0
         }
     }
 
     method OnRoomGateway {room gateway} {
         set gateway [expr {$gateway ? 1 : 0}]
-        if {[$self RoomMemory gateway/$room] eq $gateway} return
+        set before [$self RoomMemory gateway/$room]
+        if {$before eq $gateway} return
         set was [$self IsRoomEnabled $room]
         $self SetRoomMemory gateway/$room $gateway
         if {$gateway && [dict exists $Rooms $room]} { dict set Rooms $room members {} }
         if {[$self IsRoomEnabled $room] != $was} {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
-            # Sends parked on the room fail now.
-            $self WakeRoom $room
         }
+        # Sends parked for the answer, or on a room no longer eligible, go
+        # on (or fail) now.
+        $self WakeRoom $room
         $self EmitRoomStatus $room
     }
 
@@ -5244,6 +5256,12 @@ snit::type tacky_omemo {
         if {[llength $reasons]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "$room cannot use OMEMO ([join $reasons {, }])"
+        }
+        # Never encrypted before the room's service has said whether it is a
+        # gateway (RoomGateway, asked when the room described itself).
+        if {[$self RoomMemory gateway/$room] eq ""} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "whether a gateway serves $room is not known yet"
         }
         $self RoomEntry $room
         if {[dict get $Rooms $room list] in {none pending}} {
@@ -6294,8 +6312,16 @@ snit::type tacky_omemo {
     # Whether a message the default alone marked `omemo` may go in the clear:
     # no switch of the user's, and a peer with no OMEMO at all. tacky_message
     # asks for a send held while the peer's lists were to come.
+    # A room: one a gateway turned out to serve while the send waited
+    # (RoomGateway), never switched on by the user, where OMEMO is
+    # impossible and the message goes as the room does.
     method DefaultPlaintext {chatJid} {
-        if {!$HaveExtension || [$self IsRoom $chatJid]} { return 0 }
+        if {!$HaveExtension} { return 0 }
+        if {[$self IsRoom $chatJid]} {
+            set room [roomOf $chatJid]
+            return [expr {"gateway" in [$self RoomReasons $room]
+                          && [$self ExplicitChoice $room] eq ""}]
+        }
         if {[$self ExplicitChoice $chatJid] ne ""} { return 0 }
         return [expr {[$self PeerSupport $chatJid] eq "no"}]
     }
