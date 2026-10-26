@@ -28,7 +28,7 @@ test message-send-location-sends-geoloc-and-a-geo-uri {send_location writes a me
         set row [lindex [loc_latest alice@example.com] 0]
         list [xsearch $st body -get body] [::tacky::core::xml::write $geo] \
             [expr {[dict get $row timestamp] == $ts}] [dict get $row content]
-    } -result {{geo:52.52,13.405;u=20.0} {<geoloc xmlns='http://jabber.org/protocol/geoloc'><accuracy>20.0</accuracy><lat>52.52</lat><lon>13.405</lon><text>Berlin</text></geoloc>} 1 {type location body {geo:52.52,13.405;u=20.0} lat 52.52 lon 13.405 text Berlin accuracy 20.0}}
+    } -result {{geo:52.52,13.405;u=20.0} {<geoloc xmlns='http://jabber.org/protocol/geoloc'><accuracy>20.0</accuracy><lat>52.52</lat><lon>13.405</lon><text>Berlin</text></geoloc>} 1 {type location body {geo:52.52,13.405;u=20.0} lat 52.52 lon 13.405 text Berlin accuracy 20.0 name {} address Berlin uri {}}}
 
 test message-send-location-checks-the-coordinates {send_location refuses coordinates out of range, sending and storing nothing} \
     {*}$msg_common -body {
@@ -47,7 +47,7 @@ test message-received-geoloc-message-is-a-location-row {a message carrying a <ge
         }]
         set row [lindex [loc_latest alice@example.com] 0]
         dict get $row content
-    } -result {type location body geo:48.85,2.35 lat 48.85 lon 2.35 text Paris}
+    } -result {type location body geo:48.85,2.35 lat 48.85 lon 2.35 text Paris name {} address Paris uri {}}
 
 test message-received-geo-uri-body-is-a-location-row {a body that is only a geo: URI, as Conversations sends it, is a location; one inside other words stays text} \
     {*}$msg_common -body {

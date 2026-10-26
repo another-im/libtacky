@@ -613,5 +613,14 @@ proc geoloc_parse {node} {
     }
     dict set out accuracy $acc
     dict set out text [string range [string trim [xsearch $node text -get body]] 0 1023]
+    # Since 1.1.5, a venue's fields (content-spec.md §1.2): its name
+    # (<description/>), the address in parts, and a page about it (http or
+    # https only), each cut at 256 characters; absent when not given.
+    foreach k {description street locality postalcode country} {
+        set v [string range [string trim [xsearch $node $k -get body]] 0 255]
+        if {$v ne ""} { dict set out $k $v }
+    }
+    set uri [string range [string trim [xsearch $node uri -get body]] 0 2047]
+    if {[regexp -nocase {^https?://\S+$} $uri]} { dict set out uri $uri }
     return $out
 }

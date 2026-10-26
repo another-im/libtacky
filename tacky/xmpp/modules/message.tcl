@@ -341,12 +341,15 @@ snit::type tacky_message {
         # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
         # their room-wide #channel group; its #associations is not claimed,
         # since of its roles and affiliations only the roles are read),
-        # and a silent message's marker (urn:tacky:silent:0, silent-0.md).
+        # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
+        # since 1.1.5 captions (XEP-0367), contact cards and dice
+        # (urn:tacky:contact:0, urn:tacky:dice:0; polls.tcl says its own).
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
-                         urn:tacky:silent:0} {
+                         urn:tacky:silent:0 urn:xmpp:message-attaching:1
+                         urn:tacky:contact:0 urn:tacky:dice:0} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -2191,6 +2194,7 @@ snit::type tacky_message {
             edit     { $self ApplyEditVerdict $chatJid $r }
             retract  { $self ApplyRetractVerdict $chatJid $r }
             sources  { $self ApplySourcesVerdict $chatJid $r }
+            vote     { $client polls ApplyVote $chatJid $r }
             call     { $self ApplyCallVerdict $chatJid $r }
             default  { return 0 }
         }
@@ -3493,7 +3497,15 @@ snit::type tacky_message {
         set extra [MentionNodes $mentions $fbEnd]
         # send_location's place (internal: no host sends -location).
         set location [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
-        if {$location ne ""} { lappend extra [GeolocNode $location] }
+        if {$location ne ""} {
+            lappend extra [GeolocNode $location] \
+                [content::fallback_node http://jabber.org/protocol/geoloc]
+        }
+        # A card, a die, a poll (internal -content, since 1.1.5): its nodes
+        # (the element and its XEP-0428 fallback) are content, inside an
+        # OMEMO envelope with the body; its columns go on the row.
+        set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
+        lappend extra {*}[dict getdef $contentOpt nodes {}]
         # stickers send's sticker (internal: no host sends -sticker), a dict
         # {pack ID attachment ATT}: its <sticker/> and XEP-0447 share are
         # content, inside an OMEMO envelope with the body (StickerNodes);
@@ -3588,6 +3600,7 @@ snit::type tacky_message {
             attach_to $attachRef \
             attached_ts [expr {$attachTs eq "" ? 0 : $attachTs}] \
             silent $silent]
+        set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
 
         # A scheduled message goes to its scheduler, not the stream, and its
         # row to scheduled_message, not the history (schedule.tcl).
@@ -3659,6 +3672,9 @@ snit::type tacky_message {
     # accuracy text}. Answers the row's timestamp, as `send` does.
     tackymethod send_location {args} {
         set loc [dict create]
+        # Since 1.1.5 a name and an address (content-spec.md §1.2): the
+        # XEP-0080 <description/> and <text/>, and the body "Name, Address"
+        # over the geo: URI.
         foreach {k lo hi} {lat -90 90 lon -180 180} {
             set v [dict getdef $args -$k ""]
             if {![string is double -strict $v] || [catch {expr {double($v)}} v]
@@ -3675,22 +3691,44 @@ snit::type tacky_message {
             }
         }
         dict set loc accuracy $acc
-        dict set loc text [string trim [dict getdef $args -text ""]]
+        set address [string range [string trim [dict getdef $args -address ""]] 0 255]
+        set text [string trim [dict getdef $args -text ""]]
+        dict set loc text [expr {$address ne "" ? $address : $text}]
+        set name [string range [string trim [dict getdef $args -name ""]] 0 255]
+        if {$name ne ""} { dict set loc description $name }
         $self send -acc [dict get $args -acc] -chat [dict get $args -jid] \
-            -body [GeoUri $loc] -location $loc -silent [dict getdef $args -silent 0]
+            -body [LocationBody $loc] -location $loc -silent [dict getdef $args -silent 0]
     }
 
-    # A contact card (no XEP; urn:tacky:contact:0, with the contact's
-    # xmpp: URI as the body a client without it shows), reserved at
-    # 0.9.9-alpha6: it answers the reserved error and sends nothing. Its row
-    # will carry content type `contact` {jid name}.
+    # A contact card (urn:tacky:contact:0, docs/protocol/contact-0.md, since
+    # 1.1.5; reserved at 0.9.9-alpha6): a <contact/> with the JID, name and
+    # phones, inside the OMEMO envelope in an encrypted chat, and its
+    # fallback body. Its row carries content type `contact` {jid name tel}.
+    # Answers the row's timestamp, as `send` does.
     tackymethod send_contact {args} {
-        tacky_not_implemented "message send_contact" urn:tacky:contact:0
+        set card [content::contact_card [dict getdef $args -contact_jid ""] \
+            [dict getdef $args -name ""] [dict getdef $args -tel {}]]
+        if {$card eq ""} { error "message send_contact: a card names a JID or a phone" }
+        $self send -chat [dict get $args -jid] -body [content::contact_body $card] \
+            -silent [dict getdef $args -silent 0] \
+            -content [dict create nodes [list [content::contact_node $card] \
+                [content::fallback_node urn:tacky:contact:0]] columns [dict create contact $card]]
     }
 
-    # Since 1.1.5 (docs/protocol/dice-0.md): a die rolled here.
+    # A die (urn:tacky:dice:0, docs/protocol/dice-0.md, since 1.1.5): rolled
+    # here with the secure generator in its range, sent with "🎲 4" as the
+    # fallback body; content type `dice` {emoji value}.
     tackymethod send_dice {args} {
-        error "message send_dice: not implemented yet"
+        set emoji [dict getdef $args -emoji ""]
+        if {[content::dice_range $emoji] == 0} {
+            error "message send_dice: not a die: $emoji (one of 🎲 🎯 🏀 ⚽ 🎳 🎰)"
+        }
+        set value [content::roll $emoji]
+        set dice [dict create emoji $emoji value $value]
+        $self send -chat [dict get $args -jid] -body [content::dice_body $emoji $value] \
+            -silent [dict getdef $args -silent 0] \
+            -content [dict create nodes [list [content::dice_node $emoji $value] \
+                [content::fallback_node urn:tacky:dice:0]] columns [dict create dice $dice]]
     }
 
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
@@ -5264,8 +5302,12 @@ snit::type tacky_message {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
             # A location share's <geoloc/> (send_location).
             if {[dict getdef $dbRow location ""] ne ""} {
-                lappend extra [GeolocNode [dict get $dbRow location]]
+                lappend extra [GeolocNode [dict get $dbRow location]] \
+                    [content::fallback_node http://jabber.org/protocol/geoloc]
             }
+            # A card, a die, a poll (since 1.1.5): the element and its
+            # fallback, again.
+            lappend extra {*}[ContentNodes $dbRow]
             # A sticker's <sticker/> and share (stickers send), and the
             # fallback beside them (StickerFallbackWire): the picture's own
             # url in the clear; under OMEMO the aesgcm:// copy, uploaded
@@ -5932,9 +5974,16 @@ snit::type tacky_message {
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         # A correction is the whole message again (XEP-0308), its thread with it.
         lassign [RowThread [$messagestore rowAt $chatJid $opts(-timestamp)]] thread threadParent
+        # A poll's close (polls close, internal -content): its element and
+        # fallback go with the words, its columns on the row, the push hint
+        # beside the encryption, and no revision is kept.
+        set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
+        set cExtra [dict getdef $contentOpt nodes {}]
+        set cMore [expr {[dict exists $contentOpt outside]
+            ? [dict create outside [dict get $contentOpt outside]] : {}}]
         try {
             set stanza [$self BuildMessageStanza wire $chatJid $newBody \
-                $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} {} $thread $threadParent]
+                $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             jlog debug "edit $chatJid: OMEMO not ready ($emsg), aborting edit"
             return
@@ -5944,13 +5993,15 @@ snit::type tacky_message {
         }
         $client write $stanza
         set readable [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid \
-            $newBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} {} $thread $threadParent]]
+            $newBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
         # No sender_fp on our own rows: we never decrypt our own sends, and
         # is_own already authorizes correcting them from any of our devices.
         set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
             $newBody $readable [clock microseconds] \
             [dict create encryption $encMode sender_fp "" \
-                omemo_profiles [StanzaProfiles $stanza]] local]
+                omemo_profiles [StanzaProfiles $stanza] \
+                columns [dict getdef $contentOpt columns {}] \
+                norevision [expr {$contentOpt ne ""}]] local]
         # The correction's id names the message it corrected from now on.
         $messagestore addAlias $chatJid $oid $targetId
         if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
@@ -7713,6 +7764,14 @@ snit::type tacky_message {
         if {$sources ne ""} {
             return [dict create verdict sources timestamp $ts {*}$sources]
         }
+        # A poll's vote (urn:tacky:poll:0): folded into the poll like a
+        # reaction, never a message of its own (polls.tcl ParseVote).
+        if {[$client has polls]} {
+            set vote [$client polls ParseVote $chatJid $msgNode]
+            if {$vote ne ""} {
+                return [dict create verdict vote timestamp $ts clock $clock {*}$vote]
+            }
+        }
         return ""
     }
 
@@ -7859,9 +7918,39 @@ snit::type tacky_message {
         # corrects the message to empty.
         if {![HasBody $plainNode]} { return "" }
         set body [xsearch $plainNode body -get body]
+        set wireBody $body
         lassign [reply::parse $plainNode] replyId replyTo
         if {$replyId ne ""} {
             set body [ReplyBody $plainNode $body]
+        }
+        # What the correction carries besides words (since 1.1.5): a
+        # place (a live location's move), a card, a die (a gateway's roll),
+        # a poll (its close, a gateway's results), spans; each replaces the
+        # row's. A live move or a poll's new tally keeps no revision.
+        set columns {}
+        set norevision 0
+        if {[llength [xsearch $plainNode geoloc -ns http://jabber.org/protocol/geoloc]]} {
+            set loc [ParseLocation $plainNode $body]
+            if {$loc ne ""} {
+                dict set columns location $loc
+                if {[dict exists $loc live_until]} { set norevision 1 }
+            }
+        }
+        set card [content::parse_contact $plainNode]
+        if {$card ne ""} { dict set columns contact $card }
+        set die [content::parse_dice $plainNode]
+        if {$die ne ""} { dict set columns dice $die }
+        if {[$client has polls]} {
+            set poll [$client polls ParsePoll $plainNode]
+            if {$poll ne ""} {
+                dict set columns poll $poll
+                set norevision 1
+            }
+        }
+        if {[llength [xsearch $plainNode spans -ns urn:tacky:spans:0]]} {
+            set fbR [reply::fallback_ranges $plainNode $wireBody {urn:xmpp:reply:0 urn:tacky:spans:0}]
+            dict set columns spans [content::parse_spans $plainNode $wireBody $fbR]
+            set body [reply::strip_ranges $wireBody $fbR]
         }
         set sender [$self resolveSender $chatJid $msgNode]
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
@@ -7873,6 +7962,7 @@ snit::type tacky_message {
         set senderFp [expr {[dict exists $plainNode sender_fp] \
             ? [dict get $plainNode sender_fp] : ""}]
         set corr [dict create target_id $targetId new_body $body \
+            columns $columns norevision $norevision \
             encryption $enc sender_fp $senderFp sender $sender \
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
@@ -8049,12 +8139,20 @@ snit::type tacky_message {
         set rowTs [dict getdef $verdict target_ts \
             [$messagestore resolveTargetTs $chatJid $targetId]]
         if {$rowTs eq ""} return
+        # A poll's close is for good (polls MergePoll).
+        set columns [dict getdef $verdict columns {}]
+        if {[dict exists $columns poll]} {
+            set old [dict getdef [$messagestore rowAt $chatJid $rowTs] poll ""]
+            dict set columns poll [$client polls MergePoll $old [dict get $columns poll] \
+                [dict get $verdict timestamp]]
+        }
         set targetTs [$messagestore applyEditAt $chatJid \
             $rowTs [dict get $verdict new_body] \
             [dict get $verdict raw_xml] [dict get $verdict timestamp] \
             [dict create encryption [dict get $verdict encryption] \
                 sender_fp [dict get $verdict sender_fp] \
-                omemo_profiles [dict getdef $verdict omemo_profiles ""]] \
+                omemo_profiles [dict getdef $verdict omemo_profiles ""] \
+                columns $columns norevision [dict getdef $verdict norevision 0]] \
             [dict getdef $verdict clock server]]
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
@@ -8069,7 +8167,10 @@ snit::type tacky_message {
             if {$row ne "" && [dict get $row server_id] ne ""} { set named [dict get $row server_id] }
         }
         foreach a $aliases { $messagestore addAlias $chatJid $a $named }
-        if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
+        if {$targetTs ne ""} {
+            $self EmitMessagePatch $chatJid $targetTs
+            if {[dict exists $columns poll]} { $client polls EmitRow $chatJid $targetTs }
+        }
         # And whatever was waiting on those ids is due now.
         if {[llength $aliases]} {
             $self ApplyPendingPatches $chatJid $rowTs $aliases
@@ -8294,6 +8395,20 @@ snit::type tacky_message {
         return
     }
 
+    # Whether a service message (service-0.md) is the chat's own word: in a
+    # one-to-one chat the peer's bare JID, any resource of it; in a room the
+    # room's bare JID. Never ours, and never a room occupant's.
+    method ServiceFromChat {chatJid rawFrom} {
+        if {$rawFrom eq "" || [catch {jid bare $rawFrom} bare]} { return 0 }
+        if {[IsRoomChatJid $chatJid]} {
+            regsub {\?join$} $chatJid {} room
+            return [expr {[jid resource $rawFrom] eq "" && [jid norm $bare] eq [jid norm $room]}]
+        }
+        if {[IsMucChatJid $chatJid]} { return 0 }
+        expr {[jid norm $bare] eq [jid norm [jid bare $chatJid]]
+            && [jid norm $bare] ne [jid norm [jid bare [$client cget -jid]]]}
+    }
+
     method EmitMessagePatch {chatJid targetTs} {
         # An attached caption is drawn as part of its media row.
         set at [dict getdef [$messagestore rowAt $chatJid $targetTs] attached_ts 0]
@@ -8404,6 +8519,10 @@ snit::type tacky_message {
         set wireBody $body
         set fallbackFors {}
         if {$replyId ne ""} { lappend fallbackFors urn:xmpp:reply:0 }
+        # urn:tacky:spans:0: a hidden link's " (url)" stands in for it.
+        if {[llength [xsearch $msgNode spans -ns urn:tacky:spans:0]]} {
+            lappend fallbackFors urn:tacky:spans:0
+        }
         set fbRanges {}
         set quoteOnly 0
         if {[llength $fallbackFors] > 0} {
@@ -8476,6 +8595,30 @@ snit::type tacky_message {
         # came bodyless shows its geo: URI.
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
+        # libtacky's own content (since 1.1.5, content.tcl, polls.tcl): a
+        # contact card, a die, a poll, hidden links and spoilers, and a
+        # service message, which only the chat itself may send. One that
+        # came bodyless shows its fallback text.
+        set contact [content::parse_contact $msgNode]
+        if {$contact ne "" && $body eq ""} { set body [content::contact_body $contact] }
+        set dice [content::parse_dice $msgNode]
+        if {$dice ne "" && $body eq ""} {
+            set body [content::dice_body [dict get $dice emoji] [dict get $dice value]]
+        }
+        set poll [expr {[$client has polls] ? [$client polls ParsePoll $msgNode] : ""}]
+        if {$poll ne "" && $body eq ""} { set body [$client polls FallbackBody $poll] }
+        set spans [content::parse_spans $msgNode $wireBody $fbRanges]
+        set notice ""
+        set serviceCall ""
+        set service [content::parse_service $msgNode]
+        if {$service ne "" && [$self ServiceFromChat $chatJid [xsearch $msgNode -get @from]]} {
+            if {[dict get $service kind] eq "call"} {
+                set serviceCall [ServiceCall $service]
+            } else {
+                set notice [dict merge [dict create type service text $body] $service]
+                if {$body eq ""} { set body [content::service_body $service] }
+            }
+        }
         # XEP-0449: a share with a <sticker/> beside it is a sticker.
         lassign [ParseSticker $msgNode $body $attachments] sticker stickerPack stickerJid stickerNode
         set stickerUri ""
@@ -8597,6 +8740,12 @@ snit::type tacky_message {
             sticker_pack_uri $stickerUri \
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}] \
             attach_to  $attachTo \
+            contact    $contact \
+            dice       $dice \
+            poll       $poll \
+            spans      $spans \
+            notice     $notice \
+            call       $serviceCall \
             {*}[ParsedJinglepub $msgNode]
     }
 
@@ -9476,7 +9625,12 @@ proc ParseLocation {msgNode body} {
     set node [lindex [xsearch $msgNode geoloc -ns http://jabber.org/protocol/geoloc] 0]
     if {$node ne ""} {
         set loc [geoloc_parse $node]
-        if {$loc ne ""} { return $loc }
+        if {$loc ne ""} {
+            # A live location's <live/> beside it (live-location-0.md).
+            set live [content::parse_live $msgNode]
+            if {$live ne ""} { set loc [dict merge $loc $live] }
+            return $loc
+        }
     }
     set num {[+-]?[0-9]+(?:\.[0-9]+)?}
     set re [string map [list N $num] {^geo:(N),(N)(?:,N)?((?:;[^;\s]*)*)$}]
@@ -9630,10 +9784,55 @@ proc StickerUriPart {s keep} {
 proc GeolocNode {loc} {
     j geoloc -ns http://jabber.org/protocol/geoloc {
         if {[dict getdef $loc accuracy ""] ne ""} { j accuracy -body [dict get $loc accuracy] }
+        if {[dict getdef $loc description ""] ne ""} { j description -body [dict get $loc description] }
         j lat -body [dict get $loc lat]
         j lon -body [dict get $loc lon]
         if {[dict getdef $loc text ""] ne ""} { j text -body [dict get $loc text] }
     }
+}
+
+# The content elements a stored row of ours carries again on a retry, each
+# with its XEP-0428 fallback: its card, its die, its poll as it stands
+# (results are a gateway's, never ours).
+proc ContentNodes {row} {
+    set out {}
+    set card [dict getdef $row contact ""]
+    if {$card ne ""} {
+        lappend out [content::contact_node $card] [content::fallback_node urn:tacky:contact:0]
+    }
+    set dice [dict getdef $row dice ""]
+    if {$dice ne ""} {
+        lappend out [content::dice_node [dict get $dice emoji] [dict get $dice value]] \
+            [content::fallback_node urn:tacky:dice:0]
+    }
+    set poll [dict getdef $row poll ""]
+    if {$poll ne "" && [llength [info commands ::tacky_polls::PollNode]]} {
+        lappend out [::tacky_polls::PollNode $poll] [content::fallback_node urn:tacky:poll:0]
+    }
+    return $out
+}
+
+# A service message of kind `call` (service-0.md): the call record it
+# stands for -- one the gateway did not bridge, missed or busy, or ended
+# with its length.
+proc ServiceCall {service} {
+    set attrs [dict get $service attrs]
+    set reason [dict getdef $attrs reason ""]
+    set secs [dict getdef $attrs duration 0]
+    if {![string is entier -strict $secs] || $secs < 0} { set secs 0 }
+    dict create type call direction in sid "" reason $reason \
+        state [expr {$reason in {missed busy} ? "missed" : "ended"}] \
+        duration_ms [expr {$reason in {missed busy} ? 0 : $secs * 1000}] \
+        video [expr {[dict getdef $attrs video 0] in {1 true}}]
+}
+
+# The body of a location share: its geo: URI, after "Name, Address" on a
+# line of its own when the place has a name (content-spec.md §1.1).
+proc LocationBody {loc} {
+    set words [lsearch -all -inline -not -exact \
+        [list [dict getdef $loc description ""] [dict getdef $loc text ""]] ""]
+    if {[dict getdef $loc description ""] eq "" || ![llength $words]} { return [GeoUri $loc] }
+    return "[join $words {, }]\n[GeoUri $loc]"
 }
 
 proc CallBody {call own} {

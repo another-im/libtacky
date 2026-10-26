@@ -1195,6 +1195,67 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # --- Poll votes (urn:tacky:poll:0, polls.tcl) ---------------------------
+    #
+    # One row per (poll, voter) in poll_vote, keyed by the wire id the vote
+    # named, so a vote that comes before its poll (an archive walked
+    # backwards) waits there as a reaction does; the newest per voter wins
+    # (PatchWins on its clock, as reactions). Which votes count is decided
+    # when the poll is read (poll_view): in range, before its close, in its
+    # encryption. Answers the poll row's stamp, "" when it is not stored (or
+    # the vote lost to a newer one).
+    typevariable MaxOrphanVotes 500
+    method applyVote {chatJid targetId voter isOwn choices ts encryption senderFp {clock server}} {
+        if {$targetId eq "" || $voter eq ""} { return "" }
+        set ts [Int $ts]
+        set isOwn [expr {$isOwn ? 1 : 0}]
+        set out ""
+        $db transaction {
+            set targetTs [RefTargetTs $db $account $chatJid $targetId]
+            set targetId [CanonicalId $db $account $chatJid $targetId]
+            set ids [TargetIds $db $account $chatJid $targetTs $targetId]
+            foreach id $ids {
+                foreach heldTs [$db eval {SELECT ts FROM poll_vote WHERE account_id=$account
+                        AND chat_jid=$chatJid AND poll_id=$id AND voter=$voter}] {
+                    if {$heldTs > $ts} { return "" }
+                }
+            }
+            foreach id $ids {
+                $db eval {DELETE FROM poll_vote WHERE account_id=$account
+                    AND chat_jid=$chatJid AND poll_id=$id AND voter=$voter}
+            }
+            $db eval {INSERT INTO poll_vote(account_id, chat_jid, poll_id, voter, choices, ts,
+                    is_own, encryption, sender_fp)
+                VALUES ($account, $chatJid, $targetId, $voter, $choices, $ts, $isOwn,
+                        $encryption, $senderFp)}
+            if {$targetTs eq ""} {
+                # Votes for no poll stored: the oldest go past the cap.
+                set cap $MaxOrphanVotes
+                $db eval {DELETE FROM poll_vote WHERE account_id=$account AND chat_jid=$chatJid
+                    AND rowid NOT IN (SELECT rowid FROM poll_vote WHERE account_id=$account
+                                      AND chat_jid=$chatJid ORDER BY ts DESC LIMIT $cap)}
+            }
+            set out $targetTs
+        }
+        return $out
+    }
+
+    # Every vote filed under one of the ids of the poll at $ts, the newest
+    # per voter: {voter {choices C ts T is_own O encryption E sender_fp F} ...}.
+    method votesFor {chatJid ts} {
+        set out [dict create]
+        foreach id [TargetIds $db $account $chatJid [Int $ts] ""] {
+            if {$id eq ""} continue
+            $db eval {SELECT voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote
+                    WHERE account_id=$account AND chat_jid=$chatJid AND poll_id=$id} v {
+                if {[dict exists $out $v(voter)] && [dict get $out $v(voter) ts] >= $v(ts)} continue
+                dict set out $v(voter) [dict create choices $v(choices) ts $v(ts) \
+                    is_own $v(is_own) encryption $v(encryption) sender_fp $v(sender_fp)]
+            }
+        }
+        return $out
+    }
+
     # A reaction whose target is not stored is kept for when it is, as a
     # pending correction is (addPendingPatch), and capped the same way: at
     # most MaxOrphanReactionsPerSender of one reactor's in a chat and
@@ -1467,7 +1528,10 @@ snit::type tacky_messagestore {
             # archive walked backwards brings the newest correction first,
             # and the older ones are still part of what was said. With
             # `preserve_history` off the correction overwrites, keeping none.
-            if {$preserve && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
+            # A live location's move and a poll's new tally (since 1.1.5)
+            # are no revision of what was said.
+            set norevision [string is true -strict [dict getdef $stamp norevision 0]]
+            if {$preserve && !$norevision && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
                 $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
             }
             if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
@@ -1476,6 +1540,12 @@ snit::type tacky_messagestore {
                     edited_clock=$clock, edited_after=$after,
                     encryption=$encryption, sender_fp=$senderFp, omemo_profiles=$profiles
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            # The content a correction carries (message.tcl ParseCorrection).
+            dict for {col val} [dict getdef $stamp columns {}] {
+                if {$col ni {location contact dice poll spans}} continue
+                $db eval "UPDATE chat_message SET $col=\$val WHERE account_id=\$account
+                    AND chat_jid=\$chatJid AND timestamp=\$targetTs"
+            }
             set out $targetTs
         }
         return $out
@@ -2624,6 +2694,7 @@ snit::type tacky_messagestore {
             # an English line for a host that draws no notice of its own.
             set n [dict get $d notice]
             dict set d content [dict merge $n [dict create body [NoticeBody $n]]]
+            if {[dict getdef $n type ""] eq "service"} { dict unset d content text }
         } elseif {[dict exists $d call] && [dict get $d call] ne ""} {
             dict set d content [dict merge \
                 {type call state ended direction in duration_ms 0 video 0 sid "" reason ""} \
@@ -2665,6 +2736,18 @@ snit::type tacky_messagestore {
                     caption $caption]
             } elseif {[dict get $d invite] ne "" && $options(-invitecmd) ne ""} {
                 set content [{*}$options(-invitecmd) $d]
+            } elseif {[dict getdef $d poll ""] ne ""} {
+                # urn:tacky:poll:0: the poll as it stands (poll_view).
+                set content [dict create type poll body [dict get $d body] \
+                    poll [poll_view $d [$self votesFor [dict get $d chat_jid] [dict get $d timestamp]]]]
+            } elseif {[dict getdef $d contact ""] ne ""} {
+                set card [dict get $d contact]
+                set content [dict create type contact body [dict get $d body] \
+                    jid [dict getdef $card jid ""] name [dict getdef $card name ""] \
+                    tel [dict getdef $card tel {}]]
+            } elseif {[dict getdef $d dice ""] ne ""} {
+                set content [dict create type dice body [dict get $d body] \
+                    emoji [dict get $d dice emoji] value [dict get $d dice value]]
             } elseif {[dict getdef $d location ""] ne ""} {
                 # XEP-0080 in a message (or a geo: URI body): the place,
                 # beside the body a client without it shows.
@@ -2675,6 +2758,19 @@ snit::type tacky_messagestore {
                 if {[dict getdef $loc accuracy ""] ne ""} {
                     dict set content accuracy [dict get $loc accuracy]
                 }
+                # A venue's name, address and page; a live location's end,
+                # heading and stop (content-spec.md §1.2, since 1.1.5).
+                dict set content name [dict getdef $loc description ""]
+                set parts [lsearch -all -inline -not -exact [lmap k {street locality postalcode country} {
+                    dict getdef $loc $k ""
+                }] ""]
+                dict set content address [expr {[llength $parts]
+                    ? [join $parts ", "] : [dict getdef $loc text ""]}]
+                dict set content uri [dict getdef $loc uri ""]
+                foreach k {live_until heading} {
+                    if {[dict getdef $loc $k ""] ne ""} { dict set content $k [dict get $loc $k] }
+                }
+                if {[dict getdef $loc live_stopped 0]} { dict set content live_stopped 1 }
             } else {
                 set content [dict create type text body [dict get $d body]]
             }
@@ -2800,8 +2896,77 @@ proc NoticeBody {n} {
         mtproto_screenshot {
             return "The peer took a screenshot"
         }
+        service {
+            # A network's service message (service-0.md): the gateway's
+            # English words, which name who did it, else tacky's own.
+            if {[dict getdef $n text ""] ne ""} { return [dict get $n text] }
+            return [content::service_body $n]
+        }
     }
     return ""
+}
+
+# A poll as a host gets it (MessageContent.poll; polls.tcl, poll-0.md): the
+# stored poll of the row $row and the votes filed for it ($votes, votesFor),
+# those that count folded in -- a known option each, one unless the poll
+# takes several, cast before its close, and inside the poll's encryption
+# when it is encrypted. The counts are the author's results when it sent
+# some (a gateway's tally), else the votes'.
+proc poll_view {row votes} {
+    set p [dict get $row poll]
+    set options [dict getdef $p options {}]
+    set n [llength $options]
+    set multiple [string is true -strict [dict getdef $p multiple 0]]
+    set closedTs [dict getdef $p closed_ts ""]
+    set encrypted [expr {[dict getdef $row encryption ""] eq "omemo"}]
+    set room [IsRoomChatJid [dict get $row chat_jid]]
+    set id [expr {$room ? [dict get $row server_id]
+        : [expr {[dict get $row origin_id] ne "" ? [dict get $row origin_id] : [dict get $row own_id]}]}]
+    set counted [dict create]
+    set mine {}
+    dict for {voter v} $votes {
+        set ch [dict get $v choices]
+        if {[catch {llength $ch}]} continue
+        set ok 1
+        foreach c $ch {
+            if {![string is entier -strict $c] || $c < 0 || $c >= $n} { set ok 0 }
+        }
+        if {!$ok || [llength [lsort -unique $ch]] != [llength $ch]} continue
+        if {!$multiple && [llength $ch] > 1} continue
+        if {$closedTs ne "" && [dict get $v ts] > $closedTs} continue
+        if {$encrypted && [dict get $v encryption] ne "omemo"} continue
+        if {[dict get $v is_own]} { set mine [lsort -integer $ch] }
+        if {[llength $ch]} { dict set counted $voter [lsort -integer $ch] }
+    }
+    set results [dict getdef $p results ""]
+    set counts [lrepeat $n 0]
+    if {$results ne ""} {
+        set total [dict getdef $results total 0]
+        set correct {}
+        foreach o [dict getdef $results options {}] {
+            set i [dict get $o id]
+            if {$i < 0 || $i >= $n} continue
+            lset counts $i [dict getdef $o voters 0]
+            if {[dict getdef $o chosen 0] && ![llength $mine]} { lappend chosen $i }
+            if {[dict getdef $o correct 0]} { lappend correct $i }
+        }
+        if {[info exists chosen]} { set mine [lsort -integer $chosen] }
+    } else {
+        dict for {voter ch} $counted {
+            foreach c $ch { lset counts $c [expr {[lindex $counts $c] + 1}] }
+        }
+        set total [dict size $counted]
+    }
+    set out [dict create id $id question [dict getdef $p question ""] options $options \
+        multiple $multiple anonymous [string is true -strict [dict getdef $p anonymous 0]] \
+        quiz [string is true -strict [dict getdef $p quiz 0]] \
+        closed [string is true -strict [dict getdef $p closed 0]] \
+        votes [expr {$results ne "" ? {} : $counted}] counts $counts total $total \
+        results [expr {$results ne ""}] my_choices $mine]
+    if {[dict getdef $p close_date ""] ne ""} { dict set out close_date [dict get $p close_date] }
+    if {$results ne "" && [llength $correct]} { dict set out correct $correct }
+    if {[dict getdef $p solution ""] ne ""} { dict set out solution [dict get $p solution] }
+    return $out
 }
 
 # What a reply's quote says of a target that is a file: its kind and the

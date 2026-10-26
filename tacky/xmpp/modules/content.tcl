@@ -21,6 +21,7 @@
 #                                        or "" (the <live/> beside a geoloc)
 #   content::parse_service msgNode    -> {kind actor attrs} or ""
 #   content::service_body service     -> the notice's English line
+#   content::contact_card jid name tels -> a checked card, or ""
 #   content::parse_spans msgNode body fbRanges
 #                                     -> the spans of a body as kept
 #   content::fallback_node ns         -> the XEP-0428 whole-body fallback for ns
@@ -46,4 +47,220 @@ proc content::no_push_node {kind} {
 # XEP-0428: the whole body stands in for the element of namespace $ns.
 proc content::fallback_node {ns} {
     j fallback -ns urn:xmpp:fallback:0 -for $ns
+}
+
+# --- Contact cards (contact-0.md) ------------------------------------------
+
+# The <contact/> of a card {jid name tel}.
+proc content::contact_node {card} {
+    variable NS_CONTACT
+    set attrs {}
+    if {[dict getdef $card jid ""] ne ""} { lappend attrs -jid [dict get $card jid] }
+    if {[dict getdef $card name ""] ne ""} { lappend attrs -name [dict get $card name] }
+    set tels [dict getdef $card tel {}]
+    j contact -ns $NS_CONTACT {*}$attrs {
+        foreach t $tels { j tel -body $t }
+    }
+}
+
+# The fallback body: "👤 Name", each phone, the xmpp: URI.
+proc content::contact_body {card} {
+    set who [dict getdef $card name ""]
+    if {$who eq ""} { set who [dict getdef $card jid ""] }
+    if {$who eq ""} { set who [lindex [dict getdef $card tel {}] 0] }
+    set lines [list "\U0001F464 $who"]
+    foreach t [dict getdef $card tel {}] {
+        if {$t ne $who} { lappend lines $t }
+    }
+    if {[dict getdef $card jid ""] ne ""} { lappend lines xmpp:[dict get $card jid] }
+    join $lines \n
+}
+
+# A card's fields checked as contact-0.md §4 reads them: a bare JID or
+# nothing, a name cut at 256, at most 8 phones of at most 64 characters.
+# "" when it names neither a JID nor a phone.
+proc content::contact_card {jid name tels} {
+    set jid [string trim $jid]
+    if {$jid ne "" && ([catch {jid valid $jid} ok] || !$ok || [jid resource $jid] ne "")} {
+        set jid ""
+    }
+    if {$jid ne ""} { set jid [jid norm $jid] }
+    set out {}
+    foreach t $tels {
+        set t [string trim $t]
+        if {$t eq "" || [string length $t] > 64} continue
+        lappend out $t
+        if {[llength $out] == 8} break
+    }
+    if {$jid eq "" && ![llength $out]} { return "" }
+    dict create jid $jid name [string range [string trim $name] 0 255] tel $out
+}
+
+# The card a message carries, or "".
+proc content::parse_contact {msgNode} {
+    variable NS_CONTACT
+    set node [lindex [xsearch $msgNode contact -ns $NS_CONTACT] 0]
+    if {$node eq ""} { return "" }
+    contact_card [xsearch $node -get @jid] [xsearch $node -get @name] \
+        [xsearch $node tel -gather body]
+}
+
+# --- Dice (dice-0.md) ---------------------------------------------------------
+
+# The highest value of a die, 0 for an emoji that is none.
+proc content::dice_range {emoji} {
+    variable DICE
+    dict getdef $DICE $emoji 0
+}
+
+proc content::dice_node {emoji value} {
+    variable NS_DICE
+    j dice -ns $NS_DICE -emoji $emoji -value $value
+}
+
+proc content::dice_body {emoji value} {
+    return "$emoji $value"
+}
+
+# A roll in the die's range from the secure generator.
+proc content::roll {emoji} {
+    set n [dice_range $emoji]
+    if {$n == 0} { error "not a die: $emoji" }
+    # Rejection sampling over one byte (64 divides 256; 5 and 6 do not).
+    set limit [expr {256 - 256 % $n}]
+    while 1 {
+        binary scan [::tacky::omemo::random 1] cu b
+        if {$b < $limit} { return [expr {$b % $n + 1}] }
+    }
+}
+
+# The die a message carries, {emoji value}, or "" (an unknown emoji, a value
+# out of its range).
+proc content::parse_dice {msgNode} {
+    variable NS_DICE
+    set node [lindex [xsearch $msgNode dice -ns $NS_DICE] 0]
+    if {$node eq ""} { return "" }
+    set emoji [xsearch $node -get @emoji]
+    set value [xsearch $node -get @value]
+    set n [dice_range $emoji]
+    if {$n == 0 || ![string is entier -strict $value] || $value < 1 || $value > $n} { return "" }
+    dict create emoji $emoji value [expr {int($value)}]
+}
+
+# --- Live location (live-location-0.md) -----------------------------------
+
+# The live fields a <live/> beside the message's <geoloc/> adds to its
+# location: {live_until US ?heading H? ?live_stopped 1?}, or "" for none or
+# one with no readable `until`.
+proc content::parse_live {msgNode} {
+    variable NS_LIVE
+    set node [lindex [xsearch $msgNode live -ns $NS_LIVE] 0]
+    if {$node eq ""} { return "" }
+    set until [ParseTimestamp [string trim [xsearch $node -get @until]]]
+    if {$until eq ""} { return "" }
+    set out [dict create live_until $until]
+    set h [xsearch $node -get @heading]
+    if {[string is entier -strict $h] && $h >= 0 && $h < 360} { dict set out heading [expr {int($h)}] }
+    if {[xsearch $node -get @stopped] in {1 true}} { dict set out live_stopped 1 }
+    return $out
+}
+
+# --- Service messages (service-0.md) -----------------------------------------
+
+# The attributes each kind keeps.
+namespace eval content {
+    variable SERVICE_ATTRS {period emoji text reason duration video}
+}
+
+# The service element of a message, {kind actor attrs}, or "".
+proc content::parse_service {msgNode} {
+    variable NS_SERVICE
+    variable SERVICE_ATTRS
+    set node [lindex [xsearch $msgNode service -ns $NS_SERVICE] 0]
+    if {$node eq ""} { return "" }
+    set kind [string range [string trim [xsearch $node -get @kind]] 0 63]
+    if {$kind eq "" || ![regexp {^[a-z][a-z0-9-]*$} $kind]} { return "" }
+    set actor [xsearch $node -get @actor]
+    if {$actor ne "" && ([catch {jid valid $actor} ok] || !$ok)} { set actor "" }
+    set attrs {}
+    foreach a $SERVICE_ATTRS {
+        set v [xsearch $node -get @$a]
+        if {$v ne ""} { dict set attrs $a [string range $v 0 1023] }
+    }
+    dict create kind $kind actor $actor attrs $attrs
+}
+
+# A service notice's line in English, from its kind and attributes; "" for
+# a kind tacky does not word (the sender's body is shown then).
+proc content::service_body {service} {
+    set attrs [dict getdef $service attrs {}]
+    set who [dict getdef $service actor ""]
+    if {$who eq ""} { set who "Someone" } else { set who [jid username $who] }
+    switch -- [dict getdef $service kind ""] {
+        pin { return "$who pinned a message" }
+        ttl {
+            set p [dict getdef $attrs period 0]
+            if {![string is entier -strict $p] || $p == 0} { return "$who turned off auto-delete" }
+            return "$who set messages to auto-delete after [content::duration_words $p]"
+        }
+        screenshot { return "$who took a screenshot" }
+        joined { return "$who joined Telegram" }
+        theme { return "$who changed the chat theme" }
+        gift { return "$who sent a gift" }
+        photo-suggested { return "$who suggested a profile photo" }
+        custom { return [dict getdef $attrs text ""] }
+    }
+    return ""
+}
+
+proc content::duration_words {s} {
+    foreach {unit n} {day 86400 hour 3600 minute 60} {
+        if {$s >= $n && $s % $n == 0} {
+            set k [expr {$s / $n}]
+            return "$k $unit[expr {$k == 1 ? "" : "s"}]"
+        }
+    }
+    return "$s seconds"
+}
+
+# --- Hidden links and spoilers (spans-0.md) -----------------------------------
+
+namespace eval content {
+    variable MAX_SPANS 64
+}
+
+# The spans a message carries, moved from the body as sent onto the body
+# kept ($fbRanges, reply::fallback_ranges of every fallback stripped): a list
+# of {kind link|spoiler begin B end E ?href H?}, those outside the kept body
+# or inside a stripped range dropped, a link of another scheme dropped.
+proc content::parse_spans {msgNode body fbRanges} {
+    variable NS_SPANS
+    variable MAX_SPANS
+    set node [lindex [xsearch $msgNode spans -ns $NS_SPANS] 0]
+    if {$node eq ""} { return {} }
+    set kept [string length [reply::strip_ranges $body $fbRanges]]
+    set out {}
+    foreach child [dict getdef $node children {}] {
+        set kind [dict get $child tag]
+        if {$kind ni {link spoiler}} continue
+        set start [xsearch $child -get @start]
+        set end [xsearch $child -get @end]
+        if {![string is entier -strict $start] || ![string is entier -strict $end]
+                || $start < 0 || $end <= $start} continue
+        set b [reply::map_offset $fbRanges $start]
+        set e [reply::map_offset $fbRanges [expr {$end - 1}]]
+        if {$b < 0 || $e < 0} continue
+        incr e
+        if {$e > $kept} continue
+        set span [dict create kind $kind begin $b end $e]
+        if {$kind eq "link"} {
+            set href [string trim [xsearch $child -get @href]]
+            if {[string length $href] > 2048
+                    || ![regexp -nocase {^(https?://|mailto:|tel:|geo:|xmpp:)\S+$} $href]} continue
+            dict set span href $href
+        }
+        lappend out $span
+        if {[llength $out] >= $MAX_SPANS} break
+    }
+    return $out
 }
