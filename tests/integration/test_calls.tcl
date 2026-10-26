@@ -148,6 +148,16 @@ namespace eval ::test::calls_int {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
         }
+        # Connected is not yet available: a fresh account holds its initial
+        # presence until its first archive walk is asked (message.tcl
+        # FirstWalk, since cbc43722), and a propose sent to a bare JID with
+        # no available resource goes to the archive instead, where it never
+        # rings. The server's echo of each account's own presence says the
+        # session is available.
+        foreach acc [list $ROMEO $JULIET] {
+            set c [tacky client $acc]
+            waitUntil {[$c presence is_online -jid $acc]}
+        }
 
         tacky listen -tag calls_int calls <Outgoing> -acc $ROMEO \
             ::test::calls_int::onOutgoing
