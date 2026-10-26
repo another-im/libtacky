@@ -659,6 +659,12 @@ snit::type tacky_chatsync {
         return $payload
     }
 
+    # Whether this device has an OMEMO identity to seal and check with.
+    method Sealing {} {
+        if {[catch {$client omemo handle} h]} { return 0 }
+        expr {$h ne ""}
+    }
+
     # The stamp of $node's list here, 0 for none; and setting it, kept in
     # the account's settings.
     method StampOf {node} { dict getdef $Stamps $node 0 }
@@ -684,14 +690,25 @@ snit::type tacky_chatsync {
     # "unmute" from before the mute); an equal one is ours, or the same list
     # sealed again for a new device. What carries no stamp -- a list in
     # clear, an item with neither, a purge -- is applied only while no stamp
-    # is kept here: a device that has read or sealed a list has nothing
-    # older to learn from one, and the server can write one of those as it
-    # likes. Either ignored is {skip}; one unstamped is logged.
+    # is kept here and this device has no OMEMO identity: a device that has
+    # read or sealed a list has nothing older to learn from one, one that
+    # seals would sign what it took for every device, and the server can
+    # write one of those as it likes. Either ignored is {skip}; one
+    # unstamped is logged.
     method StatePayloadIn {node itemNode tag what} {
         set enc [expr {$itemNode eq "" ? "" : [::xmpp::client::pte::find $itemNode]}]
         if {$enc eq ""} {
             if {[$self StampOf $node] > 0} {
                 jlog inform "chatsync: $what on the server was ignored: not stamped, and a newer list was read here"
+                return {skip "" 0}
+            }
+            # A device with an OMEMO identity seals its own lists, and the
+            # next change here would seal, stamp and sign whatever it took
+            # in clear for every device: a list in clear, an empty item or
+            # a purge, which the server can write as it likes, is never
+            # taken here, stamp or none (the audit of 2026-10-26 #7).
+            if {[$self Sealing]} {
+                jlog inform "chatsync: $what on the server was ignored: not sealed, and this device seals"
                 return {skip "" 0}
             }
             if {$itemNode eq ""} { return {apply "" 0} }

@@ -72,7 +72,8 @@ Reader (`StatePayloadIn`, `ApplyPinsItem`): the same rules as the
 held chats excepted; entries whose `jid` is no chat key, and `<message/>`s
 without an `id`, are dropped; an unparseable `at` reads as 0. Every chat
 whose pins moved is told (`<PinnedMessages>`). A purge or delete empties
-the list while no stamp is kept here.
+the list while no stamp is kept here, and, like a list in clear, never on a
+device with an OMEMO identity.
 
 ## 6. Business rules
 
