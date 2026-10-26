@@ -2437,12 +2437,14 @@ snit::type tacky_messagestore {
             GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
     }
 
-    # The stanza-id of the newest message at or before $ts that is not
-    # ours (no own_id, and in a 1:1 chat not from $ownBare, our bare JID),
-    # among those that have one; "" when none does. XEP-0490's read point.
-    method newestInboundServerId {chatJid ts {ownBare ""}} {
+    # The stanza-id and origin-id ({server_id origin_id}, the origin-id
+    # "" when the sender gave none) of the newest message at or before $ts
+    # that is not ours (no own_id, and in a 1:1 chat not from $ownBare,
+    # our bare JID), among those that have a stanza-id; "" when none does.
+    # XEP-0490's read point.
+    method newestInboundIds {chatJid ts {ownBare ""}} {
         set ts [Int $ts]
-        One $db {SELECT server_id FROM chat_message WHERE account_id=$account
+        $db eval {SELECT server_id, origin_id FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND server_id != ''
             AND own_id = '' AND timestamp <= $ts
             AND ($ownBare = '' OR NOT (from_jid = $ownBare
