@@ -149,7 +149,10 @@ own SQLite file (README, "The store").
   and run with `-self-phone 0 -self-code 0`.
 - Phone and code searches are an oracle over a small, structured space; the
   three rate limits bound enumeration, and a result never contains a phone
-  or a code.
+  or a code. A listing is an oracle too (`conflict` tells a code or a
+  registry phone held by another JID from a free one), so since 1.1.5 every
+  listing, by iq or by the `list` command, is charged to the same three
+  limits and answered `resource-constraint` beyond them.
 - The listing is not end-to-end protected: the server and the service see it.
   The service stores names, normalised phones and codes in clear; nothing of
   a query is logged, only counts.

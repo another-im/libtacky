@@ -534,6 +534,24 @@ test people-wire-adhoc-conflict-is-an-error {a held code through the command is 
         -values {name Mallory code 38001011234}]]
 } -result conflict
 
+test people-wire-listings-count-against-the-search-rates \
+    {a listing, by iq or by the list command, is charged to the searcher's buckets: walking the code space by conflict answers stops at -rate a minute, and a search after it is refused too (the audit of 2026-10-26 #15)} \
+    -setup {up -rate 3} -cleanup down -body {
+    lst riho@example.test name Riho code 38001011234
+    set out {}
+    foreach {id code} {w1 38001011230 w2 38001011234} {
+        lappend out [condition [ask [listingXml $id mallory@example.test/r "<name>M</name><code>$code</code>"]]]
+    }
+    set r [ask [commandXml c1 mallory@example.test/r list]]
+    set sid [attr [xsearch $r command -ns $::NS_COMMANDS -get node] sessionid]
+    lappend out [condition [ask [commandXml c2 mallory@example.test/r list -sessionid $sid \
+        -action complete -values {name M code 38001011235}]]]
+    lappend out [condition [ask [listingXml w3 mallory@example.test/r "<name>M</name><code>38001011234</code>"]]]
+    lappend out [condition [ask [searchXml s1 mallory@example.test/r {code 38001011234}]]]
+    lappend out [condition [ask [listingXml w4 eve@example.test/r "<name>Eve</name>"]]]
+    lappend out [dict get [tacky::xmpp::directory::status $::H] limited]
+} -result {result conflict result resource-constraint resource-constraint result 2}
+
 test people-wire-registry-only-phone-and-code \
     {under -self-phone 0 -self-code 0 the list command asks for the name only, and a listing iq with a phone is not-allowed} \
     -setup {up -self-phone 0 -self-code 0} -cleanup down -body {
