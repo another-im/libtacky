@@ -4737,6 +4737,29 @@ test message-first-walk-starts-when-the-bookmarks-fetch-finds-none {an item-not-
         }
     } -result {1 0 1}
 
+# Prosody hands a session its offline store at the initial presence unless
+# the session has asked the archive first: on a fresh session the account's
+# catch-up query is on the wire before the presence, so the missed messages
+# come by the walk (2026-10-26: the presence went at the bind, and on
+# Prosody the whole backlog came live ahead of the walk, which then stored
+# none of it).
+test message-fresh-ready-asks-the-archive-before-the-initial-presence {the catch-up query precedes the initial presence on a fresh session} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 100 server_id s1]]
+        $::_client conn clear
+        msg_ready
+        set order {}
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} {
+                lappend order mam
+            } elseif {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} {
+                lappend order presence
+            }
+        }
+        set order
+    } -result {mam presence}
+
 test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward from its newest archived id} \
     {*}$msg_common \
     -body {

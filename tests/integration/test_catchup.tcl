@@ -91,13 +91,20 @@ namespace eval ::test::catchup_int {
         variable TIMEOUT
         set ::test::catchup_int::pages 0
         set ::test::catchup_int::done ""
+        set ::test::catchup_int::settled 0
         set q [tacky listen mam <QueryEnd> -acc $ME \
             {apply {{ev} { incr ::test::catchup_int::pages }}}]
+        # The count kept and the end flagged apart: a walk that stored
+        # nothing ends with -count 0, which is no wait's "done" (until
+        # 2026-10-26 such a run looked like one that never ended).
         set d [tacky listen message <CatchupDone> -acc $ME -jid "" \
-            {apply {{ev} { set ::test::catchup_int::done [dict get $ev -count] }}}]
+            {apply {{ev} {
+                set ::test::catchup_int::done [dict get $ev -count]
+                set ::test::catchup_int::settled 1
+            }}}]
         tacky account enable -acc $ME
         try {
-            wait_var ::test::catchup_int::done $TIMEOUT
+            wait_var ::test::catchup_int::settled $TIMEOUT
         } finally {
             tacky unlisten $q
             tacky unlisten $d
@@ -131,6 +138,27 @@ namespace eval ::test::catchup_int {
             }
             list $count $inOrder
         } -result {600 {1 1 1}}
+
+    # The same with the first walk started at once (FirstWalkWaitMs 0, as
+    # the in-process fixtures run): on Prosody the first walk's query then
+    # went out right behind the bind's presence, the stream was closed a
+    # moment later with that presence unacknowledged, and the next
+    # session replayed it at its head -- Prosody, seeing an initial presence
+    # from a session that had not asked the archive, handed it the whole
+    # offline store live, and the walk stored none of the 600 (2026-10-26).
+    # A fresh session now asks the archive before its presence and does not
+    # replay a dead session's broadcast presence.
+    test catchup-int-backlog-after-an-immediate-first-walk \
+        {with the first walk started at once, the backlog still comes back whole, by the walk} \
+        -setup {
+            set ::tacky_message::FirstWalkWaitMs 0
+            ::test::catchup_int::setup
+        } -cleanup {
+            ::test::catchup_int::cleanup
+            set ::tacky_message::FirstWalkWaitMs 3000
+        } -constraints withServer -body {
+            lindex [comeBack] 0
+        } -result 600
 
     test catchup-int-backlog-in-big-pages \
         {on ejabberd, which answers 250 a page, the walk takes the 600 missed messages in at most four pages} \

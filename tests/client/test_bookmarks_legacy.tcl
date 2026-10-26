@@ -227,8 +227,10 @@ test bookmarks-legacy-autojoin-joins-the-rooms \
     -body {
         bl_connect 0 {}
         bl_fetched $bl_store
+        # The rooms' joins: directed presence (the session's own initial
+        # presence, written at the fresh ready, has no `to`).
         set joins [lmap p [c.conn get_written] {
-            if {[dict get $p tag] ne "presence"} continue
+            if {[dict get $p tag] ne "presence" || [xsearch $p -get @to] eq ""} continue
             list [xsearch $p -get @to] \
                 [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
         }]

@@ -72,7 +72,7 @@ test tune-notify-is-in-our-caps-by-default {receiving is on by default: tune+not
 test tune-nothing-published-unless-asked {a client publishes no tune by itself} \
     {*}$tune_common -body {
         c.conn fire_state connected
-        c.conn fire_bound
+        c.conn fire_ready 0
         update
         llength [tune_publishes]
     } -result 0

@@ -560,11 +560,21 @@ snit::type tacky_client {
         tacky emit $module $event -acc [jid bare $options(-jid)] {*}$args
     }
 
-    # The initial presence: our stored show, status and priority with the
-    # caps node (presencemod.tcl ownStanza). Not on a resume: the server
-    # kept the one this session sent.
     method OnBound {} {
         set options(-jid) [$conn cget -bound-jid]
+    }
+
+    # The initial presence: our stored show, status and priority with the
+    # caps node (presencemod.tcl ownStanza). Not on a resume: the server
+    # kept the one this session sent. Written once the <Ready> subscribers
+    # have run, so the account's catch-up query (message.tcl DoCatchup) is
+    # on the wire before it: Prosody (mod_mam, without
+    # send_legacy_offline_messages_to_mam_clients) hands a session its
+    # offline store at the initial presence only when the session has not
+    # asked the archive yet, and until 2026-10-26, with the presence written
+    # at the bind, every missed message came live ahead of the walk that was
+    # to bring it, the walk then storing none of them.
+    method InitialPresence {} {
         $conn writeImmediate [$presence ownStanza]
     }
 
@@ -587,6 +597,7 @@ snit::type tacky_client {
                     -payload [j enable -ns urn:xmpp:carbons:2]
             }
             $bus publish <Ready>
+            $self InitialPresence
         } else {
             # XEP-0410: a resumed stream may have dropped MUC membership
             # server-side while we were away. Modules that care (muc.tcl)

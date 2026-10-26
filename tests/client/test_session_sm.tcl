@@ -425,6 +425,23 @@ test sm-r14-failed-replays-the-rest {a refused resume replays what <failed h/> d
     list [string match *id='m1'* $w] [regexp {id='m2'.*id='m3'} $w] [acked_ids [rig::events]] [rig::st unacked]
 } -result {0 1 m1 2}
 
+test sm-r14-a-fresh-session-replays-no-broadcast-presence {a refused resume replays the old session's messages and directed presence, not the presence it broadcast} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [j presence { j show -body away }]
+    tacky::xmpp::session::send $S [j presence -to room@muc.example.test/me]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [string match *<show>away</show>* $w] [string match *to='room@muc.example.test/me'* $w] \
+        [string match *id='m1'* $w]
+} -result {0 1 1}
+
 test sm-r14-a-refused-resume-then-a-foreign-bind-keeps-no-id {a refused resume, then a fresh bind to someone else's JID: the auth error, and neither id is kept} -body {
     set S [ready]
     tacky::xmpp::session::suspend $S
