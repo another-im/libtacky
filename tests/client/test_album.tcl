@@ -361,6 +361,51 @@ test album-sources-go-again-after-a-fresh-stream \
         expr {[lsort $sent] eq [lsort $ids]}
     } -result 1
 
+# A fresh stream's catch-up to its end: fire <Ready> and answer the MAM
+# query it asks with an empty, complete page.
+proc album_fresh_stream {} {
+    $::_client conn clear
+    $::_client conn fire_ready 0
+    set q ""
+    foreach s [$::_client conn get_written] {
+        if {[xsearch $s query -ns urn:xmpp:mam:2] ne ""} { set q $s }
+    }
+    $::_client iq feed [j iq -type result -id [dict get $q attrs id] {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm
+        }
+    }]
+    lmap m [album_messages] {
+        if {[xsearch $m sources -ns urn:xmpp:sfs:0] eq ""} continue
+        xsearch $m -get @id
+    }
+}
+
+test album-sources-without-sm-go-once \
+    {on a stream without SM a source message written is sent: no ack will come, and later connects do not send it again (the audit of 2026-10-26 #14); one the session replayed onto such a stream is sent too} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn configure -bound-jid user@test.example.com/res
+        $::_client conn set_sm 0
+        album_fresh_stream
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files]
+        set row [album_row bob@example.com]
+        set written [llength [album_messages]]
+        set pending [llength [dict get [$::_client message messagestore rowAt bob@example.com \
+            [dict get $row timestamp]] attach src_pending]]
+        set again1 [album_fresh_stream]
+        set again2 [album_fresh_stream]
+        # Written while no stream is up: the session holds it and replays
+        # it onto the next one, which has no SM either.
+        $::_client conn fire_disconnect gone
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files]
+        set again3 [album_fresh_stream]
+        set again4 [album_fresh_stream]
+        list $written $pending $again1 $again2 $again3 $again4
+    } -result {3 0 {} {} {} {}}
+
 test album-in-a-room-acked-before-the-reflection \
     {SM's ack of the announcement coming before the room's reflection: the reflection still brings the stanza-id, and the sources and caption go then} \
     {*}$common -body {

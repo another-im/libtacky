@@ -400,13 +400,19 @@ snit::type tacky_message {
         # judges that (RetryPending). And what the session just replayed
         # onto a stream without SM is in the same case from now on.
         $self RefreshSmHolds
+        set replayed {}
         dict for {oid held} $WiredNow {
             if {!$held} {
                 dict unset WiredNow $oid
             } elseif {!$SmHolds} {
                 dict set WiredNow $oid 0
+                lappend replayed $oid
             }
         }
+        # An album's source message the session just replayed onto a stream
+        # without SM went out and nothing will ack it: sent, as SourceWrite
+        # takes one written there (the audit of 2026-10-26 #14).
+        if {[llength $replayed]} { $self AckSources $replayed }
         # The bookmarks are asked for again on every fresh session.
         set BookmarksSeen 0
         # What the server stored while we were away comes now (LiveStamp),
@@ -4335,11 +4341,19 @@ snit::type tacky_message {
         if {[catch {$client write $stanza} err]} {
             $self ClearWired $id
             jlog warn "album $chatJid: a source message was not sent: $err"
+        } elseif {![$self WriteHeld]} {
+            # A live stream without SM: nothing will ever ack it, and no row
+            # of the archive settles a source (it is a patch of the
+            # announcement), so written is sent -- else every connect wrote
+            # it again, forever (the audit of 2026-10-26 #14). The cost is
+            # the one a plain message has there: a stream lost under it.
+            $self AckSources [list $id]
         }
     }
 
-    # The server acked these message ids (ConfirmOwnIds): the source
-    # messages among them are off their row's src_pending.
+    # The server acked these message ids (ConfirmOwnIds), or they went out
+    # on a stream without SM (SourceWrite, OnReady): the source messages
+    # among them are off their row's src_pending.
     method AckSources {ids} {
         set byRow [dict create]
         foreach id $ids {
