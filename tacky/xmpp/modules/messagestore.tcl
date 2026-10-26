@@ -1496,6 +1496,23 @@ snit::type tacky_messagestore {
         ResolveTargetTs $db $account $chatJid $targetId
     }
 
+    # Whether the store holds any message of $chatJid.
+    method hasChat {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid LIMIT 1}
+    }
+
+    # The message a stanza-id names (XEP-0359), by the server_id it was
+    # stored with alone: never an origin-id or an id of ours, which a
+    # sender chooses (in a room any occupant), nor a correction's alias.
+    # XEP-0490's read points name messages this way. "" for none.
+    method serverIdTs {chatJid serverId} {
+        if {$serverId eq ""} { return "" }
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
+    }
+
     # --- Corrections (XEP-0308) / retractions (XEP-0424/0425) ------
 
     # Apply a correction unless the target is retracted or a newer one was

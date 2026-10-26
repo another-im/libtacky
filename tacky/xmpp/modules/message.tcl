@@ -257,6 +257,10 @@ snit::type tacky_message {
     # though another device displayed it. Kept, and resolved again as each
     # catch-up page stores its rows (ResolvePendingMds).
     variable MdsPending
+    # XEP-0490: chat -> the stanza-id last published for it by this device,
+    # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
+    # refusal forgets it, and so does a fresh stream.
+    variable MdsPublished {}
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -423,6 +427,7 @@ snit::type tacky_message {
         set OwnFeaturesKnown 0
         set OwnFeaturesAsked 0
         # XEP-0490 §4.3: what our other devices displayed while we were away.
+        set MdsPublished {}
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:mds:displayed:0
@@ -2753,6 +2758,9 @@ snit::type tacky_message {
         if {[dict get $dbMsg is_outgoing]} {
             $self AdvanceOwnRead $chatJid [dict get $dbMsg timestamp]
         }
+        # An XEP-0490 item that named this message before it got here (a
+        # sibling read it first, or a server with no archive to walk).
+        $self ResolvePendingMds $chatJid
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
     }
@@ -5812,13 +5820,23 @@ snit::type tacky_message {
     # nothing a sibling could resolve. Reading up to our own reply reads
     # the peer's message above it; nothing is published when no message
     # of the other side has an id.
+    #
+    # Never behind the read point we hold (XEP-0490's client rules: the
+    # displayed state only moves forward): a mark_displayed naming an older message
+    # still sends its marker, but the item stays where our devices have
+    # read to, or a device fetching the node at sign-in would take the
+    # older point. And an item already published (or on its way) for the
+    # same stanza-id is not published again.
     method PublishDisplayedAt {chatJid ts} {
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
         set own ""
         if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
         set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
-        if {$serverId ne ""} {
-            $self PublishDisplayed $chatJid $serverId
-        }
+        if {$serverId eq ""} return
+        if {[dict exists $MdsPublished $chatJid]
+                && [dict get $MdsPublished $chatJid] eq $serverId} return
+        $self PublishDisplayed $chatJid $serverId
     }
 
     # XEP-0490 §4.2: one item per chat, id the chat's JID, holding the
@@ -5857,15 +5875,21 @@ snit::type tacky_message {
         } else {
             set by [jid bare [$client cget -jid]]
         }
+        dict set MdsPublished $chatJid $serverId
         $client pubsub publishPrivate urn:xmpp:mds:displayed:0 [j item -id $item {
             j displayed -ns urn:xmpp:mds:displayed:0 {
                 j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
             }
-        }] $MdsOptions [mymethod OnMdsPublished $chatJid]
+        }] $MdsOptions [mymethod OnMdsPublished $chatJid $serverId]
     }
 
-    method OnMdsPublished {chatJid stanza} {
+    # A refusal forgets the item, so the next read publishes it again.
+    method OnMdsPublished {chatJid serverId stanza} {
         if {[xsearch $stanza -get @type] ne "error"} return
+        if {[dict exists $MdsPublished $chatJid]
+                && [dict get $MdsPublished $chatJid] eq $serverId} {
+            dict unset MdsPublished $chatJid
+        }
         jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
     }
 
@@ -5954,27 +5978,40 @@ snit::type tacky_message {
     # Each item names a chat and a stanza-id; the message it resolves to
     # moves our read point forward (never back -- AdvanceOwnRead is forward
     # only), and a stanza-id we do not hold is one we have not received.
-    # The stanza-id's `by` says whose id it is (XEP-0490 §4.2): our
-    # account's for a 1:1 chat, the room's own for a room, whose rows are
-    # filed under room?join; an id by anyone else resolves nothing.
+    # The stanza-id's `by` says whose id it is (XEP-0490 §4.2): the room's
+    # own for a room, whose rows are filed under room?join; our account's
+    # for a 1:1 chat (the item the contact's bare JID) and for a room's
+    # private chat (the item the occupant's full JID, as Gajim and Dino
+    # publish it); an id by anyone else resolves nothing. An item with no
+    # `by` at all (slixmpp's xep_0490 writes none) is a room's when we hold
+    # that room's chat, else our account's. Only a message's stanza-id
+    # names it (MdsTs), and a secret chat takes no read point from PEP.
     method ApplyMdsItems {items} {
         set myBare [jid norm [jid bare [$client cget -jid]]]
         foreach it $items {
-            set chatJid [xsearch $it -get @id]
+            set itemId [xsearch $it -get @id]
             set sidNode [lindex [xsearch $it displayed -ns urn:xmpp:mds:displayed:0 \
                 stanza-id -ns urn:xmpp:sid:0] 0]
             if {$sidNode eq ""} continue
             set sid [xsearch $sidNode -get @id]
             set by [xsearch $sidNode -get @by]
-            if {$chatJid eq "" || $sid eq ""} continue
-            if {[catch {jid norm [jid bare $chatJid]} chatJid]} continue
+            if {$itemId eq "" || $sid eq ""} continue
+            if {[catch {jid norm $itemId} itemId]} continue
+            set bare [jid bare $itemId]
+            set full [expr {[jid resource $itemId] ne ""}]
+            if {$by eq ""} {
+                set by [expr {!$full && [$messagestore hasChat $bare?join] ? $bare : $myBare}]
+            }
             if {[catch {jid norm $by} by]} continue
-            if {$by eq $chatJid && $by ne $myBare} {
-                append chatJid ?join
-            } elseif {$by ne $myBare} {
+            if {$by eq $bare && $by ne $myBare && !$full} {
+                set chatJid $bare?join
+            } elseif {$by eq $myBare} {
+                set chatJid [expr {$full ? $itemId : $bare}]
+                if {$full && [$self PrivateChat $chatJid] ne ""} continue
+            } else {
                 continue
             }
-            set ts [$messagestore resolveTargetTs $chatJid $sid]
+            set ts [$self MdsTs $chatJid $sid]
             if {$ts ne ""} {
                 dict unset MdsPending $chatJid
                 $self AdvanceOwnRead $chatJid $ts
@@ -5984,12 +6021,27 @@ snit::type tacky_message {
         }
     }
 
-    # The kept items once more, after rows have landed: each that resolves
-    # now moves the read point and is forgotten; one that still does not
-    # waits for the next page.
-    method ResolvePendingMds {} {
-        dict for {chatJid sid} $MdsPending {
-            set ts [$messagestore resolveTargetTs $chatJid $sid]
+    # The row an XEP-0490 stanza-id names in $chatJid, by its server_id
+    # alone: an origin-id is its sender's to choose (in a room, any
+    # occupant's), so it could name another message than the one a
+    # sibling read.
+    method MdsTs {chatJid sid} {
+        $messagestore serverIdTs $chatJid $sid
+    }
+
+    # The kept items once more, after rows have landed -- every chat's after
+    # a catch-up page, one chat's after a live message stored there: each
+    # that resolves now moves the read point and is forgotten; one that
+    # still does not waits for the next.
+    method ResolvePendingMds {{only ""}} {
+        if {$only ne ""} {
+            if {![dict exists $MdsPending $only]} return
+            set pending [dict create $only [dict get $MdsPending $only]]
+        } else {
+            set pending $MdsPending
+        }
+        dict for {chatJid sid} $pending {
+            set ts [$self MdsTs $chatJid $sid]
             if {$ts eq ""} continue
             dict unset MdsPending $chatJid
             $self AdvanceOwnRead $chatJid $ts

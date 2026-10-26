@@ -9506,6 +9506,115 @@ test message-mds-item-by-a-third-party-resolves-nothing \
         dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
     } -result {0}
 
+# A room's private chat (XEP-0490 §4.1): the item is the occupant's full
+# JID and the stanza-id our account's, as Gajim and Dino publish it.
+test message-mds-pm-item-moves-the-pm-read-point \
+    {a sibling's item for a room's private chat, named by the occupant's full JID and by our account, moves that chat's read point} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com/alice from_jid room@muc.example.com/alice \
+            timestamp 5300000 server_id ps3] \
+            [msg_msg chat_jid room@muc.example.com/alice from_jid room@muc.example.com/alice \
+            timestamp 5400000 server_id ps4]]
+        msg_mds_event room@muc.example.com/alice $acc ps3
+        list [dict get [tacky message own_read -acc $acc -chat room@muc.example.com/alice] timestamp] \
+            [dict get [tacky message own_read -acc $acc -chat room@muc.example.com] timestamp]
+    } -result {5300000 0}
+
+test message-mds-pm-read-point-is-published \
+    {mark_displayed in a room's private chat publishes the occupant's full JID with our account's stanza-id} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com/alice from_jid room@muc.example.com/alice \
+            timestamp 5100000 origin_id oid1 server_id ps1]]
+        tacky message mark_displayed -acc $acc -chat room@muc.example.com/alice -timestamp 5100000
+        set p [lindex [mds_publishes] 0]
+        list [xsearch $p pubsub publish item -get @id] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @by]
+    } -result {room@muc.example.com/alice ps1 user@test.example.com}
+
+test message-mds-item-naming-an-origin-id-resolves-nothing \
+    {an item names a message by its stanza-id alone: one equal to another message's origin-id (an occupant's to choose) moves nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
+            timestamp 5300000 server_id rs3] \
+            [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/mallory \
+            timestamp 5900000 origin_id rs1 server_id rs9]]
+        msg_mds_event room@muc.example.com room@muc.example.com rs1
+        dict get [tacky message own_read -acc $acc -chat room@muc.example.com?join] timestamp
+    } -result {0}
+
+test message-mds-pending-item-resolves-on-a-live-message \
+    {an item naming a message not here yet moves the read point when that message arrives live, archive walk or not} \
+    {*}$msg_emit_common \
+    -body {
+        msg_mds_event alice@example.com $acc live1
+        set before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+        $::_client conn feed [j message -type chat -id l1 -from alice@example.com/phone {
+            j body -body "read on the phone first"
+            j stanza-id -ns urn:xmpp:sid:0 -id live1 -by $acc
+        }]
+        set stored [dict get [msg_row {server_id live1}] timestamp]
+        list $before [expr {[dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] == $stored}] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {0 1 0}
+
+# slixmpp's xep_0490 publishes the stanza-id with no `by`.
+proc msg_mds_event_no_by {itemId sid} {
+    $::_client conn feed [j message -from $::acc {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mds:displayed:0 {
+                j item -id $itemId {
+                    j displayed -ns urn:xmpp:mds:displayed:0 {
+                        j stanza-id -ns urn:xmpp:sid:0 -id $sid
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test message-mds-item-without-by-is-the-room-s-or-the-account-s \
+    {an item with no `by` names the room's message for a room we hold, our account's otherwise} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
+            timestamp 5300000 server_id rs3]]
+        msg_store [list [msg_msg timestamp 5400000 server_id sid4]]
+        msg_mds_event_no_by room@muc.example.com rs3
+        msg_mds_event_no_by alice@example.com sid4
+        list [dict get [tacky message own_read -acc $acc -chat room@muc.example.com?join] timestamp] \
+            [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+    } -result {5300000 5400000}
+
+test message-mds-same-item-not-published-twice \
+    {a read point already published is not published again; a refused one is, at the next read} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        set first [llength [mds_publishes]]
+        $::_client iq feed [j iq -type error -id [xsearch [lindex [mds_publishes] 0] -get @id] {
+            j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        list $first [llength [mds_publishes]]
+    } -result {1 2}
+
+test message-mds-never-published-behind-the-read-point \
+    {mark_displayed of an older message still publishes the read point we hold, never one behind it} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
+            [msg_msg timestamp 5200000 origin_id oid2 server_id sid2]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 5200000
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        mds_published_ids
+    } -result {sid2}
+
 # ---- the outside of an OMEMO message ------------------------------------------
 #
 # XEP-0384's fallback body (the user, 2026-10-01: "OMEMO message should
