@@ -4710,6 +4710,33 @@ test message-first-walk-interrupted-while-waiting {an interruption during the wa
         }
     } -result {0}
 
+# The bookmarks fetch of a new account answers item-not-found (no node
+# yet): the first walk starts on that answer, not 3 s later (2026-10-26:
+# it waited for a <Changed> such an account never sees).
+test message-first-walk-starts-when-the-bookmarks-fetch-finds-none {an item-not-found to the bookmarks fetch starts the first walk at once} \
+    {*}$msg_common \
+    -body {
+        set ::tacky_message::FirstWalkWaitMs 3000
+        try {
+            msg_ready
+            set before [msg_mam_query_count]
+            # The fetch, as the module makes it once the account's disco#info
+            # says the list is in PEP (bookmarks.tcl OnOwnInfo).
+            $::_client bookmarks request
+            set fetch ""
+            foreach st [$::_client conn get_written] {
+                if {[xsearch $st pubsub items -get @node] eq "urn:xmpp:bookmarks:1"} { set fetch $st }
+            }
+            $::_client conn feed [j iq -type error -id [xsearch $fetch -get @id] \
+                -from user@test.example.com -to user@test.example.com/res {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            list [expr {$fetch ne ""}] $before [msg_mam_query_count]
+        } finally {
+            set ::tacky_message::FirstWalkWaitMs 0
+        }
+    } -result {1 0 1}
+
 test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward from its newest archived id} \
     {*}$msg_common \
     -body {
