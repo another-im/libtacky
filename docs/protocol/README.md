@@ -52,6 +52,13 @@ All private PEP nodes of the account, sealed to its own devices.
 |---|---|---|---|---|
 | `urn:tacky:silent:0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
 | `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
+| `urn:tacky:contact:0` | A contact card in a message: a JID, a name and phones, with a readable fallback body | Implemented | v1.1.5 | [contact-0.md](contact-0.md) |
+| `urn:tacky:poll:0` | Polls: the poll, votes folded in like reactions, the author's corrections closing it or bringing a gateway's results | Implemented | v1.1.5 | [poll-0.md](poll-0.md) |
+| `urn:tacky:dice:0` | A die and its value (Telegram's dice) | Implemented | v1.1.5 | [dice-0.md](dice-0.md) |
+| `urn:tacky:live-location:0` | A location that moves for a while: corrections of one XEP-0080 message, then stopped | Implemented (read only) | v1.1.5 | [live-location-0.md](live-location-0.md) |
+| `urn:tacky:service:0` | A network's service action in a chat (a pin, a timer, a screenshot, ...), shown as a notice | Implemented (read only) | v1.1.5 | [service-0.md](service-0.md) |
+| `urn:tacky:spans:0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
+| `urn:tacky:push-hint:0` | `<no-push/>` beside an encrypted vote, results, live move or caption: the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
 
 ## Gateways
 
@@ -68,12 +75,10 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:storage:0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
 | `urn:tacky:pie:0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
 
-## Reserved and test-only
+## Test-only
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `urn:tacky:poll:0` | Polls | Reserved (TODO) | v0.9.9-alpha6 | [poll-0.md](poll-0.md) |
-| `urn:tacky:contact:0` | Contact cards | Reserved (TODO, named in the poll row) | v0.9.9-alpha6 | [contact-0.md](contact-0.md) |
 | `urn:tacky:relay:0` | Commands to the stream core's test relay on loopback | Test-only | v1.0.0-alpha6 | [relay-0.md](relay-0.md) |
 
 `urn:tacky:test:*` names exist only inside test suites and have no spec.

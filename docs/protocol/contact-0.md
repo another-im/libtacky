@@ -2,57 +2,79 @@
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:contact:0` |
-| **Status** | Reserved: in the API only, not on the wire. features.md: listed under the `urn:tacky:poll:0` row, 🔴 TODO |
-| **Since** | libtacky v0.9.9-alpha6 (reserved; urn:tacky: name since v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/message.tcl:send_contact`, `tacky/xmpp/modules/reserved.tcl:tacky_not_implemented`; schema: `message send_contact`, `MessageContent.type` `contact` |
-| **Disco feature** | none (never advertised while reserved; `tests/client/test_stubs_messaging.tcl` checks that no feature matches `urn:tacky:contact*`) |
-| **Depends on** | RFC 5122 (the fallback URI) |
+| **Namespace** | `urn:tacky:contact:0` (an element on a `<message/>`, and a disco feature) |
+| **Status** | Implemented |
+| **Since** | v1.1.5 (reserved in the API since v0.9.9-alpha6; urn:tacky: name since v1.0.0-alpha7) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`ContactNode`, `ContactBody`, `ParseContact`), `tacky/xmpp/modules/message.tcl` (`send_contact`, ParseMessage's hook), `tacky/xmpp/modules/messagestore.tcl` (RowToDict: content `contact`); schema: `message send_contact`, `MessageContent` `contact` |
+| **Disco feature** | `urn:tacky:contact:0`: this client reads cards |
+| **Depends on** | RFC 6121, RFC 5122 (the `xmpp:` URI of the fallback), XEP-0428 |
 
 ## 1. Purpose and requirements
 
-Sharing a contact in a chat: a JID and a display name, shown by the receiver
-as a card it can add. No XEP covers it. libtacky reserves
-`urn:tacky:contact:0`, with the contact's `xmpp:` URI as the body a client
-without the extension shows. The row the method will store has content type
-`contact` with `jid` and `name`.
+Sharing a person in a chat: a JID, a name and phone numbers, shown by the
+receiver as a card with "Message" and "Add contact". No XEP covers it.
+Telegram's shared contacts (a phone number, a name, perhaps a user id) cross a
+gateway in this form.
+
+Requirements:
+
+- A client without the extension shows readable text with the JID as a link.
+- The card is the sender's claim: nothing is added to the roster without the
+  user's action, and the name is never taken for a verified name.
 
 ## 2. Version history
 
-- Reserved at v0.9.9-alpha6 under an older prefix, as urn:libtacky:contact:0
-  later in that release, and as urn:tacky:contact:0 since v1.0.0-alpha7.
-  Nothing was ever sent under any of the names.
+- Reserved at v0.9.9-alpha6 (nothing was ever sent), defined at v1.1.5.
 
 ## 3. Wire format
 
-None defined. `message send_contact` fails with `not implemented: message
-send_contact (urn:tacky:contact:0; reserved in the API at 0.9.9-alpha6)`
-(error code `TACKY NOT_IMPLEMENTED`), sends nothing and changes nothing
-(`message.tcl:send_contact`).
+```xml
+<message type='chat' to='alice@example.org' id='a1'>
+  <body>👤 Reed Bauer
++49 30 1234567
+xmpp:4711@telegram.example.org</body>
+  <contact xmlns='urn:tacky:contact:0' jid='4711@telegram.example.org' name='Reed Bauer'>
+    <tel>+49 30 1234567</tel>
+  </contact>
+  <fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:contact:0'/>
+</message>
+```
 
-Reserved arguments: `acc`, `jid` (the chat), `contact_jid` (the bare JID
-shared), `name` (optional). It will answer the new row's id.
+- `<contact/>` is a direct child of the message (inside the XEP-0420 envelope
+  under OMEMO 2, where every content element goes).
+- `jid` (optional): a bare JID. `name` (optional): at most 256 characters.
+  `<tel/>` (0 to 8): a phone number as text, at most 64 characters each.
+- At least one of `jid` and `<tel/>` is present.
+- The body is the fallback, marked whole by XEP-0428: `👤 ` and the name (or
+  the JID when there is no name), then each phone on a line, then
+  `xmpp:<jid>` when there is a JID.
 
-## 4. Node and configuration
+## 4. Processing
 
-Not applicable.
+Sender (`message send_contact -acc -jid CHAT ?-contact_jid J? ?-name N? ?-tel {..}?`):
+the row is stored first and sent as `send` is (retried, encrypted); its
+content is `contact {jid name tel}`.
 
-## 5. Processing
+Receiver: a message with a `<contact/>` that has a valid bare `jid` or at
+least one `<tel/>` is stored with content `contact`. A `jid` that is not a
+valid bare JID is dropped (the card keeps its phones; with none it is plain
+text). A name over 256 characters is cut, phones past the eighth ignored.
+The body is kept as it came, for search and for a host that draws no card.
 
-None.
+## 5. Business rules
 
-## 6. Business rules
+1. Nothing in a card is acted on without the user: no subscription, no
+   roster change, no vCard fetch of the JID.
+2. The card's name is shown as the sender's word ("shared by …").
 
-1. Nothing may be advertised or sent under this namespace until a
-   specification replaces this page.
-2. The fallback body is the contact's `xmpp:` URI.
+## 6. Security considerations
 
-## 7. Security considerations
+A card is the sender's claim. A JID in it can name anyone; a gateway user's
+JID names whoever the gateway says. A host that offers "Add contact" sends
+the ordinary subscription request the user would have sent by hand.
 
-To be written with the format. A card is the sender's claim: a receiver must
-not treat the name it carries as verified, nor add the contact without the
-user's action.
+## 7. Interoperability
 
-## 8. Interoperability
-
-Other clients will see the `xmpp:` URI as text, which most render as a link.
+Other clients show the fallback body: the name, the phones, and the
+`xmpp:` URI most render as a link. tackygram (0.3.5) bridges Telegram's
+shared contacts both ways in this form.

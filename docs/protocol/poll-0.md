@@ -2,71 +2,172 @@
 
 | | |
 |---|---|
-| **Namespace** | `urn:tacky:poll:0` |
-| **Status** | Reserved: in the API only, not on the wire. features.md: 🔴 TODO |
-| **Since** | libtacky v0.9.9-alpha6 (reserved; urn:tacky: name since v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/polls.tcl`, `tacky/xmpp/modules/reserved.tcl:tacky_not_implemented`; schema: module `polls`, type `Poll`, `MessageContent.type` `poll` |
-| **Disco feature** | none (never advertised while reserved; `tests/client/test_stubs_messaging.tcl` checks that no feature matches `urn:tacky:poll*`) |
-| **Depends on** | none yet |
+| **Namespace** | `urn:tacky:poll:0` (elements on a `<message/>`, and a disco feature) |
+| **Status** | Implemented |
+| **Since** | v1.1.5 (reserved in the API since v0.9.9-alpha6; urn:tacky: name since v1.0.0-alpha7) |
+| **Code** | `tacky/xmpp/modules/polls.tcl` (send, vote, close, `ParsePoll`, `ParseVote`, `ApplyVote`, `PollOf`), `tacky/xmpp/modules/message.tcl` (Classify's vote verdict, ParseMessage's and ParseCorrection's hooks), `tacky/xmpp/modules/messagestore.tcl` (the `poll` column, `poll_vote`), `tacky/core/storage.tcl` |
+| **Disco feature** | `urn:tacky:poll:0` |
+| **Depends on** | RFC 6121, XEP-0308, XEP-0359, XEP-0421 (rooms), XEP-0428, XEP-0334 (`<store/>`) |
 
 ## 1. Purpose and requirements
 
-No XEP covers polls. libtacky reserves `urn:tacky:poll:0` for them, with a
-plain-text body as the fallback a client without the extension shows. The
-wire API was frozen at 0.9.9-alpha6 with the methods, the event and the types
-in place, so a host can be written against them now; nothing is sent.
+Polls in a chat, as Telegram has them: a question, 2 to 12 options, one or
+several answers, closed by the author. No XEP covers polls (Goffi announced
+one on standards@ on 2025-12-01; nothing was submitted). A gateway to
+Telegram maps them both ways, and Telegram's tallies (anonymous polls have no
+per-voter data) arrive as the author's results.
 
-Planned model (`polls.tcl` header, the schema): a poll is a message whose
-content type is `poll`; votes and the close are messages naming the poll's
-id, folded into it like reactions; each change is announced as `polls
-<Updated>` with the whole poll.
+Requirements:
+
+- A client without the extension sees the question and the options as text,
+  and, with a gateway, live tallies through corrections. It cannot vote.
+- A vote is bound to its voter: the bare JID in a one-to-one chat, the
+  XEP-0421 occupant id in a room. A claimed name is never an identity.
+- Only the author changes the poll.
 
 ## 2. Version history
 
-- Reserved at v0.9.9-alpha6 under an older prefix, as urn:libtacky:poll:0
-  later in that release, and as urn:tacky:poll:0 since v1.0.0-alpha7. Nothing
-  was ever sent under any of the names.
+- Reserved at v0.9.9-alpha6 (nothing was ever sent), defined at v1.1.5.
 
 ## 3. Wire format
 
-None defined. Every method fails with the error
-`not implemented: polls <method> (urn:tacky:poll:0; reserved in the API at
-0.9.9-alpha6)` (error code `TACKY NOT_IMPLEMENTED`), sends no stanza, stores
-nothing and emits no event (`reserved.tcl:tacky_not_implemented`,
-`polls.tcl:send`, `vote`, `close`).
+### 3.1 The poll
 
-The reserved API, for when the wire format is written:
+```xml
+<message type='chat' to='bob@example.net' id='P'>
+  <body>📊 Lunch?
+1. Pizza
+2. Ramen
+(several answers allowed)</body>
+  <poll xmlns='urn:tacky:poll:0' multiple='1' anonymous='0' quiz='0'>
+    <question>Lunch?</question>
+    <option id='0'>Pizza</option>
+    <option id='1'>Ramen</option>
+  </poll>
+  <fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:poll:0'/>
+</message>
+```
 
-| method | arguments | will answer |
-|---|---|---|
-| `polls send` | `acc`, `jid`, `question`, `options`, `multiple` | the poll message's id |
-| `polls vote` | `acc`, `jid`, `id`, `choices` (option indexes; replaces our earlier vote; empty withdraws) | |
-| `polls close` | `acc`, `jid`, `id` (only the author may close) | |
+- `<question/>`: 1 to 300 characters. `<option/>`: 2 to 12, each 1 to 100
+  characters, `id` the option's index from 0, in order.
+- `multiple`, `anonymous`, `quiz`, `closed`: `1`/`true` or `0`/`false`,
+  absent meaning false. `close-date`: an XEP-0082 date-time at which the
+  author said it closes (shown, not enforced).
+- The body is the fallback, marked whole: `📊 `, the question, each option
+  numbered from 1, and `(several answers allowed)` for `multiple`.
 
-Type `Poll`: `id`, `question`, `options` (in order, voted by index from 0),
-`multiple`, `closed`, `votes` (each voter's choices, keyed by bare JID in a
-one-to-one chat and by occupant id in a room).
+### 3.2 A vote
 
-## 4. Node and configuration
+```xml
+<message type='chat' to='alice@example.org' id='v1'>
+  <vote xmlns='urn:tacky:poll:0' poll='P'><choice>1</choice></vote>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+```
 
-Not applicable.
+- `poll` names the poll: its message id in a one-to-one chat (origin-id, else
+  `id`), its room's XEP-0359 stanza-id in a room (the attach-to rule of
+  XEP-0367 as anotherim-desktop applies it).
+- `<choice/>`: an option id; none withdraws the voter's vote. More than one
+  only for a `multiple` poll.
+- No body: a client without the extension shows nothing.
 
-## 5. Processing
+### 3.3 The author's correction: closed, results
 
-None. A received stanza in this namespace is not recognised.
+```xml
+<message type='chat' to='bob@example.net' id='c1'>
+  <body>📊 Lunch? (closed)
+1. Pizza: 2
+2. Ramen: 5 ✓</body>
+  <replace xmlns='urn:xmpp:message-correct:0' id='P'/>
+  <poll xmlns='urn:tacky:poll:0' multiple='1' closed='1'>
+    <question>Lunch?</question>
+    <option id='0'>Pizza</option>
+    <option id='1'>Ramen</option>
+    <results total='7'>
+      <option id='0' voters='2'/>
+      <option id='1' voters='5' chosen='1' correct='1'/>
+    </results>
+    <solution>Ramen is warmer.</solution>
+  </poll>
+  <fallback xmlns='urn:xmpp:fallback:0' for='urn:tacky:poll:0'/>
+</message>
+```
 
-## 6. Business rules
+- A XEP-0308 correction of the poll by its author carries the whole poll
+  element as it now stands. `closed='1'` closes it for good.
+- `<results/>` (optional): the author's tally, `total` the number of voters,
+  each `<option/>` its `voters`; `chosen='1'` marks the reader's own vote as
+  the author knows it (a gateway telling one user), `correct='1'` a quiz's
+  right answer once revealed. `<solution/>`: a quiz's explanation, once
+  revealed.
+- The body is the fallback with the counts, `✓` on a correct option.
 
-1. Nothing may be advertised or sent under this namespace until a
-   specification replaces this page.
-2. The implementation ships its wire format in this file in the same commit.
+Inside OMEMO 2 every element above is content: inside the XEP-0420 envelope
+(the `<store/>` hint stays outside). A legacy OMEMO (0.3) reader gets the
+fallback body of a poll and nothing of a vote.
 
-## 7. Security considerations
+## 4. Processing
 
-To be written with the format. Points known from the planned model: a vote
-must be bound to its voter (bare JID or occupant id, never a claimed name);
-only the poll's author may close it.
+### 4.1 Sending (`polls.tcl`)
 
-## 8. Interoperability
+- `polls send -acc -jid CHAT -question Q -options {..} ?-multiple 0|1?
+  ?-anonymous 0|1?`: checked against §3.1's limits, stored first and sent as
+  `message send` is; answers the row's stamp. The content is `poll`.
+- `polls vote -acc -jid CHAT -id P -choices {..}`: refused for a poll not
+  stored, closed, choices out of range or several on a single-answer poll;
+  applied to our own row at once (`<Updated>`), then sent.
+- `polls close -acc -jid CHAT -id P`: only for our own poll: the correction
+  of §3.3 with `closed='1'` (and no results).
 
-Other clients will see the fallback body.
+### 4.2 Receiving
+
+- A poll (§3.1) that passes the limits is content `poll`; a malformed one is
+  the plain text of its body.
+- A vote is never stored as a message, counted as unread or notified. It is
+  applied to the poll the id names when the voter is identified (a
+  one-to-one chat: the sender's bare JID; a room: its occupant id, and a vote
+  without one is dropped, as a reaction is), the poll is not closed and the
+  choices are valid; the last vote per voter (by stamp) wins. A vote whose
+  poll is not stored yet (an archive page walked backwards) is kept in
+  `message_patch` and applied when the poll arrives. Under OMEMO, a vote
+  for an encrypted poll is taken only from inside the same encryption.
+- A correction of the poll is taken only from its author (the rule of every
+  correction, XEP-0308 and the same encryption and fingerprint for an
+  encrypted poll). One carrying `<poll/>` replaces the poll's state; its
+  `<results/>` are taken only there. A closed poll never reopens. The row
+  does not gain a revision in its history for a results-only change.
+- Each change emits `polls <Updated> -jid CHAT -timestamp TS -poll POLL` and
+  `message <Edited>` of the row.
+
+### 4.3 What a host gets
+
+`Poll`: `id`, `question`, `options`, `multiple`, `anonymous`, `quiz`,
+`closed`, `close_date`, `votes` (voter → choices, when tacky counts),
+`counts` and `total` (the author's results when given, else tacky's count),
+`results` (whether they are the author's), `my_choices`, and for a quiz once
+revealed `correct` and `solution`.
+
+## 5. Business rules
+
+1. Votes, the author's results-only corrections and a poll's close are never
+   unread and never notify.
+2. `anonymous` is a request to a gateway; a vote sent by tacky is visible to
+   the chat whatever it says.
+3. tacky creates no quiz.
+
+## 6. Security considerations
+
+- A vote is the voter's word bound to its JID or occupant id; the server can
+  forge votes in the clear, as it can any cleartext message.
+- The author's results are the author's word; a gateway's results are the
+  network's tally, which tacky cannot check.
+- Limits bound what a poll costs to store and draw.
+
+## 7. Interoperability
+
+Other clients see the fallback body and, with a gateway, the tallies as edits
+of it. tackygram (0.3.5) maps Telegram polls: `<poll/>` to
+`InputMediaPoll`, a vote to `messages.sendVote`, the close to
+`messages.editMessage`, and Telegram's `updateMessagePoll` to the author's
+results correction.
