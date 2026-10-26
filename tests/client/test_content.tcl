@@ -368,3 +368,93 @@ test content-geoloc-venue-fields \
         }]]
         list [dict get $loc description] [dict get $loc street] [dict exists $loc uri]
     } -result {Cafe {Main St 1} 0}
+
+# --- forwards ----------------------------------------------------------------------
+
+test content-forward-carries-the-originals-id \
+    {a forward of ours names the original's id on the inner message} \
+    {*}$common -body {
+        ct_plain bob@example.com
+        ct_plain carol@example.com
+        $::_client conn feed [j message -type chat -id ORIG1 -from bob@example.com/pc { j body -body hello }]
+        set row [ct_last bob@example.com]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat bob@example.com -timestamp [dict get $row timestamp] \
+            -to carol@example.com
+        set st [lindex [ct_written] end]
+        list [xsearch $st forwarded -ns urn:xmpp:forward:0 message -get @id] \
+             [xsearch $st forwarded -ns urn:xmpp:forward:0 message -get @from]
+    } -result {ORIG1 bob@example.com}
+
+test content-forward-from-a-name-alone \
+    {a forward whose inner message has no from and a XEP-0172 nick shows that name as the author} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id F1 -from bob@example.com/pc {
+            j body -body "↪ Forwarded from Channel (Ann)\n\nnews"
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0 { j body -start 0 -end 33 }
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2026-10-26T10:00:00Z
+                j message -type chat -id tg-9-5 {
+                    j body -body news
+                    j nick -ns http://jabber.org/protocol/nick -body "Channel (Ann)"
+                }
+            }
+        }]
+        set row [ct_last bob@example.com]
+        list [dict get $row forward_author] [dict get $row forward_from] [dict get $row content body]
+    } -result {{Channel (Ann)} {} news}
+
+# --- XEP-0394 markup, read --------------------------------------------------------
+
+test content-markup-0394-into-styled \
+    {the desktop's XEP-0394 strong and emphasis spans (its attributes in the markup namespace) style the row's text} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id M1 -from bob@example.com/pc {
+            j body -body "hello world"
+            j markup -ns urn:xmpp:markup:0 {
+                j span -ns urn:xmpp:markup:0 -start 0 -end 5 { j strong -ns urn:xmpp:markup:0 }
+                j span -start 6 -end 11 { j emphasis }
+            }
+        }]
+        set row [ct_last bob@example.com]
+        list [lmap r [dict get [lindex [dict get $row styled] 0] runs] { list [dict get $r text] [dict get $r styles] }] \
+             [dict exists $row spans]
+    } -result {{{hello bold} {{ } {}} {world italic}} 0}
+
+test content-markup-over-0393 \
+    {XEP-0394 marks go over a XEP-0393 parse of plain lines} \
+    -body {
+        set b [styling::marked_blocks "a *b* c" "" 0 {{kind markup begin 6 end 7 styles strike}}]
+        lmap r [dict get [lindex $b 0] runs] { list [dict get $r text] [dict get $r styles] [dict get $r marker] }
+    } -result {{{a } {} 0} {* bold 1} {b bold 0} {* bold 1} {{ } {} 0} {c strike 0}}
+
+test content-markup-bcode-block \
+    {with no XEP-0393 directive, lines wholly in a bcode mark are a preformatted block} \
+    -body {
+        set b [styling::marked_blocks "intro\nx = 1\ny = 2" "" 0 {{kind bcode begin 6 end 17}}]
+        list [lmap x $b { dict get $x kind }] [dict get [lindex $b 1] text]
+    } -result {{plain pre} {x = 1
+y = 2}}
+
+# --- XEP-0012, asked ------------------------------------------------------------
+
+test content-last-activity-asks-and-reads \
+    {roster last_activity asks jabber:iq:last and answers seconds and status; an error reaches -onerror in words} \
+    {*}$common -body {
+        $::_client conn clear
+        set ::la {}
+        $::_client roster last_activity -jid 4711@gw.example.org \
+            -command {apply {{r} { lappend ::la $r }}} -onerror {apply {{e} { lappend ::la err:$e }}}
+        set q [lindex [$::_client conn get_written] end]
+        $::_client iq feed [j iq -type result -id [xsearch $q -get @id] -from 4711@gw.example.org {
+            j query -ns jabber:iq:last -seconds 903 -body "Gone fishing"
+        }]
+        $::_client conn clear
+        $::_client roster last_activity -jid x@gw.example.org \
+            -command {apply {{r} { lappend ::la $r }}} -onerror {apply {{e} { lappend ::la err }}}
+        set q2 [lindex [$::_client conn get_written] end]
+        $::_client iq feed [j iq -type error -id [xsearch $q2 -get @id] -from x@gw.example.org {
+            j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [xsearch $q -get @to] [xsearch $q query -get ns] $::la
+    } -result {4711@gw.example.org jabber:iq:last {{seconds 903 status {Gone fishing}} err}}

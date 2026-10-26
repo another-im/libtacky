@@ -699,6 +699,13 @@ test caps-time-refuses-strangers-rooms-and-servers {a stranger, a contact with n
     }
 } -result {{error 1 {} {}} {error 1 {} {}} {error 1 {} {}} {error 1 {} {}} {error 1 {} {}}}
 
+test caps-time-answers-a-gateway-in-the-roster \
+    {a gateway's domain JID that is a roster contact (both, as after registering) gets our time: tackygram learns the user's zone so (content-spec.md §11)} \
+    {*}$caps_account -body {
+    $::_client roster StoreItem [j item -jid telegram.example.org -subscription both]
+    caps_time_asked telegram.example.org +0200
+} -result {result 0 +02:00 2006-12-19T17:58:35Z}
+
 test caps-time-ignores-software-version-private {the version setting does not hold the time back from a contact} {*}$caps_account -body {
     tacky setting set -key software_version_private -value 1
     $::_client roster StoreItem [j item -jid friend@example.com -subscription both]

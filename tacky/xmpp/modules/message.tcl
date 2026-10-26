@@ -6050,10 +6050,22 @@ snit::type tacky_message {
         set target   $opts(-to)
         set origBody [dict get $row body]
         set origFrom [dict get $row from_jid]
+        # The original's ids go on the inner message (since 1.1.5,
+        # content-spec.md §6.2): its own id, and in a room the room's
+        # stanza-id, so a gateway can forward it natively.
+        set origId [expr {[dict get $row origin_id] ne "" ? [dict get $row origin_id] : [dict get $row own_id]}]
+        if {$origId eq ""} { set origId [dict get $row server_id] }
+        set origSid ""
+        set origBy ""
+        if {[IsRoomChatJid $opts(-chat)] && [dict get $row server_id] ne ""} {
+            set origSid [dict get $row server_id]
+            regsub {\?join$} $opts(-chat) {} origBy
+        }
         set header [dict create \
             name [$self ForwardName $opts(-chat) $origFrom] \
             from [NormalizeAuthorJid $opts(-chat) $origFrom] \
             date [expr {[dict get $row timestamp] / 1000000}] peer "" id "" \
+            orig_id $origId orig_sid $origSid orig_by $origBy \
             src_chat $opts(-chat) src_ts [dict get $row timestamp]]
         set share [ForwardShare $row]
         set oid [clock microseconds]
@@ -6281,11 +6293,19 @@ snit::type tacky_message {
             set innerBody [dict get $share url]
         }
         set innerType [expr {[string match */* $from] ? "groupchat" : "chat"}]
+        set innerAttrs [list -type $innerType]
+        if {$from ne ""} { set innerAttrs [list -from $from {*}$innerAttrs] }
+        if {[dict getdef $header orig_id ""] ne ""} { lappend innerAttrs -id [dict get $header orig_id] }
+        set origSid [dict getdef $header orig_sid ""]
+        set origBy [dict getdef $header orig_by ""]
+        set nameOnly [expr {$from eq "" ? [dict getdef $header name ""] : ""}]
         return [list \
             [j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp $stamp
-                j message -from $from -type $innerType {
+                j message {*}$innerAttrs {
                     if {$innerBody ne ""} { j body -body $innerBody }
+                    if {$origSid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by $origBy -id $origSid }
+                    if {$nameOnly ne ""} { j nick -ns http://jabber.org/protocol/nick -body $nameOnly }
                 }
             }] \
             [expr {$fbEnd > 0
@@ -6310,8 +6330,13 @@ snit::type tacky_message {
         set date [expr {$us eq "" ? 0 : $us / 1000000}]
         set innerFrom [xsearch $inner -get @from]
         set name ""
+        # Since 1.1.5: an author known by a name alone (a hidden Telegram
+        # author, a channel's signature) is a XEP-0172 <nick/> on an inner
+        # message with no from; a nick beside a from names it too.
+        set nick [string range [string trim [xsearch $inner nick -ns http://jabber.org/protocol/nick -get body]] 0 255]
         if {$innerFrom eq "" || ![jid valid $innerFrom]} {
             set from ""
+            set name $nick
         } elseif {[xsearch $inner -get @type] eq "groupchat" && [jid resource $innerFrom] ne ""} {
             set from $innerFrom
             set name [jid resource $innerFrom]
@@ -6319,9 +6344,13 @@ snit::type tacky_message {
             set from [jid bare $innerFrom]
             catch {set name [$client roster nameOf $from]}
         }
+        if {$name eq "" && $nick ne ""} { set name $nick }
         set peer [xsearch $inner -get @to]
         set peer [expr {$peer ne "" && [jid valid $peer] ? [jid bare $peer] : ""}]
-        dict create name $name from $from date $date peer $peer id ""
+        # The original's id as the forwarder gave it (the inner message's),
+        # its word, for a gateway that forwards natively.
+        set origId [string range [xsearch $inner -get @id] 0 255]
+        dict create name $name from $from date $date peer $peer id "" orig_id $origId
     }
 
     # The name a forward header shows for the original's author: a room
@@ -7947,10 +7976,16 @@ snit::type tacky_message {
                 set norevision 1
             }
         }
-        if {[llength [xsearch $plainNode spans -ns urn:tacky:spans:0]]} {
+        if {[llength [xsearch $plainNode spans -ns urn:tacky:spans:0]]
+                || [llength [xsearch $plainNode markup -ns urn:xmpp:markup:0]]} {
             set fbR [reply::fallback_ranges $plainNode $wireBody {urn:xmpp:reply:0 urn:tacky:spans:0}]
-            dict set columns spans [content::parse_spans $plainNode $wireBody $fbR]
+            dict set columns spans [concat [content::parse_spans $plainNode $wireBody $fbR] \
+                [content::parse_markup $plainNode $wireBody $fbR]]
             set body [reply::strip_ranges $wireBody $fbR]
+        } elseif {[dict exists $columns poll] || [dict exists $columns location]} {
+        } else {
+            # Words corrected with no spans or markup lose the old ones.
+            dict set columns spans ""
         }
         set sender [$self resolveSender $chatJid $msgNode]
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
@@ -8607,7 +8642,11 @@ snit::type tacky_message {
         }
         set poll [expr {[$client has polls] ? [$client polls ParsePoll $msgNode] : ""}]
         if {$poll ne "" && $body eq ""} { set body [$client polls FallbackBody $poll] }
-        set spans [content::parse_spans $msgNode $wireBody $fbRanges]
+        # Hidden links and spoilers, and XEP-0394 markup (the desktop's
+        # Ctrl+B/I), kept together: RowToDict hands the first to the host as
+        # `spans` and draws the second into `styled`.
+        set spans [concat [content::parse_spans $msgNode $wireBody $fbRanges] \
+            [content::parse_markup $msgNode $wireBody $fbRanges]]
         set notice ""
         set serviceCall ""
         set service [content::parse_service $msgNode]

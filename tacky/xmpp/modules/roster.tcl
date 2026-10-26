@@ -856,15 +856,44 @@ snit::type tacky_roster {
     }
 
 
-    # -- reserved: XEP-0012 Last Activity (0.9.9-alpha6) ------------------
+    # -- XEP-0012 Last Activity (asked since 1.1.5) ----------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): answers
-    # "not implemented: roster last_activity (XEP-0012; ...)", sends
-    # nothing and advertises nothing (jabber:iq:last is neither asked nor
-    # answered). What it will do: ask the contact's bare JID (jabber:iq:last)
-    # how long ago it was last online, answering a LastActivity
-    # {seconds status}; the contact row's last_seen will be filled from it.
-    tackymethod last_activity {args} {
-        tacky_not_implemented "roster last_activity" XEP-0012
+    # last_activity -jid JID -command CMD ?-onerror ECMD?: ask JID how long
+    # ago it was last online (jabber:iq:last): a contact's bare JID (its
+    # server answers, or a gateway for its users -- tackygram from Telegram's
+    # was_online), a full JID (that client's idle time) or a server (its
+    # uptime). CMD hears {seconds S status T}; a refusal, or an answer with
+    # no seconds, reaches ECMD in words. Nothing here answers the question
+    # for us (jabber:iq:last is not advertised): our idle time is in our
+    # presence (XEP-0319).
+    method last_activity {args} {
+        array set opts {-jid "" -command "" -onerror ""}
+        array set opts $args
+        if {$opts(-jid) eq "" || ![jid valid $opts(-jid)]} {
+            error "roster last_activity: -jid is a JID"
+        }
+        $client iq request -type get -to $opts(-jid) \
+            -payload [j query -ns jabber:iq:last] \
+            -command [mymethod OnLastActivity $opts(-command) $opts(-onerror)]
+    }
+
+    method OnLastActivity {command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set err [stanza_error $stanza]
+            set text [dict get $err text]
+            if {$text eq ""} { set text "The entity did not say when it was last seen ([dict get $err condition])" }
+            if {$onerror ne ""} { {*}$onerror $text }
+            return
+        }
+        set q [lindex [xsearch $stanza query -ns jabber:iq:last] 0]
+        set secs [expr {$q eq "" ? "" : [xsearch $q -get @seconds]}]
+        if {![string is entier -strict $secs] || $secs < 0} {
+            if {$onerror ne ""} { {*}$onerror "The entity answered without a time" }
+            return
+        }
+        if {$command ne ""} {
+            {*}$command [dict create seconds [expr {int($secs)}] \
+                status [string range [string trim [xsearch $q -get body]] 0 1023]]
+        }
     }
 }

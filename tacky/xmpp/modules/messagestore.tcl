@@ -2786,8 +2786,21 @@ snit::type tacky_messagestore {
                 dict set d me 1
                 set shownText [string range $shownText 4 end]
             }
-            set styled [styling::row_blocks $shownText [dict get $d raw_xml] \
-                [expr {[dict exists $d unstyled] && [dict get $d unstyled]}]]
+            # XEP-0394 marks (content::parse_markup, kept in the spans
+            # column), shifted with the /me command.
+            set marks {}
+            if {[dict get $content type] eq "text"} {
+                set shift [expr {[dict getdef $d me 0] ? 4 : 0}]
+                foreach m [expr {[catch {llength [dict getdef $d spans ""]}] ? {} : [dict getdef $d spans ""]}] {
+                    if {[dict getdef $m kind ""] ni {markup bcode bquote}} continue
+                    dict incr m begin -$shift
+                    dict incr m end -$shift
+                    if {[dict get $m begin] < 0} continue
+                    lappend marks $m
+                }
+            }
+            set styled [styling::marked_blocks $shownText [dict get $d raw_xml] \
+                [expr {[dict exists $d unstyled] && [dict get $d unstyled]}] $marks]
             if {$styled ne ""} { dict set d styled $styled }
         }
         # XEP-0372: the mentions the body carries, {begin end uri} each;
@@ -2821,7 +2834,9 @@ snit::type tacky_messagestore {
         # urn:tacky:spans:0 (hidden links, spoilers): absent when none, and
         # on a tombstone. A caption's are the media row's.
         set sp [expr {$capRow ne "" ? [dict get $capRow spans] : [dict getdef $d spans ""]}]
-        if {$sp eq "" || [dict get $d retracted] || [catch {llength $sp}]} {
+        if {[catch {llength $sp}]} { set sp "" }
+        set sp [lmap s $sp { if {[dict getdef $s kind ""] ni {link spoiler}} continue; set s }]
+        if {![llength $sp] || [dict get $d retracted]} {
             dict unset d spans
         } else {
             dict set d spans $sp

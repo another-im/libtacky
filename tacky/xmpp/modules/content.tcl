@@ -25,6 +25,9 @@
 #   content::parse_spans msgNode body fbRanges
 #                                     -> the spans of a body as kept
 #   content::fallback_node ns         -> the XEP-0428 whole-body fallback for ns
+#   content::parse_markup msgNode body fbRanges
+#                                     -> XEP-0394 marks over the body kept
+#   content::markup_attr node name    -> an attribute, plain or in the markup ns
 
 namespace eval content {
     variable NS_PUSH urn:tacky:push-hint:0
@@ -260,6 +263,64 @@ proc content::parse_spans {msgNode body fbRanges} {
             dict set span href $href
         }
         lappend out $span
+        if {[llength $out] >= $MAX_SPANS} break
+    }
+    return $out
+}
+
+# --- XEP-0394 Message Markup, read (content-spec.md §7.4) -----------------
+
+namespace eval content {
+    variable NS_MARKUP urn:xmpp:markup:0
+    # Its span types as XEP-0393's styles (styling.tcl).
+    variable MARKUP_STYLES {emphasis italic strong bold deleted strike code mono}
+}
+
+# An attribute of a markup element, plain or (anotherim-desktop's way,
+# 0394_message_markup.vala) in the markup namespace.
+proc content::markup_attr {node name} {
+    variable NS_MARKUP
+    set attrs [dict get $node attrs]
+    if {[dict exists $attrs $name]} { return [dict get $attrs $name] }
+    dict getdef $attrs [list $NS_MARKUP $name] ""
+}
+
+# The XEP-0394 markup of a message as marks over the body kept: a list of
+# {kind markup begin B end E styles {S ...}} for spans (emphasis, strong,
+# deleted, code) and {kind bcode|bquote begin B end E} for blocks, moved
+# past the stripped fallback ranges ($fbRanges of the body as sent). At most
+# 64; one out of the body, or touching a stripped range, is dropped.
+proc content::parse_markup {msgNode body fbRanges} {
+    variable NS_MARKUP
+    variable MARKUP_STYLES
+    variable MAX_SPANS
+    set node [lindex [xsearch $msgNode markup -ns $NS_MARKUP] 0]
+    if {$node eq ""} { return {} }
+    set kept [string length [reply::strip_ranges $body $fbRanges]]
+    set out {}
+    foreach child [dict getdef $node children {}] {
+        set tag [dict get $child tag]
+        if {$tag ni {span bcode bquote}} continue
+        set start [markup_attr $child start]
+        set end [markup_attr $child end]
+        if {![string is entier -strict $start] || ![string is entier -strict $end]
+                || $start < 0 || $end <= $start} continue
+        set b [reply::map_offset $fbRanges $start]
+        set e [reply::map_offset $fbRanges [expr {$end - 1}]]
+        if {$b < 0 || $e < 0} continue
+        incr e
+        if {$e > $kept} continue
+        if {$tag eq "span"} {
+            set styles {}
+            foreach t [dict getdef $child children {}] {
+                set s [dict getdef $MARKUP_STYLES [dict get $t tag] ""]
+                if {$s ne "" && $s ni $styles} { lappend styles $s }
+            }
+            if {![llength $styles]} continue
+            lappend out [dict create kind markup begin $b end $e styles $styles]
+        } else {
+            lappend out [dict create kind $tag begin $b end $e]
+        }
         if {[llength $out] >= $MAX_SPANS} break
     }
     return $out

@@ -9,6 +9,9 @@
 #                                    hint that turns styling off (XEP §7)
 #   styling::row_blocks text rawXml ?unstyled? -> the `styled` value for a
 #                                    row, or "" when the row gets no key
+#   styling::marked_blocks text rawXml unstyled marks
+#                                 -> row_blocks with XEP-0394 marks over it
+#                                    (content::parse_markup, since 1.1.5)
 #   styling::is_me body           -> 1 iff the body is a XEP-0245 /me action
 #   styling::me_text body name    -> the action as one line for a preview:
 #                                    "* <name> <rest>"
@@ -236,6 +239,103 @@ proc styling::row_blocks {text rawXml {unstyled 0}} {
     if {$text eq "" || [string length $text] > $MaxBody || ![wants $text]} { return "" }
     if {$unstyled || [unstyled_hint $rawXml]} { return "" }
     parse $text
+}
+
+# XEP-0394 Message Markup read into the same tree (since 1.1.5; the desktop
+# sends it, from Ctrl+B and Ctrl+I, and renders both): `marks` are
+# content::parse_markup's, offsets in code points of `text`. Inline marks
+# {kind markup begin end styles} add their styles (bold, italic, strike,
+# mono) to the characters they cover; the 0393 parse is kept and the marks
+# go over it where every block of it is a line of its own (plain), else the
+# 0393 tree stands alone. With no 0393 directive, a line wholly inside a
+# {kind bcode} mark is a preformatted block and one inside {kind bquote} a
+# quotation. "" when there is nothing to draw, as row_blocks.
+proc styling::marked_blocks {text rawXml unstyled marks} {
+    variable MaxBody
+    if {![llength $marks]} { return [row_blocks $text $rawXml $unstyled] }
+    if {$text eq "" || [string length $text] > $MaxBody} { return "" }
+    if {$unstyled || [unstyled_hint $rawXml]} { set base "" } else { set base [row_blocks $text $rawXml 0] }
+    set lines [split $text \n]
+    if {$base eq ""} {
+        set base [lmap l $lines { dict create kind plain runs [expr {$l eq "" ? {} : [list [Run $l {} 0]]}] }]
+        set from0393 0
+    } else {
+        set from0393 1
+    }
+    foreach b $base { if {[dict get $b kind] ne "plain"} { return $base } }
+    # Inline marks, line by line.
+    set inline [lmap m $marks { if {[dict get $m kind] ne "markup"} continue; set m }]
+    set out {}
+    set at 0
+    foreach block $base line $lines {
+        set runs [dict get $block runs]
+        if {[llength $inline] && [llength $runs]} {
+            set chars {}
+            foreach r $runs {
+                foreach ch [split [dict get $r text] ""] {
+                    lappend chars [list $ch [dict get $r styles] [dict get $r marker]]
+                }
+            }
+            set i 0
+            set new {}
+            foreach c $chars {
+                lassign $c ch styles marker
+                set p [expr {$at + $i}]
+                foreach m $inline {
+                    if {$p >= [dict get $m begin] && $p < [dict get $m end]} {
+                        foreach s [dict get $m styles] { if {$s ni $styles} { lappend styles $s } }
+                    }
+                }
+                if {[llength $new] && [lindex $new end 1] eq $styles && [lindex $new end 2] == $marker} {
+                    lset new end 0 "[lindex $new end 0]$ch"
+                } else {
+                    lappend new [list $ch $styles $marker]
+                }
+                incr i
+            }
+            set runs [lmap r $new { lassign $r t s k; Run $t $s $k }]
+        }
+        lappend out [dict create kind plain runs $runs]
+        incr at [expr {[string length $line] + 1}]
+    }
+    if {$from0393} { return $out }
+    # Blocks, with no 0393 directive in the way: whole lines in a bcode or
+    # a bquote mark.
+    set blocks {}
+    set at 0
+    set i 0
+    set n [llength $lines]
+    while {$i < $n} {
+        set line [lindex $lines $i]
+        set kind ""
+        foreach m $marks {
+            if {[dict get $m kind] in {bcode bquote} && $at >= [dict get $m begin]
+                    && $at + [string length $line] <= [dict get $m end]} {
+                set kind [dict get $m kind]
+                set mark $m
+                break
+            }
+        }
+        if {$kind eq ""} {
+            lappend blocks [lindex $out $i]
+            incr at [expr {[string length $line] + 1}]
+            incr i
+            continue
+        }
+        set grouped {}
+        while {$i < $n && $at + [string length [lindex $lines $i]] <= [dict get $mark end]} {
+            lappend grouped $i
+            incr at [expr {[string length [lindex $lines $i]] + 1}]
+            incr i
+        }
+        if {$kind eq "bcode"} {
+            lappend blocks [dict create kind pre text [join [lmap g $grouped { lindex $lines $g }] \n] \
+                lang "" fence 1]
+        } else {
+            lappend blocks [dict create kind quote depth 1 blocks [lmap g $grouped { lindex $out $g }]]
+        }
+    }
+    return $blocks
 }
 
 # XEP-0245 The /me Command: a body whose first characters are "/me " -- the
