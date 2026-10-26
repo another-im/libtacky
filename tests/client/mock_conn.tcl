@@ -327,8 +327,9 @@ snit::type mock_conn {
         }
     }
 
-    # A fresh bind, as the real conn reports it before ready: the client
-    # sends its initial presence from -onbound.
+    # A fresh bind, as the real conn reports it before ready. The client
+    # sends its initial presence at the fresh ready (fire_ready 0), after
+    # the <Ready> subscribers, not here (client.tcl InitialPresence).
     method fire_bound {} {
         if {$options(-onbound) ne ""} {
             {*}$options(-onbound)

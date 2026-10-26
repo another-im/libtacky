@@ -635,6 +635,7 @@ snit::type tacky_bookmarks {
             if {$command ne ""} { {*}$command "" }
             return
         }
+        $self Fetched
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             if {$onerror ne ""} {
@@ -655,6 +656,16 @@ snit::type tacky_bookmarks {
         $client emit bookmarks <Changed> -action clear
         $self AutojoinAll
         if {$command ne ""} { {*}$command "" }
+    }
+
+    # The server answered the list's fetch, with the list, with none
+    # (item-not-found: no node yet, a new account's) or with an error: an
+    # internal bookmarks:<Fetched> on the bus, before what the answer
+    # changes is told. The account's first archive walk waits for it
+    # (message.tcl FirstWalk), not for a <Changed> an account with no
+    # bookmarks never sees.
+    method Fetched {} {
+        $client bus publish bookmarks:<Fetched>
     }
 
     # The room JID an <item/> or <retract/> id names, "" when it names none:
@@ -993,6 +1004,7 @@ snit::type tacky_bookmarks {
             if {$command ne ""} { {*}$command "" }
             return
         }
+        $self Fetched
         if {[xsearch $stanza -get @type] eq "error"} {
             set condition [$self ErrorCondition $stanza]
             # item-not-found: nothing stored yet, an empty list.
