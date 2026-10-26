@@ -105,10 +105,28 @@ snit::type tacky_polls {
             foreach c $choices { j choice -body $c }
         }]
         set oid [clock microseconds]
-        set stanza [$client message BuildMessageStanza wire $chatJid "" $oid $msgType $toJid \
-            $encMode "" "" 0 "" "" {} [list $node] "" "" \
-            [dict create nobody 1 outside [list [j store -ns urn:xmpp:hints] \
-                [content::no_push_node vote]]]]
+        # In the clear a vote has no body (a client without polls shows
+        # nothing). Under OMEMO it has one, the vote in words with its
+        # XEP-0428 fallback inside the envelope: a device that reads only
+        # OMEMO 0.3, which carries the body alone, gets "📊 Voted: Ramen"
+        # rather than an empty message (poll-0.md §3.2).
+        set body ""
+        set nodes [list $node]
+        if {$encMode ne ""} {
+            set body [VoteBody $poll $choices]
+            lappend nodes [content::fallback_node $NS]
+        }
+        # Not a row: an encryption not ready yet is the caller's to retry.
+        try {
+            set stanza [$client message BuildMessageStanza wire $chatJid $body $oid $msgType $toJid \
+                $encMode "" "" 0 "" "" {} $nodes "" "" \
+                [dict create nobody [expr {$encMode eq ""}] outside [list [j store -ns urn:xmpp:hints] \
+                    [content::no_push_node vote]]]]
+        } trap TACKY_OMEMO_NOT_READY {} {
+            error "polls vote: the chat's encryption is not ready yet: try again in a moment"
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
+            error "polls vote: the vote could not be encrypted: $emsg"
+        }
         $client write $stanza
         set voter [$client message OwnReactionSenderId $chatJid]
         $self MS applyVote $chatJid $pollId $voter 1 $choices [clock microseconds] \
@@ -278,6 +296,15 @@ snit::type tacky_polls {
             }
             if {[dict getdef $poll solution ""] ne ""} { j solution -body [dict get $poll solution] }
         }
+    }
+
+    # A vote in words, for an encrypted vote's body (poll-0.md §3.2):
+    # "📊 Voted: A, B" on the question's line, or that the vote was withdrawn.
+    proc VoteBody {poll choices} {
+        set q [dict get $poll question]
+        if {![llength $choices]} { return "\U0001F4CA Withdrew my vote on: $q" }
+        set words [lmap c $choices { lindex [dict get $poll options] $c }]
+        return "\U0001F4CA Voted: [join $words {, }] (on: $q)"
     }
 
     # The text a client without polls shows (poll-0.md §3): the question,

@@ -471,3 +471,21 @@ code} {{type bold offset 2 length 9} {type italic offset 7 length 4} {type code 
 test content-styling-flatten-plain \
     {a body with no directive is itself with no entities} \
     -body { styling::flatten "2 + 2" } -result {text {2 + 2} entities {}}
+
+test content-poll-encrypted-vote-has-words \
+    {an encrypted vote carries its words as the body for a reader of OMEMO 0.3 alone; a received vote with words is still a vote, no row} \
+    {*}$common -body {
+        set p {question Lunch? options {Pizza Ramen} multiple 1}
+        set a [::tacky_polls::VoteBody $p {0 1}]
+        set b [::tacky_polls::VoteBody $p {}]
+        $::_client conn feed [j message -type chat -id P5 -from bob@example.com/pc {
+            j body -body "📊 Q"
+            j poll -ns urn:tacky:poll:0 { j question -body Q; j option -id 0 -body x; j option -id 1 -body y }
+        }]
+        $::_client conn feed [j message -type chat -id V5 -from bob@example.com/pc {
+            j body -body "📊 Voted: y (on: Q)"
+            j vote -ns urn:tacky:poll:0 -poll P5 { j choice -body 1 }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:poll:0
+        }]
+        list $a $b [llength [ct_rows bob@example.com]] [dict get [ct_last bob@example.com] content poll counts]
+    } -result [list "\U0001F4CA Voted: Pizza, Ramen (on: Lunch?)" "\U0001F4CA Withdrew my vote on: Lunch?" 1 {0 1}]

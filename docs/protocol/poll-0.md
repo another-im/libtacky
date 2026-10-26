@@ -70,7 +70,13 @@ Requirements:
   XEP-0367 as anotherim-desktop applies it).
 - `<choice/>`: an option id; none withdraws the voter's vote. More than one
   only for a `multiple` poll.
-- No body: a client without the extension shows nothing.
+- No body in the clear: a client without the extension shows nothing.
+- Under OMEMO the vote carries a body, the vote in words (`📊 Voted: Ramen
+  (on: Lunch?)`, or `📊 Withdrew my vote on: Lunch?`) with the XEP-0428
+  fallback for this namespace inside the envelope beside `<vote/>`: OMEMO
+  0.3 encrypts the body alone, so a device that reads only 0.3 (the
+  desktop, Conversations) gets that text instead of an empty message. A
+  reader of the extension takes the `<vote/>` and never stores the words.
 
 ### 3.3 The author's correction: closed, results
 
@@ -104,8 +110,8 @@ Requirements:
 - The body is the fallback with the counts, `✓` on a correct option.
 
 Inside OMEMO 2 every element above is content: inside the XEP-0420 envelope
-(the `<store/>` hint stays outside). A legacy OMEMO (0.3) reader gets the
-fallback body of a poll and nothing of a vote.
+(the `<store/>` and `<no-push/>` hints stay outside). A legacy OMEMO (0.3)
+reader gets the fallback body of a poll and the words of a vote (§3.2).
 
 ## 4. Processing
 
