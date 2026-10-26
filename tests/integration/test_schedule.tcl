@@ -12,6 +12,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
+package require tacky::xmpp::component
 
 namespace eval ::test::schedule_int {
 
@@ -159,4 +160,120 @@ namespace eval ::test::schedule_int {
             until {"good night" in [bodies $JULIET $ROMEO]} 20000
             dict getdef [lindex [history $JULIET $ROMEO] end] silent 0
         } -result {1}
+
+    # -- a hostile domain that says it schedules (the audit of 2026-10-26, #1) --
+    #
+    # A component on the rig's listener (helpers.tcl server_component) plays
+    # a domain romeo is not registered with that advertises the feature under
+    # a gateway identity, answers every list with an item carrying an OMEMO
+    # payload "from" one of romeo's devices, and sends romeo a <changed/>.
+    # Nothing of it may be asked or read: no disco#info, no list, no row, and
+    # romeo's own devices' keys and trust as they were. Runs on both rigs,
+    # with or without mod_schedule.
+
+    variable Evil ""
+    variable EvilAsked {}
+
+    proc evilIq {h req} {
+        variable EvilAsked
+        set q [lindex [dict get $req children] 0]
+        # Every client walks its server's items by disco#info at sign-in;
+        # what counts is what the schedule module asks.
+        if {[dict get $q tag] ne "query"} {
+            lappend EvilAsked [list [dict get $req attrs from] [dict get $q tag]]
+        }
+        if {[dict get $q tag] eq "query"} {
+            tacky::xmpp::component reply $h $req [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram -name Evil
+                j feature -var http://jabber.org/protocol/disco#info
+                j feature -var urn:tacky:schedule:0
+            }]
+            return
+        }
+        set dom [dict get [server_component] domain]
+        tacky::xmpp::component reply $h $req [j list -ns urn:tacky:schedule:0 {
+            j item -id E1 -to x@$dom -type chat -at 2030-01-01T00:00:00Z -origin-id planted1 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -ns jabber:client -to x@$dom -type chat -id planted1 {
+                        j encrypted -ns eu.siacs.conversations.axolotl {
+                            j header -sid 12345 {
+                                j key -rid 1 -prekey true -body AAAA
+                                j iv -body AAAAAAAAAAAAAAAA
+                            }
+                            j payload -body AAAA
+                        }
+                        j body -body planted
+                    }
+                }
+            }
+        }]
+    }
+
+    proc evilUp {} {
+        variable Evil
+        variable EvilAsked
+        variable TIMEOUT
+        set EvilAsked {}
+        set c [server_component]
+        set Evil [tacky::xmpp::component new -domain [dict get $c domain] \
+            -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
+            -name Evil -backoff {500} -command [list apply {{h ev} {}}]]
+        foreach type {get set} {
+            tacky::xmpp::component handle $Evil iq $type urn:tacky:schedule:0 [namespace current]::evilIq
+        }
+        tacky::xmpp::component handle $Evil iq get http://jabber.org/protocol/disco#info \
+            [namespace current]::evilIq
+        tacky::xmpp::component connect $Evil
+        until {[dict get [tacky::xmpp::component status $Evil] ready]} $TIMEOUT
+    }
+
+    proc evilDown {} {
+        variable Evil
+        if {$Evil ne ""} { catch {tacky::xmpp::component destroy $Evil} }
+        set Evil ""
+    }
+
+    test schedule-int-a-domain-we-are-not-registered-with-is-never-our-scheduler {a domain that advertises the feature under a gateway identity, romeo not registered with it, is never asked for a list or a submit, its <changed/> plants no row, a send to its user is not submitted to it, and romeo's own OMEMO devices are as they were} \
+        -constraints withServer \
+        -setup { ::test::schedule_int::evilUp; ::test::schedule_int::setup } \
+        -cleanup { ::test::schedule_int::cleanup; ::test::schedule_int::evilDown } \
+        -body {
+            variable ROMEO
+            variable Evil
+            variable EvilAsked
+            set dom [dict get [server_component] domain]
+            set c [tacky client $ROMEO]
+            $c omemo set_enabled -jid x@$dom -value 0
+            # Romeo's own devices once his sign-in settled: id, key, trust.
+            proc ownKeys {c jid} {
+                lsort [lmap d [$c omemo trust_list -jid $jid] {
+                    list [dict get $d device] [dict get $d fingerprint] [dict get $d trust]
+                }]
+            }
+            set end [expr {[clock milliseconds] + 3000}]
+            while {[clock milliseconds] < $end} {
+                after 100 {set ::test::schedule_int::tick 1}
+                vwait ::test::schedule_int::tick
+            }
+            set own [ownKeys $c $ROMEO]
+            foreach what {added changed} {
+                tacky::xmpp::component send $Evil [j message -type headline -to $ROMEO {
+                    j changed -ns urn:tacky:schedule:0 -with x@$dom -id E1 -what $what
+                }]
+            }
+            lassign [call schedule supported -acc $ROMEO -chat x@$dom] ok r
+            catch {tacky message send -acc $ROMEO -chat x@$dom -body "for later" \
+                -at [expr {[clock microseconds] + 3600 * 1000000}]}
+            set end [expr {[clock milliseconds] + 4000}]
+            while {[clock milliseconds] < $end} {
+                after 100 {set ::test::schedule_int::tick 1}
+                vwait ::test::schedule_int::tick
+            }
+            set rows [lmap row [scheduled $ROMEO x@$dom] { dict get $row origin_id }]
+            foreach row [scheduled $ROMEO x@$dom] {
+                catch {tacky schedule cancel -acc $ROMEO -chat x@$dom -timestamp [dict get $row timestamp]}
+            }
+            list $EvilAsked [expr {"planted1" in $rows}] \
+                [expr {[ownKeys $c $ROMEO] eq $own && [llength $own] > 0}]
+        } -result {{} 0 1}
 }
