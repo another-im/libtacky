@@ -654,6 +654,39 @@ test closemain-a-row-at-or-below-the-done-mark-is-only-deleted \
             [closetest_inbox alice@example.com]
     } -result {once 0}
 
+# A commit inside a replayed batch (a message of ours a row's handling
+# writes, an OMEMO heartbeat: write settles the burst) fails and rolls the
+# rows filed so far back: the batch stops, the rows stay in accounts.db and
+# the next replay files them (the audit of 2026-10-26 #6).
+test closemain-a-commit-failing-inside-a-replay-keeps-the-rows \
+    {a write failing its commit in the middle of a call-inbox replay leaves every row of the batch in accounts.db; the next stream's replay files them all} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::cbt_c [callstate_ready alice@example.com]
+        set cs [t storage store]
+        foreach n {1 2 3} {
+            ::tacky::callinbox::seal $cs alice@example.com \
+                [closetest_chat alice@example.com peer@example.com/phone r$n "r$n"] [clock microseconds]
+        }
+        set ::cbt_n 0
+        $::cbt_c bus subscribe ::cbt message:<New> {apply {{args} {
+            if {[incr ::cbt_n] != 2} return
+            set db [[$::cbt_c store] db]
+            $db commit_hook {expr 1}
+            catch {$::cbt_c write [j message -to peer@example.com/phone -type chat { j body -body reply }]}
+            $db commit_hook {}
+        }}}
+        $::cbt_c CallInboxReplay
+        $::cbt_c bus unsubscribe ::cbt
+        set first [list [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }] \
+            [closetest_inbox alice@example.com]]
+        # The next stream (a resume here) replays again.
+        $::cbt_c conn fire_ready 1
+        unset ::cbt_c ::cbt_n
+        list $first [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }] \
+            [closetest_inbox alice@example.com]
+    } -result {{{} 3} {r1 r2 r3} 0}
+
 test closemain-what-a-sealed-message-tells \
     {notify <Sealed> is told of a 1:1, a room's private message and a room's message with a body or an encrypted payload, and of nothing else} \
     -body {

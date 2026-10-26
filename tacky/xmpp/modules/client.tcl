@@ -543,11 +543,27 @@ snit::type tacky_client {
         if {![$store holding]} return
         if {[catch {$store settle} err]} {
             jlog error "$who: the burst's commit failed, not sent: $err"
-            set AckHeld 1
+            $self RolledBack
             return -code error -errorcode {TACKY store COMMIT} \
                 "the store could not save the message: $err"
         }
     }
+
+    # A burst's commit failed and its writes were rolled back: nothing more
+    # is acked on this stream (AckHeld), and a module that keeps in memory
+    # what it wrote in the burst (OMEMO's ratchet sessions, a Telegram
+    # secret chat's counters) reads the store again on <RolledBack>, else
+    # the redelivery meets a ratchet already past it (the audit of
+    # 2026-10-26 #6).
+    method RolledBack {} {
+        set AckHeld 1
+        if {[catch {$bus publish <RolledBack>} err]} {
+            jlog error "<RolledBack>: $err"
+        }
+    }
+
+    # Whether a burst's commit failed on this stream (AckHeld).
+    method ackHeld {} { return $AckHeld }
 
     # A message with a body or a payload of an encryption (OMEMO's, JET's
     # key transport): one whose writes must precede it.
@@ -1103,6 +1119,15 @@ snit::type tacky_client {
                     jlog error "call inbox: a kept message failed: $err" -obj $self
                 }
                 set Replaying 0
+                # A commit inside the batch (a message of ours it made, an
+                # OMEMO heartbeat: write settles the burst) failed and rolled
+                # the rows filed so far back: the batch stops here, with no
+                # done mark and no row removed, for the next connect (the
+                # audit of 2026-10-26 #6).
+                if {$AckHeld} {
+                    jlog error "call inbox: a commit inside the batch failed, kept for the next connect" -obj $self
+                    return
+                }
                 incr filed
             }
             set done [lindex $keys end]
@@ -1111,6 +1136,7 @@ snit::type tacky_client {
                 $store settle
             } err]} {
                 jlog error "call inbox: the batch's commit failed, kept for the next connect: $err" -obj $self
+                $self RolledBack
                 return
             }
             ::tacky::callinbox::remove $cs $options(-jid) $keys
@@ -1157,7 +1183,7 @@ snit::type tacky_client {
         }
         if {[catch {$store settle} err]} {
             jlog error "durable: the burst's commit failed, nothing acked on this stream: $err"
-            set AckHeld 1
+            $self RolledBack
             return
         }
         if {$AckHeld} return
