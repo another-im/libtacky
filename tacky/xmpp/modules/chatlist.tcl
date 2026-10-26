@@ -551,6 +551,10 @@ snit::type tacky_chatlist {
         # (mtproto.tcl Capable): a front end offers to start one.
         dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
             && ![catch {$client mtproto Capable $chatJid} c] && $c}]
+        # An ordinary contact with a device online that speaks the direct
+        # mode (mtproto.tcl DirectCapable): "Telegram-style secret chat".
+        dict set entry mtproto_direct_capable [expr {$direct && [string first @ $chatJid] >= 0
+            && ![catch {$client mtproto DirectCapable $chatJid} c] && $c}]
         # The show of the best resource, for the same bare JIDs a call
         # would reach; a room's occupants and a PM's nick have no dot.
         # Beside it the contact's XEP-0319 idle time, which a front end
@@ -645,8 +649,11 @@ snit::type tacky_chatlist {
     # A Telegram secret chat (mtproto.tcl) is a row of the same shape: kind
     # `mtproto`, source `mtproto`, `peer` the contact (a gateway's user, its
     # name, avatar and presence), `mtproto_state`, `mtproto_owner` (this
-    # device's resource; the chats other devices own have no row) and
-    # `mtproto_ttl`, the chat's self-destruct timer.
+    # device's resource; the chats other devices own have no row),
+    # `mtproto_ttl`, the chat's self-destruct timer, `mtproto_verified` (the
+    # user compared the key), and for a direct chat between two XMPP
+    # devices (urn:tacky:mtproto-direct:0) `mtproto_direct` and
+    # `mtproto_device`, the peer device's resource.
     method MakeSecretEntry {chatJid tail tally pins closed} {
         set private [$client privateChat $chatJid]
         set peer [jid norm [jid bare $chatJid]]
@@ -665,6 +672,9 @@ snit::type tacky_chatlist {
             dict set entry mtproto_state [dict get $st state]
             dict set entry mtproto_owner [dict get $st owner]
             dict set entry mtproto_ttl [dict get $st ttl]
+            dict set entry mtproto_direct [dict get $st direct]
+            dict set entry mtproto_device [dict get $st device]
+            dict set entry mtproto_verified [dict get $st verified]
         } else {
             set otr [$client otr entryState $chatJid]
             dict set entry otr_state [dict get $otr state]

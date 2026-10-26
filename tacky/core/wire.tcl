@@ -257,7 +257,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment_option {}
         receipt     {settled int}
         microblog_post {published int updated int links list categories list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
@@ -349,10 +349,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         stories/list            {list story}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
-        mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int}}
+        mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int direct bool verified bool}}
         mtproto/fingerprint     {dict {emoji list key_hash base64 identicon base64}}
-        mtproto/chats           {list {dict {mine bool}}}
+        mtproto/chats           {list {dict {mine bool direct bool}}}
         mtproto/set_ttl         int
+        mtproto/devices         {list {dict {}}}
+        mtproto/verify          bool
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
@@ -580,8 +582,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool}}
         notify/<Settings>       {dict {muted bool mentions bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
-        mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int}}
-        mtproto/<Request>       {dict {date int}}
+        mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool direct bool}}
+        mtproto/<Request>       {dict {date int direct bool}}
         mtproto/<Screenshot>    {dict {ids list}}
         blocking/<Changed>      {dict {list list}}
         ephemeral/<TimerChanged> {dict {seconds int}}
