@@ -12,6 +12,10 @@
 #   styling::marked_blocks text rawXml unstyled marks
 #                                 -> row_blocks with XEP-0394 marks over it
 #                                    (content::parse_markup, since 1.1.5)
+#   styling::flatten body         -> {text T entities {ENTITY ...}}: the body
+#                                    with its directives taken out and the
+#                                    styles as entities over T (since 1.1.5,
+#                                    for a gateway: Telegram's entities)
 #   styling::is_me body           -> 1 iff the body is a XEP-0245 /me action
 #   styling::me_text body name    -> the action as one line for a preview:
 #                                    "* <name> <rest>"
@@ -336,6 +340,78 @@ proc styling::marked_blocks {text rawXml unstyled marks} {
         }
     }
     return $blocks
+}
+
+# A body as a gateway sends it to a network that styles by entities
+# (content-spec.md §7.3, Telegram's MessageEntity): the text with every
+# directive character, every pre block's fences and every quote's ">" taken
+# out, and ENTITY = {type T offset O length L ?language G?} over that text,
+# offsets and lengths in code points (the gateway counts them again in
+# UTF-16): bold, italic, strikethrough and code from the spans (adjacent
+# runs of one style one entity), pre (with its language, "" for none) and
+# blockquote for blocks. A body with nothing to style is itself with none.
+proc styling::flatten {body} {
+    set text ""
+    set ents {}
+    if {[wants $body]} {
+        FlattenBlocks [parse $body] text ents
+    } else {
+        set text $body
+    }
+    # Adjacent pieces of one inline style are one entity.
+    set merged {}
+    foreach e [lsort -integer -index 3 [lsort -index 1 $ents]] {
+        set prev [lsearch -exact -index 1 [lreverse $merged] [dict get $e type]]
+        if {$prev >= 0 && [dict get $e type] in {bold italic strikethrough code}} {
+            set i [expr {[llength $merged] - 1 - $prev}]
+            set p [lindex $merged $i]
+            if {[dict get $p offset] + [dict get $p length] == [dict get $e offset]} {
+                dict incr p length [dict get $e length]
+                lset merged $i $p
+                continue
+            }
+        }
+        lappend merged $e
+    }
+    dict create text $text entities [lsort -integer -index 3 $merged]
+}
+
+proc styling::FlattenBlocks {blocks textVar entsVar} {
+    upvar $textVar text $entsVar ents
+    set first 1
+    foreach b $blocks {
+        if {!$first} { append text \n }
+        set first 0
+        switch -- [dict get $b kind] {
+            plain {
+                foreach r [dict get $b runs] {
+                    if {[dict get $r marker]} continue
+                    set start [string length $text]
+                    append text [dict get $r text]
+                    set n [string length [dict get $r text]]
+                    if {$n == 0} continue
+                    foreach s [dict get $r styles] {
+                        set t [dict get {bold bold italic italic strike strikethrough mono code} $s]
+                        lappend ents [dict create type $t offset $start length $n]
+                    }
+                }
+            }
+            pre {
+                set start [string length $text]
+                append text [dict get $b text]
+                set n [expr {[string length $text] - $start}]
+                if {$n > 0} {
+                    lappend ents [dict create type pre offset $start length $n language [dict get $b lang]]
+                }
+            }
+            quote {
+                set start [string length $text]
+                FlattenBlocks [dict get $b blocks] text ents
+                set n [expr {[string length $text] - $start}]
+                if {$n > 0} { lappend ents [dict create type blockquote offset $start length $n] }
+            }
+        }
+    }
 }
 
 # XEP-0245 The /me Command: a body whose first characters are "/me " -- the

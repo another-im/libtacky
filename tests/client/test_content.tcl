@@ -458,3 +458,16 @@ test content-last-activity-asks-and-reads \
         }]
         list [xsearch $q -get @to] [xsearch $q query -get ns] $::la
     } -result {4711@gw.example.org jabber:iq:last {{seconds 903 status {Gone fishing}} err}}
+
+test content-styling-flatten-for-a-gateway \
+    {styling::flatten takes the directives out and gives the styles as entities over the plain text} \
+    -body {
+        set f [styling::flatten "a *bold _both_* and `x`\n> quoted\n```py\ncode\n```"]
+        list [dict get $f text] [dict get $f entities]
+    } -result {{a bold both and x
+quoted
+code} {{type bold offset 2 length 9} {type italic offset 7 length 4} {type code offset 16 length 1} {type blockquote offset 18 length 6} {type pre offset 25 length 4 language py}}}
+
+test content-styling-flatten-plain \
+    {a body with no directive is itself with no entities} \
+    -body { styling::flatten "2 + 2" } -result {text {2 + 2} entities {}}
