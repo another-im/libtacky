@@ -164,6 +164,25 @@ test linkmeta-received-preview-of-a-link-not-in-the-body-is-dropped \
         dict exists [lm_last bob@example.com] link_metadata
     } -result 0
 
+test linkmeta-a-correction-that-drops-the-link-drops-the-preview \
+    {a correction whose body no longer has the previewed link shows no preview (final audit L5); one that keeps it keeps the preview} \
+    {*}$common -body {
+        lm_setup sender
+        lm_feed r6 "see https://ex.example/p" https://ex.example/p
+        set before [dict exists [lm_last bob@example.com] link_metadata]
+        $::_client conn feed [j message -type chat -id r6b -from bob@example.com/pc {
+            j body -body "see https://ex.example/p again"
+            j replace -ns urn:xmpp:message-correct:0 -id r6
+        }]
+        set kept [dict exists [lm_last bob@example.com] link_metadata]
+        $::_client conn feed [j message -type chat -id r6c -from bob@example.com/pc {
+            j body -body "see https://bank.example/login"
+            j replace -ns urn:xmpp:message-correct:0 -id r6
+        }]
+        list $before $kept [dict exists [lm_last bob@example.com] link_metadata] \
+            [dict get [lm_last bob@example.com] content body]
+    } -result {1 1 0 {see https://bank.example/login}}
+
 test linkmeta-never-keeps-and-shows-nothing \
     {under never a received preview is not kept; one kept under sender is hidden while never holds and shown again after} \
     {*}$common -body {

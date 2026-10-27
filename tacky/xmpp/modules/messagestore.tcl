@@ -3267,6 +3267,23 @@ snit::type tacky_messagestore {
                 || ($options(-client) ne ""
                     && ![catch {$options(-client) linkmeta Showing} showing] && !$showing)} {
             dict unset d link_metadata
+        } else {
+            # A preview whose url the body no longer has is stale: a
+            # correction changed the link (final audit L5). The text it
+            # is checked against is the row's as shown now, its caption's
+            # too.
+            set text "[dict getdef $d body ""]\n[dict getdef $d caption ""]"
+            if {$capRow ne ""} { append text \n [dict getdef $capRow body ""] }
+            set lm [lmap p $lm {
+                if {[catch {dict getdef $p url ""} u] || $u eq ""
+                        || [string first $u $text] < 0} continue
+                set p
+            }]
+            if {[llength $lm]} {
+                dict set d link_metadata $lm
+            } else {
+                dict unset d link_metadata
+            }
         }
         # XEP-0439 quick responses (message.tcl ParseQuick): `actions` and
         # `responses`, each absent when the row offers none, and on a
