@@ -7,9 +7,10 @@
 #   build-essential, cmake, ninja, ccache   the C and C++ halves (LibreSSL,
 #                        tacky-omemo, libdatachannel, rtc-ma, rtc-mv, the Tcl
 #                        extensions) and the bundled interpreter
-#   rustc, cargo         Rust 1.99.1 from rustup (pinned below), with the
-#                        wasm32-unknown-emscripten std and llvm-tools; the
-#                        crates claim 1.88 (rust-version)
+#   rustc, cargo         Rust 1.99.1 from rustup (pinned below) with
+#                        llvm-tools, and 1.85.1 with the
+#                        wasm32-unknown-emscripten std for the wasm floor;
+#                        the crates claim 1.85 (rust-version)
 #   tcl9.0, tcl9.0-dev   the interpreter the suites and _build/ext/ run on
 #   tdom, tcllib         tests/client/xmlpeer.tcl plays the server with tdom
 #   tk9.0, xvfb, xauth   the Tk half of rtc-mv's viewer and the Tk client's
@@ -51,16 +52,21 @@ ENV ANOTHER_IM_TCL9_INCLUDE=/usr/include/tcl9.0
 ENV ANOTHER_IM_TCL9_STUB=/usr/lib/x86_64-linux-gnu/libtclstub9.0.a
 ENV PATH=/usr/lib/ccache:$PATH
 
-# Rust: one rustup toolchain for everything (until 2026-10-28 Debian's own
-# rustc 1.85 built the native tree and a second rustup 1.85.1 the wasm one;
-# the "libtacky rust bump" of 1.2.0 took both to the current stable): the
-# host target, wasm32-unknown-emscripten for the wasm floor, and llvm-tools
-# for coverage-rust (its llvm-profdata and llvm-cov are this rustc's LLVM;
-# Debian's llvm-19 cannot read a newer rustc's profiles). The toolchain's
-# bin/ is on PATH directly, so no rustup proxy needs a CARGO_HOME of its
-# own (docker/in-image.sh points CARGO_HOME under the build tree). The wasm
-# build is still handed its cargo and rustc by name, now the same ones.
+# Rust from rustup (until 2026-10-28 Debian's own rustc 1.85 built the native
+# tree; the "libtacky rust bump" of 1.2.0 took it to the current stable):
+# RUST_VERSION for everything native, with llvm-tools for coverage-rust (its
+# llvm-profdata and llvm-cov are this rustc's LLVM; Debian's llvm-19 cannot
+# read a newer rustc's profiles), its bin/ on PATH directly so no rustup
+# proxy needs a CARGO_HOME of its own (docker/in-image.sh points CARGO_HOME
+# under the build tree). The wasm build keeps RUST_WASM_VERSION, the newest
+# Rust known to link with this Debian emscripten (3.1.69, binaryen 120):
+# 1.88's and 1.99.1's emscripten std use wasm exceptions, which this pair
+# cannot link (emcc hands wasm-opt --enable-bulk-memory-opt, which it does
+# not know), and 1.90's refuses -C panic=abort (tried 2026-10-28). It is the version
+# anotherim-js's web image builds the worker's archive with, and the reason
+# the crates claim rust-version 1.85; it is handed to the wasm build by name.
 ARG RUST_VERSION=1.99.1
+ARG RUST_WASM_VERSION=1.85.1
 ENV RUSTUP_HOME=/opt/rust/rustup
 # rustup-init itself pinned by version and checksum, as common.Dockerfile
 # pins it (until 2026-09-29 this ran https://sh.rustup.rs, whatever it served
@@ -73,15 +79,16 @@ RUN curl -fsSL -o /tmp/rustup-init \
     && chmod +x /tmp/rustup-init \
     && CARGO_HOME=/opt/rust/cargo RUSTUP_INIT_SKIP_PATH_CHECK=yes \
        /tmp/rustup-init -y --no-modify-path \
-        --profile minimal --default-toolchain ${RUST_VERSION} \
-        --target wasm32-unknown-emscripten --component llvm-tools \
+        --profile minimal --default-toolchain ${RUST_VERSION} --component llvm-tools \
+    && CARGO_HOME=/opt/rust/cargo /opt/rust/cargo/bin/rustup toolchain install ${RUST_WASM_VERSION} \
+        --profile minimal --target wasm32-unknown-emscripten \
     && rm -f /tmp/rustup-init \
     && rm -rf /opt/rust/cargo/registry /opt/rust/cargo/git \
     && chmod -R a+rX /opt/rust
 ENV PATH=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin:$PATH
 ENV ANOTHER_IM_RUST_LLVM_BIN=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin
-ENV ANOTHER_IM_WASM_CARGO=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin/cargo
-ENV ANOTHER_IM_WASM_RUSTC=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin/rustc
+ENV ANOTHER_IM_WASM_CARGO=/opt/rust/rustup/toolchains/${RUST_WASM_VERSION}-x86_64-unknown-linux-gnu/bin/cargo
+ENV ANOTHER_IM_WASM_RUSTC=/opt/rust/rustup/toolchains/${RUST_WASM_VERSION}-x86_64-unknown-linux-gnu/bin/rustc
 
 # Debian's emscripten config freezes its cache (a read-only prebuilt sysroot
 # with no ports); the same config with the freeze off, EM_CACHE pointed at a
