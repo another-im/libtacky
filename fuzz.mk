@@ -18,8 +18,10 @@
 #
 # The toolchain is the image's and nothing is fetched: clang-19 with
 # compiler-rt (libFuzzer, ASan, UBSan, TSan: docker/linux.Dockerfile's
-# libclang-rt-19-dev), and Debian's stable rustc 1.85 (LLVM 19, the same as
-# the clang), which has no -Zsanitizer and no cargo-fuzz. So a Rust target is
+# libclang-rt-19-dev), and the image's stable rustc (1.99.1 since 1.2.0; a
+# newer LLVM than the clang's, which SanitizerCoverage's callbacks into
+# libFuzzer do not mind; until then Debian's 1.85, LLVM 19), which has no
+# -Zsanitizer and no cargo-fuzz. So a Rust target is
 # a staticlib of its crate's fuzz/ package exporting `tacky_fuzz_<target>`,
 # instrumented by SanitizerCoverage through LLVM's own flags
 # (FUZZ_RUSTFLAGS: what cargo-fuzz passes, without its nightly-only

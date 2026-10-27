@@ -78,9 +78,9 @@ RUN curl -fsSL -o /tmp/tcl.tar.gz \
 # world-readable and the binaries on PATH; docker/run.sh points CARGO_HOME
 # under the build tree for the registry, since the container runs as the
 # invoking user.
-ARG RUSTUP_VERSION=1.29.1
-ARG RUSTUP_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
-ARG RUST_VERSION=1.98.1
+ARG RUSTUP_VERSION=1.29.2
+ARG RUSTUP_SHA256=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4
+ARG RUST_VERSION=1.99.1
 ENV RUSTUP_HOME=/opt/rustup
 RUN curl -fsSL -o /tmp/rustup-init \
         https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init \
