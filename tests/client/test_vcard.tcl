@@ -29,7 +29,7 @@ proc own_vcard_result {iq children} {
 
 test vcard-get-before-fetch {get is empty and unfetched before the server answers} \
     {*}$vcard_common \
-    -body { c vcard get } -result {fn {} given {} family {} nickname {} email {} tel {} url {} org {} orgunit {} title {} role {} bday {} desc {} fetched 0}
+    -body { c vcard get } -result {fn {} given {} family {} nickname {} org {} orgunit {} title {} role {} bday {} desc {} tz {} pronouns {} street {} locality {} region {} postcode {} country {} email {} tel {} urls {} impp {} url {} source {} jid user@test.example.com fetched 0 updated 0 access {}}
 
 test vcard-setname-fetches-then-publishes {set_name fetches the vCard first, then publishes FN, N and NICKNAME beside what was there} \
     {*}$vcard_common \

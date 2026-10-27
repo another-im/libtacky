@@ -231,7 +231,8 @@ namespace eval ::tacky::core::wire {
             clear get list set
         }
         vcard {
-            clear_name clear_photo fetch get nick set_fields set_name set_nick
+            clear_name clear_photo fetch get nick set set_fields set_name
+            set_nick
         }
         video {
             enumerate_cameras get_preferred_camera set_preferred_camera
@@ -713,6 +714,7 @@ namespace eval ::tacky::core::wire {
         vcard/fetch {acc jid}
         vcard/get {acc}
         vcard/nick {acc}
+        vcard/set {acc}
         vcard/set_fields {acc}
         vcard/set_name {acc}
         vcard/set_nick {acc nick}
@@ -868,6 +870,8 @@ namespace eval ::tacky::core::wire {
         stories/publish {expires int}
         tags/set {filter dict}
         tune/set {length int rating int}
+        vcard/get {cached bool}
+        vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
     }

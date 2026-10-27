@@ -651,6 +651,8 @@ snit::type tacky_presence {
                     && ($bare eq [jid norm [jid bare [$client cget -jid]]]
                         || [$client roster subscription -jid $bare] in {to from both})} {
                 $client avatar OnVCardPresence $bare $stanza
+                # A moved hash: a profile held from vcard-temp is asked again.
+                $client vcard PhotoHash $bare $stanza
             }
         }
 

@@ -1,5 +1,36 @@
 if 0 {
-    tacky_vcard - manages vcard-temp for the user's own identity.
+    tacky_vcard - profiles: XEP-0292 vCard4 over PEP and XEP-0054
+    vcard-temp, read and written as one profile (since 1.1.7), and our own
+    vcard-temp identity (name, nick, photo) as before.
+
+    The profile (docs/modules/vcard.md has the field mapping and the
+    rules; ::tacky::vcardmap below is the mapping):
+        tacky vcard get -acc $acc ?-jid $jid? ?-cached 0|1?
+            No -jid: our own profile as held, no request (the reply keeps
+            every field it had before 1.1.7, `fetched` among them). A JID
+            (ours included): its vCard4 item (PEP node urn:xmpp:vcard4, at
+            most one item) and its vcard-temp asked at once, stored and
+            merged: vCard4 wins whole when there is an item, vcard-temp
+            filling only the name fields it lacks; no item, vcard-temp is
+            the profile. -cached 1 answers the stored one, nothing sent.
+        tacky vcard set -acc $acc ?-fn ..? ?-email {..}? ... ?-access contacts|public?
+            Replace the fields given on both cards and publish: the vCard4
+            item first (access_model presence or open), then vcard-temp as
+            its mirror -- whole when public, FN, N and NICKNAME alone when
+            contacts -- unless the server converts (XEP-0398). Every field
+            not given, and every element not mapped, is kept.
+        tacky listen vcard <Changed> -acc ... -jid $bare
+            A profile we hold changed: a vCard4 event (urn:xmpp:vcard4+notify
+            is in our caps), a `get` that found it different, our own
+            `set`, or a contact's vcard-temp asked again after its
+            presence's XEP-0153 photo hash moved.
+    Stored per account in pep_items (publisher, node urn:xmpp:vcard4 or
+    vcard-temp, item `current`; our own access choice as item `access`),
+    slimmed of PHOTO and other binary properties.
+
+    The vcard-temp methods below predate the profile and still work on
+    vcard-temp; set_name, set_nick and set_fields carry their change into
+    our vCard4 item too when there is one.
 
     Fetches the vCard on connect, caches it, and allows reading/updating
     the NICKNAME field.
@@ -51,6 +82,656 @@ if 0 {
         tacky listen vcard <Update> -acc ...
 }
 
+# -- the profile: XEP-0292 vCard4 and XEP-0054 vcard-temp, one shape --------
+#
+# ::tacky::vcardmap holds the pure half of the module: no client, no store.
+# A profile is a dict of the fields below, every one present, the text ones
+# "" and the list ones {} when the card lacks them (docs/modules/vcard.md
+# has the mapping table this code is):
+#
+#   field     vCard4 (urn:ietf:params:xml:ns:vcard-4.0)   vcard-temp
+#   fn        fn/text                                     FN
+#   given     n/given                                     N/GIVEN
+#   family    n/surname                                   N/FAMILY
+#   nickname  nickname/text                               NICKNAME
+#   email     email/text, each                            EMAIL/USERID, each
+#   tel       tel/uri (tel:) or tel/text, each            TEL/NUMBER, each
+#   urls      url/uri, each                               URL, each
+#   impp      impp/uri, each                              JABBERID (xmpp: only)
+#   org       org/text[1]                                 ORG/ORGNAME
+#   orgunit   org/text[2..]                               ORG/ORGUNIT
+#   title     title/text                                  TITLE
+#   role      role/text                                   ROLE
+#   bday      bday/date (or date-and-or-time, text)       BDAY
+#   desc      note/text                                   DESC
+#   tz        tz/text, tz/utc-offset or tz/uri            TZ
+#   pronouns  pronouns/text (RFC 9554)                    -- (none)
+#   street    adr/street                                  ADR/STREET
+#   locality  adr/locality                                ADR/LOCALITY
+#   region    adr/region                                  ADR/REGION
+#   postcode  adr/code                                    ADR/PCODE
+#   country   adr/country                                 ADR/CTRY
+#
+# plus `url`, the first of urls, which the profile carried alone before
+# 1.1.7. Writing replaces only the elements of the fields given: every
+# other element of either card (PHOTO, a property this table lacks, an
+# extension of anyone's) is kept as it was, and an EMAIL, TEL, URL or IMPP
+# whose value stays keeps its element whole, parameters and TYPE flags
+# with it.
+
+namespace eval ::tacky::vcardmap {
+    variable NS4 urn:ietf:params:xml:ns:vcard-4.0
+    variable NODE urn:xmpp:vcard4
+    # The text fields, then the list ones.
+    variable TEXT {fn given family nickname org orgunit title role bday desc
+        tz pronouns street locality region postcode country}
+    variable LISTS {email tel urls impp}
+    # The fields only the address holds, in vCard4's order of them.
+    variable ADR {street locality region postcode country}
+    # A peer's card is shown, not stored whole: a text field is cut at
+    # MaxText characters (desc at MaxNote) and a list at MaxList entries.
+    variable MaxText 1024
+    variable MaxNote 8192
+    variable MaxList 20
+    # A text-valued vCard4 property: the first of these children holds it.
+    variable VALUE_TAGS {text uri date date-time date-and-or-time timestamp
+        utc-offset language-tag integer float boolean}
+    # What a stored copy leaves out: the photo is the avatar module's, and
+    # nothing binary is kept twice.
+    variable BULKY4 {photo logo sound key}
+    variable BULKY_TEMP {PHOTO LOGO SOUND KEY}
+}
+
+# An empty profile: every field, none filled.
+proc ::tacky::vcardmap::empty {} {
+    variable TEXT
+    variable LISTS
+    set p {}
+    foreach f $TEXT { dict set p $f "" }
+    foreach f $LISTS { dict set p $f {} }
+    dict set p url ""
+    return $p
+}
+
+# A node of the shape `j` builds, for the procs below that build without it.
+proc ::tacky::vcardmap::Node {tag {body ""} {children {}} {ns ""}} {
+    dict create tag $tag body $body tail "" children $children ns $ns attrs {}
+}
+
+# One line of text from a peer: controls and the invisible format
+# characters that could reverse or hide what a profile shows taken out
+# (tacky_nick CleanCarried's set), cut at $max. A note keeps its newlines.
+proc ::tacky::vcardmap::Clean {value {max ""} {multiline 0}} {
+    variable MaxText
+    if {$max eq ""} { set max $MaxText }
+    if {$multiline} {
+        set value [string map {\r\n \n \r \n} $value]
+        set value [regsub -all {[\x00-\x09\x0b-\x1f\x7f-\x9f]+} $value " "]
+    } else {
+        set value [regsub -all {[\x00-\x1f\x7f-\x9f]+} $value " "]
+    }
+    set value [regsub -all {[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]+} $value ""]
+    string range [string trim $value] 0 [expr {$max - 1}]
+}
+
+# The first value child's text of a vCard4 property ("" for none).
+proc ::tacky::vcardmap::Value4 {prop} {
+    variable VALUE_TAGS
+    foreach c [dict get $prop children] {
+        if {[dict get $c tag] in $VALUE_TAGS} { return [string trim [dict get $c body]] }
+    }
+    # A property written with its value as its own text.
+    string trim [dict get $prop body]
+}
+
+# Every value child's text of a vCard4 property, in order.
+proc ::tacky::vcardmap::Values4 {prop tag} {
+    set out {}
+    foreach c [dict get $prop children] {
+        if {[dict get $c tag] eq $tag} { lappend out [string trim [dict get $c body]] }
+    }
+    return $out
+}
+
+# The children of $node whose tag is $tag.
+proc ::tacky::vcardmap::Kids {node tag} {
+    set out {}
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] eq $tag} { lappend out $c }
+    }
+    return $out
+}
+
+# The body of $node's first $tag child ("" for none).
+proc ::tacky::vcardmap::Body {node tag} {
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] eq $tag} { return [string trim [dict get $c body]] }
+    }
+    return ""
+}
+
+# A tel's value as shown: a tel: URI's number, or its text.
+proc ::tacky::vcardmap::TelOf {prop} {
+    set v [Value4 $prop]
+    if {[string match -nocase tel:* $v]} {
+        set v [string range $v 4 end]
+        # A tel: URI's parameters (;ext=, ;phone-context=) are not the number.
+        set v [lindex [split $v ";"] 0]
+    }
+    return $v
+}
+
+# Bound and clean a profile read off a peer's card.
+proc ::tacky::vcardmap::Bound {p} {
+    variable TEXT
+    variable LISTS
+    variable MaxNote
+    variable MaxList
+    foreach f $TEXT {
+        if {$f eq "desc"} {
+            dict set p $f [Clean [dict get $p $f] $MaxNote 1]
+        } else {
+            dict set p $f [Clean [dict get $p $f]]
+        }
+    }
+    foreach f $LISTS {
+        set vs {}
+        foreach v [dict get $p $f] {
+            set v [Clean $v]
+            if {$v eq "" || $v in $vs} continue
+            lappend vs $v
+            if {[llength $vs] >= $MaxList} break
+        }
+        dict set p $f $vs
+    }
+    dict set p url [lindex [dict get $p urls] 0]
+    return $p
+}
+
+# The profile a vCard4 <vcard/> holds ("" reads empty).
+proc ::tacky::vcardmap::parse4 {vcard} {
+    variable ADR
+    set p [empty]
+    if {$vcard eq ""} { return $p }
+    set fn [lindex [Kids $vcard fn] 0]
+    if {$fn ne ""} { dict set p fn [Value4 $fn] }
+    set n [lindex [Kids $vcard n] 0]
+    if {$n ne ""} {
+        dict set p given [join [lsearch -all -inline -not [Values4 $n given] ""] " "]
+        dict set p family [join [lsearch -all -inline -not [Values4 $n surname] ""] " "]
+    }
+    set nick [lindex [Kids $vcard nickname] 0]
+    if {$nick ne ""} { dict set p nickname [Value4 $nick] }
+    foreach {field tag} {email email urls url impp impp} {
+        set vs {}
+        foreach prop [Kids $vcard $tag] { lappend vs [Value4 $prop] }
+        dict set p $field $vs
+    }
+    # An email written as a mailto: URI (Gajim and the RFC write text).
+    dict set p email [lmap v [dict get $p email] {
+        expr {[string match -nocase mailto:* $v] ? [string range $v 7 end] : $v}
+    }]
+    dict set p tel [lmap prop [Kids $vcard tel] { TelOf $prop }]
+    set org [lindex [Kids $vcard org] 0]
+    if {$org ne ""} {
+        set parts [Values4 $org text]
+        if {![llength $parts]} { set parts [list [Value4 $org]] }
+        dict set p org [lindex $parts 0]
+        dict set p orgunit [join [lsearch -all -inline -not [lrange $parts 1 end] ""] ", "]
+    }
+    foreach {field tag} {title title role role bday bday desc note tz tz pronouns pronouns} {
+        set prop [lindex [Kids $vcard $tag] 0]
+        if {$prop ne ""} { dict set p $field [Value4 $prop] }
+    }
+    set adr [lindex [Kids $vcard adr] 0]
+    if {$adr ne ""} {
+        foreach field $ADR tag {street locality region code country} {
+            dict set p $field [join [lsearch -all -inline -not [Values4 $adr $tag] ""] ", "]
+        }
+    }
+    Bound $p
+}
+
+# The profile a vcard-temp <vCard/> holds ("" reads empty).
+proc ::tacky::vcardmap::parseTemp {vcard} {
+    set p [empty]
+    if {$vcard eq ""} { return $p }
+    dict set p fn [Body $vcard FN]
+    set n [lindex [Kids $vcard N] 0]
+    if {$n ne ""} {
+        dict set p given [Body $n GIVEN]
+        dict set p family [Body $n FAMILY]
+    }
+    dict set p nickname [Body $vcard NICKNAME]
+    dict set p email [lmap e [Kids $vcard EMAIL] { Body $e USERID }]
+    dict set p tel [lmap t [Kids $vcard TEL] { Body $t NUMBER }]
+    dict set p urls [lmap u [Kids $vcard URL] { string trim [dict get $u body] }]
+    set impp {}
+    foreach jj [Kids $vcard JABBERID] {
+        set v [string trim [dict get $jj body]]
+        if {$v ne ""} { lappend impp xmpp:$v }
+    }
+    dict set p impp $impp
+    set org [lindex [Kids $vcard ORG] 0]
+    if {$org ne ""} {
+        dict set p org [Body $org ORGNAME]
+        dict set p orgunit [join [lsearch -all -inline -not \
+            [lmap u [Kids $org ORGUNIT] { string trim [dict get $u body] }] ""] ", "]
+    }
+    foreach {field tag} {title TITLE role ROLE bday BDAY desc DESC tz TZ} {
+        dict set p $field [Body $vcard $tag]
+    }
+    set adr [lindex [Kids $vcard ADR] 0]
+    if {$adr ne ""} {
+        foreach field {street locality region postcode country} \
+                tag {STREET LOCALITY REGION PCODE CTRY} {
+            dict set p $field [Body $adr $tag]
+        }
+    }
+    Bound $p
+}
+
+# One profile out of both cards. A vCard4 item, when there is one, is the
+# person's profile as they last wrote it: every field comes from it, and
+# vcard-temp fills only the name fields it leaves empty (a vcard-temp copy
+# is often older, and one written under "contacts only" holds the name
+# alone). With no vCard4 item vcard-temp is the profile. Answers the
+# profile with `source` vcard4, vcardtemp or "" (neither card exists).
+proc ::tacky::vcardmap::merge {v4 temp} {
+    if {$v4 ne ""} {
+        set p [parse4 $v4]
+        set t [parseTemp $temp]
+        foreach f {fn given family nickname} {
+            if {[dict get $p $f] eq ""} { dict set p $f [dict get $t $f] }
+        }
+        dict set p source vcard4
+        return $p
+    }
+    set p [parseTemp $temp]
+    dict set p source [expr {$temp ne "" ? "vcardtemp" : ""}]
+    return $p
+}
+
+# The fields a `set` names, normalised: text trimmed, lists of trimmed
+# non-empty values with duplicates dropped; `url` alone is the one-entry
+# urls list it was before 1.1.7.
+proc ::tacky::vcardmap::Changes {given} {
+    variable TEXT
+    variable LISTS
+    set out {}
+    if {[dict exists $given url] && ![dict exists $given urls]} {
+        dict set given urls [list [dict get $given url]]
+    }
+    dict unset given url
+    foreach {f v} $given {
+        if {$f in $TEXT} {
+            if {$f eq "desc"} {
+                dict set out $f [string trim [string map {\r\n \n} $v]]
+            } else {
+                dict set out $f [string trim $v]
+            }
+        } elseif {$f in $LISTS} {
+            set vs {}
+            foreach x $v {
+                set x [string trim $x]
+                if {$x ne "" && $x ni $vs} { lappend vs $x }
+            }
+            dict set out $f $vs
+        }
+    }
+    return $out
+}
+
+# -- writing vCard4 --------------------------------------------------------
+
+# A text property: <tag><text>v</text></tag>.
+proc ::tacky::vcardmap::Text4 {tag value {valueTag text}} {
+    Node $tag "" [list [Node $valueTag $value]]
+}
+
+# BDAY: a date when it is one (YYYY-MM-DD, --MM-DD, YYYYMMDD), else text.
+proc ::tacky::vcardmap::Bday4 {value} {
+    if {[regexp {^(\d{4}-\d{2}-\d{2}|--\d{2}-?\d{2}|\d{8}|\d{4}-\d{2}|\d{4})$} $value]} {
+        return [Text4 bday $value date]
+    }
+    Text4 bday $value text
+}
+
+# TZ: an offset as utc-offset (RFC 6351 asks for +hhmm), a name as text.
+proc ::tacky::vcardmap::Tz4 {value} {
+    if {[regexp {^([+-])(\d{2}):?(\d{2})$} $value -> s h m]} {
+        return [Text4 tz $s$h$m utc-offset]
+    }
+    Text4 tz $value text
+}
+
+# TEL: a tel: URI when the number is one (digits, +, and the visual
+# separators RFC 3966 allows), else the number as text.
+proc ::tacky::vcardmap::Tel4 {value} {
+    if {[regexp {^\+?[0-9][0-9().-]*$} $value]} {
+        return [Text4 tel tel:$value uri]
+    }
+    Text4 tel $value text
+}
+
+# The new element of one value of a list field.
+proc ::tacky::vcardmap::ListElem4 {field value} {
+    switch -- $field {
+        email { Text4 email $value }
+        tel   { Tel4 $value }
+        urls  { Text4 url $value uri }
+        impp  { Text4 impp $value uri }
+    }
+}
+
+# The value one element of a list field holds, as the profile has it.
+proc ::tacky::vcardmap::ListValue4 {field prop} {
+    if {$field eq "tel"} { return [TelOf $prop] }
+    Value4 $prop
+}
+
+# Replace the elements of one list field: kept whole when their value
+# stays, new ones added, all where the first of them stood.
+proc ::tacky::vcardmap::ReplaceList4 {children field values} {
+    set tag [dict get {email email tel tel urls url impp impp} $field]
+    set old {}
+    set at -1
+    set rest {}
+    foreach c $children {
+        if {[dict get $c tag] eq $tag} {
+            if {$at < 0} { set at [llength $rest] }
+            set v [ListValue4 $field $c]
+            if {![dict exists $old $v]} { dict set old $v $c }
+            continue
+        }
+        lappend rest $c
+    }
+    set new {}
+    foreach v $values {
+        if {[dict exists $old $v]} {
+            lappend new [dict get $old $v]
+        } else {
+            lappend new [ListElem4 $field $v]
+        }
+    }
+    if {$at < 0} { set at [llength $rest] }
+    linsert $rest $at {*}$new
+}
+
+# Replace every $tag property with $new ("" drops them), where the first
+# stood (at the end when there was none).
+proc ::tacky::vcardmap::ReplaceProp {children tag new} {
+    set out {}
+    set done 0
+    foreach c $children {
+        if {[dict get $c tag] eq $tag} {
+            if {!$done && $new ne ""} { lappend out $new }
+            set done 1
+            continue
+        }
+        lappend out $c
+    }
+    if {!$done && $new ne ""} { lappend out $new }
+    return $out
+}
+
+# Replace the first $tag property with $new ("" drops it), the others of
+# its kind (a second address, a second organisation) kept.
+proc ::tacky::vcardmap::ReplaceFirst {children tag new} {
+    set out {}
+    set done 0
+    foreach c $children {
+        if {!$done && [dict get $c tag] eq $tag} {
+            if {$new ne ""} { lappend out $new }
+            set done 1
+            continue
+        }
+        lappend out $c
+    }
+    if {!$done && $new ne ""} { lappend out $new }
+    return $out
+}
+
+# Set the text of $prop's $tag children to the one $value, keeping the
+# rest of $prop (its parameters, the other components).
+proc ::tacky::vcardmap::SetComponent {prop tag value} {
+    set kids {}
+    set done 0
+    foreach c [dict get $prop children] {
+        if {[dict get $c tag] eq $tag} {
+            if {!$done} { lappend kids [dict replace $c body $value children {}] }
+            set done 1
+            continue
+        }
+        lappend kids $c
+    }
+    if {!$done} { lappend kids [Node $tag $value] }
+    dict set prop children $kids
+}
+
+# A vCard4 <vcard/> with $changes (field -> value, as Changes answers)
+# applied to $vcard ("" for a new one).
+proc ::tacky::vcardmap::apply4 {vcard changes} {
+    variable NS4
+    variable ADR
+    if {$vcard eq ""} { set vcard [Node vcard "" {} $NS4] }
+    set old [parse4 $vcard]
+    set kids [dict get $vcard children]
+    # The name: <n> edited in place, made with all five components.
+    if {[dict exists $changes given] || [dict exists $changes family]} {
+        set given [dict getdef $changes given [dict get $old given]]
+        set family [dict getdef $changes family [dict get $old family]]
+        set n [lindex [Kids $vcard n] 0]
+        if {$n eq ""} {
+            set n [Node n "" [list [Node surname] [Node given] [Node additional] \
+                [Node prefix] [Node suffix]]]
+        }
+        set n [SetComponent $n surname $family]
+        set n [SetComponent $n given $given]
+        set empty 1
+        foreach c [dict get $n children] {
+            if {[string trim [dict get $c body]] ne ""} { set empty 0 }
+        }
+        set kids [ReplaceProp $kids n [expr {$empty ? "" : $n}]]
+    }
+    foreach {field tag} {fn fn nickname nickname title title role role desc note
+            pronouns pronouns} {
+        if {![dict exists $changes $field]} continue
+        set v [dict get $changes $field]
+        set kids [ReplaceProp $kids $tag [expr {$v eq "" ? "" : [Text4 $tag $v]}]]
+    }
+    if {[dict exists $changes bday]} {
+        set v [dict get $changes bday]
+        set kids [ReplaceProp $kids bday [expr {$v eq "" ? "" : [Bday4 $v]}]]
+    }
+    if {[dict exists $changes tz]} {
+        set v [dict get $changes tz]
+        set kids [ReplaceProp $kids tz [expr {$v eq "" ? "" : [Tz4 $v]}]]
+    }
+    if {[dict exists $changes org] || [dict exists $changes orgunit]} {
+        set org [dict getdef $changes org [dict get $old org]]
+        set unit [dict getdef $changes orgunit [dict get $old orgunit]]
+        set new ""
+        if {$org ne "" || $unit ne ""} {
+            set parts [list [Node text $org]]
+            if {$unit ne ""} { lappend parts [Node text $unit] }
+            set prev [lindex [Kids $vcard org] 0]
+            set new [Node org "" [concat [Kids [expr {$prev eq "" ? [Node org] : $prev}] parameters] $parts]]
+        }
+        set kids [ReplaceFirst $kids org $new]
+    }
+    foreach field {email tel urls impp} {
+        if {[dict exists $changes $field]} {
+            set kids [ReplaceList4 $kids $field [dict get $changes $field]]
+        }
+    }
+    set adrChanged 0
+    foreach f $ADR { if {[dict exists $changes $f]} { set adrChanged 1 } }
+    if {$adrChanged} {
+        set adr [lindex [Kids $vcard adr] 0]
+        if {$adr eq ""} {
+            set adr [Node adr "" [lmap t {pobox ext street locality region code country} { Node $t }]]
+        }
+        foreach f $ADR tag {street locality region code country} {
+            if {[dict exists $changes $f]} {
+                set adr [SetComponent $adr $tag [dict get $changes $f]]
+            }
+        }
+        set empty 1
+        foreach c [dict get $adr children] {
+            if {[dict get $c tag] ne "parameters" && [string trim [dict get $c body]] ne ""} { set empty 0 }
+        }
+        set kids [ReplaceFirst $kids adr [expr {$empty ? "" : $adr}]]
+    }
+    dict set vcard children $kids
+    return $vcard
+}
+
+# -- writing vcard-temp ----------------------------------------------------
+
+# The vcard-temp elements a profile field is written to, the name ones
+# first: what "contacts only" leaves out of the public copy is every
+# element this module writes but FN, N and NICKNAME.
+namespace eval ::tacky::vcardmap {
+    variable TEMP_PRIVATE {EMAIL TEL URL JABBERID ORG TITLE ROLE BDAY DESC TZ ADR}
+}
+
+# Set or drop a text element of vcard-temp (one at $tag, or $tag's $sub).
+proc ::tacky::vcardmap::TempText {children tag sub value} {
+    set out {}
+    set done 0
+    foreach c $children {
+        if {[dict get $c tag] ne $tag} { lappend out $c; continue }
+        if {$sub eq ""} {
+            if {$value ne "" && !$done} { lappend out [dict replace $c body $value children {}] }
+            set done 1
+            continue
+        }
+        if {$value eq ""} {
+            dict set c children [lmap k [dict get $c children] {
+                if {[dict get $k tag] eq $sub} continue
+                set k
+            }]
+        } else {
+            set c [SetComponent $c $sub $value]
+        }
+        set done 1
+        set content 0
+        foreach k [dict get $c children] {
+            if {[string trim [dict get $k body]] ne "" || [llength [dict get $k children]]} { set content 1 }
+        }
+        if {$content} { lappend out $c }
+    }
+    if {!$done && $value ne ""} {
+        if {$sub eq ""} {
+            lappend out [Node $tag $value]
+        } else {
+            lappend out [Node $tag "" [list [Node $sub $value]]]
+        }
+    }
+    return $out
+}
+
+# Replace the vcard-temp elements of a list field.
+proc ::tacky::vcardmap::TempList {children field values} {
+    switch -- $field {
+        email { set tag EMAIL; set inner USERID; set flag INTERNET }
+        tel   { set tag TEL; set inner NUMBER; set flag VOICE }
+        urls  { set tag URL; set inner ""; set flag "" }
+        impp  {
+            set tag JABBERID; set inner ""; set flag ""
+            # Only an xmpp: address has a vcard-temp element.
+            set values [lmap v $values {
+                if {![string match -nocase xmpp:* $v]} continue
+                string range $v 5 end
+            }]
+            set values [lrange $values 0 0]
+        }
+    }
+    set old {}
+    set at -1
+    set rest {}
+    foreach c $children {
+        if {[dict get $c tag] eq $tag} {
+            if {$at < 0} { set at [llength $rest] }
+            set v [expr {$inner eq "" ? [string trim [dict get $c body]] : [Body $c $inner]}]
+            if {![dict exists $old $v]} { dict set old $v $c }
+            continue
+        }
+        lappend rest $c
+    }
+    set new {}
+    foreach v $values {
+        if {[dict exists $old $v]} {
+            lappend new [dict get $old $v]
+        } elseif {$inner eq ""} {
+            lappend new [Node $tag $v]
+        } else {
+            lappend new [Node $tag "" [list [Node $flag] [Node $inner $v]]]
+        }
+    }
+    if {$at < 0} { set at [llength $rest] }
+    linsert $rest $at {*}$new
+}
+
+# A vcard-temp <vCard/> with $changes applied to $vcard ("" for a new one).
+# $access contacts leaves only FN, N and NICKNAME of the fields this module
+# writes (every one of TEMP_PRIVATE goes, given or not), since a vcard-temp
+# copy is anyone's to read; public writes them all.
+proc ::tacky::vcardmap::applyTemp {vcard changes access} {
+    variable TEMP_PRIVATE
+    if {$vcard eq ""} { set vcard [Node vCard "" {} vcard-temp] }
+    set kids [dict get $vcard children]
+    if {[dict exists $changes fn]} {
+        set kids [TempText $kids FN "" [dict get $changes fn]]
+    }
+    foreach {field sub} {given GIVEN family FAMILY} {
+        if {[dict exists $changes $field]} {
+            set kids [TempText $kids N $sub [dict get $changes $field]]
+        }
+    }
+    if {[dict exists $changes nickname]} {
+        set kids [TempText $kids NICKNAME "" [dict get $changes nickname]]
+    }
+    if {$access eq "contacts"} {
+        set kids [lmap c $kids {
+            if {[dict get $c tag] in $TEMP_PRIVATE} continue
+            set c
+        }]
+        dict set vcard children $kids
+        return $vcard
+    }
+    foreach {field tag sub} {org ORG ORGNAME orgunit ORG ORGUNIT title TITLE ""
+            role ROLE "" bday BDAY "" desc DESC "" tz TZ ""
+            street ADR STREET locality ADR LOCALITY region ADR REGION
+            postcode ADR PCODE country ADR CTRY} {
+        if {[dict exists $changes $field]} {
+            set kids [TempText $kids $tag $sub [dict get $changes $field]]
+        }
+    }
+    foreach field {email tel urls impp} {
+        if {[dict exists $changes $field]} {
+            set kids [TempList $kids $field [dict get $changes $field]]
+        }
+    }
+    dict set vcard children $kids
+    return $vcard
+}
+
+# A card as it is stored: the photo and every other binary property left
+# out (the avatar module keeps the picture).
+proc ::tacky::vcardmap::slim {vcard} {
+    variable BULKY4
+    variable BULKY_TEMP
+    if {$vcard eq ""} { return "" }
+    set drop [concat $BULKY4 $BULKY_TEMP]
+    dict set vcard children [lmap c [dict get $vcard children] {
+        if {[dict get $c tag] in $drop} continue
+        set c
+    }]
+    return $vcard
+}
+
 package require sha1
 
 snit::type tacky_vcard {
@@ -58,17 +739,48 @@ snit::type tacky_vcard {
     variable client
     variable CachedVCard ""
 
+    # XEP-0292: our own <vcard/> as the server holds it ("" for none) and
+    # whether it has been read (or written) this session.
+    variable OwnV4 ""
+    variable OwnV4Known 0
+    # bare JID -> the XEP-0153 photo hash its presence last carried
+    # (PhotoHash), at most MaxHashes of them.
+    variable PhotoHashes {}
+    # token -> {jid whats outcomes command onerror} of a `get` in flight.
+    variable Refreshing
+    variable Seq 0
+
+    typevariable NODE4 urn:xmpp:vcard4
+    typevariable NS4 urn:ietf:params:xml:ns:vcard-4.0
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
+    typevariable CONVERSION urn:xmpp:pep-vcard-conversion:0
+    typevariable MaxHashes 512
+    # An error that says the card is not there, or not ours to read: what
+    # the person shows us is nothing, which is an answer, not a failure.
+    typevariable NONE_CONDITIONS {item-not-found service-unavailable
+        feature-not-implemented forbidden not-authorized not-allowed
+        presence-subscription-required registration-required
+        subscription-required recipient-unavailable bad-request}
+
     option -client -readonly yes
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        array set Refreshing {}
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
+        # A stranger's card is not taken from an event (pubsub.tcl
+        # -contacts); `get` asks anyone's.
+        $client pubsub handler $NODE4 -contacts [mymethod OnV4Event]
+        $client caps addFeature ${NODE4}+notify
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
+        catch {$client pubsub unhandler $NODE4}
     }
 
     method OnReady {args} {
@@ -77,6 +789,9 @@ snit::type tacky_vcard {
 
     method OnDisconnect {args} {
         set CachedVCard ""
+        set OwnV4 ""
+        set OwnV4Known 0
+        set PhotoHashes {}
     }
 
     # Return cached nickname.
@@ -116,7 +831,14 @@ snit::type tacky_vcard {
 
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnPublishResult $command $onerror]
+            -command [mymethod OnNickResult $nick $command $onerror]
+    }
+
+    method OnNickResult {nick command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} {
+            $self MirrorV4 [list nickname $nick]
+        }
+        $self OnPublishResult $command $onerror $stanza
     }
 
     # -- the name fields (docs/discovery.md) ---------------------------------
@@ -202,7 +924,7 @@ snit::type tacky_vcard {
         dict set CachedVCard children $children
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnFieldsResult $command $onerror]
+            -command [mymethod OnFieldsResult $given $command $onerror]
     }
 
     # EMAIL/TEL: one element per value, in the order given; an element whose
@@ -275,8 +997,10 @@ snit::type tacky_vcard {
         return $out
     }
 
-    method OnFieldsResult {command onerror stanza} {
+    method OnFieldsResult {given command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "result"} {
+            $self KeepOwnTemp
+            $self MirrorV4 $given
             $client emit vcard <Update>
             $self AnnouncePhoto
             if {$command ne ""} { {*}$command [CardFields $CachedVCard] }
@@ -297,12 +1021,6 @@ snit::type tacky_vcard {
             set hash [::sha1::sha1 -hex $raw]
         }
         catch {$client presence ownPhoto $hash}
-    }
-
-    tackymethod get {args} {
-        set fields [CardFields $CachedVCard]
-        dict set fields fetched [expr {$CachedVCard ne ""}]
-        return $fields
     }
 
     method set_name {args} {
@@ -350,6 +1068,8 @@ snit::type tacky_vcard {
 
     method OnNameResult {fields command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "result"} {
+            $self KeepOwnTemp
+            $self MirrorV4 $fields
             $client emit vcard <Update>
             $self AnnouncePhoto
             if {$command ne ""} { {*}$command $fields }
@@ -465,6 +1185,7 @@ snit::type tacky_vcard {
                 set CachedVCard [j vCard -ns vcard-temp]
             }
         }
+        $self KeepOwnTemp
         $client emit vcard <Update>
         $self AnnouncePhoto
         if {$command ne ""} {
@@ -472,9 +1193,19 @@ snit::type tacky_vcard {
         }
     }
 
+    # Our vcard-temp as now held goes to the store, the profile's half.
+    method KeepOwnTemp {} {
+        if {$CachedVCard eq ""} return
+        set own [$self Own]
+        set before [$self Fields $own]
+        $self Keep $own temp $CachedVCard
+        $self Announce $own $before
+    }
+
     method OnPublishResult {command onerror stanza} {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "result"} {
+            $self KeepOwnTemp
             $client emit vcard <Update>
             $self AnnouncePhoto
             if {$command ne ""} { {*}$command "" }
@@ -494,5 +1225,428 @@ snit::type tacky_vcard {
             if {$errText eq "unknown"} { set errText "vCard update failed" }
         }
         return $errText
+    }
+
+    # -- the profile (XEP-0292 + XEP-0054) ------------------------------------
+
+    method Own {} { jid norm [jid bare [$client cget -jid]] }
+
+    # The stored copy of $jid's card, a node or "": $what v4 (the vCard4
+    # item) or temp (the vcard-temp).
+    method Stored {jid what} {
+        set node [expr {$what eq "v4" ? $NODE4 : "vcard-temp"}]
+        set xml [[$client store] pep_item_text [$client account_id] $jid $node current]
+        if {$xml eq "" || [catch {::tacky::core::xml::parse $xml} n]} { return "" }
+        return $n
+    }
+
+    # When $jid's cards were last stored (milliseconds), 0 for never.
+    method StoredAt {jid} {
+        set at 0
+        foreach node [list $NODE4 vcard-temp] {
+            set a [[$client store] pep_item_at [$client account_id] $jid $node current]
+            if {$a ne "" && $a > $at} { set at $a }
+        }
+        return $at
+    }
+
+    # Store $jid's card ($what v4 or temp), slimmed; a card with nothing in
+    # it, or "", is no card and removes the stored one.
+    method Keep {jid what vcard} {
+        set node [expr {$what eq "v4" ? $NODE4 : "vcard-temp"}]
+        set acc [$client account_id]
+        if {$vcard eq "" || ![llength [dict get $vcard children]]} {
+            set op [::tacky::core::storage::op_pep_remove $acc $jid $node current]
+        } else {
+            set xml [::tacky::core::xml::write [::tacky::vcardmap::slim $vcard]]
+            set op [::tacky::core::storage::op_pep_put $acc $jid $node current \
+                [encoding convertto utf-8 $xml]]
+        }
+        [$client store] commit [list $op]
+    }
+
+    # Who may read our vCard4 item, as last chosen or read off the node:
+    # contacts, public, or "" when not known.
+    method Access {} {
+        [$client store] pep_item_text [$client account_id] [$self Own] $NODE4 access
+    }
+
+    method KeepAccess {access} {
+        [$client store] commit [list [::tacky::core::storage::op_pep_put \
+            [$client account_id] [$self Own] $NODE4 access [encoding convertto utf-8 $access]]]
+    }
+
+    # $jid's profile fields, both stored cards merged (vcardmap merge).
+    method Fields {jid} {
+        ::tacky::vcardmap::merge [$self Stored $jid v4] [$self Stored $jid temp]
+    }
+
+    # The profile `get` and `set` answer.
+    method Profile {jid fetched} {
+        set p [$self Fields $jid]
+        dict set p jid $jid
+        dict set p fetched $fetched
+        dict set p updated [$self StoredAt $jid]
+        dict set p access [expr {$jid eq [$self Own] ? [$self Access] : ""}]
+        return $p
+    }
+
+    # Tell the host when $jid's profile is no longer $before (what Fields
+    # answered before the change).
+    method Announce {jid before} {
+        if {[$self Fields $jid] ne $before} {
+            $client emit vcard <Changed> -jid $jid
+        }
+    }
+
+    # vcard get ?-jid J? ?-cached B?: with no JID our own profile as held
+    # (no request); with one, both of its cards asked afresh -- the vCard4
+    # item from its PEP and the vcard-temp from its bare JID -- stored, and
+    # the merged profile answered; -cached 1 answers the stored one with
+    # nothing sent. A card the server will not give (item-not-found,
+    # forbidden, ...) is no card; a failure (a timeout, no route) keeps what
+    # was stored, and when both fail the stored profile is answered with
+    # fetched 0.
+    method get {args} {
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set jid [dict getdef $args -jid ""]
+        set own [$self Own]
+        if {$jid eq ""} {
+            # Our own as held: the old reply's fields, the profile's beside them.
+            set p [$self Profile $own [expr {$CachedVCard ne ""}]]
+            if {$command ne ""} { {*}$command $p; return }
+            return $p
+        }
+        set jid [jid norm [jid bare $jid]]
+        if {$jid eq ""} { error "not a JID" }
+        if {[string is true -strict [dict getdef $args -cached 0]]} {
+            set p [$self Profile $jid 0]
+            if {$command ne ""} { {*}$command $p; return }
+            return $p
+        }
+        if {$jid eq $own} {
+            $self Fetch [mymethod FetchOwnV4 [mymethod AnswerOwn $command] $onerror] $onerror
+            return
+        }
+        $self Refresh $jid {v4 temp} $command $onerror
+    }
+
+    method AnswerOwn {command} {
+        if {$command ne ""} { {*}$command [$self Profile [$self Own] 1] }
+    }
+
+    # Ask $jid for the cards named in $whats (v4, temp); answer $command
+    # with the profile once every answer is in.
+    method Refresh {jid whats command onerror} {
+        set token [incr Seq]
+        set Refreshing($token) [dict create jid $jid whats $whats outcomes {} \
+            command $command onerror $onerror]
+        foreach what $whats {
+            if {$what eq "v4"} {
+                set payload [j pubsub -ns $NS_PUBSUB {
+                    j items -node $NODE4 -max_items 1
+                }]
+            } else {
+                set payload [j vCard -ns vcard-temp]
+            }
+            $client iq request -type get -to $jid -payload $payload \
+                -command [mymethod OnRefresh $token $what]
+        }
+    }
+
+    method OnRefresh {token what stanza} {
+        if {![info exists Refreshing($token)]} return
+        set r $Refreshing($token)
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set err [stanza_error $stanza]
+            if {[dict get $err condition] in $NONE_CONDITIONS} {
+                set outcome [list ok ""]
+            } else {
+                set outcome [list fail [ErrorText $err]]
+            }
+        } elseif {$what eq "v4"} {
+            set item [lindex [xsearch $stanza pubsub items item] end]
+            set card ""
+            if {$item ne ""} { set card [lindex [xsearch $item vcard -ns $NS4] 0] }
+            set outcome [list ok $card]
+        } else {
+            set outcome [list ok [lindex [xsearch $stanza vCard] 0]]
+        }
+        dict set r outcomes $what $outcome
+        set Refreshing($token) $r
+        if {[dict size [dict get $r outcomes]] < [llength [dict get $r whats]]} return
+        unset Refreshing($token)
+        set jid [dict get $r jid]
+        set fetched 0
+        set before [$self Fields $jid]
+        dict for {w o} [dict get $r outcomes] {
+            if {[lindex $o 0] eq "ok"} {
+                set fetched 1
+                $self Keep $jid $w [lindex $o 1]
+            }
+        }
+        $self Announce $jid $before
+        set command [dict get $r command]
+        if {$command ne ""} { {*}$command [$self Profile $jid $fetched] }
+    }
+
+    # Our own vCard4 item, read into OwnV4; then $command (no arguments).
+    # Only item-not-found (or a server with no PEP) says there is none: any
+    # other refusal leaves it unknown and reaches $onerror, so a `set` never
+    # writes over an item it could not read.
+    method FetchOwnV4 {{command ""} {onerror ""}} {
+        if {[$client pubsub pep] eq "unsupported"} {
+            set OwnV4 ""
+            set OwnV4Known 1
+            if {$command ne ""} { {*}$command }
+            return
+        }
+        $client iq request -type get -to [$self Own] -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $NODE4 -max_items 1
+        }] -command [mymethod OnOwnV4 $command $onerror]
+    }
+
+    method OnOwnV4 {command onerror stanza} {
+        set card ""
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set err [stanza_error $stanza]
+            if {[dict get $err condition] ni {item-not-found feature-not-implemented service-unavailable}} {
+                if {$onerror ne ""} { {*}$onerror [ErrorText $err] }
+                return
+            }
+        } else {
+            set item [lindex [xsearch $stanza pubsub items item] end]
+            if {$item ne ""} { set card [lindex [xsearch $item vcard -ns $NS4] 0] }
+        }
+        set own [$self Own]
+        set before [$self Fields $own]
+        set OwnV4 $card
+        set OwnV4Known 1
+        $self Keep $own v4 $card
+        $self Announce $own $before
+        if {$command ne ""} { {*}$command }
+    }
+
+    # Our PEP service is known: read our own item and who may read it.
+    method OnOwnInfo {args} {
+        if {[dict getdef $args -pep ""] ne "supported"} return
+        $self FetchOwnV4
+        $client iq request -type get -payload [j pubsub -ns $NS_OWNER {
+            j configure -node $NODE4
+        }] -command [mymethod OnOwnConfig]
+    }
+
+    # The node's access model, as `access` has it: open is public, any
+    # narrower model (presence, roster, whitelist, authorize) contacts.
+    method OnOwnConfig {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        set x [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
+        if {$x eq ""} return
+        set model ""
+        foreach f [dict get [::tacky::forms::parse $x] fields] {
+            if {[dict get $f var] eq "pubsub#access_model"} {
+                set model [lindex [dict get $f value] 0]
+            }
+        }
+        if {$model eq ""} return
+        $self KeepAccess [expr {$model eq "open" ? "public" : "contacts"}]
+    }
+
+    # A vCard4 event (pubsub.tcl has judged the sender): the newest item is
+    # the card; a retraction, purge or deletion leaves none.
+    method OnV4Event {stanza} {
+        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set event [lindex [xsearch $stanza event] 0]
+        set own [expr {$from eq [$self Own]}]
+        if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
+                || [llength [xsearch $event items retract]]} {
+            set card ""
+        } else {
+            set item [lindex [xsearch $event items item] end]
+            if {$item eq ""} return
+            set card [lindex [xsearch $item vcard -ns $NS4] 0]
+            if {$card eq ""} {
+                jlog debug "vcard: ignoring an item from '$from' with no <vcard xmlns='$NS4'/>"
+                return
+            }
+        }
+        set before [$self Fields $from]
+        $self Keep $from v4 $card
+        if {$own} {
+            set OwnV4 $card
+            set OwnV4Known 1
+        }
+        $self Announce $from $before
+    }
+
+    # XEP-0153: a contact's presence carried a photo hash (presencemod.tcl
+    # calls this for contacts and our own account). A hash that moved says
+    # the vcard-temp changed: one we hold a copy of is asked again. The
+    # first hash seen of a JID this session only records it.
+    method PhotoHash {jid stanza} {
+        set x [lindex [xsearch $stanza x -ns vcard-temp:x:update] 0]
+        if {$x eq "" || ![llength [xsearch $x photo]]} return
+        set hash [string trim [xsearch $x photo -get body]]
+        set jid [jid norm [jid bare $jid]]
+        if {$jid eq [$self Own]} return
+        set seen [dict exists $PhotoHashes $jid]
+        set moved [expr {$seen && [dict get $PhotoHashes $jid] ne $hash}]
+        dict unset PhotoHashes $jid
+        dict set PhotoHashes $jid $hash
+        if {[dict size $PhotoHashes] > $MaxHashes} {
+            dict unset PhotoHashes [lindex [dict keys $PhotoHashes] 0]
+        }
+        if {$moved && [$self Stored $jid temp] ne ""} {
+            $self Refresh $jid temp "" ""
+        }
+    }
+
+    # vcard set ?-FIELD VALUE ..? ?-access contacts|public?: the fields given
+    # replaced on both our cards; every other field and element kept. The
+    # vCard4 item goes to PEP first, at access_model presence (contacts) or
+    # open (public); then the vcard-temp is written to mirror it, whole for
+    # public and only FN, N and NICKNAME for contacts (vcard-temp is
+    # anyone's to read), unless the server converts vcard-temp from the
+    # vCard4 node itself (XEP-0398), where the vCard4 item is all. With no
+    # -access the last choice stays (contacts when none is known). On a
+    # server with no PEP only a public profile can be written (vcard-temp
+    # alone). Answers the profile as `get` has our own.
+    method set {args} {
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set access [dict getdef $args -access ""]
+        if {$access ni {"" contacts public}} {
+            error "access must be contacts or public, not \"$access\""
+        }
+        set given {}
+        foreach f [concat $::tacky::vcardmap::TEXT $::tacky::vcardmap::LISTS url] {
+            if {[dict exists $args -$f]} { dict set given $f [dict get $args -$f] }
+        }
+        set changes [::tacky::vcardmap::Changes $given]
+        foreach {f v} $changes {
+            if {$f in $::tacky::vcardmap::LISTS} {
+                if {[llength $v] > $::tacky::vcardmap::MaxList} {
+                    error "$f: at most $::tacky::vcardmap::MaxList entries"
+                }
+                foreach x $v {
+                    if {[string length $x] > $::tacky::vcardmap::MaxText} { error "$f: an entry is too long" }
+                }
+            } else {
+                set max [expr {$f eq "desc" ? $::tacky::vcardmap::MaxNote : $::tacky::vcardmap::MaxText}]
+                if {[string length $v] > $max} { error "$f: longer than $max characters" }
+            }
+        }
+        set next [mymethod SetOwnV4 $changes $access $command $onerror]
+        if {$CachedVCard eq ""} {
+            $self Fetch $next $onerror
+        } else {
+            {*}$next
+        }
+    }
+
+    method SetOwnV4 {changes access command onerror} {
+        set next [mymethod SetPublish4 $changes $access $command $onerror]
+        if {!$OwnV4Known} {
+            $self FetchOwnV4 $next $onerror
+        } else {
+            {*}$next
+        }
+    }
+
+    method SetPublish4 {changes access command onerror} {
+        if {$access eq ""} { set access [$self Access] }
+        if {$access eq ""} { set access contacts }
+        if {[$client pubsub pep] eq "unsupported"} {
+            if {$access eq "contacts"} {
+                if {$onerror ne ""} {
+                    {*}$onerror "The server offers no PEP service: only a public profile can be written"
+                }
+                return
+            }
+            $self SetTemp $changes $access $command $onerror
+            return
+        }
+        set card [::tacky::vcardmap::apply4 $OwnV4 $changes]
+        set model [expr {$access eq "public" ? "open" : "presence"}]
+        $client pubsub publishItem $NODE4 [j item -id current { j #as-is $card }] \
+            [list pubsub#access_model $model] \
+            [mymethod OnSet4 $card $access $command $onerror]
+    }
+
+    method OnSet4 {card access command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
+            return
+        }
+        set own [$self Own]
+        set before [$self Fields $own]
+        set OwnV4 $card
+        set OwnV4Known 1
+        $self Keep $own v4 $card
+        $self Announce $own $before
+        $self KeepAccess $access
+        # vcard-temp mirrors the item now published: every field it holds.
+        set all [::tacky::vcardmap::parse4 $card]
+        dict unset all url
+        $self SetTemp [::tacky::vcardmap::Changes $all] $access $command $onerror
+    }
+
+    method SetTemp {changes access command onerror} {
+        if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
+            $self AnswerOwn $command
+            return
+        }
+        set card [::tacky::vcardmap::applyTemp $CachedVCard $changes $access]
+        if {$card eq $CachedVCard} {
+            $self AnswerOwn $command
+            return
+        }
+        $client iq request -type set -payload $card \
+            -command [mymethod OnSetTemp $card $command $onerror]
+    }
+
+    method OnSetTemp {card command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set CachedVCard ""
+            if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
+            return
+        }
+        set own [$self Own]
+        set before [$self Fields $own]
+        set CachedVCard $card
+        $self Keep $own temp $card
+        $self Announce $own $before
+        $client emit vcard <Update>
+        $self AnnouncePhoto
+        $self AnswerOwn $command
+    }
+
+    # The older vcard-temp writers (set_name, set_nick, set_fields) carry
+    # what they changed into our vCard4 item too, when we have one, so the
+    # profile others read first does not keep the old value. Nothing is
+    # created where there is no item; a refusal is only logged.
+    method MirrorV4 {changes} {
+        if {$OwnV4 eq "" || [$client pubsub pep] eq "unsupported"} return
+        set changes [::tacky::vcardmap::Changes $changes]
+        set card [::tacky::vcardmap::apply4 $OwnV4 $changes]
+        if {$card eq $OwnV4} return
+        set access [$self Access]
+        if {$access eq ""} { set access contacts }
+        $client pubsub publishItem $NODE4 [j item -id current { j #as-is $card }] \
+            [list pubsub#access_model [expr {$access eq "public" ? "open" : "presence"}]] \
+            [mymethod OnMirrored $card]
+    }
+
+    method OnMirrored {card stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog warn "vcard: the vCard4 item kept its old fields: [ErrorText [stanza_error $stanza]]"
+            return
+        }
+        set own [$self Own]
+        set before [$self Fields $own]
+        set OwnV4 $card
+        $self Keep $own v4 $card
+        $self Announce $own $before
     }
 }

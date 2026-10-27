@@ -475,7 +475,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
         vcard/nick              string
-        vcard/get               {dict {fetched bool email list tel list}}
+        vcard/get               {dict {fetched bool updated int email list tel list urls list impp list}}
+        vcard/set               {dict {fetched bool updated int email list tel list urls list impp list}}
         vcard/set_name          {dict {}}
         vcard/fetch             {dict {email list tel list}}
         vcard/set_fields        {dict {email list tel list}}

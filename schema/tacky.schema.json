@@ -2062,6 +2062,40 @@
         "url": {"type": "string", "doc": "URL."}
       }
     },
+    "VcardProfile": {
+      "doc": "A person's profile: their XEP-0292 vCard4 item and XEP-0054 vcard-temp merged (the vCard4 item wins whole when there is one, vcard-temp filling only the name fields it lacks). Every field is present, \"\" or [] when no card has it. docs/modules/vcard.md maps each field to both formats.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "access": {"type": "string", "doc": "Our own profile only: who may read the vCard4 item, contacts (access_model presence or narrower) or public (open); \"\" when not known yet. Always \"\" for another JID."},
+        "bday": {"type": "string", "doc": "The birthday, as written: YYYY-MM-DD or --MM-DD for a date (bday, BDAY)."},
+        "country": {"type": "string", "doc": "The country (adr/country, ADR/CTRY)."},
+        "desc": {"type": "string", "doc": "Free text about the person (note, DESC); may hold newlines."},
+        "email": {"type": "list<string>", "doc": "The email addresses, in order (email, EMAIL/USERID)."},
+        "family": {"type": "string", "doc": "The family name (n/surname, N/FAMILY)."},
+        "fetched": {"type": "bool", "doc": "With a JID: 1 when the server answered this request (0: the stored profile, from -cached 1 or because both requests failed). Our own with no JID: 0 until our vcard-temp has been read this session."},
+        "fn": {"type": "string", "doc": "The formatted name (vCard4 fn, vcard-temp FN)."},
+        "given": {"type": "string", "doc": "The given name (n/given, N/GIVEN)."},
+        "impp": {"type": "list<string>", "doc": "The instant messaging addresses as URIs, xmpp:... among them (impp; vcard-temp's JABBERID holds the first xmpp: one)."},
+        "jid": {"type": "jid", "doc": "Whose profile it is."},
+        "locality": {"type": "string", "doc": "The city or locality (adr/locality, ADR/LOCALITY)."},
+        "nickname": {"type": "string", "doc": "The nickname (nickname, NICKNAME)."},
+        "org": {"type": "string", "doc": "The organisation (org's first text, ORG/ORGNAME)."},
+        "orgunit": {"type": "string", "doc": "The organisational unit (org's further texts, ORG/ORGUNIT)."},
+        "postcode": {"type": "string", "doc": "The postal code (adr/code, ADR/PCODE)."},
+        "pronouns": {"type": "string", "doc": "The pronouns (RFC 9554 pronouns; vCard4 only, vcard-temp has none)."},
+        "region": {"type": "string", "doc": "The region or state (adr/region, ADR/REGION)."},
+        "role": {"type": "string", "doc": "The role (role, ROLE)."},
+        "source": {"type": "string", "doc": "vcard4 when a vCard4 item was found, vcardtemp when only vcard-temp, \"\" when neither card exists."},
+        "street": {"type": "string", "doc": "The street address (adr/street, ADR/STREET)."},
+        "tel": {"type": "list<string>", "doc": "The telephone numbers, in order (tel as a tel: URI or text, TEL/NUMBER)."},
+        "title": {"type": "string", "doc": "The job title (title, TITLE)."},
+        "tz": {"type": "string", "doc": "The time zone: an IANA name such as Europe/Berlin, or an offset +hh:mm (tz, TZ)."},
+        "updated": {"type": "int", "doc": "When the stored cards were last written, Unix milliseconds; 0 for never."},
+        "url": {"type": "string", "doc": "The first of urls (the one URL before 1.1.7)."},
+        "urls": {"type": "list<string>", "doc": "The web addresses, in order (url, URL)."}
+      }
+    },
     "WebxdcUpdate": {
       "doc": "One state update of a XEP-0491 WebXDC app instance (reserved at 0.9.9-alpha6; module `webxdc`), as the webxdc_update table already keeps it.",
       "kind": "object",
@@ -10822,7 +10856,7 @@
       }
     },
     "vcard": {
-      "doc": "vCard-temp: our name and photo, and other people's cards.",
+      "doc": "Profiles: XEP-0292 vCard4 over PEP and XEP-0054 vcard-temp as one profile; our name and photo in vcard-temp; other people's cards.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/vcard.tcl"],
       "methods": {
@@ -10853,16 +10887,19 @@
             "jid": {"type": "jid", "required": true, "doc": "The JID whose vCard to read."}
           },
           "reply": "VcardCard",
-          "notes": "Before 1.0.0-beta2 the reply was an undescribed dict of the four name fields; it is now VcardCard (email and tel are lists)."
+          "notes": "Before 1.0.0-beta2 the reply was an undescribed dict of the four name fields; it is now VcardCard (email and tel are lists). Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's."
         },
         "get": {
           "kind": "request",
-          "doc": "Our own vCard's common fields: the name, email, tel, url, org, title, role, bday, desc.",
+          "doc": "A profile: with no jid our own as held (no request); with a jid its vCard4 item (PEP) and its vcard-temp asked afresh, stored and merged.",
           "since": "0.18.0-alpha1",
           "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "cached": {"type": "bool", "required": false, "doc": "1: answer the stored profile of jid, sending nothing."},
+            "jid": {"type": "jid", "required": false, "doc": "Whose profile (ours included); none for our own as held."}
           },
-          "reply": "VcardGetReply"
+          "reply": "VcardProfile",
+          "notes": "Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored."
         },
         "nick": {
           "kind": "request",
@@ -10872,6 +10909,39 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Replace the given fields of our profile and publish it: the vCard4 item to PEP at the chosen access, then vcard-temp as its mirror (whole when public; FN, N and NICKNAME only when contacts), unless the server converts vcard-temp itself (XEP-0398). Every field not given, and every element not mapped, is kept.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "access": {"type": "string", "required": false, "doc": "contacts (access_model presence, the default) or public (open); none keeps the last choice."},
+            "bday": {"type": "string", "required": false, "doc": "The birthday, as written: YYYY-MM-DD or --MM-DD for a date (bday, BDAY). \"\" drops it."},
+            "country": {"type": "string", "required": false, "doc": "The country (adr/country, ADR/CTRY). \"\" drops it."},
+            "desc": {"type": "string", "required": false, "doc": "Free text about the person (note, DESC); may hold newlines. \"\" drops it."},
+            "email": {"type": "list<string>", "required": false, "doc": "The email addresses, in order (email, EMAIL/USERID). An empty list drops them."},
+            "family": {"type": "string", "required": false, "doc": "The family name (n/surname, N/FAMILY). \"\" drops it."},
+            "fn": {"type": "string", "required": false, "doc": "The formatted name (vCard4 fn, vcard-temp FN). \"\" drops it."},
+            "given": {"type": "string", "required": false, "doc": "The given name (n/given, N/GIVEN). \"\" drops it."},
+            "impp": {"type": "list<string>", "required": false, "doc": "The instant messaging addresses as URIs, xmpp:... among them (impp; vcard-temp's JABBERID holds the first xmpp: one). An empty list drops them."},
+            "locality": {"type": "string", "required": false, "doc": "The city or locality (adr/locality, ADR/LOCALITY). \"\" drops it."},
+            "nickname": {"type": "string", "required": false, "doc": "The nickname (nickname, NICKNAME). \"\" drops it."},
+            "org": {"type": "string", "required": false, "doc": "The organisation (org's first text, ORG/ORGNAME). \"\" drops it."},
+            "orgunit": {"type": "string", "required": false, "doc": "The organisational unit (org's further texts, ORG/ORGUNIT). \"\" drops it."},
+            "postcode": {"type": "string", "required": false, "doc": "The postal code (adr/code, ADR/PCODE). \"\" drops it."},
+            "pronouns": {"type": "string", "required": false, "doc": "The pronouns (RFC 9554 pronouns; vCard4 only, vcard-temp has none). \"\" drops it."},
+            "region": {"type": "string", "required": false, "doc": "The region or state (adr/region, ADR/REGION). \"\" drops it."},
+            "role": {"type": "string", "required": false, "doc": "The role (role, ROLE). \"\" drops it."},
+            "street": {"type": "string", "required": false, "doc": "The street address (adr/street, ADR/STREET). \"\" drops it."},
+            "tel": {"type": "list<string>", "required": false, "doc": "The telephone numbers, in order (tel as a tel: URI or text, TEL/NUMBER). An empty list drops them."},
+            "title": {"type": "string", "required": false, "doc": "The job title (title, TITLE). \"\" drops it."},
+            "tz": {"type": "string", "required": false, "doc": "The time zone: an IANA name such as Europe/Berlin, or an offset +hh:mm (tz, TZ). \"\" drops it."},
+            "url": {"type": "string", "required": false, "doc": "One web address, as urls of one entry; urls wins when both are given."},
+            "urls": {"type": "list<string>", "required": false, "doc": "The web addresses, in order (url, URL). An empty list drops them."}
+          },
+          "reply": "VcardProfile",
+          "notes": "Reads both cards first when they are not held this session, so nothing on the server is lost. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries."
         },
         "set_fields": {
           "kind": "request",
@@ -10890,7 +10960,7 @@
             "url": {"type": "string", "required": false, "doc": "URL; \"\" drops it."}
           },
           "reply": "VcardCard",
-          "notes": "Fetches the vCard first when it is not cached, so nothing on the server is lost; a refusal comes back as the error."
+          "notes": "Fetches the vCard first when it is not cached, so nothing on the server is lost; a refusal comes back as the error. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one."
         },
         "set_name": {
           "kind": "request",
@@ -10903,7 +10973,8 @@
             "given": {"type": "string", "required": false, "doc": "The given name."},
             "nickname": {"type": "string", "required": false, "doc": "The nickname."}
           },
-          "reply": "dict"
+          "reply": "dict",
+          "notes": "Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one."
         },
         "set_nick": {
           "kind": "request",
@@ -10913,7 +10984,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "nick": {"type": "string", "required": true, "doc": "A nickname."}
           },
-          "reply": "string"
+          "reply": "string",
+          "notes": "Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one."
         },
         "set_photo": {
           "kind": "request",
@@ -10929,6 +11001,14 @@
         }
       },
       "events": {
+        "Changed": {
+          "doc": "A profile we hold changed: a vCard4 event from a contact or our own account, a get that found it different, our own set, or a contact's vcard-temp asked again after its XEP-0153 photo hash moved. vcard get -jid J -cached 1 reads it.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose profile."}
+          }
+        },
         "Update": {
           "doc": "A vCard changed.",
           "since": "0.18.0-alpha1",

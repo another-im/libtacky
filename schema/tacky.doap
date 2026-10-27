@@ -455,6 +455,14 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0292.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.12.2</xmpp:version>
+        <xmpp:note>vCard4 Over XMPP</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0293.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>RTP Feedback</xmpp:note>
