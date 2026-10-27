@@ -710,8 +710,10 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if (objc != 5) return atcl_wrong_args(interp, 1, objv, "session store bytes prekey");
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
-    if ((message = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
+    /* The flag first: one value passed as both BYTES and PREKEY would have its
+     * byte array freed by the boolean conversion under `message`. */
     if (Tcl_GetBooleanFromObj(interp, objv[4], &prekey) != TCL_OK) return TCL_ERROR;
+    if ((message = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
     rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, small, sizeof small, &len, &used);
     if (rc == TACKY_OMEMO_E_LENGTH) {
         rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, room(&key, len), len, &len, &used);
