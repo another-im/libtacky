@@ -4667,6 +4667,11 @@ snit::type tacky_message {
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
                     $msgType $toJid omemo "" "" 0 "" "" $share {} $thread $threadParent]] \
                 [list $share] omemo
+            # The row again, its attachment now under the p2p: url, as
+            # OnUploaded does: a status alone carries no attachment, and the
+            # sender's host could not open its own file until something
+            # else redrew the row (#47).
+            $self EmitMessagePatch $chatJid $ts
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
             $self RetrySend [dict create chat_jid $chatJid body $body \
@@ -4677,6 +4682,7 @@ snit::type tacky_message {
             $msgType $toJid "" "" "" 0 "" "" $share {} $thread $threadParent]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [list $share] ""
+        $self EmitMessagePatch $chatJid $ts
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
         $self MarkWired $oid

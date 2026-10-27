@@ -542,6 +542,27 @@ test jinglefile-send-and-receive {a file crosses the data channel, both rows hav
         checks=[llength [::ftt::wrote_jingle c checksum $::ftt::NS_FT]]/[llength [::ftt::wrote_jingle d received $::ftt::NS_FT]]/[llength [::ftt::jingles d session-terminate]]
 } -match glob -result "offered=1 crow=pending/p2p:/1 drow=p2p:/received/juliet@capulet.lit same=1 ann=1/ft-*/juliet@capulet.lit/balcony/0/📎_pic.png_(file_offered_directly)/urn:xmpp:sfs:0 c=done/p2p/* d=done/p2p/juliet@capulet.lit/* checks=1/1/1"
 
+test jinglefile-sender-row-patched-with-its-url {once a direct send is done the sender's host hears its row again, the attachment under the p2p: url with the path it was sent from, as an upload's row is (#47)} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 20000]
+    set sid [::ftt::start_send $path]
+    set before [llength [::ftt::events c message <Edited>]]
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0}
+    set edited [lrange [::ftt::events c message <Edited>] $before end]
+    set att {}
+    foreach e $edited {
+        set m [dict get $e -message]
+        foreach a [dict getdef $m content attachments {}] {
+            if {[string match p2p:* [dict getdef $a url ""]]} { set att $a }
+        }
+    }
+    list [expr {$att ne ""}] [string range [dict getdef $att url ""] 0 3] \
+        [expr {[dict getdef $att path ""] eq $path}]
+} -result {1 p2p: 1}
+
 test jinglefile-announcement-merges {the announcement lands on the receiver's row, not beside it} \
     {*}$::ftt::common -body {
     ::ftt::contacts
