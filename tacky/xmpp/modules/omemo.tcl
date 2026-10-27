@@ -252,7 +252,7 @@ namespace eval ::xmpp::client::omemo {
     # Another device of ours neither heard from nor newly seen for this many
     # days leaves our lists (PruneIdleOwn): a reinstalled app's old device
     # keeps its bundle on the server, and nothing else catches it.
-    variable OWN_IDLE_DAYS 90
+    variable OWN_IDLE_DAYS 30
     # last_active moves only by this much: it is a "last used" time, and a
     # chat must not rewrite the device's row with every message.
     variable ACTIVE_STEP 3600

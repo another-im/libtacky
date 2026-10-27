@@ -81,7 +81,7 @@ Writer:
   (sealed by an own device that has not sealed it to this one yet) holds
   them until that device seals it again (it does at its next connect) or
   is no longer one of ours (the replaced phone, off the own device list
-  after `PruneIdleOwn`'s 90 days or removed by the user); then the item is
+  after `PruneIdleOwn`'s 30 days or removed by the user); then the item is
   nobody's, the node counts as known and what is held goes up over it,
   logged (`UnreadableSigner`, since 1.1.5). Never on a timer: a list
   published over one this device never read would reset every entry it

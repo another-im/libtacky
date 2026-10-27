@@ -445,7 +445,7 @@ snit::type tacky_chatsync {
     # not to this one) holds what changes here until another device seals
     # it again to this one (a04c4cc5: a device that connects seals for the
     # devices its item misses). One that never does -- the phone the user
-    # replaced -- is listed for PruneIdleOwn's 90 days, or until the user
+    # replaced -- is listed for PruneIdleOwn's 30 days, or until the user
     # removes it: once its device is no longer one of ours (the own list
     # does not name it), the item is nobody's, and what is held goes up
     # over it, merged with the list here. Never on a timer: the lists

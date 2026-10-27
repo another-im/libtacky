@@ -1061,22 +1061,22 @@ test omemo-own-device-key-claimed-in-a-message-is-recorded-not-compromised {a me
             [lmap e [c events <TrustChanged>] { dict get $e -state }]
     } -result {undecided {[OMEMO] Sender's identity key changed - possible MITM} undecided 1 1 {}}
 
-test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard from nor newly seen in OWN_IDLE_DAYS leave both of our lists in one publish each; one heard from lately, and this device, stay} \
+test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard from nor newly seen in OWN_IDLE_DAYS (30) leave both of our lists in one publish each; one heard from lately, and this device, stay} \
     {*}$idle -body {
         ::test::omdev::up
         set dev [c omemo device_id]
         foreach id {777 778 779} { ::test::omdev::ownDevice $id }
         ::test::omdev::ownLists {777 778 779}
         ::test::omdev::reconnectAndWait
-        # Watched for 200 days: 777 last spoke 100 days ago, 779 never, and
-        # 778 spoke just now.
+        # Watched for 200 days: 777 last spoke 40 days ago (past the 30 of
+        # OWN_IDLE_DAYS), 779 never, and 778 spoke just now.
         c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         # The live one first, and settled (see
         # omemo-own-device-message-time-is-its-last-activity).
         c feed [::test::omdev::ownSends 778 new]
         ::test::omdev::settle
         c omemo decryptForwarded [::test::omdev::ownSends 777 old] \
-            [expr {[::test::omdev::daysAgo 100] * 1000000}]
+            [expr {[::test::omdev::daysAgo 40] * 1000000}]
         srv clear_publishes
         ::test::omdev::reconnectAndWait
         set v2 [list $dev 778]
