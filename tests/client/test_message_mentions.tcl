@@ -643,6 +643,29 @@ test mentions-explicit-offsets-after-a-character-beyond-the-bmp \
         list $sent [string range [dict get $row content body] [dict get $rm begin] [expr {[dict get $rm end] - 1}]]
     } -result {Bob Dan}
 
+test mentions-in-a-room-offsets-after-a-character-beyond-the-bmp \
+    {in a room the sent <reference/> and <mention/> count code points after an emoji outside the BMP (a gateway turns them into its network's own units), and a received reference does too} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com Alice occ-alice
+        set body "\U1F600\U1F44D hi Alice"
+        tacky message send -acc $acc -chat room@muc.example.com?join -body $body \
+            -mentions [list [dict create begin 6 end 11 uri xmpp:room@muc.example.com/Alice]]
+        lassign [mn_wire room@muc.example.com] refs ms
+        lassign [lindex $refs 0] b e
+        set sent [string range $body $b [expr {$e - 1}]]
+        $::_client conn feed [j message -type groupchat -id g1 -from room@muc.example.com/Alice {
+            j body -body "\U1F600 yo me"
+            j reference -ns urn:xmpp:reference:0 -type mention -begin 5 -end 7 \
+                -uri xmpp:room@muc.example.com/me
+        }]
+        set row [lindex [mn_room_rows room@muc.example.com] end]
+        set rm [lindex [dict get $row mentions] 0]
+        list $refs $ms $sent \
+            [string range [dict get $row body] [dict get $rm begin] [expr {[dict get $rm end] - 1}]] \
+            [dict get $row mentions_me]
+    } -result {{{6 11 xmpp:room@muc.example.com/Alice}} {{begin 6 end 11 occupantid occ-alice}} Alice me 1}
+
 test mentions-explicit-noping-on-everyone-leaves-our-nick-in-the-text \
     {a #channel marked <noping/> does not alert by itself, but our nick in the text still does} \
     {*}$common -body {
