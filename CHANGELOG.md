@@ -30,8 +30,12 @@ Groups served by a gateway
 
 Rust
 - The build image's Rust is 1.99.1 from rustup (it was Debian's 1.85), with
-  llvm-tools for coverage; the Windows image moves from 1.98.1 to 1.99.1.
-- The crates' `rust-version` is 1.88; every lock file `cargo update`d within
-  semver (time 0.3.55 retires RUSTSEC-2026-0009).
+  llvm-tools for coverage; the wasm build keeps 1.85.1, the newest that
+  links with Debian's emscripten. The Windows image moves from 1.98.1 to
+  1.99.1.
+- The crates still claim `rust-version` 1.85 (a host's wasm build uses it);
+  every lock file is `cargo update`d within semver and that floor, the
+  dev-only time 0.3.55 and rcgen 0.14.10 past it (RUSTSEC-2026-0009 retired;
+  the tests need 1.88).
 - Left at their majors: hickory-resolver 0.24 and the RustCrypto stack with
   crypto-bigint 0.6 (see audit.toml).
