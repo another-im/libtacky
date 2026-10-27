@@ -86,20 +86,20 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |---|---|---|---:|---:|---|
 | **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,286 | 1,734 | 99.1 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 3,879 | 3,417 | 99.3 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,368 | 7,418 | 99.2 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,368 | 7,418 | 99.3 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,369 | 676 | 99.7 % lines |
-|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,539 | 2,893 | 99.9 % lines |
+|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,539 | 2,893 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,034 | 2,158 | 100.0 % procs |
-| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,004 | 1,895 | 94.9 % procs |
+| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,004 | 1,895 | 96.4 % procs |
 |  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 9,723 | 10,340 | -- |
 |  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 3,723 | 271 | -- |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 921 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 1,974 | 3,921 | 100.0 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 65,789 | 110,298 | 99.3 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 65,789 | 110,298 | 99.4 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 10,249 | 5,109 | -- |
-| **total** (without *everything else*) | Tcl 70,113 · C/C++ 19,615 · Rust 16,881 | | **106,609** | **145,419** | Tcl 99.2 % procs · Rust 99.5 % lines · C 99.0 % lines |
+| **total** (without *everything else*) | Tcl 70,113 · C/C++ 19,615 · Rust 16,881 | | **106,609** | **145,419** | Tcl 99.3 % procs · Rust 99.5 % lines · C 99.0 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-10-26 at commit `d49cc491`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-10-27 at commit `2c5cf0ee`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -115,23 +115,25 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on v1.1 (2026-10-23), three rigs at once:
+Integration results, measured on v1.1.5-rc1 (2026-10-27), three rigs per
+server at once:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 185 | 0 | 24 |
-| ejabberd 26.09 | 193 | 1 | 15 |
+| Prosody 13 | 196 | 1 | 37 |
+| ejabberd 26.09 | 213 | 1 | 20 |
 | MongooseIM 6.10.0 | 160 | 0 | 49 |
 
-Skips are features a server or its rig lacks. The ejabberd failure was a group
-video call timing out under the load of three rigs. It passed on ejabberd
-alone.
+MongooseIM's row is from v1.1 (2026-10-23); it was not rerun for the
+release candidate. Skips are features a server or its rig lacks. The two
+failures were a group video call and an OMEMO 2 interop test under the load
+of three rigs; both passed when run again.
 
 Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-106,609 lines of code, 145,419 lines of tests (10,379 of them integration suites), 8,672 test cases. Coverage: Tcl 99.2 % procs · Rust 99.5 % lines · C 99.0 % lines (`make coverage-all` on 2026-10-26 at commit `d49cc491`).
+106,609 lines of code, 145,419 lines of tests (10,379 of them integration suites), 8,672 test cases. Coverage: Tcl 99.3 % procs · Rust 99.5 % lines · C 99.0 % lines (`make coverage-all` on 2026-10-27 at commit `2c5cf0ee`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
