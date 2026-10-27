@@ -353,11 +353,26 @@
         "device": {"type": "string", "doc": "The user agent's device name; \"\" when absent."},
         "first_seen": {"type": "string", "doc": "ISO 8601 as the server sent it; \"\" when absent."},
         "id": {"type": "string", "required": true, "doc": "The id `clients revoke` takes."},
+        "last_ip": {"type": "string", "doc": "Since 1.1.8. The address the client's last session came from, for a client not connected (urn:tacky:client-access:0 <last-address/>, sent only by a server that keeps addresses); \"\" when absent."},
         "last_seen": {"type": "string", "doc": "ISO 8601 as the server sent it; \"\" when absent."},
         "permission": {"type": "string", "doc": "`unrestricted|normal|restricted`; \"\" when the server sent none (Prosody sends none)."},
+        "push": {"type": "list<string>", "doc": "Since 1.1.8. The JIDs of the push services the client registered with (urn:tacky:client-access:0 <push/>, one per registration); [] when absent."},
+        "sessions": {"type": "list<ClientSession>", "doc": "Since 1.1.8. Its live and hibernated sessions (urn:tacky:client-access:0 <session/>); [] when absent or not sent (a server other than anotherim-server's mod_client_access). This device's is the one whose resource is the bound JID's (`conn bound_jid`)."},
         "software": {"type": "string", "doc": "The user agent's software name; \"\" when absent."},
         "type": {"type": "string", "required": true, "doc": "`session` (signed in) or `access` (holds a grant only)."},
         "uri": {"type": "string", "doc": "The user agent's software URI; \"\" when absent."}
+      }
+    },
+    "ClientSession": {
+      "doc": "Since 1.1.8. One live or hibernated session of a client (`Client.sessions`, urn:tacky:client-access:0 <session/>).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "conn": {"type": "string", "doc": "The server's connection type (ejabberd: `c2s`, `c2s_tls`, `websocket`, ...); \"\" when not known."},
+        "ip": {"type": "string", "doc": "The address it connected from (an IPv4-mapped IPv6 one as IPv4); \"\" when absent."},
+        "resource": {"type": "string", "doc": "Its bound resource."},
+        "since": {"type": "string", "doc": "ISO 8601: when its stream started, kept across XEP-0198 resumption; \"\" when absent."},
+        "state": {"type": "string", "doc": "`online`, or `hibernated` (the connection lost, waiting for XEP-0198 resumption)."}
       }
     },
     "ColorOfReply": {
@@ -4087,7 +4102,7 @@
       "events": {}
     },
     "clients": {
-      "doc": "XEP-0494 Client Access Management: the clients that signed in to the account or hold a grant to it, and revoking one. Asked in urn:xmpp:cam:0, and again in Prosody's xmpp:prosody.im/protocol/manage-clients when the server has no such service; neither advertises a disco feature.",
+      "doc": "XEP-0494 Client Access Management: the clients that signed in to the account or hold a grant to it, and revoking one. Asked in urn:xmpp:cam:0, and again in Prosody's xmpp:prosody.im/protocol/manage-clients when the server has no such service. Prosody's mod_client_management advertises no disco feature; anotherim-server's mod_client_access lists urn:xmpp:cam:0 in the account's disco#info and adds urn:tacky:client-access:0 children (sessions, push, last address, docs/protocol/client-access-0.md).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/clients.tcl"],
       "methods": {
@@ -4111,6 +4126,16 @@
           },
           "reply": "string",
           "notes": "\"\" on success. A client that signed in with the password cannot be revoked (<password-reset-required/>): the error says so, and that only a password change (`account change_password`) removes it."
+        },
+        "supported": {
+          "kind": "request",
+          "doc": "Whether the server manages clients: urn:xmpp:cam:0 in the account's or its server's disco#info, else a `list` request (urn:xmpp:cam:0, then Prosody's namespace) answered with a list.",
+          "since": "1.1.8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "bool",
+          "notes": "Never an error: a failed probe, signed out included, is false."
         }
       },
       "events": {}

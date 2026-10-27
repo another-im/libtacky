@@ -9,7 +9,10 @@ if 0 {
     Tacky API:
         tacky clients list -acc $acc ?-command $cb? ?-onerror $ecb?
             Callback: {*}$cb $clients, a list of dicts {id type connected
-            first_seen last_seen software uri device auth permission}
+            first_seen last_seen software uri device auth permission
+            sessions push last_ip}
+        tacky clients supported -acc $acc ?-command $cb?
+            Callback: {*}$cb 1|0
         tacky clients revoke -acc $acc -id $id ?-command $cb? ?-onerror $ecb?
             Callback: {*}$cb "" | {*}$ecb $message
 
@@ -23,11 +26,22 @@ if 0 {
     in the XEP's namespace, and when the server answers that it has no such
     service (service-unavailable or feature-not-implemented, without the
     XEP's own <password-reset-required/>), once more in Prosody's.
+
+    anotherim-server's mod_client_access adds children of its own to each
+    <client/>, in urn:tacky:client-access:0 (docs/protocol/
+    client-access-0.md): <session resource ip state since conn/> per live
+    or hibernated session, <push service/> per push registration and
+    <last-address ip/>. They become the row's sessions ({resource ip state
+    since conn} dicts), push (the services' JIDs) and last_ip; absent, {}
+    and "". That server also lists urn:xmpp:cam:0 in the account's
+    disco#info, which `supported` reads; any other server is asked for its
+    list (in either namespace), and an answer is a yes.
 }
 
 snit::type tacky_clients {
     typevariable NS urn:xmpp:cam:0
     typevariable ProsodyNS xmpp:prosody.im/protocol/manage-clients
+    typevariable TackyNS urn:tacky:client-access:0
 
     variable client
 
@@ -45,6 +59,28 @@ snit::type tacky_clients {
         array set opts $args
         $self Request get list {} $NS \
             [mymethod OnList $opts(-command) $opts(-onerror)]
+    }
+
+    # Whether the server manages clients: urn:xmpp:cam:0 in the account's
+    # (or its server's) disco#info, else a list request answered in either
+    # namespace. Never an error: a failure is 0.
+    method supported {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set feats {}
+        catch {lappend feats {*}[$client pubsub ownFeatures]}
+        catch {lappend feats {*}[$client caps server_features]}
+        if {$NS in $feats} {
+            if {$opts(-command) ne ""} { {*}$opts(-command) 1 }
+            return
+        }
+        $self Request get list {} $NS [mymethod OnSupported $opts(-command)]
+    }
+
+    method OnSupported {command ns stanza} {
+        if {$command eq ""} return
+        {*}$command [expr {[xsearch $stanza -get @type] eq "result"
+            && [llength [xsearch $stanza clients -ns $ns]] > 0}]
     }
 
     method revoke {args} {
@@ -101,7 +137,16 @@ snit::type tacky_clients {
                 uri [xsearch $c user-agent uri -get body] \
                 device [xsearch $c user-agent device -get body] \
                 auth $auth \
-                permission [xsearch $c permission -get @status]]
+                permission [xsearch $c permission -get @status] \
+                sessions [lmap s [xsearch $c session -ns $TackyNS] {
+                    dict create resource [xsearch $s -get @resource] \
+                        ip [xsearch $s -get @ip] \
+                        state [xsearch $s -get @state] \
+                        since [xsearch $s -get @since] \
+                        conn [xsearch $s -get @conn]
+                }] \
+                push [xsearch $c push -ns $TackyNS -gather @service] \
+                last_ip [xsearch $c last-address -ns $TackyNS -get @ip]]
         }
         if {$command ne ""} { {*}$command $clients }
     }

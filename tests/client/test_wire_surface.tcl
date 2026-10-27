@@ -157,6 +157,7 @@ proc isArgs {module method} {
         chats/view                  { return [list acc $A jid $P timestamp 1] }
         clients/list                { return [list acc $A] }
         clients/revoke              { return [list acc $A id nosuchclient] }
+        clients/supported           { return [list acc $A] }
         ephemeral/get_timer         { return [list acc $A jid $P] }
         ephemeral/set_timer         { return [list acc $A jid $P seconds 86400] }
         gateway/prompt              { return [list acc $A jid sms.example.com] }
@@ -498,7 +499,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 474 answered}
+    } -result {all 475 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

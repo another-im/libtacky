@@ -72,6 +72,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:directory:0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented (MOSTLY, under XEP-0055) | v1.1.0-beta1 | [directory-0.md](directory-0.md) |
 | `urn:tacky:storage:0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
 | `urn:tacky:pie:0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
+| `urn:tacky:client-access:0` | A XEP-0494 client's sessions (resource, address, online or hibernated, since), push registrations and last address, from anotherim-server's mod_client_access | Implemented, client side (MOSTLY, under XEP-0494) | v1.1.8 | [client-access-0.md](client-access-0.md) |
 
 ## Test-only
 

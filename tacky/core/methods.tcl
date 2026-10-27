@@ -62,7 +62,7 @@ namespace eval ::tacky::core::wire {
             show unmute unpin_message view
         }
         clients {
-            list revoke
+            list revoke supported
         }
         color {
             batch of
@@ -356,6 +356,7 @@ namespace eval ::tacky::core::wire {
         chats/view {acc jid timestamp}
         clients/list {acc}
         clients/revoke {acc id}
+        clients/supported {acc}
         color/of {text}
         conn/bound_jid {acc}
         conn/pull {acc event}
