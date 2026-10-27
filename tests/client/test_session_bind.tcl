@@ -57,6 +57,14 @@ test bind-only-its-own-iq-answers-it {an iq other than the answer to the bind is
     list [llength $w1] [shape [out]] [types]
 } -result {0 enable {}}
 
+test bind-server-chosen-resource-is-the-ready-jid {the server binds another resource than the one asked for: the ready carries the JID it bound (conn's bound_jid), not the resource asked for} -body {
+    set iq [to_bind]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk.x9Qa</jid></bind></iq>"
+    el "<enabled xmlns='$NS_SM' id='sm-1' resume='true'/>"
+    set ev [lindex [of [notable] ready] 0]
+    list [body [child [child $iq bind $NS_BIND] resource $NS_BIND]] [dict get $ev resumed] [dict get $ev jid]
+} -result {desk 0 me@example.test/desk.x9Qa}
+
 test bind-answer-neither-result-nor-error-refused {an answer to the bind of type set is refused, naming the type (spec_stream.rs an_answer_to_the_bind_that_is_neither_result_nor_error_is_refused)} -body {
     set iq [to_bind]
     el "<iq type='set' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/r</jid></bind></iq>"
@@ -222,6 +230,30 @@ test bind2-inline-resume-enables-nothing {an inline <resumed/> keeps the offer's
     list [attr [child $a resume $NS_SM] previd] [dict get $ev resumed] [dict get $ev inline] \
         [expr {$NS_CSI in [dict get $ev features]}] [::tacky::xmpp::session::Get $::arig::S provisional]
 } -result {prev-1 1 {} 1 1}
+
+test bind2-server-chosen-resource-is-the-ready-jid {Bind 2 binds a resource of the server's choosing (the tag asked for, desk configured): the ready carries the authorization-identifier's full JID (conn's bound_jid)} -body {
+    arig::new
+    arig::open
+    feats [sasl2 0]
+    out
+    el [bound_success]
+    set ev [lindex [of [notable] ready] 0]
+    list [dict get $ev resumed] [dict get $ev jid]
+} -result {0 me@example.test/abc}
+
+test bind2-inline-resume-keeps-the-jid-bound-before {an inline <resumed/> beside a bare authorization-identifier: the ready carries the full JID the resumed session was bound to} -body {
+    arig::new
+    ::tacky::xmpp::session::Dset $::arig::S sm id prev-1
+    ::tacky::xmpp::session::Dset $::arig::S sm durable_h 0
+    ::tacky::xmpp::session::Set $::arig::S bound_jid me@example.test/abc
+    arig::open
+    feats [sasl2 0]
+    out
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test</authorization-identifier>\
+        <resumed xmlns='$NS_SM' previd='prev-1' h='0'/></success>"
+    set ev [lindex [of [notable] ready] 0]
+    list [dict get $ev resumed] [dict get $ev jid]
+} -result {1 me@example.test/abc}
 
 test bind2-features-after-bound-replace-the-inline-list {features the server sends after a SASL2 bind replace the inline list: the server's own, and no longer provisional (sasl2_stream.rs features_after_a_sasl2_bind_replace_the_inline_list)} -body {
     arig::new

@@ -637,6 +637,126 @@ test conn-features-absent-is-none {a ready without features (an older extension)
         list [c features] [c csi_supported] [emitted <Features> -features]
     } -result {{} 0 {{}}}
 
+# -- the bound JID ------------------------------------------------------------
+#
+# bound_jid and conn <Bound>: the full JID of the current stream's session,
+# set at every ready (whatever resource the server bound, kept by a resume),
+# "" from the moment the stream goes. The session's side, the JID a ready
+# carries for a bind, a Bind 2 bind and a resume, is test_session_bind.tcl's
+# and test_session_sm.tcl's.
+
+test conn-bound-jid-empty-before-ready {no stream yet: bound_jid is "", and nothing is said} \
+    {*}$common \
+    -body {
+        set a [c bound_jid]
+        c connect
+        mocksession::event [h] {type state state authenticating}
+        mocksession::event [h] {type state state binding}
+        list $a [c bound_jid] [emitted <Bound> -jid]
+    } -result {{} {} {}}
+
+test conn-bound-jid-fresh-bind {a fresh ready: bound_jid is the JID it carries, said once as conn <Bound>} \
+    {*}$common \
+    -body {
+        c connect
+        drive_to_ready
+        list [c bound_jid] [emitted <Bound> -jid]
+    } -result {user@test.example.com/res user@test.example.com/res}
+
+test conn-bound-jid-server-chosen-resource {a Bind 2 server that binds another resource than the one asked for: bound_jid is the server's, not -resource} \
+    {*}$common \
+    -body {
+        c connect
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/srv-7f3a resumed 0 inline {urn:xmpp:sm:3}}
+        list [c cget -resource] [c bound_jid] [emitted <Bound> -jid]
+    } -result {res user@test.example.com/srv-7f3a user@test.example.com/srv-7f3a}
+
+test conn-bound-jid-cleared-when-the-stream-goes {waiting, offline, suspended and disconnected each clear it, said once as "" before the <State>} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach how {waiting offline suspend close} {
+            set ::_temitted {}
+            c connect
+            drive_to_ready
+            switch -- $how {
+                suspend { c suspend }
+                close { c close }
+                default { mocksession::event [h] [list type state state $how] }
+            }
+            set seq [lmap ev $::_temitted {
+                if {[lindex $ev 1] ni {<Bound> <State>}} continue
+                list [lindex $ev 1] [lindex $ev 3]
+            }]
+            lappend out [c bound_jid] [lrange $seq end-1 end]
+            # A second state with no stream says nothing more.
+            mocksession::event [h] {type state state connecting}
+            lappend out [llength [emitted <Bound> -jid]]
+            c close
+        }
+        set out
+    } -result {{} {{<Bound> {}} {<State> waiting}} 2 {} {{<Bound> {}} {<State> offline}} 2 {} {{<Bound> {}} {<State> suspended}} 2 {} {{<Bound> {}} {<State> disconnected}} 2}
+
+test conn-bound-jid-resume-keeps-it {a resume's ready carries the JID bound before; bound_jid is it again, said again} \
+    {*}$common \
+    -body {
+        c configure -autoreconnect 1
+        c connect
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/srv-1 resumed 0}
+        mocksession::event [h] {type conn_error reason {connection reset}}
+        mocksession::event [h] {type state state waiting}
+        set gap [c bound_jid]
+        mocksession::event [h] {type state state connecting}
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/srv-1 resumed 1}
+        list $gap [c bound_jid] [emitted <Bound> -jid] $_tready
+    } -result {{} user@test.example.com/srv-1 {user@test.example.com/srv-1 {} user@test.example.com/srv-1} {0 1}}
+
+test conn-bound-jid-reconnect-changes-it {a reconnect that binds afresh (the resume refused, or a new connect) takes the new JID} \
+    {*}$common \
+    -body {
+        c connect
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/srv-1 resumed 0}
+        c close
+        c connect
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/srv-2 resumed 0}
+        list [c bound_jid] [c cget -bound-jid] [emitted <Bound> -jid]
+    } -result {user@test.example.com/srv-2 user@test.example.com/srv-2 {user@test.example.com/srv-1 {} user@test.example.com/srv-2}}
+
+test conn-bound-jid-option-outlives-the-stream {-bound-jid, which the modules address from, keeps the last JID while the stream is down; bound_jid does not} \
+    {*}$common \
+    -body {
+        c configure -autoreconnect 1
+        c connect
+        drive_to_ready
+        mocksession::event [h] {type state state waiting}
+        list [c cget -bound-jid] [c bound_jid]
+    } -result {user@test.example.com/res {}}
+
+test conn-bound-jid-wire-form {the wire's request form: -acc is taken, -command gets the answer} \
+    {*}$common \
+    -body {
+        set ::_tans {}
+        c connect
+        drive_to_ready
+        set r [c bound_jid -acc user@test.example.com -command {lappend ::_tans}]
+        list $r $::_tans
+    } -result {{} user@test.example.com/res}
+
+test conn-bound-jid-pull {pull -event <Bound> re-sends the current JID, "" with no stream} \
+    {*}$common \
+    -body {
+        c pull -acc user@test.example.com -event <Bound>
+        c connect
+        drive_to_ready
+        c pull -acc user@test.example.com -event <Bound>
+        emitted <Bound> -jid
+    } -result {{} user@test.example.com/res user@test.example.com/res}
+
 # -- XEP-0388 / XEP-0484: the device's id and its FAST token ------------------
 
 test conn-device-options-reach-the-session {the user-agent id, device name, token and requested mechanism go to the session} \

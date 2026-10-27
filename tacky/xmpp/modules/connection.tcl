@@ -168,7 +168,15 @@
 #                          each batch of inbound stanzas its modules have
 #                          handled (client.tcl); nothing is acked without it.
 #                          Nothing before the first connect.
-#   -bound-jid             Full JID assigned by the server (read-only)
+#   -bound-jid             Full JID assigned by the server (read-only): the
+#                          last one bound, kept while the stream is down
+#   bound_jid              conn only: the full JID the current stream's
+#                          session is bound to (RFC 6120 bind, Bind 2, whose
+#                          server may pick another resource, or kept by a
+#                          resume), "" while there is no stream. conn
+#                          <Bound> -jid says it on every ready and says ""
+#                          once when the stream goes; `pull -event <Bound>`
+#                          re-sends it.
 #   -emit cmd              Event callback: {*}$cmd conn <Event> ...
 #   -user-agent-id uuid    XEP-0388: this device's id for this account, made
 #                          once and kept (account.tcl user_agent_id). FAST
@@ -266,7 +274,8 @@
 # -message -relink (relink 1: the account's only credential, its FAST token,
 # was refused as dead and kept -- the device needs linking again; 0 for any
 # other refusal), conn <Features> -features (the server's post-auth feature
-# namespaces, on every ready), sm <Ack> -stanzas (the stanzas the server
+# namespaces, on every ready), conn <Bound> -jid (the bound full JID, on
+# every ready, and "" when the stream goes; see bound_jid above), sm <Ack> -stanzas (the stanzas the server
 # just acknowledged, which message.tcl turns into delivery status), and sm
 # <Refused> -stanzas -too_large -error (a stanza queued while no stream was
 # ready that the next stream refused, dropped unsent: message.tcl fails its
@@ -648,7 +657,9 @@ snit::type conn {
     # Event callback: {*}$cmd conn <Event> ...
     option -emit -default ""
 
-    # The full JID assigned by the server after binding (read-only)
+    # The full JID assigned by the server after binding (read-only). The
+    # last one bound, kept while the stream is down for the modules that
+    # address from it; `bound_jid` is the live one.
     option -bound-jid -default ""
 
     variable Handle ""
@@ -680,6 +691,10 @@ snit::type conn {
     # not say it again, and an extension that skips the error still says it
     # once. Cleared at `connected`.
     variable interruptedTold 0
+    # The full JID of the current stream's session, as the last ready gave
+    # it; "" from the moment the stream goes. `bound_jid` answers it and
+    # conn <Bound> says each change (see the header).
+    variable BoundJid ""
 
     constructor {args} {
         $self configurelist $args
@@ -905,6 +920,25 @@ snit::type conn {
     method features {args} { return $Features }
     method inline {args} { return $Inline }
 
+    # The full JID the current session is bound to, "" with no stream (see
+    # the header). A request on the wire: -command gets the answer.
+    method bound_jid {args} {
+        if {[dict exists $args -command]} {
+            {*}[dict get $args -command] $BoundJid
+            return
+        }
+        return $BoundJid
+    }
+
+    # Says the bound JID when it changed, or on every ready ($always).
+    method SetBound {jid {always 0}} {
+        if {$jid eq $BoundJid && !$always} return
+        set BoundJid $jid
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) conn <Bound> -jid $jid
+        }
+    }
+
     # Whether the current session's server offered XEP-0352. $Features is
     # what Ready carried (over SASL2 + Bind 2, the bind's inline features);
     # a <stream:features/> the server sends once the stream is ready comes
@@ -959,6 +993,9 @@ snit::type conn {
                     {*}$options(-emit) conn <ConnError> -message $lastError
                 }
             }
+            <Bound> {
+                {*}$options(-emit) conn <Bound> -jid $BoundJid
+            }
             default {
                 return -code error \
                     "conn pull: event $opts(-event) is not pullable"
@@ -980,6 +1017,10 @@ snit::type conn {
     method SetConnState {s args} {
         if {$s eq $connState} return
         set connState $s
+        # The stream is gone with any state but connected: so is its JID,
+        # said before the state, so a host reading `bound_jid` on <State>
+        # reads "".
+        if {$s ne "connected"} { $self SetBound "" }
         if {$s eq "connected"} {
             set lastError ""
             set interruptedTold 0
@@ -1044,6 +1085,7 @@ snit::type conn {
                 set resumed [dict get $ev resumed]
                 set ReadyAt [clock milliseconds]
                 set options(-bound-jid) [dict get $ev jid]
+                $self SetBound [dict get $ev jid] 1
                 # An older extension has no features key; {} then, as before.
                 set Features {}
                 if {[dict exists $ev features]} {

@@ -384,6 +384,29 @@ test sm-r14-resume-replays-what-the-server-did-not-count {the socket dies with a
         [string match *id='m2'* $w] [string match *id='m1'* $w] [rig::st unacked]
 } -result {conn_error 100 waiting 100 {} connecting 1 me@example.test/desk 1 1 0 1}
 
+test sm-r14-ready-jid-bound-resumed-and-bound-again {the JID each ready carries (conn's bound_jid): the server's choice of resource at the bind, the same after a resume (whatever the server would bind now), and the new one after a refused resume binds afresh} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    set ::rig::Server(jid) me@example.test/srv-1
+    rig::connect
+    set out [list [dict get [lsearch -inline -index 1 [rig::notable] ready] jid]]
+    rig::wire
+    set ::rig::Server(jid) me@example.test/srv-2
+    drop
+    rig::advance 100
+    rig::open
+    rig::login
+    set ready [lsearch -inline -index 1 [rig::notable] ready]
+    lappend out [dict get $ready resumed] [dict get $ready jid]
+    rig::wire
+    set ::rig::Server(resume) failed
+    drop
+    rig::advance 100
+    rig::open
+    rig::login
+    set ready [lsearch -inline -index 1 [rig::notable] ready]
+    lappend out [dict get $ready resumed] [dict get $ready jid]
+} -result {me@example.test/srv-1 1 me@example.test/srv-1 0 me@example.test/srv-2}
+
 test sm-r14-the-id-survives-a-dial-that-dies-before-resumed {a redial that dies between the socket and <resumed/> keeps the id for the next attempt} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     drop

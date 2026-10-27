@@ -4152,6 +4152,16 @@
       "scope": "mixed",
       "tcl": ["tacky/xmpp/modules/connection.tcl"],
       "methods": {
+        "bound_jid": {
+          "kind": "request",
+          "doc": "The full JID the server bound this device's current session to (RFC 6120 bind, XEP-0386 Bind 2, which may choose another resource than the one asked for, or kept by a XEP-0198 resume), for telling this device apart in a session list (`clients list`, presence). \"\" while there is no stream: before the first ready and from the moment the stream goes (waiting, offline, suspended, disconnected) until the next ready.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "`conn <Bound>` says every change of it; `pull -event <Bound>` re-sends the current one."
+        },
         "csi_supported": {
           "kind": "notify",
           "doc": "Whether the current session's server offers XEP-0352.",
@@ -4207,7 +4217,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "event": {"type": "string", "required": true, "doc": "The event to re-emit, as `<State>`."}
+            "event": {"type": "string", "required": true, "doc": "The event to re-emit: `<State>`, `<ConnError>` (when there was one) or, since 1.1.7, `<Bound>`."}
           }
         },
         "resume": {
@@ -4277,6 +4287,14 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "message": {"type": "string"},
             "relink": {"type": "bool", "doc": "1 when the account's only credential, its FAST token (a device linked by QR code, no password and no OAuth token), was refused as dead: the device has to be linked again (`account add_from_uri` with a new link replaces the token). The token is kept, so a refusal that was the server's mistake does not lock the device out. 0 for every other refusal."}
+          }
+        },
+        "Bound": {
+          "doc": "The full JID of the account's current session (`bound_jid`) changed: on every ready, a fresh bind, a Bind 2 bind or a resume (which keeps the JID bound before), with the JID the server bound; and with \"\" once when the stream goes (waiting, offline, suspended, disconnected).",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "string", "required": true, "doc": "The bound full JID, \"\" when there is no stream."}
           }
         },
         "ConnError": {

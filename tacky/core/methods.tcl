@@ -68,7 +68,8 @@ namespace eval ::tacky::core::wire {
             batch of
         }
         conn {
-            network_changed pull resume set_active set_online suspend
+            bound_jid network_changed pull resume set_active set_online
+            suspend
         }
         debugtap {
             off on write
@@ -356,6 +357,7 @@ namespace eval ::tacky::core::wire {
         clients/list {acc}
         clients/revoke {acc id}
         color/of {text}
+        conn/bound_jid {acc}
         conn/pull {acc event}
         conn/set_active {active}
         conn/set_online {online}

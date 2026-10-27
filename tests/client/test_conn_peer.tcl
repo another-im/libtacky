@@ -70,6 +70,19 @@ test connpeer-full-session {connect negotiates for real and reaches ready with t
         list $_tready $_tbound [c cget -bound-jid] [c state] [states]
     } -result {0 1 me@127.0.0.1/desk connected {connecting authenticating binding connected}}
 
+test connpeer-bound-jid-live-then-cleared {against the peer: bound_jid and conn <Bound> are the JID the real bind gave, and "" once closed} \
+    {*}$common \
+    -body {
+        c connect
+        until {[llength $::_tready] > 0}
+        set live [c bound_jid]
+        c close
+        list $live [c bound_jid] [lmap ev $::_temitted {
+            if {[lindex $ev 1] ne "<Bound>"} continue
+            lindex $ev 3
+        }]
+    } -result {me@127.0.0.1/desk {} {me@127.0.0.1/desk {}}}
+
 test connpeer-stanzas-both-ways {a written stanza reaches the peer, the peer's reaches -onstanza, and the ack comes back} \
     {*}$common \
     -body {
