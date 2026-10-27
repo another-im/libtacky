@@ -1145,6 +1145,22 @@ snit::type tacky_messagestore {
                 AND chat_jid=$chatJid AND target_ts=$ts}
             $db eval {DELETE FROM message_archive WHERE account_id=$account
                 AND chat_jid=$chatJid AND timestamp=$ts}
+            # The ids it went by, kept a while (the newest MaxGoneIds of the
+            # chat): a correction, retraction, reaction or vote that names
+            # it after its end is dropped, not held as a pending patch for
+            # good with the content the end was to take (addPendingPatch;
+            # the final audit of 2026-10-27, L8).
+            if {[llength $ids]} {
+                set key gone:$chatJid
+                set gone [$db onecolumn {SELECT value FROM module_state
+                    WHERE account_id=$account AND module='ephemeral' AND key=$key}]
+                set gone [expr {$gone eq "" ? {} : [encoding convertfrom utf-8 $gone]}]
+                if {[catch {llength $gone}]} { set gone {} }
+                set gone [lrange [concat $gone $ids] end-[expr {$MaxGoneIds - 1}] end]
+                set value [encoding convertto utf-8 $gone]
+                $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value)
+                    VALUES ($account, 'ephemeral', $key, @value)}
+            }
             foreach id $ids {
                 $db eval {DELETE FROM message_reaction WHERE account_id=$account
                     AND chat_jid=$chatJid AND target_id=$id}
@@ -1334,6 +1350,8 @@ snit::type tacky_messagestore {
     # weighed by PatchWins.
     method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts {clock server}} {
         if {$targetId eq "" || $senderId eq ""} { return "" }
+        # Nor a reaction to one whose end has passed (L8).
+        if {[$self expired $chatJid $targetId]} { return "" }
         set ts [Int $ts]
         set isOwn [expr {$isOwn ? 1 : 0}]
         set out ""
@@ -1379,6 +1397,8 @@ snit::type tacky_messagestore {
     typevariable MaxOrphanVotesPerVoter 100
     method applyVote {chatJid targetId voter isOwn choices ts encryption senderFp {clock server}} {
         if {$targetId eq "" || $voter eq ""} { return "" }
+        # Nor a vote on a poll whose end has passed (L8).
+        if {[$self expired $chatJid $targetId]} { return "" }
         set ts [Int $ts]
         set isOwn [expr {$isOwn ? 1 : 0}]
         set out ""
@@ -1631,11 +1651,16 @@ snit::type tacky_messagestore {
     # else's out of the chat's 500. A patch with no sender_key (the room's
     # own moderation) counts towards the chat's cap only.
     typevariable MaxPendingPatches 500
+    # The ids of a chat's expired ephemeral rows kept (expireRow).
+    typevariable MaxGoneIds 256
     typevariable MaxPendingPerSender 100
     method addPendingPatch {chatJid targetId kind ts patch} {
         if {$targetId eq ""} return
         set ts [Int $ts]
         set targetId [CanonicalId $db $account $chatJid $targetId]
+        # A patch for an ephemeral row whose end has passed is dropped
+        # (expireRow keeps its ids).
+        if {[$self expired $chatJid $targetId]} return
         set sender [expr {[catch {dict getdef $patch sender_key ""} k] ? "" : $k}]
         $db transaction {
             $db eval {INSERT INTO message_patch(account_id, chat_jid, target_id, kind, ts, patch)
@@ -1661,6 +1686,17 @@ snit::type tacky_messagestore {
                                 AND chat_jid=$chatJid ORDER BY seq DESC LIMIT $cap)}
         }
         return
+    }
+
+    # Whether $id named an ephemeral row of the chat whose end has passed
+    # (one of the newest MaxGoneIds expireRow kept).
+    method expired {chatJid id} {
+        set key gone:$chatJid
+        set gone [$db onecolumn {SELECT value FROM module_state
+            WHERE account_id=$account AND module='ephemeral' AND key=$key}]
+        if {$gone eq "" || [catch {encoding convertfrom utf-8 $gone} g]
+                || [catch {expr {$id in $g}} hit]} { return 0 }
+        return $hit
     }
 
     # The pending patches naming any of $ids, oldest first, as {kind ts patch}

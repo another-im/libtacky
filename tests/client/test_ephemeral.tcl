@@ -590,3 +590,25 @@ test ephemeral-a-rooms-bounce-comes-from-the-room \
         eph_bounce $id room@muc.example.com
         list $a [tacky ephemeral get_timer -acc $acc -jid $chat] [lrange [lindex [eph_notices $chat] end] 0 2]
     } -result {600 0 {0 room@muc.example.com 0}}
+
+test ephemeral-a-patch-after-the-end-is-dropped \
+    {a correction, a reaction or a retraction naming an ephemeral row after its end is not kept as a pending patch (the final audit of 2026-10-27, L8)} \
+    {*}$eph_common -body {
+        eph_from_alice m1 "short lived" 300
+        set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        set db [eph_db]
+        $db eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
+        $::_client ephemeral Sweep
+        $::_client conn feed [j message -type chat -id m1e -from alice@example.com/phone {
+            j body -body "the edit the end was to take"
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+        }]
+        $::_client conn feed [j message -type chat -id r1 -from alice@example.com/phone {
+            j reactions -ns urn:xmpp:reactions:0 -id m1 { j reaction -body 👍 }
+        }]
+        update
+        list [llength [eph_messages alice@example.com]] \
+            [$db onecolumn {SELECT count(*) FROM message_patch}] \
+            [$db onecolumn {SELECT count(*) FROM message_reaction}]
+    } -result {0 0 0}
