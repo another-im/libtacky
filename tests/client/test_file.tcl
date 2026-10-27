@@ -1384,6 +1384,47 @@ test file-autofetch-foreign-manual-not-gated {a download without -auto ignores t
         list [lindex $gated 0] [lindex $started 0]
     } -result {idle active}
 
+# The final audit of 2026-10-27, M5: with foreign hosts on, a contact's
+# share is fetched from anywhere on the public internet only (transfer.tcl
+# -public: https, no address of this machine or the LAN); our own server's
+# keeps the plain dial (it may be on the LAN or this machine); a tap is never
+# gated.
+test file-autofetch-beyond-our-server-is-public-only \
+    {an automatic fetch of a contact's file from a foreign host goes as a public-only transfer, one from our own server and a manual one do not} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        af_policy contacts
+        af_contact friend@test.example.com both
+        tacky setting set -key attachment_autofetch_foreign -value 1
+        set ::afp_reqs {}
+        set spy [list apply {{cmd op} {
+            if {[lindex $cmd 1] eq "request"} { lappend ::afp_reqs [lrange $cmd 2 end] }
+        }}]
+        set xfers [tacky_transfer info instances]
+        foreach x $xfers { trace add execution $x enter $spy }
+        try {
+            foreach {url auto} {
+                http://127.0.0.1:1/a.png 1
+                https://cdn.elsewhere.example/b.png 1
+                https://upload.test.example.com/c.png 1
+                http://127.0.0.1:1/d.png 0
+            } {
+                if {$auto} {
+                    $::_client file download -url $url -auto 1 -from friend@test.example.com
+                } else {
+                    $::_client file download -url $url
+                }
+                update
+                catch {$::_client file cancel -url $url}
+            }
+        } finally {
+            foreach x $xfers { trace remove execution $x enter $spy }
+            tacky setting set -key attachment_autofetch_foreign -value 0
+        }
+        lmap r $::afp_reqs {
+            list [dict get $r -url] [dict getdef $r -public 0]
+        }
+    } -result {{http://127.0.0.1:1/a.png 1} {https://cdn.elsewhere.example/b.png 1} {https://upload.test.example.com/c.png 0} {http://127.0.0.1:1/d.png 0}}
+
 # The mode is the setting keep_attachments_decrypted alone, off by default:
 # neither backend's old option nor a value the old setting left in the store
 # changes anything.

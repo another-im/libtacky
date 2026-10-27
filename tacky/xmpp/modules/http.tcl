@@ -200,6 +200,12 @@ snit::type tacky_http {
             set why [$self AutofetchRefusal $o(-acc) $o(-url) $o(-from)]
             if {$why ne ""} { error "autofetch refused: $why" }
             set rule [list -redirect-allowed [mymethod AutofetchHostAllowed $o(-acc)]]
+            # Beyond the account's own server, public-only (file.tcl
+            # StartFetch has the rule; audit M5, 2026-10-27): an avatar by
+            # url and a host's -auto download alike.
+            if {![host_within [attachment_url_host $o(-url)] [jid domain $o(-acc)]]} {
+                lappend rule -public 1
+            }
         }
         set scratch ""
         if {$o(-path) ne ""} {
@@ -447,8 +453,8 @@ snit::type tacky_http {
 
     # Why an automatic sticker fetch of $url for $acc, sent by $from, is not
     # made, "" when it is: `attachment_autofetch_stickers` everyone (unset)
-    # takes any sender, contacts a contact or a URL on the account's own
-    # server, never none; https only (an aesgcm:// share is fetched by its
+    # takes any sender, contacts a contact (or ourselves) wherever the URL
+    # is, never none; https only (an aesgcm:// share is fetched by its
     # https form). The dial to the public internet only is the transfer's.
     method StickerRefusal {acc url from} {
         set policy everyone
@@ -459,7 +465,9 @@ snit::type tacky_http {
         if {$policy eq "never"} { return "attachment_autofetch_stickers is never" }
         if {![regexp -nocase {^https://} $url]} { return "a sticker is fetched over https only" }
         if {$policy ne "contacts"} { return "" }
-        if {[host_within [attachment_url_host $url] [jid domain $acc]]} { return "" }
+        # The sender is judged wherever the url is (audit L1, 2026-10-27, as
+        # AutofetchRefusal since 42afa22f): a stranger's sticker on our own
+        # server is not fetched under `contacts` either.
         set client ""
         catch {set client [$options(-owner) account live_client -acc $acc]}
         if {$from eq "" || $client eq ""

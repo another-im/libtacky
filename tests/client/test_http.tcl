@@ -392,7 +392,7 @@ test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only withi
             [lmap s $::_seen {lindex $s 1}]
     } -result {{http download: -auto needs -acc} ok 90000 {autofetch refused: localhost is outside the account's domain} error 1 {/ok /local}}
 
-test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreign 1 lets an automatic fetch reach any host, for a sender the policy admits} \
+test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreign 1 lets an automatic fetch reach any host of the public internet, for a sender the policy admits: plain http and this machine stay out of reach (the final audit of 2026-10-27, M5)} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
@@ -403,11 +403,14 @@ test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreig
         [the_backend] setting set -key attachment_autofetch_foreign -value 1
         call download -id f2 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1
         set r [answer]
+        call download -id f3 -url https://127.0.0.1:$::_port/ok -acc user@example.com -auto 1
+        set r3 [answer]
         [the_backend] setting set -key attachment_autofetch_foreign -value 0
         [the_backend] setting set -key attachment_autofetch -value ""
         srv_stop $srv
-        list $m [lindex $r 0] [dict get [lindex $r 1] status]
-    } -result {{autofetch refused: 127.0.0.1 is outside the account's domain} ok 200}
+        list $m [lindex $r 0] [string match "*public-only fetch is https only*" [lindex $r 1]] \
+            [lindex $r3 0] [string match "*has no public address*" [lindex $r3 1]] [llength $::_seen]
+    } -result {{autofetch refused: 127.0.0.1 is outside the account's domain} error 1 error 1 0}
 
 # The web page routes its fetches through `http download -auto`, which judged
 # only the host: `attachment_autofetch` never, and contacts, were ignored
@@ -432,17 +435,18 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
                 -from $from -command $cb} m
             lappend res $m
         }
+        # A contact passes the policy; the dial is still public-only (M5).
         call download -id p3 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 \
             -from alice@example.org/phone
         lappend res [lindex [answer] 0]
         [the_backend] setting set -key attachment_autofetch_foreign -value 0
         srv_stop $srv
         set res
-    } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a contact (attachment_autofetch is contacts)} ok}
+    } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a contact (attachment_autofetch is contacts)} error}
 
 # --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
 
-test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (everyone by default, contacts, never), not by attachment_autofetch or the foreign-host setting, and needs -auto} \
+test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (everyone by default, contacts, never), not by attachment_autofetch or the foreign-host setting, and needs -auto; under contacts a stranger's sticker on our own server is refused too (audit L1)} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
@@ -466,7 +470,7 @@ test http-download-sticker-follows-its-own-policy {a sticker is judged by attach
         [the_backend] setting set -key attachment_autofetch_stickers -value ""
         lappend res [[the_backend] http StickerRefusal user@example.com http://stickers.example.org/s.webp alice@example.org]
         set res
-    } -result {{http download: -sticker needs -auto} {} {mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)} {} {} {autofetch refused: attachment_autofetch_stickers is never} {a sticker is fetched over https only}}
+    } -result {{http download: -sticker needs -auto} {} {mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)} {} {mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)} {autofetch refused: attachment_autofetch_stickers is never} {a sticker is fetched over https only}}
 
 test http-download-sticker-dials-no-local-address {an automatic sticker fetch is made to the public internet only: a URL on this machine is never dialled} \
     {*}$plainEnv -body {

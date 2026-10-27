@@ -866,11 +866,23 @@ snit::type tacky_file {
     # each hop is judged before it is dialed (the builtin backend), so no
     # connection is made to a host the gate refuses. The user's own download
     # follows any redirect.
+    #
+    # An automatic fetch from anywhere but our own server (the account's
+    # domain or below, which attachment_autofetch_foreign opens up) is
+    # public-only too (transfer.tcl -public: https, no address of this
+    # device or a private network, every redirect hop the same, never
+    # through a proxy), so a contact's share cannot make the client GET
+    # http://127.0.0.1:PORT/... or probe the LAN on arrival (audit M5,
+    # 2026-10-27). Our own server may be on a LAN or this machine (a
+    # self-hosted or test server) and is the one host trusted for it. The
+    # user's own tap is not gated: it may fetch what it names, plain http
+    # and private addresses included, as a browser would.
     method StartFetch {id full} {
         set t $Transfers($id)
         set rule {}
         if {[dict get $t auto]} {
             set rule [list -redirect-allowed [mymethod AutofetchHostAllowed]]
+            if {![$self OwnHost [dict get $t fetchurl]]} { lappend rule -public 1 }
         }
         if {[catch {
             $self Watch $id

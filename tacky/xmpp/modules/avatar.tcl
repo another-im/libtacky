@@ -793,8 +793,9 @@ snit::type tacky_avatar {
     # A rendition published by url (XEP-0084 §4.2.1), fetched as every
     # automatic download is, its owner the sender (http.tcl -auto: https, a
     # contact's under the default policy, and the account's domain unless
-    # attachment_autofetch_foreign says any host), at most MaxBytes, and
-    # kept only when its SHA-1 is the announced id.
+    # attachment_autofetch_foreign says any host, and then to the public
+    # internet only: no address of this device or the LAN, audit M5), at
+    # most MaxBytes, and kept only when its SHA-1 is the announced id.
     variable UrlSeq 0
     method FetchUrl {jid hash url} {
         # A peer's url: never in the clear, not even to "this machine".
