@@ -123,7 +123,7 @@ namespace eval ::test::eph_int {
         } -result {3600 3600 3600 {{romeo@example.local 0} {romeo@example.local 1}}}
 
     test ephemeral-int-a-message-under-the-timer-carries-it-and-goes \
-        {a message A sends under a 3 s timer reaches juliet and B with ttl 3 (juliet's chat timer is the 60 s minimum); A and B delete it about 3 s after the send, juliet 3 s after her read} \
+        {a message A sends under a 3 s timer reaches juliet and B with ttl 3 (juliet's chat timer is romeo's 3 s as named); A and B end it about 3 s after the send, juliet 3 s after her read (retracted with preserve_history on, deleted with it off: gone from view either way)} \
         {*}$common -constraints withServer -body {
             variable ROMEO
             variable JULIET
@@ -131,9 +131,10 @@ namespace eval ::test::eph_int {
             set a [tacky client $ROMEO]
             set ju [tacky client $JULIET]
             tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 3
-            # juliet's own sends take at least a minute (MIN_TIMER): another's
-            # timer never makes her words go sooner; romeo's message keeps its 3.
-            waitUntil {[timer $ju $ROMEO] == 60 && [timer $B $JULIET] == 3}
+            # The delta audit of 2026-10-27, D3: a timer another party names
+            # is the chat's as named, however short (XEP-0466 3.3), so juliet's
+            # is romeo's 3 s; MIN_TIMER only counts her own rows down 60 s.
+            waitUntil {[timer $ju $ROMEO] == 3 && [timer $B $JULIET] == 3}
             set body "vanishing [clock milliseconds]"
             tacky message send -acc $ROMEO -chat $JULIET -body $body
             waitUntil {[row $ju $ROMEO $body] ne "" && [row $B $JULIET $body] ne ""}
@@ -141,7 +142,8 @@ namespace eval ::test::eph_int {
             set rb [row $B $JULIET $body]
             set got [list [dict get $rj ttl] [dict exists $rj expires_at] \
                 [dict get $rb ttl] [dict exists $rb expires_at]]
-            # A and B: gone on their own, from the send.
+            # A and B: ended on their own, from the send (a retracted tombstone
+            # shows no text, so row finds it no more).
             waitUntil {[row $a $JULIET $body] eq "" && [row $B $JULIET $body] eq ""} 8000
             # juliet: still there until she reads it, then gone.
             settle 3500
