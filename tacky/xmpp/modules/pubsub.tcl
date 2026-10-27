@@ -26,6 +26,13 @@
 # stranger. A fetch that fails (roster:<Unavailable>) ends the wait too, and
 # what waited is judged by the stored roster.
 #
+# A node whose own module knows better who may publish to us registers
+# with -allowed CMD: an event is taken from our own account, or when
+# `{*}CMD bareFrom` says 1, judged (and held before the roster) as -contacts
+# is. OMEMO's device lists do (omemo.tcl DevicelistFrom): a roster contact
+# with a subscription, a transport's user, a member of a room of ours.
+#     $client pubsub handler $node -allowed [mymethod DevicelistFrom] [mymethod OnEvent]
+#
 # Events from a full JID are dropped for every node: PEP publishes from the
 # bare JID. An event with no `from` is our own account's (RFC 6120 §8.1.2.1),
 # and reaches the handler with our bare JID filled in.
@@ -118,8 +125,10 @@ snit::type tacky_pubsub {
 
     variable client
     variable PubSubHandlers
-    # node -> whose events it takes: any, own (-own-only), contacts.
+    # node -> whose events it takes: any, own (-own-only), contacts,
+    # allowed (-allowed, its command in Allowed).
     variable OwnOnly
+    variable Allowed
     variable Pep unknown
     variable OwnFeatures {}
     variable OwnKnown 0
@@ -141,6 +150,7 @@ snit::type tacky_pubsub {
         set client $options(-client)
         array set PubSubHandlers {}
         array set OwnOnly {}
+        array set Allowed {}
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         if {[$client kind] eq "client"} {
@@ -202,7 +212,7 @@ snit::type tacky_pubsub {
                 continue
             }
             set out [dict replace $stanza children [list {*}$others $event]]
-            if {$OwnOnly($node) eq "contacts" && ![$self IsContact $from]} {
+            if {$OwnOnly($node) in {contacts allowed} && ![$self Admits $node $from]} {
                 if {!$RosterKnown && [llength $Held] < $MaxHeld} {
                     lappend Held [list $node $out]
                     continue
@@ -213,6 +223,19 @@ snit::type tacky_pubsub {
             {*}$PubSubHandlers($node) $out
         }
         return 1
+    }
+
+    # Whether a -contacts or -allowed node takes an event from $from.
+    method Admits {node from} {
+        if {[info exists OwnOnly($node)] && $OwnOnly($node) eq "allowed"} {
+            if {[jid fromMe $from [$client cget -jid]]} { return 1 }
+            if {[catch {{*}$Allowed($node) [jid norm [jid bare $from]]} ok]} {
+                jlog error "pubsub $node: who may publish could not be told for '$from': $ok"
+                return 0
+            }
+            return [expr {$ok eq "1"}]
+        }
+        $self IsContact $from
     }
 
     method IsContact {from} {
@@ -240,21 +263,27 @@ snit::type tacky_pubsub {
         foreach entry $held {
             lassign $entry node out
             set from [xsearch $out -get @from]
-            if {![$self IsContact $from]} {
+            if {![info exists PubSubHandlers($node)]} continue
+            if {![$self Admits $node $from]} {
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
-            if {![info exists PubSubHandlers($node)]} continue
             {*}$PubSubHandlers($node) $out
         }
     }
 
-    # handler $node ?-own-only|-contacts? $command
+    # handler $node ?-own-only|-contacts|-allowed CMD? $command
     method handler {node args} {
         set from any
+        unset -nocomplain Allowed($node)
         switch -- [lindex $args 0] {
             -own-only { set from own; set args [lrange $args 1 end] }
             -contacts { set from contacts; set args [lrange $args 1 end] }
+            -allowed {
+                set from allowed
+                set Allowed($node) [lindex $args 1]
+                set args [lrange $args 2 end]
+            }
         }
         set PubSubHandlers($node) [lindex $args 0]
         set OwnOnly($node) $from
@@ -263,6 +292,7 @@ snit::type tacky_pubsub {
     method unhandler {node} {
         unset -nocomplain PubSubHandlers($node)
         unset -nocomplain OwnOnly($node)
+        unset -nocomplain Allowed($node)
     }
 
     # -- our own PEP service ------------------------------------------------

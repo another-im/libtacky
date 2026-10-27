@@ -366,8 +366,68 @@ test omemo-strangers-a-rooms-private-message-is-the-rooms-to-judge \
         ::os::join
         $::_client conn clear
         set ::_emitted {}
+        # The room names romeo as its sender, and his key is not taken on its
+        # word (the audit of 2026-10-27, H1): his first key exchange waits
+        # for his list and bundle, which it asks for; the next one, which
+        # his client repeats until answered, is read.
         $::_client conn feed [::os::romeoPm "psst"]
+        ::os::settle
+        $::_client conn feed [::os::romeoPm "psst again"]
         ::os::settle
         list [::os::rows $::os::ROOM/romeo] [::os::blocked] [::os::count omemo <DecryptFailed>] \
             [::os::devices $::os::ROMEO]
-    } -result {psst {} 0 4242}
+    } -result {{{[OMEMO] Could not decrypt message: no key for this device yet} {psst again}} {} 1 4242}
+
+# -- Device-list events (the audit of 2026-10-27, M1) ---------------------------
+
+# romeo's PEP pushing his list under the profile, naming $devs.
+proc ::os::listPush {devs} {
+    variable ROMEO; variable JFULL; variable P
+    j message -from $ROMEO -to $JFULL -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node [::xmpp::client::omemo::devicesNode $P] {
+                j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode $P $devs] }
+            }
+        }
+    }
+}
+
+test omemo-strangers-a-strangers-device-list-is-ignored \
+    {a device-list +notify from a JID that is no contact, no room member and was never asked is ignored before anything is fetched: no bundle asked of it, no row, nothing told} \
+    {*}$::os::common -body {
+        ::os::up
+        ::os::romeoOffers
+        $::_client conn clear
+        set ::_emitted {}
+        $::_client conn feed [::os::listPush [list $::os::RDEV 4243]]
+        ::os::settle
+        list [::os::sentTo $::os::ROMEO] [::os::devices $::os::ROMEO] \
+            [::os::count omemo <TrustList>] [::os::count omemo <ChatState>]
+    } -result {{} {} 0 0}
+
+test omemo-strangers-a-contacts-device-list-is-taken \
+    {a roster contact's device-list +notify is taken: its bundles fetched and its devices listed} \
+    {*}$::os::common -body {
+        ::os::up
+        ::os::romeoOffers
+        ::os::contact
+        $::_client conn clear
+        $::_client conn feed [::os::listPush [list $::os::RDEV]]
+        ::os::settle
+        list [lsort -unique [lmap s [::os::sentTo $::os::ROMEO] { lindex $s 0 }]] [::os::devices $::os::ROMEO]
+    } -result [list iq $::os::RDEV]
+
+test omemo-strangers-a-device-list-names-at-most-MAX_LIST_DEVICES \
+    {a contact's device list naming more ids than MAX_LIST_DEVICES is taken up to that many, the first ones} \
+    {*}$::os::common -body {
+        ::os::up
+        ::os::romeoOffers
+        ::os::contact
+        set devs [list $::os::RDEV]
+        for {set i 1} {$i < 200} {incr i} { lappend devs [expr {10000 + $i}] }
+        $::_client conn feed [::os::listPush $devs]
+        ::os::settle
+        set got [$::_client omemo device_list -jid $::os::ROMEO]
+        list [llength $got] [lindex $got 0] [lindex $got end]
+    } -result [list $::xmpp::client::omemo::MAX_LIST_DEVICES $::os::RDEV \
+        [expr {10000 + $::xmpp::client::omemo::MAX_LIST_DEVICES - 1}]]

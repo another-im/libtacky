@@ -124,6 +124,16 @@
 #      its pinned key and its row is flagged (senderUntrusted); one under
 #      another key is not read (1). A call or a JET file sealed by an
 #      untrusted or compromised device is still refused.
+#   6. A room names the real JID of a room message's or a room private
+#      message's sender, and nothing else vouches for it (Unwrap's
+#      $relayed): such a message changes nothing we believe about a
+#      device's identity. Another key than the pin is never taken (blind
+#      trust or not) and makes no device compromised, it is only recorded
+#      as new_key where none is (ClaimedKey); a device with no row is never
+#      pinned from it (no_key: its bundle is fetched instead, when its
+#      owner's own list names it), and no heal goes out for it to a device
+#      we hold no session with. Keys come from the JID's own device list
+#      and bundles (its PEP) and from 1:1 traffic its server delivered.
 #
 # Blind trust follows the server's device list: every undecided device the
 # peer's server lists with a bundle is encrypted to until the user verifies a
@@ -203,6 +213,7 @@ namespace eval ::xmpp::client::omemo {
         untrusted  {[OMEMO] Sender's identity key changed - possible MITM}
         unlisted   {[OMEMO] Message from a device the sender does not list}
         unknown_sender {[OMEMO] Could not decrypt message: the room did not say who sent it}
+        no_key     {[OMEMO] Could not decrypt message: no key for this device yet}
         sce        {[OMEMO] Message refused: written for another conversation}
     }
 
@@ -260,6 +271,10 @@ namespace eval ::xmpp::client::omemo {
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
+    # The device ids one list may name; the rest are ignored. A real list
+    # holds a handful (XEP-0384 names no limit); each id is a bundle fetch
+    # and a stored row (the audit of 2026-10-27, M1).
+    variable MAX_LIST_DEVICES 128
     # A device of ours just listed is asked for its bundle again this soon,
     # this many times, doubling: a new device publishes its list before its
     # bundle.
@@ -1125,7 +1140,8 @@ snit::type tacky_omemo {
         $self LoadAccount
         foreach p $::xmpp::client::omemo::PROFILES {
             set node [devicesNode $p]
-            $client pubsub handler $node [mymethod OnDevicelistEvent $p]
+            $client pubsub handler $node -allowed [mymethod DevicelistFrom] \
+                [mymethod OnDevicelistEvent $p]
             $client caps addFeature ${node}+notify
         }
         $client bus subscribe $self <Ready>        [mymethod OnReady]
@@ -1710,6 +1726,24 @@ snit::type tacky_omemo {
         $self ApplyDevicelist $jid $p $devices
     }
 
+    # Whether a device list +notify from $jid (a bare JID, not our own:
+    # pubsub takes those) is taken (the audit of 2026-10-27, M1): from a
+    # roster contact with a subscription or a transport's user (the stranger
+    # rule's own, message.tcl StrangerBlocked), a member of a room of ours,
+    # or a JID whose list we asked for this connection. From anyone else
+    # it is dropped before anything is fetched: a stranger's list would have
+    # us ask its server for a bundle per id from our full JID, and keep a
+    # row per bundle for a JID the user never talked to.
+    method DevicelistFrom {jid} {
+        if {![catch {$client roster subscription -jid $jid} sub] && $sub in {to from both}} { return 1 }
+        if {![catch {$client roster transportUser $jid} tu] && $tu eq "1"} { return 1 }
+        if {[$self RoomPeer $jid]} { return 1 }
+        foreach p $::xmpp::client::omemo::PROFILES {
+            if {[dict exists $Lists [list $jid $p]]} { return 1 }
+        }
+        return 0
+    }
+
     # The device ids of a fetched or pushed list stanza, empty when there is
     # none or it does not parse; $foundVar says whether it held a list at all.
     # A :2 list's labels are kept for the JID, unverified (DeviceLabel checks
@@ -1729,6 +1763,13 @@ snit::type tacky_omemo {
         if {[llength $skipped]} {
             jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
                 ignoring unusable device id(s) ([join $skipped {, }])"
+        }
+        set max $::xmpp::client::omemo::MAX_LIST_DEVICES
+        if {[llength $devices] > $max} {
+            jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
+                [llength $devices] device ids, the first $max taken"
+            set devices [lrange $devices 0 $max-1]
+            set labels [dict filter $labels script {id _} { expr {$id in $devices} }]
         }
         if {[prof $p labels]} {
             dict set Labels [$self SenderOf [xsearch $stanza -get @from]] $labels
@@ -3065,7 +3106,8 @@ snit::type tacky_omemo {
     #                       payload (the key opened, the payload did
     #                       not: altered on the way, the session is fine);
     #                       unlisted (a key exchange from a device its
-    #                       sender does not list)
+    #                       sender does not list); no_key ($relayed: a key
+    #                       exchange from a device we hold no row for)
     #   sender_device sender_fingerprint sender_trust
     #   refused             with crypto, the ratchet's word when it refused
     #                       before checking anything (gap, prekey), or
@@ -3081,7 +3123,10 @@ snit::type tacky_omemo {
     #   heartbeat_due       53 read since we last sent the device a key
     #   ack_due             a key exchange nothing sent since has answered (the
     #                       sender repeats it until it reads something of ours)
-    method Unwrap {jid enc when} {
+    # $relayed: a room named $jid as the sender (a room message, a room's
+    # private message), so nothing in it is the word of $jid's server
+    # (invariant 6): no key is pinned, taken or made a key change from it.
+    method Unwrap {jid enc when {relayed 0}} {
         set dev [dict get $enc sender_device]
         set p [dict get $enc profile]
         set popt [popt $p]
@@ -3120,6 +3165,15 @@ snit::type tacky_omemo {
         set provisional 0
         if {$kex && $sess eq "" && $row eq ""} {
             set listKey [list $jid $p]
+            if {$relayed} {
+                # The identity it brings is the room's word: never pinned,
+                # and no pre-key spent on it. A device its owner's own list
+                # names is read once its bundle is in (DoDecrypt asks for it).
+                if {[dict exists $Lists $listKey] && $dev ni [dict get $Lists $listKey]} {
+                    return [dict set d status unlisted]
+                }
+                return [dict set d status no_key]
+            }
             if {[dict exists $Lists $listKey]} {
                 if {$dev ni [dict get $Lists $listKey]} { return [dict set d status unlisted] }
             } elseif {[dict size [dict getdef $Provisional $jid {}]] >= $::xmpp::client::omemo::PROVISIONAL_MAX} {
@@ -3151,6 +3205,12 @@ snit::type tacky_omemo {
                     # one.
                     set key [pinOf $p \
                         [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
+                    if {$relayed && $row eq ""} { return [dict set d status no_key] }
+                    if {$relayed && [dict get $row key] ne $key} {
+                        set changed [$self ClaimedKey $jid $dev $key]
+                        return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                            trust_changed $changed sender_fingerprint $key]
+                    }
                     if {$row ne "" && [dict get $row key] ne $key} {
                         if {![$self MayAutoAccept $jid $dev $key]} {
                             set changed [$self KeyChanged $jid $dev $key 1]
@@ -3204,7 +3264,8 @@ snit::type tacky_omemo {
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]
         set key [pinOf $p $remote]
-        if {$row ne "" && [dict get $row key] ne $key && [$self MayAutoAccept $jid $dev $key $sess $p]} {
+        if {!$relayed && $row ne "" && [dict get $row key] ne $key
+                && [$self MayAutoAccept $jid $dev $key $sess $p]} {
             # Taken under blind trust: the old key's sessions went with it,
             # and the one just read is the device's now (held out of
             # ForgetDevice's reach, which freed it and left its dead handle
@@ -3212,6 +3273,16 @@ snit::type tacky_omemo {
             $self SetSession $jid $dev $sess $p
             set row [$self Row $jid $dev]
             dict set d trust_changed 1
+        }
+        if {$relayed && $row ne "" && [dict get $row key] ne $key} {
+            # The same on a room's word, which moves no trust (ClaimedKey).
+            lassign $kept storeBytes sessBytes
+            tacky::omemo::ratchet store free $Keys
+            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            set changed [$self ClaimedKey $jid $dev $key]
+            return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                trust_changed $changed sender_fingerprint $key]
         }
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
@@ -3410,6 +3481,21 @@ snit::type tacky_omemo {
         jlog warn "OMEMO $jid/$dev: identity key changed; [expr {$trust eq [dict get $row trust]
             ? "still $trust, the new key recorded" : "now $trust"}]"
         $self PutRow $jid $dev $new
+        return 1
+    }
+
+    # A device of $jid claims $key, not its pin, in a message a room said
+    # $jid wrote (Unwrap's $relayed, invariant 6): the room's word, so no
+    # trust moves and nothing is told; the key is recorded as new_key only
+    # where the row holds none, so a key change a bundle or the peer's own
+    # server brought is never written over. Whether the row changed.
+    method ClaimedKey {jid dev key} {
+        set row [$self Row $jid $dev]
+        if {$row eq "" || [dict getdef $row new_key ""] ne ""} { return 0 }
+        jlog warn "OMEMO $jid/$dev: a room message claims another identity key than the pin;\
+            not read, trust unchanged, the claimed key recorded"
+        $self PutRow $jid $dev [dict replace $row new_key $key]
+        $self RetryDecisions $jid $dev
         return 1
     }
 
@@ -4059,7 +4145,7 @@ snit::type tacky_omemo {
             jlog debug "OMEMO drop: reflected own stanza (sid=$sid)"
             return 1
         }
-        $self DispatchDecrypt $stanza $encNode $peerJid
+        $self DispatchDecrypt $stanza $encNode $peerJid [expr {$room ne ""}]
         return 1
     }
 
@@ -4094,9 +4180,9 @@ snit::type tacky_omemo {
 
     # A live 1:1 message's <encrypted/> opened (DoDecrypt), and what it said
     # handed to tacky_message; a failure is told as <DecryptFailed> too.
-    method DispatchDecrypt {stanza encNode peerJid} {
+    method DispatchDecrypt {stanza encNode peerJid {relayed 0}} {
         set r [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
-            [$self ExpectedTo $stanza $peerJid] 0 [$self NoticeChatOf $stanza $peerJid]]
+            [$self ExpectedTo $stanza $peerJid] 0 [$self NoticeChatOf $stanza $peerJid] $relayed]
         if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
@@ -4171,8 +4257,9 @@ snit::type tacky_omemo {
     # $sceTo and $sceGroup are OpenEnvelope's. $noticeChat is the chat a
     # message is filed in, where a 0.3 session's first message is told
     # (LegacyStarted); "" for what is no message (a key transport, a call's
-    # seal, a JET key, a PTE item).
-    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0} {noticeChat ""}} {
+    # seal, a JET key, a PTE item). $relayed: the room named $peerJid as the
+    # sender (Unwrap, invariant 6).
+    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0} {noticeChat ""} {relayed 0}} {
         set p [profileOf $encNode]
         if {[dict exists $encNode refused]} {
             jlog warn "OMEMO $p from $peerJid: [dict get $encNode refused], refused"
@@ -4189,7 +4276,7 @@ snit::type tacky_omemo {
             set r [expr {$hasPayload ? [Failed not_for_us "" $p $dev] : [Result keytransport "" "" $p $dev]}]
             return [dict replace $r status not_for_us]
         }
-        if {[catch {$self Unwrap $peerJid [encFromNode $encNode] $when} d opts]} {
+        if {[catch {$self Unwrap $peerJid [encFromNode $encNode] $when $relayed} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -4238,7 +4325,25 @@ snit::type tacky_omemo {
         # Asked for again: a device that has only just listed itself is read
         # from its next message on (it repeats the key exchange until it is
         # answered).
-        if {$status eq "unlisted"} { $self FetchDevicelist $peerJid $p }
+        # A room names whom it likes: for a room message, what it names is
+        # asked for only for a member of a room of ours, whose lists we read
+        # anyway (a room no member list is read for is no OMEMO room); a
+        # room's private message is written to us, one at a time, and its
+        # sender's lists are asked for as a 1:1 sender's are.
+        set mayFetch [expr {!$relayed || !$sceGroup || $peerJid eq $accountJid
+            || [$self RoomPeer $peerJid]}]
+        if {$status eq "unlisted" && $mayFetch} { $self FetchDevicelist $peerJid $p }
+        # A room's message from a device we hold no row for: its key comes
+        # from its bundle, asked for when its owner's own list names it, and
+        # the device's next key exchange is read under it (it repeats one
+        # until it is answered).
+        if {$status eq "no_key" && $mayFetch} {
+            if {[dict exists $Lists [list $peerJid $p]]} {
+                $self FetchBundle $peerJid $dev $p
+            } else {
+                $self FetchDevicelist $peerJid $p
+            }
+        }
         # A broken session heals, but not for a key transport: the heal's
         # answer is another, which our other devices cannot read either, and
         # the heal would ping-pong across the device list. A fault of the
@@ -4246,6 +4351,10 @@ snit::type tacky_omemo {
         if {$status in {no_session crypto} && $hasPayload} {
             if {[dict get $d refused] eq "internal"} {
                 jlog debug "OMEMO $p from $peerJid/$dev: the ratchet's fault, no heal"
+            } elseif {$relayed && [$self Session $peerJid $dev $p] eq ""} {
+                # A room may name anyone as the sender: no key exchange goes
+                # out to a device on its word alone (invariant 6).
+                jlog debug "OMEMO $p from $peerJid/$dev: named by a room, no session, no heal"
             } elseif {$isMam == 2} {
                 jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
             } elseif {$isMam} {
@@ -4268,7 +4377,7 @@ snit::type tacky_omemo {
         # A payload-less element that does not open has nothing to show: a
         # key transport for our other devices carries no key for us by
         # design.
-        if {!$hasPayload && $status in {not_for_us unlisted no_session crypto}} {
+        if {!$hasPayload && $status in {not_for_us unlisted no_key no_session crypto}} {
             return [Result keytransport "" $fp $p $dev]
         }
         switch -- $status {
@@ -4293,7 +4402,7 @@ snit::type tacky_omemo {
                 return [Result dropped "" $fp $p $dev]
             }
             no_session { return [Failed crypto $fp $p $dev] }
-            not_for_us - unlisted - payload - crypto { return [Failed $status $fp $p $dev] }
+            not_for_us - unlisted - no_key - payload - crypto { return [Failed $status $fp $p $dev] }
         }
         return {}
     }
@@ -4495,7 +4604,7 @@ snit::type tacky_omemo {
             return [$self SynthesiseBodyless $msgNode $p]
         }
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
-            0 [$self NoticeChatOf $msgNode $peerJid]]
+            0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         return [$self PlainOf $msgNode $r]
     }
@@ -4671,6 +4780,15 @@ snit::type tacky_omemo {
         if {[llength [$self RoomReasons $room]]} { return 0 }
         set v [$self ExplicitChoice $room]
         expr {$v eq "" ? 1 : $v}
+    }
+
+    # Whether $jid is a member of a room we know (one a message to it is
+    # encrypted to).
+    method RoomPeer {jid} {
+        dict for {room st} $Rooms {
+            if {[dict exists $st members $jid]} { return 1 }
+        }
+        return 0
     }
 
     # The members a message to $room is encrypted to, less our own account.
@@ -4976,7 +5094,7 @@ snit::type tacky_omemo {
         if {$sender eq $accountJid && $sid == $Device} {
             return [dict replace [Result own "" "" $p $sid] sender $sender]
         }
-        set r [$self DoDecrypt $encNode $sender $isMam $when $room 1 $room?join]
+        set r [$self DoDecrypt $encNode $sender $isMam $when $room 1 $room?join 1]
         if {$r eq ""} { return "" }
         return [dict replace $r sender $sender]
     }

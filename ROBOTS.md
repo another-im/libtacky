@@ -455,6 +455,28 @@ whichever path first records its key (`NewRowTrust`, from SetBundle and
 Unwrap); `Save` drops the pending row in the commit that writes the device
 row, and `undecided` takes it back. A failed fetch leaves it pending.
 
+**A room's word is no key (2026-10-27, audit round 2 H1).** A room
+message, and a room's private message, is read as the occupant's real JID
+the room gives (RoomSender), and only the room vouches for that: Unwrap's
+`$relayed` (omemo.tcl invariant 6). Such a message never moves what we
+believe about a device: another key than the pin is never taken (no
+AutoAcceptKey, blind trust or not) and makes no device compromised (no
+KeyChanged); it is `untrusted`, and the key is only recorded as `new_key`
+where the row holds none (ClaimedKey, no <FingerprintChanged> or
+<TrustChanged>). A key exchange from a device with no row is never pinned
+from it and spends no pre-key: `unlisted` when the owner's own list does
+not name it, else `no_key` (placeholder "no key for this device yet"), and
+the bundle (or the list) is asked for, for a room message only when the
+JID is a member of a room of ours; the device's next key exchange, which it
+repeats until answered, is read under the bundle's key. No heal goes out
+on a room's word to a device we hold no session with. Keys come from the
+JID's own PEP (device list, bundles) and from 1:1 traffic its own server
+delivered. Device-list +notify events are taken only from our account, a
+roster contact (subscription to/from/both, or a transport's user), a member
+of a room of ours or a JID whose list we asked for this connection
+(pubsub `handler -allowed`), and a list names at most MAX_LIST_DEVICES
+(128) ids (M1).
+
 **What OMEMO cannot read here (2026-10-10).** A message not encrypted for
 this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is
 not a placeholder row each any more (the user: hundreds of them after a
