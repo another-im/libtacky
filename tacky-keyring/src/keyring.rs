@@ -1040,6 +1040,12 @@ impl Keyring {
             if self.fresh && e.kind() == std::io::ErrorKind::AlreadyExists {
                 return Err(KeyringError::Arg(format!("a keyring exists at {}; delete it first", self.path.display())));
             }
+            if self.fresh && e.kind() == std::io::ErrorKind::WouldBlock {
+                return Err(KeyringError::Arg(format!(
+                    "a keyring is being created at {} by another process; try again",
+                    self.path.display()
+                )));
+            }
             return Err(io(e));
         }
         self.fresh = false;
@@ -1088,6 +1094,15 @@ const CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(60);
 /// (audit 2026-10-27 native L3). A crash now leaves at worst the claim
 /// beside a complete keyring, or beside nothing, where a claim older than
 /// [`CLAIM_STALE`] is taken over.
+///
+/// Since the final audit of 2026-10-27 (L6): a claim whose time is in the
+/// future (the clock set back after a crash) is stale too, where it used to
+/// block every create until deleted by hand; a claim a live creator holds
+/// is `WouldBlock` ("being created"), not the `AlreadyExists` of a keyring
+/// that is there; and a stale claim is taken over by renaming it to a name
+/// of this creator's own first, which one of two creators racing for it can
+/// do, so the other finds the new claim and backs off rather than both
+/// holding it and the second rename replacing the first keyring.
 fn publish_by_claim(tmp: &Path, path: &Path, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
     let mut claim = path.as_os_str().to_owned();
     claim.push(".claim");
@@ -1099,12 +1114,25 @@ fn publish_by_claim(tmp: &Path, path: &Path, rename: impl Fn(&Path, &Path) -> st
             if fs::symlink_metadata(path).is_ok() {
                 return Err(e);
             }
-            let age = fs::symlink_metadata(&claim).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-            if !age.is_some_and(|a| a >= CLAIM_STALE) {
-                return Err(e);
+            let busy = || std::io::Error::new(std::io::ErrorKind::WouldBlock, "a keyring is being created");
+            let stale = match fs::symlink_metadata(&claim).and_then(|m| m.modified()) {
+                Ok(t) => t.elapsed().map_or(true, |a| a >= CLAIM_STALE),
+                Err(_) => false,
+            };
+            if !stale {
+                return Err(busy());
             }
-            fs::remove_file(&claim)?;
-            take()?;
+            let mut mine = claim.as_os_str().to_owned();
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            mine.push(format!(".{}.{nanos}", std::process::id()));
+            let mine = PathBuf::from(mine);
+            if fs::rename(&claim, &mine).is_err() {
+                return Err(busy());
+            }
+            let _ = fs::remove_file(&mine);
+            take().map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { busy() } else { e })?;
         }
         Err(e) => return Err(e),
     }
@@ -2282,10 +2310,11 @@ mod tests {
         assert!(!claim.exists());
         fs::remove_file(&path).unwrap();
 
-        // Another creator holds the claim: refused, its claim left alone.
+        // Another creator holds the claim: refused as busy (not as a
+        // keyring that is there; final audit L6), its claim left alone.
         fs::write(&claim, b"").unwrap();
         let e = publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap_err();
-        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
         assert!(claim.exists() && !path.exists());
 
         // A claim a dead creator left long ago is taken over.
@@ -2295,6 +2324,54 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert!(!claim.exists());
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn without_hard_links_a_claim_from_the_future_is_stale() {
+        // The clock set back after a crash (final audit 2026-10-27 L6): a
+        // claim dated ahead used never to go stale.
+        let path = temp("nolink-future");
+        let tmp = path.with_extension("keys.tmp.future");
+        let claim = claim_of(&path);
+        let _ = fs::remove_file(&path);
+        fs::write(&tmp, b"new").unwrap();
+        fs::write(&claim, b"").unwrap();
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        fs::OpenOptions::new().write(true).open(&claim).unwrap().set_modified(ahead).unwrap();
+        publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!claim.exists());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn without_hard_links_a_stale_claim_goes_to_one_creator() {
+        // Two creators see the same stale claim: the second, whose takeover
+        // finds it gone (the first renamed it away and holds a new one),
+        // backs off; the first's keyring is not replaced.
+        let path = temp("nolink-race");
+        let tmp1 = path.with_extension("keys.tmp.race1");
+        let tmp2 = path.with_extension("keys.tmp.race2");
+        let claim = claim_of(&path);
+        let _ = fs::remove_file(&path);
+        fs::write(&tmp1, b"first").unwrap();
+        fs::write(&tmp2, b"second").unwrap();
+        fs::write(&claim, b"").unwrap();
+        let old = std::time::SystemTime::now() - CLAIM_STALE - std::time::Duration::from_secs(5);
+        fs::OpenOptions::new().write(true).open(&claim).unwrap().set_modified(old).unwrap();
+        // The first creator, at its rename, lets the second run against the
+        // claim it now holds (fresh, so not stale).
+        let second = std::cell::RefCell::new(None);
+        publish_new_with(&tmp1, &path, refuse_link, |a, b| {
+            *second.borrow_mut() = Some(publish_new_with(&tmp2, &path, refuse_link, |x, y| fs::rename(x, y)));
+            fs::rename(a, b)
+        })
+        .unwrap();
+        assert_eq!(second.into_inner().unwrap().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert!(!claim.exists());
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(&tmp2);
     }
 
     #[test]
