@@ -165,6 +165,26 @@ namespace eval ::test::eph_int {
             list [timer $a $JULIET] [timer $B $JULIET]
         } -result {0 0}
 
+    # The final audit of 2026-10-27, H1: under OMEMO (the default) the
+    # timer beside the ciphertext reaches the receiver's row too.
+    test ephemeral-int-under-omemo-the-timer-reaches-the-receiver \
+        {with OMEMO on both ways, a message A sends under a 600 s timer reaches juliet encrypted with ttl 600 and juliet's chat timer follows it} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+            set ju [tacky client $JULIET]
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 1
+            $ju omemo set_enabled -jid $ROMEO -value 1
+            tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 600
+            waitUntil {[timer $ju $ROMEO] == 600}
+            set body "sealed and vanishing [clock milliseconds]"
+            tacky message send -acc $ROMEO -chat $JULIET -body $body
+            waitUntil {[row $ju $ROMEO $body] ne ""} [expr {3 * $TIMEOUT}]
+            set rj [row $ju $ROMEO $body]
+            list [dict get $rj encryption] [dict getdef $rj ttl 0] [timer $ju $ROMEO]
+        } -result {omemo 600 600}
+
     test mamprefs-int-the-archive-takes-default-never-and-back \
         {romeo's archive answers its preferences, takes default never with a list, answers that when asked again, and goes back to always} \
         {*}$common -constraints withServer -body {
