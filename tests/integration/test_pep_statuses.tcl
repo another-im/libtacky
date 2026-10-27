@@ -195,4 +195,30 @@ namespace eval ::test::pepstatus_int {
         list $heard $::pep_answers [dict get $g artist] [dict get $g length] [dict get $g rating] \
             [dict get [tacky tune get -acc $JULIET -jid $ROMEO] active]
     } -result {{One Three} 3 Yes 300 7 0}
+
+    test pep-int-one-status-heard-as-mood-and-presence {romeo's one status (status set) reaches juliet as his mood and as his presence <status/>, which is what Gajim, Conversations, Monal, Movim and converse.js read} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        set text "On vacation [clock microseconds]"
+        set seen [expect_events [list \
+            [list status <Changed> -acc $JULIET -jid $ROMEO -emoji "🌴" -text $text -source pep] \
+            [list presence <Changed> -acc $JULIET -jid $ROMEO -status "🌴 $text"]]]
+        call status set -acc $ROMEO -emoji "🌴" -text $text
+        wait_expected $seen
+        set st [tacky status get -acc $JULIET -jid $ROMEO]
+        list [dict get $st emoji] [expr {[dict get $st text] eq $text}] [dict get $st source] \
+            [dict get [tacky mood get -acc $JULIET -jid $ROMEO] mood] \
+            [expr {[dict get [tacky presence get -acc $JULIET -jid $ROMEO] status] eq "🌴 $text"}]
+    } -result {🌴 1 pep undefined 1}
+
+    test pep-int-one-status-from-a-presence-only-client {with no mood, romeo's explicit presence status (how a presence-only client sets one) is his one status at juliet's, source presence} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        set text "plain [clock microseconds]"
+        set seen [expect_events [list [list status <Changed> -acc $JULIET -jid $ROMEO -text $text -source presence]]]
+        tacky presence set -acc $ROMEO -show away -status $text
+        wait_expected $seen
+        set st [tacky status get -acc $JULIET -jid $ROMEO]
+        list [dict get $st emoji] [expr {[dict get $st text] eq $text}] [dict get $st source]
+    } -result {{} 1 presence}
 }

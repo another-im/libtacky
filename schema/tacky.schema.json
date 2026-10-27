@@ -337,6 +337,7 @@
         "room_state": {"type": "string", "doc": "Rooms only: `joined`, `joining`, `idle`, `disconnected` or `error`, and when it is `error`, room_reason and room_error say why. A refusal in a room we are in (a nick change the room turned down) leaves it `joined`."},
         "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`)."},
         "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (spaces list), absent for a room in none and for a 1:1 chat. Reserved at 0.9.9-alpha6: never set yet."},
+        "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
         "unread_mentions": {"type": "int", "required": true}
@@ -1812,6 +1813,17 @@
         "end": {"type": "int", "required": true, "doc": "Where it ends, in code points, exclusive."},
         "href": {"type": "string", "doc": "`link` only: the http(s), mailto, tel, geo or xmpp URI the text stands for; draw the text as a link and show this URI before opening it."},
         "kind": {"type": "string", "required": true, "doc": "`link` (the text is a link to `href`) or `spoiler` (draw it hidden until tapped); a host draws an unknown kind as plain text."}
+      }
+    },
+    "Status": {
+      "doc": "The one status to show for a JID (status get, <Changed>): their mood or activity (PEP), else a device's presence status, else none.",
+      "kind": "object",
+      "fields": {
+        "emoji": {"type": "string", "required": true, "doc": "A leading emoji token of the status, '' for none."},
+        "expires": {"type": "timestamp_us", "required": true, "doc": "When a PEP status ends by itself (urn:tacky:pep-expiry:0), 0 for no end and for a presence status."},
+        "jid": {"type": "jid", "required": true, "doc": "Whose status (a bare JID)."},
+        "source": {"type": "string", "required": true, "doc": "`pep` (their XEP-0107 mood, else their XEP-0108 activity: one per account, the same on every device), `presence` (a device's <status/>: for a contact the first of their online devices that has one, in the order of last use; for us this device's explicit status), or '' for no status."},
+        "text": {"type": "string", "required": true, "doc": "The status text past the emoji, '' for none."}
       }
     },
     "Sticker": {
@@ -10170,6 +10182,59 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
           },
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
+    "status": {
+      "doc": "One status per person, readable by every XMPP client: set as our XEP-0107 mood (<undefined/> with the text) that every device of ours mirrors into its presence <status/> (Gajim, Conversations, Monal, Movim and converse.js read only that), and read as a contact's mood, else activity, else the presence status of the device they used last that has one.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/status.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "Take our status back: an empty <mood/> (mood clear), and every device's presence status empties with it. This device's presence status follows the mood again. Answers \"\" once the server has it.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The one status to show for a JID, ours included: their mood's text (else its value in words), else their activity's, else (a contact) the presence <status/> of the first of their online devices that has one by last use (not idle first, then the most recently used, then chat, available, away, xa, dnd), else (us) this device's explicit presence status; all '' for none.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Status"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Set our one status: published as our XEP-0107 mood <undefined/> with <text>EMOJI TEXT</text>, which every device of ours mirrors into its presence <status/>; this device's presence status follows the mood again if an explicit one had stopped it. Answers \"\" once the server has it; a refusal is an error with the server's text.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "emoji": {"type": "string", "required": false, "doc": "One emoji (no letters, digits or spaces, at most 16 characters), put before the text."},
+            "expires": {"type": "timestamp_us", "required": false, "doc": "When the status ends by itself, as mood set's (urn:tacky:pep-expiry:0, which other clients ignore); 0 or absent for no end."},
+            "text": {"type": "string", "required": false, "doc": "The status text."}
+          },
+          "reply": "string",
+          "notes": "One of emoji and text is needed; to take the status back use `clear`."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "The one status of a JID moved: their mood, activity or a device's presence status, ours included. Said once per change; all '' when they have none now.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "emoji": {"type": "string", "doc": "The leading emoji, '' for none."},
+            "expires": {"type": "timestamp_us", "doc": "When a PEP status ends by itself, 0 for no end."},
+            "jid": {"type": "jid", "doc": "Whose status."},
+            "source": {"type": "string", "doc": "`pep`, `presence` or '' (none)."},
+            "text": {"type": "string", "doc": "The text past the emoji, '' for none."}
+          }
         }
       }
     },

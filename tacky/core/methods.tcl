@@ -211,6 +211,9 @@ namespace eval ::tacky::core::wire {
         spaces {
             add_room create delete join leave list remove_room
         }
+        status {
+            clear get set
+        }
         stickers {
             add add_files catalogue create_pack fetch_pack import_pack packs
             remove remove_pack send
@@ -680,6 +683,9 @@ namespace eval ::tacky::core::wire {
         spaces/leave {acc jid}
         spaces/list {acc}
         spaces/remove_room {acc jid room}
+        status/clear {acc}
+        status/get {acc jid}
+        status/set {acc}
         stickers/add {acc}
         stickers/add_files {acc paths}
         stickers/catalogue {acc}
@@ -860,6 +866,7 @@ namespace eval ::tacky::core::wire {
         search/services {refresh bool}
         search/submit {form dict values dict}
         spaces/create {private bool}
+        status/set {expires int}
         stickers/add_files {paths list}
         stickers/catalogue {refresh bool}
         stickers/create_pack {files list_dict}

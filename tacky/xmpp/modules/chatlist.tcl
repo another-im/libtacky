@@ -92,8 +92,14 @@
 # a room and a MUC PM (CHATLIST.md 4): the dot on the row's avatar. Presence
 # flaps, so a presence change re-emits the entry only when `presence`,
 # `idle_since` (the contact's XEP-0319 idle time, `presence idle`; 0 for
-# none and for a room) or `callable` moved, never on a status line or a
-# priority alone.
+# none and for a room) or `callable` moved, never on a priority alone; a
+# status line that moves the contact's one status comes as status
+# <Changed> (`status` below).
+#
+# `status` is the contact's one status for a 1:1 chat (status.tcl `line`:
+# their XEP-0107 mood's text, else the presence <status/> of the device
+# they used last that has one), "" for none and always for a room; a
+# change of it re-emits the entry (status <Changed>, said once per change).
 #
 # `notify` folds the notification policy into the one word a row draws a
 # bell from: all (not muted), mentions (muted, a mention still alerts) or
@@ -142,6 +148,7 @@ snit::type tacky_chatlist {
         # readable is what dates its row (MakeEntry's dark).
         $client bus subscribe $self message:<Tail> [mymethod OnTail]
         $client bus subscribe $self presence:<Changed> [mymethod OnPresenceChanged]
+        $client bus subscribe $self status:<Changed> [mymethod OnStatus]
         # An archive catch-up adds rows below a chat's newest, which
         # chats:<Updated> skips as backfill, yet they move the unread tally:
         # one re-emit per chat the walk brought anything for
@@ -557,6 +564,12 @@ snit::type tacky_chatlist {
         # may colour the dot by over the show; 0 for none.
         dict set entry presence [expr {$direct ? [$self ShowOf $chatJid] : ""}]
         dict set entry idle_since [expr {$direct ? [$client presence idle -jid $chatJid] : 0}]
+        # The contact's one status (status.tcl: their mood, else the
+        # presence status of the device they used last that has one), ""
+        # for none and for a room; a change re-emits the row (OnStatus).
+        set line ""
+        if {$direct} { catch {set line [$client status line $chatJid]} }
+        dict set entry status $line
         if {$direct} {
             set Shown($chatJid) [list [dict get $entry presence] [dict get $entry idle_since]]
         }
@@ -894,6 +907,13 @@ snit::type tacky_chatlist {
         set Callable($bare) $callable
         set Shown($bare) $now
         $self EmitIfChat $bare
+    }
+
+    # A contact's one status moved (status.tcl, said once per change): the
+    # row carries it, so the chat with them is said again.
+    method OnStatus {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid ne ""} { $self EmitIfChat $jid }
     }
 
     method EmitIfChat {chatJid} {

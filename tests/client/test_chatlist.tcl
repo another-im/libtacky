@@ -981,7 +981,7 @@ test chatlist-presence-room-and-pm-none {a room and a MUC PM carry no presence, 
         by_jid [c chatlist get] presence
     } -result {room@muc.example.com?join {} room@muc.example.com/caller {}}
 
-test chatlist-presence-change-reemits {a show change re-emits the row with the new presence; the same show again does not} \
+test chatlist-presence-change-reemits {a show change re-emits the row with the new presence; the same show again does not, a priority alone does not} \
     {*}$chatlist_common \
     -body {
         roster_insert alice@example.com name Alice
@@ -992,11 +992,28 @@ test chatlist-presence-change-reemits {a show change re-emits the row with the n
                 lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] presence]
             }}}
         c.conn feed [j presence -from alice@example.com/phone]
-        c.conn feed [j presence -from alice@example.com/phone { j status -body "a new status line" }]
+        c.conn feed [j presence -from alice@example.com/phone { j priority -body 5 }]
         c.conn feed [j presence -from alice@example.com/phone { j show -body dnd }]
         c.conn feed [j presence -from alice@example.com/phone -type unavailable]
         set evs
     } -result {alice@example.com available alice@example.com dnd alice@example.com {}}
+
+test chatlist-status-line-change-reemits-with-the-one-status {a device's new status line re-emits the row carrying it as `status` (status.tcl), and going offline empties it} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c chatlist get
+        set evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} {
+                set it [dict get $ev -item]
+                lappend ::evs [list [dict get $it presence] [dict get $it status]]
+            }}}
+        c.conn feed [j presence -from alice@example.com/phone]
+        c.conn feed [j presence -from alice@example.com/phone { j status -body "a new status line" }]
+        c.conn feed [j presence -from alice@example.com/phone -type unavailable]
+        list [lindex $evs 0] [lindex $evs 1] [lindex $evs end]
+    } -result {{available {}} {available {a new status line}} {{} {}}}
 
 test chatlist-idle-of-contact {a contact's XEP-0319 idle time rides beside the show, and a change of it alone re-emits the row} \
     {*}$chatlist_common \

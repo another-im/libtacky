@@ -271,6 +271,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
         activity    {received int expires int}
+        status      {expires int}
         tune        {active bool length int rating int received int}
         location    {active bool lat double lon double accuracy double timestamp int received int}
         omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int verified bool}
@@ -466,6 +467,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mood/list               {list mood}
         activity/get            activity
         activity/list           {list activity}
+        status/get              status
         tune/get                tune
         tune/list               {list tune}
         geoloc/get              location
@@ -563,6 +565,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         presence/<Own>          {dict {priority int idle_since int follow_mood bool}}
         mood/<Changed>          mood
         activity/<Changed>      activity
+        status/<Changed>        status
         tune/<Changed>          tune
         geoloc/<Changed>        location
         presence/<Changed>      {dict {idle_since int}}
