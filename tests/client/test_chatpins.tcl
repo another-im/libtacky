@@ -466,7 +466,10 @@ test chatpins-no-pins-publish-nothing-on-ready {a device with no pins and no sta
         list [chatpins_publishes] [chatpins_stored] [$::_client chatlist pinsTs]
     } -result {0 {} 0}
 
-test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer list on the node that is not sealed to this device changes nothing here, and the older list here is not published over it} \
+# Read at <Ready> and read again when this device's own announcement changes
+# our device list (omemo <TrustList> for our JID, tacky_pte_list OnTrustList):
+# "not readable here" is logged once per read, so at least once.
+test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer list on the node that is not sealed to this device changes nothing here, however often it is read, and the older list here is not published over it} \
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -486,5 +489,5 @@ test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer lis
         ::drafts_h::settle $acc
         list [$::_client setting get -key chatlist_pinned] [chatpins_publishes] \
             [expr {[::drafts_h::stamp [chatpins_stored]] == $ts}] \
-            [chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"]
+            [expr {[chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"] >= 1}]
     } -result {alice@example.com 0 1 1}
