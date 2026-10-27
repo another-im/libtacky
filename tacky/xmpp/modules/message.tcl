@@ -359,13 +359,14 @@ snit::type tacky_message {
         # since of its roles and affiliations only the roles are read),
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
         # since 1.1.5 captions (XEP-0367) and contact cards
-        # (urn:tacky:contact:0; polls.tcl says its own).
+        # (urn:tacky:contact:0; polls.tcl says its own); since 1.1.7
+        # XEP-0439's quick responses.
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:tacky:silent:0 urn:xmpp:message-attaching:1
-                         urn:tacky:contact:0} {
+                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -6239,6 +6240,39 @@ snit::type tacky_message {
         $self SetReactions $opts(-chat) $targetTs $current
     }
 
+    # select_action -chat $chatJid -timestamp $ts -id $actionId: press one
+    # of the XEP-0439 actions the message at $ts offers (Message.actions):
+    # a chat message to the chat's JID with <action-selected id/> and no
+    # <body> (XEP-0439 §2), written as it is (never encrypted: the bot
+    # behind a gateway reads no OMEMO) and kept nowhere, since it is no
+    # message of the chat; the sender answers with a message of its own or
+    # by correcting the one with the buttons. Any message's actions may be
+    # pressed, not only the newest one's. An action the row does not offer,
+    # a row of ours, a tombstone and a room's chat are refused.
+    tackymethod select_action {args} {
+        array set opts $args
+        set chatJid $opts(-chat)
+        if {[IsRoomChatJid $chatJid]} {
+            error "select_action: no quick responses in a room"
+        }
+        set row [$messagestore rowAt $chatJid $opts(-timestamp)]
+        if {$row eq "" || [dict get $row kind] ne "message" || [dict get $row retracted]
+                || [dict get $row own_id] ne ""} {
+            error "select_action: no such message"
+        }
+        set quick [dict get $row quick]
+        if {[catch {dict size $quick}]} { set quick {} }
+        set found 0
+        foreach a [dict getdef $quick actions {}] {
+            if {[dict getdef $a id ""] eq $opts(-id)} { set found 1; break }
+        }
+        if {!$found} { error "select_action: the message offers no action \"$opts(-id)\"" }
+        $client write [j message -to $chatJid -type chat -id [clock microseconds] {
+            j action-selected -ns urn:xmpp:tmp:quick-response -id $opts(-id)
+        }]
+        return
+    }
+
     # clear_reactions -chat $chatJid -timestamp $targetTs — drop all our reactions.
     tackymethod clear_reactions {args} {
         array set opts $args
@@ -8293,17 +8327,31 @@ snit::type tacky_message {
                 }
             }
         }
+        # XEP-0439: a correction carries the message's whole set of actions
+        # and responses (a bot editing its keyboard); none takes them away.
+        # Their fallback lines go from the words as the message's do.
+        set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $plainNode]}]
+        set quickFors [expr {$quick ne "" ? "urn:xmpp:tmp:quick-response" : ""}]
+        dict set columns quick $quick
         if {[llength [xsearch $plainNode spans -ns urn:tacky:spans:0]]
                 || [llength [xsearch $plainNode markup -ns urn:xmpp:markup:0]]} {
-            set fbR [reply::fallback_ranges $plainNode $wireBody {urn:xmpp:reply:0 urn:tacky:spans:0}]
+            set fbR [reply::fallback_ranges $plainNode $wireBody \
+                [list urn:xmpp:reply:0 urn:tacky:spans:0 {*}$quickFors]]
             dict set columns spans [concat [content::parse_spans $plainNode $wireBody $fbR] \
                 [content::parse_markup $plainNode $wireBody $fbR]]
             set body [reply::strip_ranges $wireBody $fbR]
-        } elseif {[dict exists $columns poll] || [dict exists $columns location]} {
         } else {
-            # Words corrected with no spans or markup lose the old ones.
-            dict set columns spans ""
+            if {$quickFors ne ""} {
+                set fbR [reply::fallback_ranges $plainNode $wireBody \
+                    [list {*}[expr {$replyId ne "" ? "urn:xmpp:reply:0" : ""}] $quickFors]]
+                if {[llength $fbR]} { set body [reply::strip_ranges $wireBody $fbR] }
+            }
+            if {![dict exists $columns poll] && ![dict exists $columns location]} {
+                # Words corrected with no spans or markup lose the old ones.
+                dict set columns spans ""
+            }
         }
+        if {$quick ne ""} { set body [string trimright $body] }
         set sender [$self resolveSender $chatJid $msgNode]
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
                 && [dict get $sender sender_id] eq ""} {
@@ -8498,14 +8546,22 @@ snit::type tacky_message {
             dict set columns poll [$client polls MergePoll $old [dict get $columns poll] \
                 [dict get $verdict timestamp]]
         }
-        set targetTs [$messagestore applyEditAt $chatJid \
-            $rowTs [dict get $verdict new_body] \
-            [dict get $verdict raw_xml] [dict get $verdict timestamp] \
-            [dict create encryption [dict get $verdict encryption] \
-                sender_fp [dict get $verdict sender_fp] \
-                omemo_profiles [dict getdef $verdict omemo_profiles ""] \
-                columns $columns norevision [dict getdef $verdict norevision 0]] \
-            [dict getdef $verdict clock server]]
+        if {[$self QuickOnlyEdit $chatJid $rowTs $verdict $columns]} {
+            # XEP-0439: a bot editing its keyboard, its words as they were,
+            # is no revision of what was said and does not mark it edited.
+            set targetTs [$messagestore applyQuickAt $chatJid $rowTs \
+                [dict get $columns quick] [dict get $verdict timestamp] \
+                [dict getdef $verdict clock server]]
+        } else {
+            set targetTs [$messagestore applyEditAt $chatJid \
+                $rowTs [dict get $verdict new_body] \
+                [dict get $verdict raw_xml] [dict get $verdict timestamp] \
+                [dict create encryption [dict get $verdict encryption] \
+                    sender_fp [dict get $verdict sender_fp] \
+                    omemo_profiles [dict getdef $verdict omemo_profiles ""] \
+                    columns $columns norevision [dict getdef $verdict norevision 0]] \
+                [dict getdef $verdict clock server]]
+        }
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
         # this correction is still one of that message.
@@ -8527,6 +8583,23 @@ snit::type tacky_message {
         if {[llength $aliases]} {
             $self ApplyPendingPatches $chatJid $rowTs $aliases
         }
+    }
+
+    # Whether a correction of the row at $rowTs changes its XEP-0439
+    # actions and responses alone: the same words, no content of another
+    # kind, no spans where the row had none, and either side offering some.
+    method QuickOnlyEdit {chatJid rowTs verdict columns} {
+        if {![dict exists $columns quick]} { return 0 }
+        if {[llength [dict keys [dict remove $columns quick spans]]]} { return 0 }
+        if {[dict getdef $columns spans ""] ne ""} { return 0 }
+        set row [$messagestore rowAt $chatJid $rowTs]
+        if {$row eq "" || [dict get $row body] ne [dict get $verdict new_body]
+                || [dict get $row spans] ne ""} { return 0 }
+        set held [dict get $row quick]
+        if {[catch {dict size $held}]} { set held {} }
+        expr {[dict get $columns quick] ne ""
+              || [llength [dict getdef $held actions {}]]
+              || [llength [dict getdef $held responses {}]]}
     }
 
     method ApplyRetractVerdict {chatJid verdict} {
@@ -8875,12 +8948,21 @@ snit::type tacky_message {
         if {[llength [xsearch $msgNode spans -ns urn:tacky:spans:0]]} {
             lappend fallbackFors urn:tacky:spans:0
         }
+        # XEP-0439: the buttons a client without it reads as text lines are
+        # marked for it; the row keeps the actions and responses instead
+        # (not in a room's chat, where nothing answers them yet).
+        set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $msgNode]}]
+        if {$quick ne ""} { lappend fallbackFors urn:xmpp:tmp:quick-response }
         set fbRanges {}
         set quoteOnly 0
         if {[llength $fallbackFors] > 0} {
             set fbRanges [reply::fallback_ranges $msgNode $body $fallbackFors]
             set stripped [reply::strip_ranges $body $fbRanges]
-            if {[string trim $stripped] eq "" && $body ne ""} {
+            if {$quick ne "" && [llength $fbRanges]} {
+                # The words above the buttons, without the blank line
+                # between them; none at all is a message of buttons alone.
+                set body [string trimright $stripped]
+            } elseif {[string trim $stripped] eq "" && $body ne ""} {
                 # A named span that would leave nothing is the sender's
                 # count gone wrong, not a reply with no words (ReplyBody):
                 # the body is kept whole, and the mentions index it whole.
@@ -9108,6 +9190,7 @@ snit::type tacky_message {
             link_metadata [$self ReceivedLinks $msgNode $body] \
             notice     $notice \
             call       $serviceCall \
+            quick      $quick \
             {*}[ParsedJinglepub $msgNode]
     }
 
@@ -10012,6 +10095,51 @@ proc ParseCallInvite {msgNode} {
     if {$room eq "" || ![jid valid $room] || [jid username $room] eq ""} { return "" }
     dict create kind call room [jid norm [jid bare $room]] id [xsearch $inv -get @id] \
         video [expr {[xsearch $inv -get @video] in {true 1}}]
+}
+
+# XEP-0439 Quick Responses (urn:xmpp:tmp:quick-response, version 0.1.0):
+# the <action/>s and <response/>s a <message> offers, in the order sent, as
+# {actions {{id I label L} ...} responses {{value V label L} ...}}, or ""
+# when it offers none. An action needs an id and a response a value, each
+# at most 256 characters with no control or bidi-override character in it:
+# they go back on the wire as they came (select_action's <action-selected
+# id/>, a response's value as a body), so one that would not is left out
+# rather than altered. A label is cleaned and cut for showing; an action
+# without one shows its id, a response its value. At most 64 of each.
+# Anything else in the namespace (a row-break hint) is ignored.
+proc ParseQuick {msgNode} {
+    set actions {}
+    set responses {}
+    foreach node [xsearch $msgNode * -ns urn:xmpp:tmp:quick-response] {
+        switch -- [dict get $node tag] {
+            action {
+                set id [xsearch $node -get @id]
+                if {![QuickWord $id] || [llength $actions] >= 64} continue
+                set label [QuickLabel [xsearch $node -get @label]]
+                if {$label eq ""} { set label [QuickLabel $id] }
+                lappend actions [dict create id $id label $label]
+            }
+            response {
+                set value [xsearch $node -get @value]
+                if {![QuickWord $value] || [llength $responses] >= 64} continue
+                set label [QuickLabel [xsearch $node -get @label]]
+                if {$label eq ""} { set label [QuickLabel $value] }
+                lappend responses [dict create value $value label $label]
+            }
+        }
+    }
+    if {![llength $actions] && ![llength $responses]} { return "" }
+    dict create actions $actions responses $responses
+}
+proc QuickWord {s} {
+    expr {$s ne "" && [string length $s] <= 256 && [string trim $s] ne ""
+          && ![regexp {[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]} $s]}
+}
+proc QuickLabel {s} {
+    set s [regsub -all {[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+} $s " "]
+    set s [string trim [regsub -all {\s+} $s " "]]
+    if {[string length $s] > 64} { set s "[string trimright [string range $s 0 62]]…" }
+    return $s
 }
 
 # The place a <message> shares, as {lat lon accuracy text}, or "": its

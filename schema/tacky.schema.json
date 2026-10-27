@@ -923,6 +923,7 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "actions": {"type": "list<QuickAction>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the actions the message offers, in the order sent (a bot keyboard's rows one after another), for buttons under it; any message's, not only the newest one's, may be pressed (`message select_action`). The fallback lines naming them (XEP-0428 for urn:xmpp:tmp:quick-response) are not in the body. A correction from the sender replaces them, one with none takes them away; one changing only these keeps no revision and leaves the row unmarked as edited. Absent when none, on a tombstone, and in a room's chat."},
         "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that stamp, or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "custom_emoji": {"type": "list<CustomEmoji>", "doc": "Reserved since 1.1.6 (XEP-0514 Emoji Markup): the custom emoji of the body, in body order; unset today."},
@@ -962,6 +963,7 @@
         "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, since 1.1.5 `album` (two attachments or more that are all pictures or clips), or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
         "reply_to": {"type": "jid"},
         "reply_to_ts": {"type": "timestamp_us", "required": true},
+        "responses": {"type": "list<QuickResponse>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the replies the message suggests, in the order sent. XEP-0439 has a client offer them for the chat's most recent received message with text only, which is the host's to pick; choosing one sends its value with `message send`. The fallback lines naming them are not in the body. Replaced by the sender's corrections as `actions` are. Absent when none, on a tombstone, and in a room's chat."},
         "retracted": {"type": "bool", "required": true},
         "schedule_id": {"type": "string", "doc": "Since 1.1.4, on a row of `schedule list` only: the scheduler's id for it, \"\" while it has not been taken."},
         "scheduled_at": {"type": "timestamp_us", "doc": "Since 1.1.4, on a row of `schedule list` only: when the scheduler is to send it, in microseconds since the epoch."},
@@ -1619,6 +1621,24 @@
         "name": {"type": "string", "doc": "The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks."},
         "nick": {"type": "string", "doc": "A room's message: the occupant's nick."},
         "v": {"type": "int", "required": true, "doc": "The summary's version, 2."}
+      }
+    },
+    "QuickAction": {
+      "doc": "One XEP-0439 action a message offers (Message.actions, since 1.1.7): a button that answers the sender, such as a bot's inline keyboard over a gateway; pressed with `message select_action`.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "id": {"type": "string", "required": true, "doc": "The action's id as the sender gave it, what select_action names."},
+        "label": {"type": "string", "required": true, "doc": "What the button shows: the sender's label, cleaned of control characters and cut to 64 characters, else the id."}
+      }
+    },
+    "QuickResponse": {
+      "doc": "One XEP-0439 response a message offers (Message.responses, since 1.1.7): a canned reply, such as a bot's reply keyboard over a gateway. Choosing one is an ordinary `message send` of its value; it limits nothing the user may type.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "label": {"type": "string", "required": true, "doc": "What the choice shows: the sender's label, cleaned of control characters and cut to 64 characters, else the value."},
+        "value": {"type": "string", "required": true, "doc": "The text to send as the reply's body, exactly as given."}
       }
     },
     "Reaction": {
@@ -6383,6 +6403,18 @@
             "tag": {"type": "string", "required": false, "doc": "A tag `message cancel` can stop the query by."}
           },
           "reply": "SearchPage"
+        },
+        "select_action": {
+          "kind": "request",
+          "doc": "Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying <action-selected id/> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, or by correcting the one with the buttons. Errors, sending nothing, for a room's chat, a message not stored, our own, a tombstone, or an id the message does not offer.",
+          "since": "1.1.7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room occupant's for a private message."},
+            "id": {"type": "string", "required": true, "doc": "The action's id, one of the message's QuickAction.id."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+          },
+          "reply": "string"
         },
         "send": {
           "kind": "request",

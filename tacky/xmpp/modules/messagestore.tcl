@@ -127,7 +127,7 @@ snit::type tacky_messagestore {
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
-                poll contact spans link_metadata}
+                poll contact spans link_metadata quick}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -342,7 +342,7 @@ snit::type tacky_messagestore {
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
-                            attached_ts, attach, poll, contact, spans, link_metadata)
+                            attached_ts, attach, poll, contact, spans, link_metadata, quick)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -352,7 +352,7 @@ snit::type tacky_messagestore {
                             $omemo_profiles, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
-                            $contact, $spans, $link_metadata)}
+                            $contact, $spans, $link_metadata, $quick)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -380,7 +380,7 @@ snit::type tacky_messagestore {
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
-                   contact spans link_metadata} {
+                   contact spans link_metadata quick} {
             dict set row $k [dict getdef $m $k ""]
         }
         # A caption folded into the row it names (message.tcl FoldCaption):
@@ -1605,7 +1605,8 @@ snit::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             # The content a correction carries (message.tcl ParseCorrection).
             dict for {col val} [dict getdef $stamp columns {}] {
-                if {$col ni {location contact poll spans}} continue
+                if {$col ni {location contact poll spans quick}} continue
+                if {$col eq "quick"} { set val [QuickStamped $val $ts $clock] }
                 $db eval "UPDATE chat_message SET $col=\$val WHERE account_id=\$account
                     AND chat_jid=\$chatJid AND timestamp=\$targetTs"
             }
@@ -1614,12 +1615,50 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # A correction that changes only the XEP-0439 actions and responses of
+    # the row at $targetTs (a bot editing its keyboard, the words as they
+    # were: message.tcl ApplyEditVerdict): the row's `quick` replaced, no
+    # revision kept and the row not marked edited, unless the row is a
+    # tombstone or a newer correction set them already (PatchWins against
+    # the stamp the set it holds carries). Answers $targetTs, or "".
+    method applyQuickAt {chatJid targetTs quick ts {clock server}} {
+        set targetTs [Int $targetTs]
+        set ts [Int $ts]
+        set out ""
+        $db transaction {
+            set held [$db eval {SELECT retracted, quick FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND kind='message'}]
+            if {![llength $held]} { return "" }
+            lassign $held retracted heldQuick
+            if {$retracted != 0} { return "" }
+            if {[catch {dict size $heldQuick}]} { set heldQuick {} }
+            set heldTs [dict getdef $heldQuick ts 0]
+            set heldClock [dict getdef $heldQuick clock server]
+            if {![PatchWins $ts $clock $heldTs $heldClock ""]} { return "" }
+            set val [QuickStamped $quick $ts $clock]
+            $db eval {UPDATE chat_message SET quick=$val
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            set out $targetTs
+        }
+        return $out
+    }
+
+    # A quick-response set as stored: its actions and responses with the
+    # stamp of the correction that set it; '' when it offers none and no
+    # correction stamped it.
+    proc QuickStamped {quick ts clock} {
+        if {[catch {dict size $quick}]} { set quick {} }
+        dict create actions [dict getdef $quick actions {}] \
+            responses [dict getdef $quick responses {}] ts $ts clock $clock
+    }
+
     # Whether a correction's content $columns only moves the live location
     # $oldLocation or updates the poll $oldPoll (its tally, its close): the
     # poll's question, options and settings and the place's other fields
     # as they were, and nothing else in the correction but its spans.
     proc NoRevisionChange {oldPoll oldLocation columns} {
-        set other [dict keys [dict remove $columns poll location spans]]
+        set other [dict keys [dict remove $columns poll location spans quick]]
         if {[llength $other]} { return 0 }
         if {[dict exists $columns poll]} {
             if {[dict exists $columns location]} { return 0 }
@@ -1679,7 +1718,7 @@ snit::type tacky_messagestore {
             # `retracted` is what the row shows,
             # with the header a view redraws it by.
             $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
-                    attachments='', media='', forward='', mentions='', link_metadata=''
+                    attachments='', media='', forward='', mentions='', link_metadata='', quick=''
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                   AND kind='message'}
             if {[$db changes]} { set out $targetTs }
@@ -2060,7 +2099,7 @@ snit::type tacky_messagestore {
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
-                   attach poll contact spans link_metadata} { dict unset d $k }
+                   attach poll contact spans link_metadata quick} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2989,9 +3028,19 @@ snit::type tacky_messagestore {
                     && ![catch {$options(-client) linkmeta Showing} showing] && !$showing)} {
             dict unset d link_metadata
         }
+        # XEP-0439 quick responses (message.tcl ParseQuick): `actions` and
+        # `responses`, each absent when the row offers none, and on a
+        # tombstone.
+        set q [dict getdef $d quick ""]
+        if {[catch {dict size $q}] || [dict get $d retracted]} { set q {} }
+        foreach k {actions responses} {
+            set l [dict getdef $q $k {}]
+            if {[catch {llength $l}] || ![llength $l]} { continue }
+            dict set d $k $l
+        }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location
-                   attach_to attached_ts attach poll contact} { dict unset d $k }
+                   attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
                 && [dict get $d sender_fp] ne ""

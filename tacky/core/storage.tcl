@@ -345,6 +345,11 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- XEP-0511 link previews the sender attached (LINKMETA_COLUMNS,
         -- since 1.1.6): a Tcl list of LinkMetadata dicts, '' for none.
         link_metadata  TEXT   NOT NULL DEFAULT '',
+        -- XEP-0439 quick responses the sender offered (QUICK_COLUMNS,
+        -- since 1.1.7): a Tcl dict {actions {...} responses {...} ts T
+        -- clock C}, ts and clock those of the correction that set it (0
+        -- for the message's own), '' for none.
+        quick          TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -584,6 +589,12 @@ set ::tacky::core::storage::CONTENT_COLUMNS {
 # (1.1.6): the XEP-0511 previews a row carries (modules/linkmeta.tcl).
 set ::tacky::core::storage::LINKMETA_COLUMNS {
     link_metadata {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's quick (HISTORY_SQL), added in place the same way (1.1.7):
+# the XEP-0439 actions and responses a row offers (message.tcl ParseQuick),
+# replaced by the sender's corrections.
+set ::tacky::core::storage::QUICK_COLUMNS {
+    quick {TEXT NOT NULL DEFAULT ''}
 }
 # Their indexes, and the votes of polls (modules/polls.tcl,
 # urn:tacky:poll:0, since 1.1.5): one row per (poll, voter), keyed by the
@@ -1035,11 +1046,11 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
-        variable LINKMETA_COLUMNS
+        variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
-                                   $LINKMETA_COLUMNS] {
+                                   $LINKMETA_COLUMNS $QUICK_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
