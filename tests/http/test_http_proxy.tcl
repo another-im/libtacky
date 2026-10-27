@@ -117,4 +117,27 @@ test http-proxy-bad-proxy-is-the-dials-refusal {a proxy with no port is refused 
     ::tacky::http::close $h
 } -result {0 1}
 
+
+# A public-only fetch (spec.tcl's `public`, an automatic sticker download):
+# https only, never through a proxy, and the dial refuses this machine.
+test http-public-only-https-direct-and-no-local-address {public 1: plain http, a proxy and an address of this machine each fail the transfer before any connect reaches the server} -setup {
+    reset_events
+    set pport [socks_start]
+    set h [::tacky::http::open -command record]
+} -body {
+    ::tacky::http::start $h [list id q1 method GET url http://localhost:[loopback_port]/bytes/30 public 1]
+    ::tacky::http::start $h [list id q2 method GET url https://localhost:[loopback_port]/bytes/30 public 1 \
+        proxy [list host 127.0.0.1 port $pport]]
+    ::tacky::http::start $h [list id q3 method GET url https://127.0.0.1:[loopback_port]/bytes/30 public 1]
+    set out {}
+    foreach id {q1 q2 q3} {
+        set d [wait_done $id]
+        lappend out [dict get $d status] [regsub {^cannot connect to [^:]+:\d+: } [dict get $d error] {}]
+    }
+    lappend out $::asked [catch {::tacky::http::start $h [list id q4 method GET url https://example.org/ public maybe]}]
+} -cleanup {
+    ::tacky::http::close $h
+    socks_stop
+} -result {0 {a public-only fetch is https only} 0 {a public-only fetch is not made through a proxy} 0 {127.0.0.1 has no public address} {} 1}
+
 loopback_stop

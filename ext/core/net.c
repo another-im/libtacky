@@ -7,7 +7,7 @@
  * the Tcl library tacky::http (tacky/http/), which dials with
  * socket::connect and wraps the socket with tls::import for https.
  *
- *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? -command CB  -> TOKEN
+ *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? ?-public BOOL? -command CB  -> TOKEN
  *   tacky::core::net::socket::cancel TOKEN                       (no-op when done)
  *
  * `connect` starts resolving HOST (a name or a literal IPv4 or IPv6
@@ -24,7 +24,14 @@
  * unspecified address, however spelt, IPv4-mapped included) are never
  * connected to, and a HOST with no other address fails as kind resolve
  * (tacky_net_socket_new_remote). It takes no -proxy: through a proxy the
- * proxy resolves, and what it reaches is its own host's.
+ * proxy resolves, and what it reaches is its own host's. -public 1 is for
+ * a fetch nobody asked for (an automatic sticker download): of the
+ * addresses HOST resolves to, only those of the public internet are
+ * connected to -- never this device's, a private (10/8, 172.16/12,
+ * 192.168/16), shared (100.64/10), link-local, unique-local, multicast or
+ * reserved one, IPv4-mapped or NAT64 included -- and a HOST with none
+ * fails as kind resolve (tacky_net_socket_new_public). It takes no -proxy
+ * and no -remote.
  * CB is a command prefix, called exactly once, from the event loop and
  * never inside `connect`:
  *
@@ -47,7 +54,7 @@
  *
  * Errors (argument errors only; a connect's own failure is its CB's):
  * {TACKY tacky::core::net::socket <code> <NAME>}, ARG for a bad host,
- * port, -timeout, -proxy, -remote or -command, IO when the library cannot start the connect
+ * port, -timeout, -proxy, -remote, -public or -command, IO when the library cannot start the connect
  * (no thread), and STATE, PANIC or OTHER (a code this file does not know)
  * from a cancel the library refuses.
  *
@@ -358,7 +365,7 @@ ds_str(Tcl_DString *ds)
     return r;
 }
 
-/* tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? -command CB */
+/* tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? ?-public BOOL? -command CB */
 static int
 ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -371,11 +378,11 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Tcl_Size len, i, n;
     tacky_str_t h;
     tn_conn *c;
-    int bad, remote = 0;
+    int bad, remote = 0, public = 0;
     (void) cd;
 
     if (objc < 5 || (objc - 3) % 2 != 0) {
-        return atcl_wrong_args(interp, 1, objv, "host port ?-timeout ms? ?-proxy proxy? ?-remote bool? -command cb");
+        return atcl_wrong_args(interp, 1, objv, "host port ?-timeout ms? ?-proxy proxy? ?-remote bool? ?-public bool? -command cb");
     }
     for (i = 3; i < objc; i += 2) {
         const char *opt = Tcl_GetString(objv[i]);
@@ -392,15 +399,25 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             if (Tcl_GetBooleanFromObj(NULL, objv[i + 1], &remote) != TCL_OK) {
                 return net_arg(interp, "-remote takes a boolean");
             }
+        } else if (strcmp(opt, "-public") == 0) {
+            if (Tcl_GetBooleanFromObj(NULL, objv[i + 1], &public) != TCL_OK) {
+                return net_arg(interp, "-public takes a boolean");
+            }
         } else {
             char msg[160];
-            snprintf(msg, sizeof msg, "unknown option \"%.80s\": must be -timeout, -proxy, -remote or -command", opt);
+            snprintf(msg, sizeof msg, "unknown option \"%.80s\": must be -timeout, -proxy, -remote, -public or -command", opt);
             return net_arg(interp, msg);
         }
     }
     if (command == NULL) return net_arg(interp, "-command is required");
     if (remote && proxy != NULL && Tcl_GetCharLength(proxy) > 0) {
         return net_arg(interp, "-remote takes no -proxy: the proxy resolves the host");
+    }
+    if (public && proxy != NULL && Tcl_GetCharLength(proxy) > 0) {
+        return net_arg(interp, "-public takes no -proxy: the proxy resolves the host");
+    }
+    if (public && remote) {
+        return net_arg(interp, "-public takes no -remote");
     }
     if (Tcl_ListObjLength(NULL, command, &n) != TCL_OK || n == 0) {
         return net_arg(interp, "-command takes a command prefix");
@@ -466,7 +483,9 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 
     h.p = Tcl_DStringValue(&host);
     h.len = (size_t) Tcl_DStringLength(&host);
-    c->s = remote
+    c->s = public
+        ? tacky_net_socket_new_public(h, (uint16_t) port, (uint32_t) timeout, tn_wake, (void *) c->id)
+        : remote
         ? tacky_net_socket_new_remote(h, (uint16_t) port, (uint32_t) timeout, tn_wake, (void *) c->id)
         : tacky_net_socket_new_via(h, (uint16_t) port, ds_str(&phost), (uint16_t) pport, ds_str(&puser),
                                    ds_str(&ppass), (uint32_t) timeout, tn_wake, (void *) c->id);

@@ -24,7 +24,8 @@
 #       -command CB ?-onerror ECB?
 #         -> {status N body TEXT url U}
 #   tacky http download -id ID -url U ?-path FILE? ?-max_bytes N? ?-headers {...}?
-#       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? -command CB ?-onerror ECB?
+#       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? ?-from JID? ?-sticker 0|1?
+#       -command CB ?-onerror ECB?
 #         -> {status N size N url U path FILE data BYTES}
 #   tacky http cancel   -id ID
 #   http <Progress>     -id ID -loaded N -total N   (total 0 while unknown)
@@ -52,6 +53,17 @@
 #   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
 #   file.tcl applies to its own downloads), and a refused hop is never
 #   dialed.
+# - `-auto 1 -sticker 1` is an automatic sticker fetch (the user,
+#   2026-10-27: stickers get an auto-download choice of their own): judged
+#   by `attachment_autofetch_stickers` (everyone, the default; contacts: a
+#   sender who is a contact, or a URL on the account's own server; never)
+#   in place of attachment_autofetch and attachment_autofetch_foreign. It is
+#   https only, at most STICKER_MAX bytes whatever -max_bytes says, made to
+#   the public internet only (no proxy; no address of this device or of a
+#   private, shared, link-local or unique-local network, a redirect's
+#   neither: tacky/http's `public`), and a body that does not hash to what
+#   the sender's share advertised (file.tcl HashVerdictFile) is refused as
+#   "hash mismatch" with nothing kept.
 # - An upload or a download with no -timeout_ms runs as long as bytes move:
 #   STALL_MS with no progress ends it ("stalled").
 # - A Content-Type among an upload's or a request's -headers is its -type
@@ -76,6 +88,8 @@ snit::type tacky_http {
     # An upload or download with no deadline of its own: ended when nothing
     # moved for this long, and in any case after the backstop.
     typevariable STALL_MS 60000
+    # The most an automatic sticker fetch takes (512 KiB).
+    typevariable STICKER_MAX 524288
     typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
     # The private names of requests the host gave no id.
     typevariable Anon 0
@@ -158,7 +172,7 @@ snit::type tacky_http {
 
     method download {args} {
         array set o [$self Options download {-url "" -path "" -max_bytes 0 -headers {}
-            -timeout_ms 0 -acc "" -auto 0 -from "" -id ""} $args]
+            -timeout_ms 0 -acc "" -auto 0 -from "" -sticker 0 -id ""} $args]
         if {$o(-id) eq ""} { error "http download: -id is required" }
         $self Check download o
         if {![string is integer -strict $o(-max_bytes)] || $o(-max_bytes) < 0} {
@@ -167,14 +181,24 @@ snit::type tacky_http {
         if {![string is boolean -strict $o(-auto)]} {
             error "http download: -auto must be a boolean"
         }
+        if {![string is boolean -strict $o(-sticker)]} {
+            error "http download: -sticker must be a boolean"
+        }
+        if {$o(-sticker) && !$o(-auto)} { error "http download: -sticker needs -auto" }
         set rule {}
-        if {$o(-auto)} {
+        set max $o(-max_bytes)
+        if {$o(-auto) && $o(-sticker)} {
+            if {$o(-acc) eq ""} { error "http download: -auto needs -acc" }
+            set why [$self StickerRefusal $o(-acc) $o(-url) $o(-from)]
+            if {$why ne ""} { error "autofetch refused: $why" }
+            set rule [list -public 1]
+            set max [expr {$max == 0 ? $STICKER_MAX : min($max, $STICKER_MAX)}]
+        } elseif {$o(-auto)} {
             if {$o(-acc) eq ""} { error "http download: -auto needs -acc" }
             set why [$self AutofetchRefusal $o(-acc) $o(-url) $o(-from)]
             if {$why ne ""} { error "autofetch refused: $why" }
             set rule [list -redirect-allowed [mymethod AutofetchHostAllowed $o(-acc)]]
         }
-        set max $o(-max_bytes)
         set scratch ""
         if {$o(-path) ne ""} {
             set dest $o(-path)
@@ -183,9 +207,11 @@ snit::type tacky_http {
             set scratch [$self Scratch ""]
             set dest $scratch
         }
+        set judge {}
+        if {$o(-sticker)} { set judge [list $o(-acc) $o(-url) $o(-from)] }
         if {[catch {
             $self Start download $o(-id) $dest $scratch $o(-command) $o(-onerror) \
-                [expr {$o(-timeout_ms) == 0}] \
+                [expr {$o(-timeout_ms) == 0}] -judge $judge \
                 -method GET -url $o(-url) -file $dest -headers $o(-headers) \
                 -timeout [$self Deadline $o(-timeout_ms)] -max-bytes $max \
                 -acc $o(-acc) {*}$rule
@@ -278,8 +304,15 @@ snit::type tacky_http {
     # it. A request without one gets a private name nobody can cancel.
     method Start {kind id dest scratch cmd ecb stall args} {
         if {$id eq ""} { set id "#[incr Anon]" }
+        # -judge {ACC URL FROM}: a sticker's body is checked against what
+        # FROM's share advertised for URL before it is answered (Done).
+        set judge {}
+        if {[lindex $args 0] eq "-judge"} {
+            set judge [lindex $args 1]
+            set args [lrange $args 2 end]
+        }
         set Running($id) [dict create kind $kind token "" command $cmd onerror $ecb \
-            dest $dest scratch $scratch timer "" stall $stall]
+            dest $dest scratch $scratch timer "" stall $stall judge $judge]
         if {[catch {
             set tok [$options(-owner) transfer request {*}$args \
                 -progress [mymethod Progress $id] -command [mymethod Done $id]]
@@ -338,6 +371,11 @@ snit::type tacky_http {
             return
         }
         set dest [dict get $r dest]
+        if {[$self Mismatch [dict get $r judge] $dest]} {
+            $self Discard $r 1
+            $self Answer $r error "hash mismatch"
+            return
+        }
         if {[catch {
             dict set out size [file size $dest]
             if {[dict get $r scratch] ne ""} {
@@ -404,6 +442,43 @@ snit::type tacky_http {
             }
         }
         return ""
+    }
+
+    # Why an automatic sticker fetch of $url for $acc, sent by $from, is not
+    # made, "" when it is: `attachment_autofetch_stickers` everyone (unset)
+    # takes any sender, contacts a contact or a URL on the account's own
+    # server, never none; https only (an aesgcm:// share is fetched by its
+    # https form). The dial to the public internet only is the transfer's.
+    method StickerRefusal {acc url from} {
+        set policy everyone
+        catch {
+            set v [$options(-owner) setting get -key attachment_autofetch_stickers]
+            if {$v ne ""} { set policy $v }
+        }
+        if {$policy eq "never"} { return "attachment_autofetch_stickers is never" }
+        if {![regexp -nocase {^https://} $url]} { return "a sticker is fetched over https only" }
+        if {$policy ne "contacts"} { return "" }
+        if {[host_within [attachment_url_host $url] [jid domain $acc]]} { return "" }
+        set client ""
+        catch {set client [$options(-owner) account live_client -acc $acc]}
+        if {$from eq "" || $client eq ""
+                || [catch {$client file SenderIsContact $from} is] || !$is} {
+            return "[expr {$from eq "" ? "no sender named" : "$from is not a contact"}]\
+                (attachment_autofetch_stickers is contacts)"
+        }
+        return ""
+    }
+
+    # Whether the sticker body at $path is not what its sender's share
+    # advertised ($judge {ACC URL FROM}, file.tcl HashVerdictFile): 1 only
+    # for a mismatch; no judge, no live client, no share hash is 0.
+    method Mismatch {judge path} {
+        if {[llength $judge] != 3} { return 0 }
+        lassign $judge acc url from
+        set client ""
+        catch {set client [$options(-owner) account live_client -acc $acc]}
+        if {$client eq "" || [catch {$client file HashVerdictFile $url $from $path} v]} { return 0 }
+        return [expr {$v eq "mismatch"}]
     }
 
     method AutofetchHostAllowed {acc url} {

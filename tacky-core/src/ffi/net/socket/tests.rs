@@ -440,6 +440,22 @@ fn a_proxy_that_does_not_speak_socks5_is_an_io_failure() {
 }
 
 #[test]
+fn new_public_connects_to_no_local_or_private_address() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    l.set_nonblocking(true).unwrap();
+    for host in ["127.0.0.1", "localhost", "10.0.0.1", "169.254.169.254"] {
+        let f = flag();
+        let h = unsafe { tacky_net_socket_new_public(tacky_str_t::of(host), port, 0, Some(wake), (f as *const Flag).cast_mut().cast()) };
+        assert!(!h.is_null(), "{}", last_error());
+        let d = done(h, f);
+        assert_eq!((d.ok, d.fd, d.kind), (0, -1, TACKY_NET_K_RESOLVE), "{host}: {d:?}");
+        unsafe { tacky_net_socket_destroy(h) };
+    }
+    assert_eq!(l.accept().map_err(|e| e.kind()).unwrap_err(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
 fn new_remote_connects_to_no_address_of_this_device() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();

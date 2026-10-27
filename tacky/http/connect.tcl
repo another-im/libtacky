@@ -56,6 +56,16 @@ proc ::tacky::http::Dial {t} {
     if {[info commands ::tacky::core::net::socket::connect] eq ""} {
         Abort "cannot connect to [HostHeader $u]: no tacky::core::net in this build"
     }
+    # A public-only fetch (spec.tcl's `public`): https, no proxy (which
+    # would resolve the host where it cannot be judged), and the dial
+    # itself refuses every address that is not the public internet's.
+    set public [Get $t public]
+    if {$public && ![dict get $u https]} {
+        Abort "cannot connect to [HostHeader $u]: a public-only fetch is https only"
+    }
+    if {$public && [Get $t proxy] ne ""} {
+        Abort "cannot connect to [HostHeader $u]: a public-only fetch is not made through a proxy"
+    }
     # The dial's own deadline is the transfer's (transfer.tcl arms the same
     # one for the whole transfer), so the two never disagree; with no
     # deadline, as near to none as `after` allows.
@@ -63,7 +73,8 @@ proc ::tacky::http::Dial {t} {
     set ms [expr {$ms > 0 ? min($ms, 0x7fffffff) : 0x7fffffff}]
     if {[catch {
         ::tacky::core::net::socket::connect [dict get $u host] [dict get $u port] \
-            -timeout $ms -proxy [Get $t proxy] -command [list [namespace current]::Step $t Dialed]
+            -timeout $ms -proxy [Get $t proxy] {*}[expr {$public ? {-public 1} : {}}] \
+            -command [list [namespace current]::Step $t Dialed]
     } token]} {
         Abort "cannot connect to [HostHeader $u]: $token"
     }

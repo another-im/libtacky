@@ -681,6 +681,27 @@ tacky_net_socket_t *tacky_net_socket_new_remote(tacky_str_t host,
 
 #if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
+ [`tacky_net_socket_new`] to a host of the public internet only: an
+ address `host` resolves to that is this device's own, a private
+ (10/8, 172.16/12, 192.168/16), shared (100.64/10), link-local,
+ unique-local, multicast or reserved one, IPv4-mapped or NAT64 included,
+ is never connected to, and a host with no other address is DONE with
+ `TACKY_NET_K_RESOLVE`. For a fetch nobody asked for (an automatic
+ sticker download). There is no proxied form.
+
+ # Safety
+
+ As [`tacky_net_socket_new`].
+ */
+tacky_net_socket_t *tacky_net_socket_new_public(tacky_str_t host,
+                                                uint16_t port,
+                                                uint32_t timeout_ms,
+                                                tacky_stream_wake_fn wake,
+                                                void *ud);
+#endif
+
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
+/*
  [`tacky_net_socket_new`] through a SOCKS5 proxy at `proxy_host`
  (`proxy_port` 1 to 65535, the login RFC 1929's, both "" for none): the
  proxy is dialled and asked for `host`, which it resolves itself and

@@ -33,6 +33,14 @@
 #                    redirects' included, the host named to it and never
 #                    looked up here (tacky::core::net::socket::connect's
 #                    -proxy); nothing is dialled around it
+#   public           1: a fetch nobody asked for (an automatic sticker
+#                    download), made to the public internet only: https,
+#                    no proxy, and every dial, each redirect's too, refuses
+#                    an address of this device or of a private, shared,
+#                    link-local, unique-local, multicast or reserved range
+#                    (tacky::core::net::socket::connect's -public); such a
+#                    host fails as "cannot connect to HOST:PORT: ... has no
+#                    public address". 0 (the default): any address
 #
 # Other keys are ignored. The body: a GET has none; a PUT sends `path` or
 # `body`, exactly one of them; a POST sends `path` when it has no `body`,
@@ -43,7 +51,7 @@ namespace eval ::tacky::http {
     variable SPEC_DEFAULTS {
         id "" method "" url "" path "" type "" body "" headers {}
         timeout_ms 0 max_bytes 0 ca_file "" tls_overrides {} redirect_allowed ""
-        proxy ""
+        proxy "" public 0
     }
 }
 
@@ -55,6 +63,9 @@ proc ::tacky::http::CheckSpec {spec} {
     dict size $spec
     set s [dict merge $SPEC_DEFAULTS $spec]
     foreach key {timeout_ms max_bytes} { CheckCount $key [dict get $s $key] }
+    if {![string is boolean -strict [dict get $s public]]} {
+        Raise 1 ARG "spec: public must be a boolean"
+    }
     # Headers that are not a dict: the plain Tcl error.
     dict size [dict get $s headers]
     if {[dict get $s id] eq "" || [dict get $s url] eq ""} {

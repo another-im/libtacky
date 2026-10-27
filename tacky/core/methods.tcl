@@ -718,7 +718,7 @@ namespace eval ::tacky::core::wire {
         groupcall/join {timestamp int video bool}
         groupcall/set_video {on bool}
         groupcall/start {video bool}
-        http/download {auto bool headers dict max_bytes int timeout_ms int}
+        http/download {auto bool headers dict max_bytes int sticker bool timeout_ms int}
         http/request {headers dict timeout_ms int}
         http/upload {headers dict timeout_ms int}
         jinglefile/set_transports {transports list}

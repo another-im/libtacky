@@ -467,6 +467,65 @@ pub(crate) fn dial_remote(
     try_each(host, port, &addrs, left, stop, trace)
 }
 
+/// Whether `ip` is an address of the public internet: none of this
+/// device's own ([`is_this_device`]), the private networks (10/8,
+/// 172.16/12, 192.168/16), the shared address space (100.64/10), link-local
+/// (169.254/16, fe80::/10), unique-local (fc00::/7), multicast, the
+/// broadcast address and the reserved 240/4, nor any of those IPv4 ones
+/// IPv4-mapped (::ffff:a.b.c.d) or behind the NAT64 prefix (64:ff9b::/96).
+/// A fetch nobody asked for (a sticker a stranger sent) must not reach the
+/// user's own network.
+pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
+    let v4 = |a: std::net::Ipv4Addr| {
+        let o = a.octets();
+        !(a.is_loopback()
+            || o[0] == 0
+            || a.is_private()
+            || a.is_link_local()
+            || a.is_multicast()
+            || a.is_broadcast()
+            || o[0] >= 240
+            || (o[0] == 100 && (o[1] & 0xc0) == 64))
+    };
+    match ip {
+        std::net::IpAddr::V4(a) => v4(a),
+        std::net::IpAddr::V6(a) => {
+            let s = a.segments();
+            if let Some(m) = a.to_ipv4_mapped() {
+                return v4(m);
+            }
+            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                return v4(std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
+            }
+            !(is_this_device(ip)
+                || a.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || a.to_ipv4().is_some())
+        }
+    }
+}
+
+/// [`dial_bounded`] to a host of the public internet only, never through a
+/// proxy: of the addresses `host` resolves to, those [`is_public`] refuses
+/// are dropped before any connect is made, and a host left with no other
+/// address fails as a resolve.
+pub(crate) fn dial_public(
+    host: &str,
+    port: u16,
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    let deadline = std::time::Instant::now() + step;
+    let addrs: Vec<_> = resolve(host, port, step, stop, trace)?.into_iter().filter(|a| is_public(a.ip())).collect();
+    if addrs.is_empty() {
+        return Err(Error::Io(Kind::Resolve, format!("{host} has no public address")));
+    }
+    let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
+    try_each(host, port, &addrs, left, stop, trace)
+}
+
 /// A name whose resolution takes five seconds in the tests (and then fails:
 /// `.invalid` names nothing, RFC 2606).
 #[cfg(test)]

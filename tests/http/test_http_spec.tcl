@@ -19,7 +19,7 @@ test http-spec-defaults {a minimal spec gets every key's default, no body and a 
     set s [spec]
     list [lsort [dict keys $s]] [dict get $s timeout_ms] [dict get $s headers] \
         [dict get $s body_kind] [dict get $s sink]
-} -result {{body body_kind ca_file headers id max_bytes method path proxy redirect_allowed sink timeout_ms tls_overrides type url} 0 {} none memory}
+} -result {{body body_kind ca_file headers id max_bytes method path proxy public redirect_allowed sink timeout_ms tls_overrides type url} 0 {} none memory}
 
 test http-spec-body-and-sink {the body a method sends and where its answer goes} -body {
     lmap {method path body} {

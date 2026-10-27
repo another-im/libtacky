@@ -210,6 +210,25 @@ check "-remote 0 is the ordinary connect" {$d ne "" && [dict get $d ok] == 1}
 catch {close [dict get $d channel]}
 close $rl
 
+puts "-- -public: only an address of the public internet"
+check "-public takes a boolean" {[errmsg {tacky::core::net::socket::connect localhost 1 -public maybe -command cb}] eq "-public takes a boolean"}
+check "-public takes no -proxy" {[errname {tacky::core::net::socket::connect localhost 1 -public 1 -proxy {host 127.0.0.1 port 1080} -command cb}] eq "ARG"}
+check "-public takes no -remote" {[errmsg {tacky::core::net::socket::connect localhost 1 -public 1 -remote 1 -command cb}] eq "-public takes no -remote"}
+set ::pheard 0
+set pl [socket -server {apply {{c a p} { incr ::pheard; close $c }}} -myaddr 127.0.0.1 0]
+set pport [lindex [fconfigure $pl -sockname] 2]
+set pkinds {}
+foreach h {127.0.0.1 localhost ::ffff:127.0.0.1 10.0.0.1 192.168.1.1 172.16.0.1 169.254.169.254 100.64.0.1 fe80::1 fd00::1} {
+    set d [dial $h $pport -public 1]
+    lappend pkinds [expr {$d eq "" ? "none" : [dict get $d kind]}]
+}
+after 200 {set ::tick 0}; vwait ::tick
+check "no local or private address is connected to: each is resolve" {[lsort -unique $pkinds] eq "resolve" && $::pheard == 0}
+set d [dial 127.0.0.1 $pport -public 0]
+check "-public 0 is the ordinary connect" {$d ne "" && [dict get $d ok] == 1}
+catch {close [dict get $d channel]}
+close $pl
+
 puts "-- cancel"
 set t [tacky::core::net::socket::connect 10.255.255.1 9 -timeout 10000 -command {cb cancel}]
 check "cancel of a connect in flight returns at once" {[errname {tacky::core::net::socket::cancel $t}] eq "OK" && ![info exists got($t)]}

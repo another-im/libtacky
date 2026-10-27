@@ -5067,16 +5067,17 @@
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`)."},
             "auto": {"type": "bool", "required": false, "doc": "An automatic fetch (needs `acc`), gated as `file download -auto` is: `attachment_autofetch` never refuses it; a URL on the account's domain or below is fetched whoever sent it; any other host needs the `attachment_autofetch_foreign` setting and a sender (`from`) the `attachment_autofetch` policy admits (under `contacts`, a contact of the account). Every redirect must stay within the account's domain unless `attachment_autofetch_foreign` allows any host."},
-            "from": {"type": "jid", "required": false, "doc": "Who sent the URL, for an automatic fetch (`auto`): the sender the `attachment_autofetch` policy judges."},
+            "from": {"type": "jid", "required": false, "doc": "Who sent the URL, for an automatic fetch (`auto`): the sender the `attachment_autofetch` policy (`attachment_autofetch_stickers` for a sticker) judges, and whose share's XEP-0300 hash a sticker is checked against."},
             "headers": {"type": "map<string>", "required": false, "doc": "Request headers, as a key/value object. They go to the URL's origin only, never to a redirect's other host."},
             "id": {"type": "string", "required": true, "doc": "The host's name for the transfer: `http <Progress>` carries it and `http cancel` takes it."},
             "max_bytes": {"type": "int", "required": false, "doc": "Stop with `too large` once the announced or received size passes this; 0 or absent is no cap (16 MiB when the bytes come back in `data`)."},
             "path": {"type": "string", "required": false, "doc": "Where to write the body, on the host running Tacky. Absent, the bytes come back as `data`."},
+            "sticker": {"type": "bool", "required": false, "doc": "Since 1.1.5. With `auto`: an automatic sticker fetch, judged by the installation setting `attachment_autofetch_stickers` (`everyone`, the default when unset; `contacts`: a sender who is a contact of the account, or a URL on the account's domain or below; `never`) in place of `attachment_autofetch` and `attachment_autofetch_foreign`. It is https only, at most 512 KiB whatever `max_bytes` says, and made to the public internet only: no proxy (an account with one has it refused), no address of this device or of a private, shared, link-local, unique-local, multicast or reserved range, a redirect's neither (`cannot connect to HOST:PORT: HOST has no public address`). A body that does not hash to what `from`'s share advertised (XEP-0300) is the error `hash mismatch` and nothing is kept. Refused without `auto`."},
             "timeout_ms": {"type": "int", "required": false, "doc": "The whole transfer's deadline in milliseconds; absent or 0, it runs while bytes move and ends after 60 s without progress."},
             "url": {"type": "string", "required": true, "doc": "An https URL (plain http only to this machine)."}
           },
           "reply": "HttpDownloadReply",
-          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, a TLS or network error), and nothing is left at `path`."
+          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path`."
         },
         "request": {
           "kind": "request",

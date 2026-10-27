@@ -438,6 +438,69 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
         set res
     } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a contact (attachment_autofetch is contacts)} ok}
 
+# --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
+
+test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (everyone by default, contacts, never), not by attachment_autofetch or the foreign-host setting, and needs -auto} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
+        $c roster StoreItem [j item -jid alice@example.org -subscription both]
+        set cb {apply {{r} {}}}
+        set res {}
+        set u https://stickers.example.org/s.webp
+        catch {http download -id s0 -url $u -acc user@example.com -sticker 1 -command $cb} m
+        lappend res $m
+        [the_backend] setting set -key attachment_autofetch -value never
+        lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
+        [the_backend] setting set -key attachment_autofetch -value ""
+        [the_backend] setting set -key attachment_autofetch_stickers -value contacts
+        lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
+        lappend res [[the_backend] http StickerRefusal user@example.com $u alice@example.org/phone]
+        lappend res [[the_backend] http StickerRefusal user@example.com https://upload.example.com/s.webp mallory@example.org]
+        [the_backend] setting set -key attachment_autofetch_stickers -value never
+        catch {http download -id s1 -url $u -acc user@example.com -auto 1 -sticker 1 -from alice@example.org -command $cb} m
+        lappend res $m
+        [the_backend] setting set -key attachment_autofetch_stickers -value ""
+        lappend res [[the_backend] http StickerRefusal user@example.com http://stickers.example.org/s.webp alice@example.org]
+        set res
+    } -result {{http download: -sticker needs -auto} {} {mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)} {} {} {autofetch refused: attachment_autofetch_stickers is never} {a sticker is fetched over https only}}
+
+test http-download-sticker-dials-no-local-address {an automatic sticker fetch is made to the public internet only: a URL on this machine is never dialled} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set srv [srv_start]
+        call download -id s2 -url https://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 -sticker 1
+        set r [answer]
+        call download -id s3 -url https://localhost:$::_port/ok -acc user@example.com -auto 1 -sticker 1
+        set r2 [answer]
+        srv_stop $srv
+        list [lindex $r 0] [string match "*has no public address*" [lindex $r 1]] \
+            [lindex $r2 0] [string match "*has no public address*" [lindex $r2 1]] [llength $::_seen]
+    } -result {error 1 error 1 0}
+
+test http-download-sticker-hash-mismatch {a sticker body that does not hash to what its sender's share advertised is a mismatch; another sender's hash, or none, judges nothing} \
+    {*}$plainEnv -body {
+        tacky account add -acc user@example.com
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
+        set f [file tempfile path]
+        puts -nonewline $f "not the sticker"
+        close $f
+        set u https://stickers.example.org/s.webp
+        set good [binary encode base64 [hash_digest sha-256 "not the sticker"]]
+        $c file ExpectHashes -url $u -hashes [list [list sha-256 [binary encode base64 [hash_digest sha-256 "the sticker"]]]] -from alice@example.org
+        $c file ExpectHashes -url https://stickers.example.org/t.webp -hashes [list [list sha-256 $good]] -from alice@example.org
+        set res [list \
+            [[the_backend] http Mismatch [list user@example.com $u alice@example.org] $path] \
+            [[the_backend] http Mismatch [list user@example.com $u mallory@example.org] $path] \
+            [[the_backend] http Mismatch [list user@example.com https://stickers.example.org/t.webp alice@example.org] $path] \
+            [[the_backend] http Mismatch {} $path]]
+        file delete $path
+        set res
+    } -result {1 0 0 0}
+
 # --- the same verbs as frames --------------------------------------------------
 
 test http-verbs-as-json-frames {upload's data and download's data cross as base64, the answers are typed, <Progress> carries numbers and cancel is a notify} \

@@ -239,6 +239,29 @@ pub unsafe extern "C" fn tacky_net_socket_new_remote(
     unsafe { start(host, port, Route::Remote, timeout_ms, wake, ud) }
 }
 
+/// [`tacky_net_socket_new`] to a host of the public internet only: an
+/// address `host` resolves to that is this device's own, a private
+/// (10/8, 172.16/12, 192.168/16), shared (100.64/10), link-local,
+/// unique-local, multicast or reserved one, IPv4-mapped or NAT64 included,
+/// is never connected to, and a host with no other address is DONE with
+/// `TACKY_NET_K_RESOLVE`. For a fetch nobody asked for (an automatic
+/// sticker download). There is no proxied form.
+///
+/// # Safety
+///
+/// As [`tacky_net_socket_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_net_socket_new_public(
+    host: tacky_str_t,
+    port: u16,
+    timeout_ms: u32,
+    wake: tacky_stream_wake_fn,
+    ud: *mut c_void,
+) -> *mut tacky_net_socket_t {
+    // SAFETY: per contract.
+    unsafe { start(host, port, Route::Public, timeout_ms, wake, ud) }
+}
+
 /// [`tacky_net_socket_new`] through a SOCKS5 proxy at `proxy_host`
 /// (`proxy_port` 1 to 65535, the login RFC 1929's, both "" for none): the
 /// proxy is dialled and asked for `host`, which it resolves itself and
@@ -283,12 +306,14 @@ pub unsafe extern "C" fn tacky_net_socket_new_via(
     })
 }
 
-/// How a connect goes: straight to the host, through a proxy, or straight
-/// to another device ([`engine::connect_remote`]).
+/// How a connect goes: straight to the host, through a proxy, straight
+/// to another device ([`engine::connect_remote`]) or to a public host only
+/// ([`engine::connect_public`]).
 enum Route {
     Direct,
     Via(engine::Proxy),
     Remote,
+    Public,
 }
 
 /// The constructors' one body.
@@ -334,6 +359,7 @@ unsafe fn start(
                         Route::Direct => engine::connect_via(&host, port, None, timeout, &c2),
                         Route::Via(p) => engine::connect_via(&host, port, Some(p), timeout, &c2),
                         Route::Remote => engine::connect_remote(&host, port, timeout, &c2),
+                        Route::Public => engine::connect_public(&host, port, timeout, &c2),
                     }
                 }));
                 s2.finish(match o {

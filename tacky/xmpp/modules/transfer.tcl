@@ -36,7 +36,7 @@
 #
 #   $transfer request -method GET|PUT|POST -url U ?-file PATH? ?-body TEXT? \
 #       ?-type MIME? ?-headers {name value ...}? ?-timeout MS? ?-max-bytes N? \
-#       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? -command CMD
+#       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? ?-public 0|1? -command CMD
 #                                                             -> a token
 #   $transfer cancel $token       stops it; -command runs with error/cancelled
 #   $transfer forget $token       stops it silently (a module's destructor)
@@ -54,6 +54,12 @@
 # the file may be partial and the caller deletes it. -max-bytes stops a
 # response whose Content-Length or received count passes it, with "too
 # large"; 0 is no limit.
+#
+# -public 1 makes the transfer one to the public internet only (tacky/http's
+# `public`: https, no proxy, no address of this device or a private,
+# link-local or unique-local network, a redirect's neither); only the
+# builtin backend can keep that, so another refuses it at once, and an
+# account with a proxy has it refused by the dial.
 #
 # -redirect-allowed is called as `{*}$CMD $url` with each redirect's
 # resolved URL before it is followed, and a false answer ends the transfer
@@ -146,7 +152,7 @@ snit::type tacky_transfer {
     method request {args} {
         array set o [list -method "" -url "" -file "" -body "" -type "" -headers {} \
             -timeout $DEFAULT_TIMEOUT_MS -max-bytes 0 -progress "" -command "" \
-            -redirect-allowed "" -acc ""]
+            -redirect-allowed "" -acc "" -public 0]
         foreach {k v} $args {
             if {![info exists o($k)]} { error "transfer request: unknown option $k" }
             set o($k) $v
@@ -178,6 +184,12 @@ snit::type tacky_transfer {
                 || ($options(-backend) eq "memory" && $o(-file) ne "")} {
             error "no transfer backend"
         }
+        if {![string is boolean -strict $o(-public)]} {
+            error "transfer request: -public must be a boolean"
+        }
+        if {$o(-public) && $options(-backend) ne "builtin"} {
+            error "a public-only transfer needs the builtin transfer backend"
+        }
         set route [$self ProxyRoute $o(-acc)]
         if {$route ne "" && $options(-backend) ne "builtin"} {
             error "the account's proxy cannot carry the host's transfer"
@@ -208,6 +220,7 @@ snit::type tacky_transfer {
             builtin {
                 dict set spec tls_overrides [$self TlsOverrides $o(-acc)]
                 dict set spec proxy $route
+                dict set spec public [string is true $o(-public)]
                 # A refusal here (a bad URL, no thread) completes the request
                 # through its callback like any other failure, and from the
                 # event loop rather than from inside this call, so the

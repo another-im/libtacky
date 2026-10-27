@@ -201,3 +201,33 @@ fn this_device_is_the_loopback_and_the_unspecified_address_only() {
         assert!(!is_this_device(a.parse().unwrap()), "{a}");
     }
 }
+
+/// A fetch nobody asked for dials only the public internet: the loopback,
+/// a private, link-local or unique-local address, spelt any way, is
+/// refused as `resolve` and no connect reaches the listener.
+#[test]
+fn connect_public_dials_no_private_address() {
+    let l4 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l4.local_addr().unwrap().port();
+    l4.set_nonblocking(true).unwrap();
+    for host in ["127.0.0.1", "0x7f000001", "::ffff:127.0.0.1", "localhost", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "fe80::1", "fd00::1", "::ffff:192.168.0.1", "64:ff9b::a00:1"] {
+        let f = connect_public(host, port, T, &Control::new()).unwrap_err();
+        assert_eq!(f.kind, Kind::Resolve, "{host}: {f:?}");
+    }
+    assert_eq!(l4.accept().map_err(|e| e.kind()).unwrap_err(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn public_is_none_of_the_local_or_private_ranges() {
+    use crate::stream::transport::is_public;
+    for a in [
+        "127.0.0.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.1", "100.64.0.1", "100.127.255.255",
+        "169.254.169.254", "224.0.0.1", "255.255.255.255", "240.0.0.1", "::1", "::", "fe80::1", "febf::1", "fc00::1", "fdff::1",
+        "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "::127.0.0.1", "64:ff9b::c0a8:1",
+    ] {
+        assert!(!is_public(a.parse().unwrap()), "{a}");
+    }
+    for a in ["192.0.2.1", "8.8.8.8", "172.32.0.1", "100.128.0.1", "2001:db8::1", "2a00:1450::1", "::ffff:8.8.8.8", "64:ff9b::808:808"] {
+        assert!(is_public(a.parse().unwrap()), "{a}");
+    }
+}

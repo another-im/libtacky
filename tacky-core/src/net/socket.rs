@@ -172,6 +172,16 @@ pub fn connect_remote(host: &str, port: u16, timeout: Duration, ctl: &Control) -
     finish(ctl, |stop| transport::dial_remote(bare_host(host), port, timeout, stop, &|_| {}))
 }
 
+/// [`connect`] to a host of the public internet only: an address `host`
+/// resolves to that is this device's, a private, shared, link-local,
+/// unique-local, multicast or reserved one is never dialled, and a host
+/// with no other address fails as `resolve`. For a fetch nobody asked for
+/// (an automatic sticker download), which must not reach the user's own
+/// network. Never through a proxy.
+pub fn connect_public(host: &str, port: u16, timeout: Duration, ctl: &Control) -> Result<(TcpStream, SocketAddr), Failure> {
+    finish(ctl, |stop| transport::dial_public(bare_host(host), port, timeout, stop, &|_| {}))
+}
+
 /// A dial run under `ctl`, its socket and peer address or its failure.
 fn finish(
     ctl: &Control,

@@ -38,6 +38,7 @@ any number of **transfers** at once, each started by `start` with a
 | `tls_overrides` | `{{host H ?sha256 S? ?ignore_until EPOCH?} ...}`: certificates the user accepted for H although they do not verify |
 | `proxy` | `""` or `{host H port N ?username U? ?password W?}`: a SOCKS5 proxy every dial of the transfer goes through, redirects' included; the host is named to it and never looked up here, and nothing is dialled around it |
 | `redirect_allowed` | a command asked `{*}CMD URL` before each redirect is followed |
+| `public` | `1`: a fetch nobody asked for, to the public internet only: https, no proxy, and no dial (a redirect's neither) to an address of this device or a private, shared, link-local, unique-local, multicast or reserved range |
 
 A GET with `path` streams its body to that file and never holds it in
 memory; any other answer goes to memory, a mebibyte at most. A spec that is
