@@ -3150,7 +3150,7 @@ snit::type tacky_omemo {
                         [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
                     if {$row ne "" && [dict get $row key] ne $key} {
                         if {![$self MayAutoAccept $jid $dev $key]} {
-                            set changed [$self KeyChanged $jid $dev $key]
+                            set changed [$self KeyChanged $jid $dev $key 1]
                             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                                 trust_changed $changed key_changed $changed sender_fingerprint $key]
                         }
@@ -3217,7 +3217,7 @@ snit::type tacky_omemo {
             tacky::omemo::ratchet store free $Keys
             set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
             $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
-            set changed [$self KeyChanged $jid $dev $key]
+            set changed [$self KeyChanged $jid $dev $key 1]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
         }
@@ -3391,10 +3391,16 @@ snit::type tacky_omemo {
     # trusted or untrusted one keeps the user's choice on its old key, so
     # whoever can send from the peer's JID or serve its bundle cannot undo
     # that choice. Whether the row changed.
-    method KeyChanged {jid dev key} {
+    # $fromMessage: the claim came in a message (Unwrap), not from a bundle.
+    # For our own JID such a claim is whoever can put a message before us
+    # (a gateway's archive, a carbon the server forges): it is recorded as
+    # new_key, but one of our own devices is never marked compromised by it;
+    # our own devices' keys come from our own device list and bundles only
+    # (the audit of 2026-10-27 N1, after 2026-10-26 #1).
+    method KeyChanged {jid dev key {fromMessage 0}} {
         set row [$self Row $jid $dev]
         set trust [dict get $row trust]
-        if {$trust eq "undecided"} { set trust compromised }
+        if {$trust eq "undecided" && !($fromMessage && $jid eq $accountJid)} { set trust compromised }
         set new [dict replace $row trust $trust new_key $key]
         if {$new eq $row} { return 0 }
         $self RetryDecisions $jid $dev

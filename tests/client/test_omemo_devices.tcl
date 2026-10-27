@@ -1031,6 +1031,36 @@ test omemo-own-device-message-time-is-its-last-activity {a message from another 
             [expr {[::test::omdev::ownRow 778 last_active] >= $before}]
     } -result {{from the archive} 1 1}
 
+test omemo-own-device-key-claimed-in-a-message-is-recorded-not-compromised {a message "from" one of our own devices under another identity than its bundle's (a registered gateway's archive, a carbon the server forges) is refused and the key it claims recorded, but our own device is never marked compromised by it: our devices' keys come from our own list and bundles alone (the audit of 2026-10-27 N1)} \
+    {*}$common -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        c feed [::test::omdev::ownSends 777 hello]
+        ::test::omdev::settle
+        set fp [::test::omdev::ownRow 777 fingerprint]
+        set trustBefore [::test::omdev::ownRow 777 trust]
+        # Another identity under our device id 777, with a key exchange
+        # anyone can build from our public bundle.
+        set forged [omemo_peer $::test::omdev::JBARE 777]
+        set dev [c omemo device_id]
+        $forged set_device_list $::test::omdev::JBARE legacy [list 777 $dev]
+        $forged set_bundle $::test::omdev::JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::test::omdev::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+        set r [$forged encrypt legacy [list $::test::omdev::JBARE] [encoding convertto utf-8 forged]]
+        set msg [j message -from $::test::omdev::JBARE/d777 -to $::test::omdev::JULIET -type chat -id forged1 {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        }]
+        c clear
+        set plain [c omemo decryptForwarded $msg]
+        ::test::omdev::settle
+        list $trustBefore [xsearch $plain body -get body] [::test::omdev::ownRow 777 trust] \
+            [expr {[::test::omdev::ownRow 777 fingerprint] eq $fp}] \
+            [expr {[::test::omdev::ownRow 777 new_fingerprint] eq [$forged fingerprint]}] \
+            [lmap e [c events <TrustChanged>] { dict get $e -state }]
+    } -result {undecided {[OMEMO] Sender's identity key changed - possible MITM} undecided 1 1 {}}
+
 test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard from nor newly seen in OWN_IDLE_DAYS leave both of our lists in one publish each; one heard from lately, and this device, stay} \
     {*}$idle -body {
         ::test::omdev::up
