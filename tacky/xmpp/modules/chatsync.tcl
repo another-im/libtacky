@@ -122,6 +122,7 @@
 snit::type tacky_chatsync {
     option -client -readonly yes
 
+
     typevariable NS_MUTE  urn:tacky:mute:0
     typevariable NS_DRAFT urn:tacky:drafts:0
     typevariable NS_SEALED urn:tacky:drafts:1
@@ -132,12 +133,6 @@ snit::type tacky_chatsync {
     typevariable MUTES_KEY chatsync_mutes
     # node -> the account setting its list's stamp is kept under.
     typevariable STAMP_KEYS {urn:tacky:mute:0 chatsync_mutes_ts urn:tacky:pins:0 chatsync_pins_ts}
-    # When the node's list was first found not readable here (seconds), kept
-    # in the account's settings across restarts until a list is read; and
-    # how long changes made here wait for another device to seal the list
-    # to this one before they go up over it (UnreadableWait).
-    typevariable UNREAD_KEYS {urn:tacky:mute:0 chatsync_mutes_unread urn:tacky:pins:0 chatsync_pins_unread}
-    typevariable HELD_WAIT_S 3600
 
     variable client
     # chat_jid -> {muted M mentions N until U}, U "" | never | epoch seconds
@@ -180,8 +175,10 @@ snit::type tacky_chatsync {
     # list was not known: put back over that list once it is, and published.
     variable HeldMutes {}
     variable HeldPins {}
-    # node -> the timer that ends the wait of what is held (UnreadableWait).
-    variable HeldTimers {}
+    # node -> the device of ours that signed the item there that is not
+    # readable here (UnreadableSigner): what is held goes up over the item
+    # once that device is no longer one of ours.
+    variable UnreadSigner {}
     # 1 when a draft on the server was not readable here this connection.
     variable DraftsUnread 0
     # The pending re-read of what was not readable (after idle); "" for none.
@@ -206,9 +203,9 @@ snit::type tacky_chatsync {
         $client caps addFeature $NS_MUTE+notify
         $client caps addFeature $NS_DRAFT+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
-        $client bus subscribe $self <Disconnect> [mymethod CancelHeldTimers]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
+        $client bus subscribe $self omemo:<SelfReady> [mymethod OnSelfReady]
         $client bus subscribe $self <Settling> [mymethod OnSettling]
         # pte_seal seals their items again for an own device that joins.
         $client pte_seal resealable $NS_MUTE 1
@@ -219,7 +216,6 @@ snit::type tacky_chatsync {
 
     destructor {
         after cancel $RereadToken
-        $self CancelHeldTimers
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
         catch {$client pubsub unhandler $NS_PINS}
@@ -300,7 +296,6 @@ snit::type tacky_chatsync {
         dict set NodeState $NS_PINS pending
         after cancel $RereadToken
         set RereadToken ""
-        $self CancelHeldTimers
         $self Read $NS_MUTE OnMuteResult
         $self Read $NS_DRAFT OnDraftResult
         $self Read $NS_PINS OnPinsResult
@@ -319,6 +314,14 @@ snit::type tacky_chatsync {
     method OnTrustList {args} {
         if {$RereadToken ne "" || ![dict exists $args -jid]} return
         if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        set RereadToken [after idle [mymethod Reread]]
+    }
+
+    # Our own device list was applied (a device of ours left it, or came):
+    # what an own device no longer listed sealed and this device could not
+    # read is read again, and taken as the server's no more (UnreadableSigner).
+    method OnSelfReady {args} {
+        if {$RereadToken ne ""} return
         set RereadToken [after idle [mymethod Reread]]
     }
 
@@ -430,7 +433,7 @@ snit::type tacky_chatsync {
                 set state [$self ApplyPinsItem $itemNode]
             }
         }
-        $self PinsState $state
+        $self PinsState {*}$state
     }
 
     # Whether a list of ours may go up over what $node holds.
@@ -438,63 +441,42 @@ snit::type tacky_chatsync {
         expr {![dict exists $NodeState $node] || [dict get $NodeState $node] eq "known"}
     }
 
-    # A list not readable here (sealed by an own device still listed, but not
-    # to this one) holds what changes here until another device seals it
-    # again to this one. One that never does -- the phone the user replaced,
-    # listed for PruneIdleOwn's 90 days -- would hold them for good (the
-    # audit of 2026-10-26 #9): from the first time the node was found so,
-    # kept across restarts, HELD_WAIT_S on the node is taken as known and
-    # what is held goes up over it, merged with the list here. A list read
-    # here ends the wait.
-    method UnreadableWait {node state} {
-        set key [dict get $UNREAD_KEYS $node]
-        if {[dict exists $HeldTimers $node]} {
-            after cancel [dict get $HeldTimers $node]
-            dict unset HeldTimers $node
+    # A list not readable here (sealed by an own device still listed, but
+    # not to this one) holds what changes here until another device seals
+    # it again to this one (a04c4cc5: a device that connects seals for the
+    # devices its item misses). One that never does -- the phone the user
+    # replaced -- is listed for PruneIdleOwn's 90 days, or until the user
+    # removes it: once its device is no longer one of ours (the own list
+    # does not name it), the item is nobody's, and what is held goes up
+    # over it, merged with the list here. Never on a timer: the lists
+    # replace whole, so a list published over one this device never read
+    # resets every entry it lacks on every other device (the audit of
+    # 2026-10-27 N2, after 2026-10-26 #9). $signer is the item's signing
+    # device ("" when unknown); the state the node is in after it.
+    method UnreadableSigner {node state signer} {
+        if {$state ne "unreadable"} {
+            dict unset UnreadSigner $node
+            return $state
         }
-        if {$state eq "known"} {
-            if {[$client setting get -key $key] ne ""} { $client setting set -key $key -value "" }
-            return
+        if {$signer ne ""} { dict set UnreadSigner $node $signer }
+        set signer [dict getdef $UnreadSigner $node ""]
+        if {$signer eq "" || [catch {$client omemo handle} h] || $h eq "" || [$h mayBeOwn $signer]} {
+            return unreadable
         }
-        if {$state ne "unreadable"} return
-        set now [clock seconds]
-        set since [$client setting get -key $key]
-        if {![string is entier -strict $since] || $since > $now} {
-            set since $now
-            $client setting set -key $key -value $since
-        }
-        set left [expr {$since + $HELD_WAIT_S - $now}]
-        dict set HeldTimers $node [after [expr {max(0, $left) * 1000}] [mymethod HeldWaitOver $node]]
-    }
-
-    method HeldWaitOver {node} {
-        dict unset HeldTimers $node
-        if {[dict getdef $NodeState $node ""] ne "unreadable"} return
         set held [expr {$node eq $NS_MUTE ? $HeldMutes : $HeldPins}]
         jlog inform "chatsync: the [expr {$node eq $NS_MUTE ? {mute list} : {pins list}}] on the server\
-            stayed unreadable here; [llength $held] chat(s) changed here go up over it"
-        dict set NodeState $node known
-        if {![llength $held]} return
-        if {$node eq $NS_MUTE} {
-            set HeldMutes {}
-            $self PublishMutes
-        } else {
-            set HeldPins {}
-            $self PublishPins
-        }
-    }
-
-    method CancelHeldTimers {args} {
-        dict for {node tok} $HeldTimers { after cancel $tok }
-        set HeldTimers {}
+            was sealed by a device of ours no longer listed ($signer) and is not readable here;\
+            [llength $held] chat(s) changed here go up over it"
+        dict unset UnreadSigner $node
+        return known
     }
 
     # The pins node's list is now known, or not readable here: what changed
     # here meanwhile goes up once it is known (ApplyPinsItem put it back
     # over a list it applied).
-    method PinsState {state} {
+    method PinsState {state {signer ""}} {
+        set state [$self UnreadableSigner $NS_PINS $state $signer]
         dict set NodeState $NS_PINS $state
-        $self UnreadableWait $NS_PINS $state
         if {$state ne "known" || ![llength $HeldPins]} return
         set HeldPins {}
         $self PublishPins
@@ -505,11 +487,11 @@ snit::type tacky_chatsync {
         if {[llength $eventNodes] == 0} return
         set eventNode [lindex $eventNodes 0]
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
-            $self PinsState [$self ApplyPinsItem {}]
+            $self PinsState {*}[$self ApplyPinsItem {}]
             return
         }
         xsearch $eventNode items item -script itemNode {
-            $self PinsState [$self ApplyPinsItem $itemNode]
+            $self PinsState {*}[$self ApplyPinsItem $itemNode]
         }
     }
 
@@ -518,7 +500,7 @@ snit::type tacky_chatsync {
     # moved is told. The node's state after it (PinsState).
     method ApplyPinsItem {itemNode} {
         lassign [$self StatePayloadIn $NS_PINS $itemNode pins "the pins list"] status pinsNode ts
-        if {$status eq "unreadable"} { return unreadable }
+        if {$status eq "unreadable"} { return [list unreadable $pinsNode] }
         if {$status ne "apply"} { return known }
         if {$ts > 0} { $self SetStamp $NS_PINS $ts }
         set remote {}
@@ -795,7 +777,10 @@ snit::type tacky_chatsync {
         if {[catch {$client pte_seal openPte $node [xsearch $itemNode -get @id] $enc} r opts]} {
             if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
                 jlog debug "chatsync: $what on the server is not readable here: $r"
-                return {unreadable "" 0}
+                # Its signing device, for UnreadableSigner.
+                set by [xsearch [lindex [xsearch $sealed sig] 0] -get @by]
+                if {![::xmpp::client::pte_seal::isDeviceId $by]} { set by "" }
+                return [list unreadable $by 0]
             } else {
                 jlog inform "chatsync: $what on the server was refused: $r"
             }
@@ -828,13 +813,13 @@ snit::type tacky_chatsync {
                 set state [$self ApplyMuteItem $itemNode]
             }
         }
-        $self MutesState $state
+        $self MutesState {*}$state
     }
 
     # As PinsState, for the mute list.
-    method MutesState {state} {
+    method MutesState {state {signer ""}} {
+        set state [$self UnreadableSigner $NS_MUTE $state $signer]
         dict set NodeState $NS_MUTE $state
-        $self UnreadableWait $NS_MUTE $state
         if {$state ne "known" || ![llength $HeldMutes]} return
         set HeldMutes {}
         $self PublishMutes
@@ -846,11 +831,11 @@ snit::type tacky_chatsync {
         set eventNode [lindex $eventNodes 0]
         # The list emptied or gone: every chat back to its kind's default.
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
-            $self MutesState [$self ApplyMuteItem {}]
+            $self MutesState {*}[$self ApplyMuteItem {}]
             return
         }
         xsearch $eventNode items item -script itemNode {
-            $self MutesState [$self ApplyMuteItem $itemNode]
+            $self MutesState {*}[$self ApplyMuteItem $itemNode]
         }
     }
 
@@ -863,7 +848,7 @@ snit::type tacky_chatsync {
     # (HeldMutes). The node's state after it (MutesState).
     method ApplyMuteItem {itemNode} {
         lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode ts
-        if {$status eq "unreadable"} { return unreadable }
+        if {$status eq "unreadable"} { return [list unreadable $chatsNode] }
         if {$status ne "apply"} { return known }
         if {$ts > 0} { $self SetStamp $NS_MUTE $ts }
         set remote {}

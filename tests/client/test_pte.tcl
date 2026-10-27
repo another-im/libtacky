@@ -217,9 +217,10 @@ test pte-item-not-for-this-device-changes-nothing {a PTE mute list sealed to the
 
 
 # A list sealed by an own device still listed but not to this one holds
-# what changes here until another device seals it again to this one; the
-# wait is bounded, from the first time the node was found so, across
-# restarts (the audit of 2026-10-26 #9: the replaced phone listed 90 days).
+# what changes here until another device seals it again to this one, or
+# until that device is no longer one of ours (the audit of 2026-10-26 #9:
+# the replaced phone listed 90 days; of 2026-10-27 N2: never on a timer,
+# the lists replace whole).
 proc pte_mute_publishes {} {
     set n 0
     foreach st [$::_client conn get_written] {
@@ -228,12 +229,25 @@ proc pte_mute_publishes {} {
     return $n
 }
 
+# The item sealed by 777 to itself alone, on the fake server (a re-read
+# finds it there) and as the event the server sends.
 proc pte_unreadable_item {acc other} {
-    ::xmpp::client::pte::wrap $acc $::NS_SEALED1 [::xmpp::client::pte_seal::seal [list $::NS_MUTE current] [pte_later] \
-        [pte_mutes_xml {carol@example.com 1}] [list [list 777 [dict get $other pub]]] [dict get $other h] $::NS_SEALED1]
+    set item [::xmpp::client::pte::wrap $acc $::NS_SEALED1 [::xmpp::client::pte_seal::seal [list $::NS_MUTE current] [pte_later] \
+        [pte_mutes_xml {carol@example.com 1}] [list [list 777 [dict get $other pub]]] [dict get $other h] $::NS_SEALED1]]
+    ::drafts_srv put $acc $::NS_MUTE current $item
+    return $item
 }
 
-test pte-unreadable-mutes-hold-changes-for-the-wait {a mute change made while the list is not readable here is held, and the first time the node was found so is kept} \
+# Our own device list on the fake server set to $devices, and the event
+# for it fed, as the server sends it.
+proc pte_own_list {acc devices} {
+    set node [::xmpp::client::omemo::deviceListToNode legacy $devices]
+    ::drafts_srv put $acc [::xmpp::client::omemo::devicesNode legacy] current $node
+    ::drafts_h::event $::_client $acc [::xmpp::client::omemo::devicesNode legacy] current $node
+    ::drafts_h::settle $acc
+}
+
+test pte-unreadable-mutes-hold-changes-while-the-signer-is-ours {a mute change made while the list is not readable here is held, and stays held for as long as the item's signer is one of our devices: no timer, nothing in the settings} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -242,22 +256,28 @@ test pte-unreadable-mutes-hold-changes-for-the-wait {a mute change made while th
         $::_client conn clear
         tacky chats mute -acc $acc -jid bob@example.com
         update
-        list [pte_mute_publishes] [string is entier -strict [$::_client setting get -key chatsync_mutes_unread]]
-    } -result {0 1}
+        # The own list applied again, 777 still on it: held still.
+        pte_own_list $acc [list 777 [$::_client omemo device_id]]
+        update
+        list [pte_mute_publishes] [$::_client setting get -key chatsync_mutes_unread] [pte_muted bob@example.com]
+    } -result {0 {} 1}
 
-test pte-unreadable-mutes-go-up-after-the-wait {once the list stayed unreadable past the wait (counted from a time kept across a restart), what was held goes up over it, sealed, and it is said} \
+test pte-unreadable-mutes-go-up-once-the-signer-is-gone {once the device that sealed the unreadable item is no longer on our own device list, what was held goes up over it, sealed, and it is said} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
-        $::_client setting set -key chatsync_mutes_unread -value [expr {[clock seconds] - 3600}]
         ::drafts_h::event $::_client $acc $NS_MUTE current [pte_unreadable_item $acc $other]
         $::_client conn clear
         tacky chats mute -acc $acc -jid bob@example.com
+        update
         set before [pte_mute_publishes]
+        pte_own_list $acc [list [$::_client omemo device_id]]
+        update
+        ::drafts_h::settle $acc
         update
         list $before [pte_mute_publishes] [pte_muted bob@example.com] \
-            [llength [pte_logged "chatsync: the mute list on the server stayed unreadable here; 1 chat(s) changed here go up over it"]]
+            [llength [pte_logged "chatsync: the mute list on the server was sealed by a device of ours no longer listed (777)*"]]
     } -result {0 1 1 1}
 
 # -- the replay rule (mute list, pins) -------------------------------------

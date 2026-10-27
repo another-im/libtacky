@@ -65,8 +65,8 @@ resolving to its timestamp). The list is kept in the account's settings
 which it becomes, the account setting `chatsync_pins_ts`), and
 `chats <PinnedMessages>` is emitted per chat. As
 with the mute list, a change made before the node's list is known is held
-(`HeldPins`) and goes up over it once known, or after the same bounded
-wait as the mute list's (`chatsync_pins_unread`).
+(`HeldPins`) and goes up over it once known, under the same rule as the
+mute list's for an item not readable here (`UnreadableSigner`).
 
 Reader (`StatePayloadIn`, `ApplyPinsItem`): the same rules as the
 [mute list](mute-0.md#5-processing), stamp order included (`chatsync_pins_ts`). The remote list replaces the local one,
