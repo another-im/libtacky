@@ -1,0 +1,2 @@
+<!-- xep0377-basic.xml: from the specification's example, version XEP-0377 0.4.1. -->
+<report xmlns="urn:xmpp:reporting:1" reason="urn:xmpp:reporting:spam"/>

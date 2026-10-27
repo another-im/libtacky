@@ -1,0 +1,11 @@
+<!-- xep0518-receipt.xml: from the specification's example, version XEP-0518 0.1.0. -->
+<message from='newssummary@bots.shakespeare.lit'
+         id='msg-003'
+         to='romeo@shakespeare.lit/orchard'
+         type='chat'>
+  <body>Today in Verona: the Montagues and Capulets have agreed to a temporary truce...</body>
+  <receipt reference='a8f3e1d2b4c9078564fae012cc3d99a1b5e7d0f3a2c81496057832bd7e4f0c1a'
+           session='a3f7c291-84d0-4b2e-9b1a-0f3e2d1c5678'
+           settled='2026-03-20T09:01:14Z'
+           xmlns='urn:xmpp:payment:0'/>
+</message>

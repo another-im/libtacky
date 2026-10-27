@@ -20,6 +20,68 @@ if 0 {
 
     For MUC archives, pass -to $roomJid (no -with).
     For DM archives on user's server, omit -to (or pass -with $contactJid).
+
+    XEP-0441 Message Archive Management Preferences, version 0.2.0
+    (2020-08-25): a skeleton since 1.1.6, nothing sent. The wire API's
+    `mam prefs` and `mam set_prefs` answer "not implemented: mam prefs
+    (XEP-0441; reserved in the API at 1.1.6)" (reserved.tcl) and send no IQ; the pure procs below
+    build and read the <prefs/> they will exchange with the account's
+    archive, and nothing calls them yet.
+        mamprefs::query                -> the empty <prefs xmlns='urn:xmpp:mam:2'/>
+                                          of a get
+        mamprefs::node default always never
+                                       -> <prefs default=..> with <always/> and
+                                          <never/> listing bare JIDs (a set, or a
+                                          result); default always, never or roster
+        mamprefs::parse node           -> {default D always {J ..} never {J ..}},
+                                          "" when node is no <prefs/> or its
+                                          default is none of the three
+}
+
+namespace eval mamprefs {
+    variable NS urn:xmpp:mam:2
+    variable DEFAULTS {always never roster}
+}
+
+proc mamprefs::query {} {
+    variable NS
+    j prefs -ns $NS
+}
+
+proc mamprefs::node {default always never} {
+    variable NS
+    variable DEFAULTS
+    if {$default ni $DEFAULTS} {
+        error "MAM default must be always, never or roster: $default"
+    }
+    set prefs [j prefs -ns $NS -default $default]
+    foreach tag {always never} jids [list $always $never] {
+        set list [j $tag -ns $NS]
+        foreach jid $jids {
+            dict lappend list children [j jid -ns $NS -body $jid]
+        }
+        dict lappend prefs children $list
+    }
+    return $prefs
+}
+
+proc mamprefs::parse {node} {
+    variable NS
+    variable DEFAULTS
+    if {[dict get $node tag] ne "prefs" || [dict get $node ns] ne $NS} { return "" }
+    set default [dict getdef [dict get $node attrs] default ""]
+    if {$default ni $DEFAULTS} { return "" }
+    set out [dict create default $default always {} never {}]
+    foreach child [dict getdef $node children {}] {
+        set tag [dict get $child tag]
+        if {$tag ni {always never} || [dict get $child ns] ne $NS} continue
+        foreach j [dict getdef $child children {}] {
+            if {[dict get $j tag] ne "jid" || [dict get $j ns] ne $NS} continue
+            set jid [string trim [dict get $j body]]
+            if {$jid ne ""} { dict lappend out $tag $jid }
+        }
+    }
+    return $out
 }
 
 snit::type tacky_mam {
@@ -352,6 +414,20 @@ snit::type tacky_mam {
     # Callback receives dict: start_id start_timestamp end_id end_timestamp
     # Empty archive: all values are empty strings.
     # IQ error: -onerror, with the server's text or else its condition.
+    # XEP-0441, reserved since 1.1.6 (reserved.tcl): no <prefs/> is asked
+    # for or set, nothing is stored and nothing is advertised.
+    tackymethod prefs {args} {
+        tacky_not_implemented "mam prefs" XEP-0441 1.1.6
+    }
+
+    tackymethod set_prefs {args} {
+        tacky_not_implemented "mam set_prefs" XEP-0441 1.1.6
+    }
+
+    # The skeleton's store hook, empty: where an implementation will keep the
+    # archive's answer (for the archive-off privacy switch) and tell the host.
+    method OnPrefs {prefs} {}
+
     method metadata {args} {
         set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]

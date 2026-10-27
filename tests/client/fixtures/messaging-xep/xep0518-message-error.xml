@@ -1,0 +1,25 @@
+<!-- xep0518-message-error.xml: from the specification's example, version XEP-0518 0.1.0. -->
+<message from='newssummary@bots.shakespeare.lit'
+         id='msg-001'
+         to='romeo@shakespeare.lit/orchard'
+         type='error'>
+  <body>Summarize today's news from Verona.</body>
+  <error type='auth'>
+    <payment-required xmlns='urn:xmpp:payment:0'/>
+    <text xml:lang='en'
+      xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>
+      A payment of 10 sats is required per query.
+    </text>
+    <invoice expires='2026-03-19T14:20:00Z'
+             purpose='Per-query fee'
+             session='a3f7c291-84d0-4b2e-9b1a-0f3e2d1c5678'
+             xmlns='urn:xmpp:payment:0'>
+      <option label='Lightning (instant, automated)'
+              proof='preimage'>lightning:lnbc100n1pn2s3dzpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq
+      </option>
+      <option label='BOLT 12 offer'
+              proof='preimage'>lightning:lno1qgsyz4uzesxqcyq5rqwzqfqpqdynf
+      </option>
+    </invoice>
+  </error>
+</message>

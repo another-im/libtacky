@@ -1,0 +1,5 @@
+<!-- xep0466-ex2.xml: from the specification's example, version XEP-0466 0.1.0. -->
+<message from='peter@example.com/desktop' to='rosa@example.com' type='chat'>
+    <body>Something</body>
+    <ephemeral xmlns='urn:xmpp:ephemeral:0' timer='604800' />
+</message>

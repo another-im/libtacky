@@ -378,6 +378,20 @@
       "kind": "enum",
       "values": ["camera", "screen"]
     },
+    "CustomEmoji": {
+      "doc": "A custom emoji in a message body (XEP-0514 Emoji Markup: a XEP-0394 span holding an <emoji/> that names its picture by hash among the message's XEP-0447 files). Reserved since 1.1.6; no row carries one and `message send` refuses one.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "algo": {"type": "string", "required": true, "doc": "The XEP-0300 hash function naming the picture (sha-256, sha3-256, ...)."},
+        "begin": {"type": "int", "required": true, "doc": "Where the span starts, a character offset into the body."},
+        "end": {"type": "int", "required": true, "doc": "Where it ends (exclusive); equal to begin, the emoji is inserted there rather than replacing text."},
+        "hash": {"type": "string", "required": true, "doc": "The picture's hash under algo, base64."},
+        "media_type": {"type": "string", "doc": "The picture's media type, '' when unknown."},
+        "name": {"type": "string", "doc": "Its shortcode (the sticker's name, Sticker.name), '' when none."},
+        "url": {"type": "string", "doc": "Where the picture is (the file's url-data source), '' when unknown."}
+      }
+    },
     "DataForm": {
       "doc": "A XEP-0004 data form as form.tcl encodes it.",
       "kind": "object",
@@ -728,7 +742,7 @@
       }
     },
     "LinkMetadata": {
-      "doc": "A preview of one link in a message body, as XEP-0511 Link Metadata carries it (reserved at 0.9.9-alpha6; no row carries one yet). Whether previews are sent or shown is the setting `link_previews`.",
+      "doc": "A preview of one link in a message body, as XEP-0511 Link Metadata carries it (reserved at 0.9.9-alpha6; no row carries one yet; `linkmeta preview` will answer one, reserved since 1.1.6). Whether previews are sent or shown is the setting `link_previews`.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -764,6 +778,11 @@
         "truncated": {"type": "bool", "required": true, "doc": "Older lines were left out, by the line or byte bound."}
       }
     },
+    "MamDefault": {
+      "doc": "Which messages the account's archive keeps when neither of its lists names the JID (XEP-0441 MAM Preferences; reserved since 1.1.6): `always`, `never`, or `roster` (only those with a roster contact).",
+      "kind": "enum",
+      "values": ["always", "never", "roster"]
+    },
     "MamMetadataReply": {
       "doc": "A reply or event object; fields not listed arrive as strings.",
       "kind": "object",
@@ -771,6 +790,15 @@
       "fields": {
         "end_timestamp": {"type": "int"},
         "start_timestamp": {"type": "int"}
+      }
+    },
+    "MamPrefs": {
+      "doc": "The account's archiving preferences, as its archive answers them (XEP-0441 <prefs xmlns='urn:xmpp:mam:2'/>). Reserved since 1.1.6; nothing returns it yet.",
+      "kind": "object",
+      "fields": {
+        "always": {"type": "list<jid>", "required": true, "doc": "Bare JIDs whose messages are always archived."},
+        "default": {"type": "MamDefault", "required": true, "doc": "What is archived for a JID neither list names."},
+        "never": {"type": "list<jid>", "required": true, "doc": "Bare JIDs whose messages are never archived."}
       }
     },
     "MamQueryReply": {
@@ -825,6 +853,7 @@
       "fields": {
         "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that stamp, or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
+        "custom_emoji": {"type": "list<CustomEmoji>", "doc": "Reserved since 1.1.6 (XEP-0514 Emoji Markup): the custom emoji of the body, in body order; unset today."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
         "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of a Telegram secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is Telegram's random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
@@ -2811,7 +2840,9 @@
             "ids": {"type": "list<string>", "required": false, "doc": "The reported messages' stanza ids (XEP-0359), for the admins to find."},
             "jid": {"type": "jid", "required": true, "doc": "The JID reported, a contact's or a stranger's."},
             "reason": {"type": "ReportReason", "required": true, "doc": "`spam` or `abuse`."},
-            "text": {"type": "string", "required": false, "doc": "The user's words to the server's admins."}
+            "report_origin": {"type": "bool", "required": false, "doc": "Since 1.1.6 (XEP-0377 0.4): the user lets the server forward the report to the reported JID's server (<report-origin/>). Default 0."},
+            "text": {"type": "string", "required": false, "doc": "The user's words to the server's admins."},
+            "third_party": {"type": "bool", "required": false, "doc": "Since 1.1.6 (XEP-0377 0.4): the user lets the server forward the report to third parties such as block-list services (<third-party/>). Default 0."}
           },
           "reply": "string",
           "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: blocking report (XEP-0377; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. Without XEP-0377 at the server it will block without the report."
@@ -5402,6 +5433,25 @@
       },
       "events": {}
     },
+    "linkmeta": {
+      "doc": "XEP-0511 Link Metadata: link previews as the sender attaches them (an <rdf:Description/> of OpenGraph properties beside the body), under the setting `link_previews`, shown as Message.link_metadata. Reserved since 1.1.6, not implemented: every method answers \"not implemented: linkmeta <method> (XEP-0511; reserved in the API at 1.1.6)\", nothing is fetched or sent, and the XEP defines no disco feature to advertise.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/linkmeta.tcl"],
+      "methods": {
+        "preview": {
+          "kind": "request",
+          "doc": "The preview Tacky would attach to a link we send (its title, description, site and a data: thumbnail), for a composer to show before the message goes. Fetching the page reveals interest in it as opening it would (XEP-0511 7).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "url": {"type": "string", "required": true, "doc": "The link, an http(s) URL as it appears in the body."}
+          },
+          "reply": "LinkMetadata",
+          "notes": "Reserved since 1.1.6, not implemented: every call answers the error \"not implemented: linkmeta preview (XEP-0511; reserved in the API at 1.1.6)\", sends nothing and changes nothing."
+        }
+      },
+      "events": {}
+    },
     "log": {
       "doc": "The log file and levels, so a host writes into the same log as the backend.",
       "scope": "process",
@@ -5496,7 +5546,7 @@
       "events": {}
     },
     "mam": {
-      "doc": "XEP-0313 message archive queries and the archive's capabilities.",
+      "doc": "XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiving preferences (`prefs`, `set_prefs`) are reserved since 1.1.6 and not implemented.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mam.tcl"],
       "methods": {
@@ -5540,6 +5590,16 @@
           },
           "reply": "MamMetadataReply"
         },
+        "prefs": {
+          "kind": "request",
+          "doc": "The account's archiving preferences, asked of its archive (XEP-0441: an IQ get of <prefs xmlns='urn:xmpp:mam:2'/>); a server that does not let them be configured answers feature-not-implemented.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "MamPrefs",
+          "notes": "Reserved since 1.1.6, not implemented: every call answers the error \"not implemented: mam prefs (XEP-0441; reserved in the API at 1.1.6)\", sends nothing and changes nothing."
+        },
         "query": {
           "kind": "request",
           "doc": "Query the archive directly.",
@@ -5557,6 +5617,19 @@
             "with": {"type": "string", "required": false, "doc": "The JID to query the archive for."}
           },
           "reply": "MamQueryReply"
+        },
+        "set_prefs": {
+          "kind": "request",
+          "doc": "Set the account's archiving preferences (XEP-0441: an IQ set of <prefs/>, the lists replaced whole); answers what the archive then holds. Wanted for the archive-off privacy switch (default never).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "always": {"type": "list<jid>", "required": false, "doc": "Bare JIDs always archived; absent is none."},
+            "default": {"type": "MamDefault", "required": true, "doc": "What is archived for a JID neither list names."},
+            "never": {"type": "list<jid>", "required": false, "doc": "Bare JIDs never archived; absent is none."}
+          },
+          "reply": "MamPrefs",
+          "notes": "Reserved since 1.1.6, not implemented: every call answers the error \"not implemented: mam set_prefs (XEP-0441; reserved in the API at 1.1.6)\", sends nothing and changes nothing."
         }
       },
       "events": {
@@ -6024,6 +6097,7 @@
             "at": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.4. Schedule it (urn:tacky:schedule:0, docs/protocol/schedule-0.md): microseconds since the epoch when it is to go. It is built as a send is (encrypted, its files uploaded first, never sent directly) and handed to the chat's scheduler (the chat's domain when it schedules, a gateway; else the account's server) instead of the stream; its row is in `schedule list`, not the history, until the scheduler releases it, when it moves into the history as a sent message (`message <New>`). Refused now, nothing kept: {SCHEDULE UNSUPPORTED} (no scheduler known to serve the chat, or a secret chat or a room's private message), {SCHEDULE NOT_SUBSCRIBED} (a room we are not a MUC/Sub subscriber of), {SCHEDULE TOO_FAR} (past the scheduler's max-horizon, 365 days when it does not say), {SCHEDULE TOO_MANY} (the chat or the account at the scheduler's limit), {SCHEDULE NOT_READY} (the chat's OMEMO keys are still being fetched: try again), {SCHEDULE BAD_AT}. What the scheduler refuses later makes the row `failed` with its `error` (schedule <Changed>). Answers the scheduled row's timestamp, its key for schedule edit, cancel and send_now. An `at` less than 10 seconds ahead goes at once."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "custom_emoji": {"type": "list<CustomEmoji>", "required": false, "doc": "Reserved since 1.1.6 (XEP-0514 Emoji Markup): custom emoji in the body, offsets into body as given. Not implemented: a send naming any fails with \"not implemented: message send -custom_emoji (XEP-0514; reserved in the API at 1.1.6)\" before anything is stored or sent; empty or absent, the send is as before."},
             "mentions": {"type": "list<Mention>", "required": false, "doc": "Mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. A person (kind unset or `user`) needs begin, end and uri, and goes out as a XEP-0372 reference and, since 1.0.5, a XEP-0513 <mention/>: by the occupant_id or bare jid given, else by the occupant id (room vouching for ids) or real JID (a non-anonymous room alone) of whoever is in the room under the uri's nick; since 1.1.5 a room that neither vouches for ids nor says it is non-anonymous (or has not answered its disco#info) is never sent a real JID a moderator sees there, and a jid given beside a room/nick uri is dropped, else by the uri's bare JID when it names no room occupant; an occupant known by neither gets the reference alone. Since 1.0.5 kind `everyone` and kind `role` (role moderator, participant or visitor) mention the room or a role in it (#channel, #moderators, ...) with no reference; their begin, end and uri are optional, and outside a room they are an error. The row keeps what was sent, and a retry sends it again; noping and active are not sent."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. A Telegram secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
@@ -9848,7 +9922,7 @@
       "doc": "XEP-0449 Stickers (0.2.0) over XEP-0447 Stateless File Sharing: the account's sticker packs, kept in its store and on its own PEP node urn:xmpp:stickers:0 so its other devices have them (read at every sign-in and followed by its events), imported from another's node or an https document, made from images at https URLs or files on the host (add, create_pack), and sent as a message whose XEP-0447 share has a <sticker/> beside it. Disco: urn:xmpp:stickers:0 and its +notify. A received sticker is a Message with `sticker` 1 and, since 1.0.8, `sticker_pack_uri`, which fetch_pack previews and import_pack takes. Public packs (since 1.0.8) are a catalogue: the items of node urn:xmpp:stickers:0 on the server's pubsub service (pubsub.<domain>, access_model open), which catalogue lists; an admin publishes one with `tackyd stickers publish -acc JID -password PASSWORD -dir DIR -name NAME [-summary TEXT] [-jid pubsub.<domain>]`, which uploads DIR's images through that account's upload service, makes the node when it is not there and prints the pack's URI. Reserved at 0.9.9-alpha6; implemented since 1.0.6.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/stickers.tcl"],
-      "notes": "custom_emoji (reserved): XEP-0514 Emoji Markup will use these packs for custom emoji -- a shortcode in a body (Sticker.name) marked up with the sticker's hash, shown inline by a client that has the pack and as the shortcode by one that does not; the message content will carry the markup when it is written. No method or field exists for it yet.",
+      "notes": "custom_emoji (reserved): XEP-0514 Emoji Markup will use these packs for custom emoji -- a shortcode in a body (Sticker.name) marked up with the sticker's hash, shown inline by a client that has the pack and as the shortcode by one that does not; the wire form is emojimarkup.tcl's since 1.1.6, and `message send -custom_emoji` and Message.custom_emoji are reserved for it (not implemented).",
       "methods": {
         "add": {
           "kind": "request",

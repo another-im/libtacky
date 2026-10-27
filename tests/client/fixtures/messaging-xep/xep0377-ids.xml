@@ -1,0 +1,14 @@
+<!-- xep0377-ids.xml: from the specification's example, version XEP-0377 0.4.1. -->
+<iq from='juliet@example.com/chamber' type='set' id='block1'>
+  <block xmlns='urn:xmpp:blocking'>
+    <item jid='romeo@example.net'>
+      <report xmlns="urn:xmpp:reporting:1" reason="urn:xmpp:reporting:spam">
+        <stanza-id xmlns='urn:xmpp:sid:0' by='romeo@example.net' id='28482-98726-73623'/>
+        <stanza-id xmlns='urn:xmpp:sid:0' by='romeo@example.net' id='38383-38018-18385'/>
+        <text xml:lang="en">
+          Never came trouble to my house like this.
+        </text>
+      </report>
+    </item>
+  </block>
+</iq>

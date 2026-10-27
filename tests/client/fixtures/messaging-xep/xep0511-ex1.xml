@@ -1,0 +1,17 @@
+<!-- xep0511-ex1.xml: from the specification's example, version XEP-0511 0.1.1. -->
+<message to='romeo@montague.lit' type='chat'>
+  <body>I wanted to mention https://the.link.example.com/what-was-linked-to</body>
+  <rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:og="https://ogp.me/ns#" xmlns:ogi="https://ogp.me/ns#image:" rdf:about="https://the.link.example.com/what-was-linked-to">
+    <og:title>The Best Webpage</og:title>
+    <og:description>This is a great webpage and you will really like it</og:description>
+    <og:url>https://example.com/canonical-url/for/what-was-linked-to</og:url>
+    <og:image>https://link.to.example.com/image.png</og:image>
+    <og:image>cid:sha-256+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855@bob.xmpp.org</og:image>
+    <og:image>ni:///shai-256;47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU</og:image>
+    <og:image>data:image/jpeg,...</og:image>
+    <ogi:alt>Alt text for the social media image</ogi:alt>
+    <og:video>https://videos.example.com/video-embed.html</og:video>
+    <og:type>website</og:type>
+    <og:site_name>Example Website</og:site_name>
+  </rdf:Description>
+</message>

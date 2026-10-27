@@ -235,7 +235,7 @@ snit::type ::tacky::core::wire::jsonify_type {
 
 ::tacky::core::wire::jsonify_type ::tacky::core::wire::jsonify \
     -types {
-        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool has_history bool reply_to_ts int thread_root_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool name_unauthenticated bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double live_until int live_stopped bool heading int tel {list string} attrs {dict {}} poll poll device int profile string count int not_for_us int crypto int unknown_sender int first_ts int last_ts int}} links {list string} omemo_profiles {list string} untrusted_sender bool media string mentions_me bool sticker bool silent bool scheduled_at int mentions {list {dict {begin int end int noping bool active bool}}} expires_at int ttl int link_metadata {list {dict {}}} forward_timestamp int caption_ts int spans {list {dict {begin int end int}}}}
+        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool has_history bool reply_to_ts int thread_root_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool name_unauthenticated bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double live_until int live_stopped bool heading int tel {list string} attrs {dict {}} poll poll device int profile string count int not_for_us int crypto int unknown_sender int first_ts int last_ts int}} links {list string} omemo_profiles {list string} untrusted_sender bool media string mentions_me bool sticker bool silent bool scheduled_at int mentions {list {dict {begin int end int noping bool active bool}}} expires_at int ttl int link_metadata {list {dict {}}} custom_emoji {list {dict {begin int end int}}} forward_timestamp int caption_ts int spans {list {dict {begin int end int}}}}
         styled_run  {styles list marker bool}
         poll        {options list multiple bool closed bool votes {map {list int}} anonymous bool quiz bool close_date int counts {list int} total int results bool my_choices {list int} correct {list int}}
         webxdc_update {serial int}
@@ -260,6 +260,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         invoice     {expires int options {list payment_option}}
         payment_option {}
         receipt     {settled int}
+        mam_prefs   {always list never list}
         microblog_post {published int updated int links list categories list}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int}
         avatar_meta {bytes int width int height int}
@@ -513,6 +514,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         mam/metadata            {dict {start_timestamp int end_timestamp int}}
         mam/form_fields          list
         mam/fulltext_supported  bool
+        mam/prefs               mam_prefs
+        mam/set_prefs           mam_prefs
+        linkmeta/preview        {dict {}}
         omemo/trust_list        {list omemo_trust}
         omemo/find_key          {list omemo_trust}
         omemo/room_status       omemo_room_status

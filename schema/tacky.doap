@@ -641,6 +641,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0377.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.4.1</xmpp:version>
         <xmpp:note>Spam Reporting</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -856,6 +857,13 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0434.html"/>
+        <xmpp:status>planned</xmpp:status>
+        <xmpp:note>Trust Messages</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0440.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>SASL Channel-Binding Type Capability</xmpp:note>
@@ -865,6 +873,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0441.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>MAM Preferences</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -966,6 +975,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0466.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Ephemeral Messages</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1115,6 +1125,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0511.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.1</xmpp:version>
         <xmpp:note>Link Metadata</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1129,6 +1140,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0514.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.1</xmpp:version>
         <xmpp:note>Emoji Markup</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1144,6 +1156,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0518.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Payment Required</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

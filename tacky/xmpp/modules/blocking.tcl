@@ -24,7 +24,21 @@ if 0 {
             0.9.9-alpha6)" and sends nothing. It will block the JID with a
             XEP-0377 <report/> inside the <item/> (urn:xmpp:reporting:1),
             naming the reason, the user's text and the reported messages'
-            stanza ids.
+            stanza ids; -report_origin 1 and -third_party 1 (XEP-0377 0.4's
+            processing opt-ins, since 1.1.6) let the server forward it.
+
+    The XEP-0377 skeleton (since 1.1.6), version 0.4.1 (2026-02-25): the
+    <report/> as pure procs over nodes, called by nothing yet.
+        reporting::node reason ?-text T? ?-lang L? ?-ids {id ..}? ?-by JID?
+                ?-report_origin 0|1? ?-third_party 0|1?
+            -> <report xmlns='urn:xmpp:reporting:1' reason='urn:xmpp:reporting:REASON'>
+               with a <stanza-id by id/> (urn:xmpp:sid:0) per id, the <text/>
+               and the opt-ins; REASON spam or abuse
+        reporting::item jid report
+            -> the XEP-0191 <item jid/> carrying it, for a <block/>
+        reporting::parse node
+            -> {reason spam|abuse|URI text T lang L ids {{by B id I} ..}
+                report_origin 0|1 third_party 0|1}, "" when node is no report
 
     Events:
         tacky listen blocking <Changed> -acc $acc $cmd
@@ -33,6 +47,91 @@ if 0 {
     A message the server refuses because we block its addressee
     (urn:xmpp:blocking:errors, 3.5) fails with fail_reason blocked
     (message.tcl asks BlockedError of the bounce).
+}
+
+namespace eval reporting {
+    variable NS urn:xmpp:reporting:1
+    variable NS_SID urn:xmpp:sid:0
+    variable NS_XML http://www.w3.org/XML/1998/namespace
+    # The reasons XEP-0377 defines, by Tacky's short name (ReportReason).
+    variable REASONS {spam urn:xmpp:reporting:spam abuse urn:xmpp:reporting:abuse}
+}
+
+# The <report/> of a block (XEP-0377 3, 4): REASON spam or abuse, the
+# reported messages' stanza ids (each named by -by, the archive that
+# stamped them, as the spec's example has it), the user's -text in -lang,
+# and the processing opt-ins of 0.4.
+proc reporting::node {reason args} {
+    variable NS
+    variable NS_SID
+    variable NS_XML
+    variable REASONS
+    set o [dict merge {-text "" -lang "" -ids {} -by "" -report_origin 0 -third_party 0} $args]
+    if {![dict exists $REASONS $reason]} {
+        error "report reason must be spam or abuse: $reason"
+    }
+    set report [j report -ns $NS -reason [dict get $REASONS $reason]]
+    foreach id [dict get $o -ids] {
+        set sid [j stanza-id -ns $NS_SID -id $id]
+        if {[dict get $o -by] ne ""} { dict set sid attrs by [dict get $o -by] }
+        dict lappend report children $sid
+    }
+    if {[dict get $o -text] ne ""} {
+        set text [j text -ns $NS -body [dict get $o -text]]
+        if {[dict get $o -lang] ne ""} {
+            dict set text attrs [list $NS_XML lang] [dict get $o -lang]
+        }
+        dict lappend report children $text
+    }
+    foreach opt {report_origin third_party} tag {report-origin third-party} {
+        if {[string is true -strict [dict get $o -$opt]]} {
+            dict lappend report children [j $tag -ns $NS]
+        }
+    }
+    return $report
+}
+
+# The block <item/> a report rides in (XEP-0377 5).
+proc reporting::item {jid report} {
+    set item [j item -ns urn:xmpp:blocking -jid $jid]
+    dict lappend item children $report
+    return $item
+}
+
+# A <report/> read back: the reason as Tacky's short name when it is one of
+# XEP-0377's (else the URI as written), the text trimmed, the stanza ids and
+# the opt-ins. "" when NODE is not a report or names no reason.
+proc reporting::parse {node} {
+    variable NS
+    variable NS_SID
+    variable NS_XML
+    variable REASONS
+    if {[dict get $node tag] ne "report" || [dict get $node ns] ne $NS} { return "" }
+    set uri [dict getdef [dict get $node attrs] reason ""]
+    if {$uri eq ""} { return "" }
+    set reason $uri
+    dict for {short full} $REASONS {
+        if {$full eq $uri} { set reason $short }
+    }
+    set out [dict create reason $reason text "" lang "" ids {} report_origin 0 third_party 0]
+    foreach child [dict getdef $node children {}] {
+        set tag [dict get $child tag]
+        set ns [dict get $child ns]
+        if {$tag eq "stanza-id" && $ns eq $NS_SID} {
+            set a [dict get $child attrs]
+            dict lappend out ids [dict create by [dict getdef $a by ""] id [dict getdef $a id ""]]
+        } elseif {$ns ne $NS} {
+            continue
+        } elseif {$tag eq "text"} {
+            dict set out text [string trim [dict get $child body]]
+            dict set out lang [dict getdef [dict get $child attrs] [list $NS_XML lang] ""]
+        } elseif {$tag eq "report-origin"} {
+            dict set out report_origin 1
+        } elseif {$tag eq "third-party"} {
+            dict set out third_party 1
+        }
+    }
+    return $out
 }
 
 snit::type tacky_blocking {
@@ -177,6 +276,8 @@ snit::type tacky_blocking {
 
     # XEP-0377 Spam Reporting, reserved at 0.9.9-alpha6 (reserved.tcl):
     # nothing is sent and urn:xmpp:reporting:1 is not advertised.
+    # The skeleton's procs (reporting::node, ::item, ::parse) build and read
+    # the <report/> it will send; nothing calls them yet.
     tackymethod report {args} {
         tacky_not_implemented "blocking report" XEP-0377
     }

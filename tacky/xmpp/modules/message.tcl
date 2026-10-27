@@ -3499,8 +3499,14 @@ snit::type tacky_message {
     # Answers the stored row's timestamp (the key its <New> carries), so a
     # host can match the bubble it drew while waiting.
     tackymethod send {args} {
-        array set opts {-mentions {} -silent 0 -at ""}
+        array set opts {-mentions {} -silent 0 -at "" -custom_emoji {}}
         array set opts $args
+        # XEP-0514 custom emoji, reserved since 1.1.6 (emojimarkup.tcl):
+        # a send naming any is refused before anything is stored or sent.
+        if {[llength $opts(-custom_emoji)]} {
+            tacky_not_implemented "message send -custom_emoji" XEP-0514 1.1.6
+        }
+        unset opts(-custom_emoji)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         # Scheduled (schedule.tcl): refused now when the chat cannot be.
         set at $opts(-at)

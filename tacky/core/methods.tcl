@@ -103,12 +103,16 @@ namespace eval ::tacky::core::wire {
         jinglefile {
             proxies proxy set_proxy set_transports transports
         }
+        linkmeta {
+            preview
+        }
         log {
             get_file get_level get_native_level read set_enabled set_file
             set_level set_native_level write
         }
         mam {
-            discover_fields form_fields fulltext_supported metadata query
+            discover_fields form_fields fulltext_supported metadata prefs
+            query set_prefs
         }
         media {
             backend backends capabilities host_event list status
@@ -401,6 +405,7 @@ namespace eval ::tacky::core::wire {
         jinglefile/set_proxy {acc jid}
         jinglefile/set_transports {acc transports}
         jinglefile/transports {acc}
+        linkmeta/preview {acc url}
         log/get_native_level {source}
         log/set_enabled {enabled}
         log/set_file {path}
@@ -411,7 +416,9 @@ namespace eval ::tacky::core::wire {
         mam/form_fields {acc}
         mam/fulltext_supported {acc}
         mam/metadata {acc}
+        mam/prefs {acc}
         mam/query {acc}
+        mam/set_prefs {acc default}
         media/host_event {pc type}
         message/cancel {acc tag}
         message/chat_state {acc chat state}
@@ -713,7 +720,7 @@ namespace eval ::tacky::core::wire {
         avatar/inject {height int width int}
         avatar/publish {height int width int}
         blocking/block {jid list}
-        blocking/report {ids list}
+        blocking/report {ids list report_origin bool third_party bool}
         blocking/unblock {jid list}
         bookmarks/item {autojoin bool}
         bookmarks/pin {pinned bool}
@@ -761,6 +768,7 @@ namespace eval ::tacky::core::wire {
         log/read {bytes int lines int}
         log/set_enabled {enabled bool}
         mam/query {max int}
+        mam/set_prefs {always list never list}
         message/clear_reactions {timestamp int}
         message/edit {timestamp int}
         message/forward {timestamp int}
@@ -780,7 +788,7 @@ namespace eval ::tacky::core::wire {
         message/retry_upload {timestamp int}
         message/revisions {timestamp int}
         message/search {before int limit int}
-        message/send {at int mentions list_dict reply_to_ts int silent bool}
+        message/send {at int custom_emoji list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
         message/send_file {at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}

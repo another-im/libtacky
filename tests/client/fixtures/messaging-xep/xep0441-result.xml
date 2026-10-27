@@ -1,0 +1,7 @@
+<!-- xep0441-result.xml: from the specification's example, version XEP-0441 0.2.0. -->
+<iq type='result' id='juliet2'>
+  <prefs xmlns='urn:xmpp:mam:2' default='roster'>
+    <always/>
+    <never/>
+  </prefs>
+</iq>
