@@ -85,6 +85,11 @@ namespace eval ::test::album_int {
             variable ROMEO
             variable JULIET
             lassign [files 2] a b
+            # Juliet's catch-up brings whatever the rig's earlier suites
+            # left between the two in the archive (test_schedule's three
+            # messages when it ran first): only the rows after the send count.
+            set before [latest $JULIET $ROMEO]
+            set mark [expr {$before eq "" ? 0 : [dict get $before timestamp]}]
             tacky message send_album -acc $ROMEO -chat $JULIET \
                 -files [list [dict create path $a] [dict create path $b]] -caption "our trip"
             until {[set r [latest $::test::album_int::JULIET $::test::album_int::ROMEO]] ne ""
@@ -93,7 +98,10 @@ namespace eval ::test::album_int {
                     dict get $x url }] ""]] == 2
                 && [dict get $r content caption] eq "our trip"}
             set r [latest $JULIET $ROMEO]
-            set rows [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages]
+            set rows [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
+                if {[dict get $m timestamp] <= $mark} continue
+                set m
+            }]
             list [llength $rows] [llength [dict get $r content attachments]] \
                 [dict get $r content caption] [expr {[dict get $r caption_ts] > 0}] \
                 [dict get [latest $ROMEO $JULIET] content caption]
