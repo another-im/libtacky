@@ -161,13 +161,24 @@ snit::type tacky_status {
             if {![dict exists $ShowRank $show]} continue
             set idle [dict get $r idle_since]
             lappend rows [list [expr {$idle > 0}] [expr {-$idle}] \
-                [dict get $ShowRank $show] $res [string trim [dict get $r status]]]
+                [dict get $ShowRank $show] $res [CleanLine [dict get $r status]]]
         }
         foreach r [lsort -index 0 -integer [lsort -index 1 -integer \
                 [lsort -index 2 -integer [lsort -index 3 $rows]]]] {
             if {[lindex $r 4] ne ""} { return [lindex $r 4] }
         }
         return ""
+    }
+
+    # A peer's presence <status/> as one line (the final audit of
+    # 2026-10-27, L10): controls and the invisible format characters that
+    # could reverse or hide text taken out, as vcardmap::Clean does for a
+    # profile, and cut at MaxText characters, mood text's cap.
+    typevariable MaxText 1024
+    proc CleanLine {s} {
+        set s [regsub -all {[\x00-\x1f\x7f-\x9f]+} $s " "]
+        set s [regsub -all {[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]+} $s ""]
+        string range [string trim $s] 0 [expr {$MaxText - 1}]
     }
 
     # A leading emoji token apart from the text: {emoji text}.

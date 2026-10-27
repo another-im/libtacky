@@ -168,13 +168,14 @@ test vcard4-an-edit-keeps-unknown-elements-and-parameters {editing the XEP-0292 
             [xsearch $card fn text -get body]
     } -result {{adr adr} 1 home stpeter@jabber.org new@x.org Boulder {Suite 600} Peter}
 
-test vcard4-contacts-leaves-only-the-name-in-vcard-temp {applyTemp under contacts drops EMAIL, TEL, ADR, DESC and the rest, given or not, and keeps FN, N, NICKNAME, PHOTO and an unknown element} \
+test vcard4-contacts-leaves-only-the-name-in-vcard-temp {applyTemp under contacts drops EMAIL, TEL, ADR, DESC and the rest, given or not, unknown elements (GEO, NOTE, X-...) included, and keeps FN, N, NICKNAME and PHOTO (a whitelist since the final audit of 2026-10-27, L11)} \
     -body {
         set temp [v4_fixture xep-0054-example.xml]
-        dict lappend temp children [j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }] [j X-CUSTOM -body kept]
+        dict lappend temp children [j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }] [j X-CUSTOM -body gone] \
+            [j GEO { j LAT -body 1; j LON -body 2 }] [j NOTE -body private]
         set card [::tacky::vcardmap::applyTemp $temp [::tacky::vcardmap::Changes {nickname psa email {e@x.org}}] contacts]
         lsort -unique [lmap c_ [dict get $card children] { dict get $c_ tag }]
-    } -result {FN N NICKNAME PHOTO X-CUSTOM}
+    } -result {FN N NICKNAME PHOTO}
 
 test vcard4-merge-rules {a vCard4 item wins whole, vcard-temp filling only the names it lacks; no item, vcard-temp is the profile; neither, no source} \
     -body {

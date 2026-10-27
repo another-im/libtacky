@@ -226,3 +226,16 @@ test status-chat-list-row-carries-the-one-status {a contact's chat list row has 
         update
         list [lindex $::rows end] [dict get [c.chatlist EntryFor alice@example.com] status]
     } -result {{alice@example.com {🌴 On vacation}} {🌴 On vacation}}
+
+test status-a-peers-presence-status-is-cleaned-and-capped \
+    {a contact's presence <status/> loses its controls and bidi or zero-width characters and is cut at 1024 characters, in the status and in its event (the final audit of 2026-10-27, L10)} \
+    {*}$status_common -body {
+        c.conn feed [st_presence alice@example.com/phone available "a‮cba​\x07 b"]
+        update
+        set a [dict get [c status get -jid alice@example.com] text]
+        c.conn feed [st_presence alice@example.com/phone available [string repeat x 5000]]
+        update
+        set ev [lindex $::status_events end]
+        list $a [string length [dict get [c status get -jid alice@example.com] text]] \
+            [string length [lindex $ev 2]]
+    } -result {{acba  b} 1024 1024}

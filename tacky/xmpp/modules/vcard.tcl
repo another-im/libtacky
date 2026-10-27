@@ -589,11 +589,12 @@ proc ::tacky::vcardmap::apply4 {vcard changes} {
 
 # -- writing vcard-temp ----------------------------------------------------
 
-# The vcard-temp elements a profile field is written to, the name ones
-# first: what "contacts only" leaves out of the public copy is every
-# element this module writes but FN, N and NICKNAME.
+# What "contacts only" keeps of the public vcard-temp copy: the name and
+# the photo, nothing else -- a whitelist (the final audit of 2026-10-27,
+# L11), so an element this module never writes (GEO, LABEL, NOTE, UID,
+# X-..., left there by an earlier public card or another client) goes too.
 namespace eval ::tacky::vcardmap {
-    variable TEMP_PRIVATE {EMAIL TEL URL JABBERID ORG TITLE ROLE BDAY DESC TZ ADR}
+    variable TEMP_PUBLIC {FN N NICKNAME PHOTO}
 }
 
 # Set or drop a text element of vcard-temp (one at $tag, or $tag's $sub).
@@ -675,11 +676,11 @@ proc ::tacky::vcardmap::TempList {children field values} {
 }
 
 # A vcard-temp <vCard/> with $changes applied to $vcard ("" for a new one).
-# $access contacts leaves only FN, N and NICKNAME of the fields this module
-# writes (every one of TEMP_PRIVATE goes, given or not), since a vcard-temp
-# copy is anyone's to read; public writes them all.
+# $access contacts leaves only FN, N, NICKNAME and PHOTO (TEMP_PUBLIC;
+# every other element goes, given or not, written by us or not), since a
+# vcard-temp copy is anyone's to read; public writes them all.
 proc ::tacky::vcardmap::applyTemp {vcard changes access} {
-    variable TEMP_PRIVATE
+    variable TEMP_PUBLIC
     if {$vcard eq ""} { set vcard [Node vCard "" {} vcard-temp] }
     set kids [dict get $vcard children]
     if {[dict exists $changes fn]} {
@@ -695,7 +696,7 @@ proc ::tacky::vcardmap::applyTemp {vcard changes access} {
     }
     if {$access eq "contacts"} {
         set kids [lmap c $kids {
-            if {[dict get $c tag] in $TEMP_PRIVATE} continue
+            if {[dict get $c tag] ni $TEMP_PUBLIC} continue
             set c
         }]
         dict set vcard children $kids
@@ -1592,6 +1593,13 @@ snit::type tacky_vcard {
         $self SetTemp [::tacky::vcardmap::Changes $all] $access $command $onerror
     }
 
+    # A server with XEP-0398's urn:xmpp:pep-vcard-conversion:0 builds the
+    # vcard-temp copy from the PEP nodes itself, so none is written here.
+    # Under "contacts only" the promise then rests on that server's bridge
+    # serving vcard-temp by the vCard4 node's presence access model, which
+    # XEP-0398 does not require and libtacky cannot check (the final audit
+    # of 2026-10-27, L11: documented, not verified; Prosody's
+    # mod_vcard_legacy is the case in point).
     method SetTemp {changes access command onerror} {
         if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
             $self AnswerOwn $command
