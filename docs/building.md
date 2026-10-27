@@ -13,10 +13,11 @@ podman or docker.
 toolchain.
 
 Rust: the image pins Rust 1.99.1 (rustup, `docker/linux.Dockerfile` and
-`docker/windows.Dockerfile`). The crates are edition 2024 and claim
-`rust-version = "1.88"`, the oldest Rust a host's own build (an app's
-Android, Apple or Flatpak toolchain) may use; their lock files hold
-versions that build on 1.88. Both moved in 1.2.0, from Debian's 1.85.
+`docker/windows.Dockerfile`) for everything native, and 1.85.1 for the wasm
+build, the newest that links with the image's emscripten. The crates are
+edition 2024 and claim `rust-version = "1.85"`: the libraries, native and
+wasm, build on 1.85, which is what a host's own wasm build uses; their
+tests need 1.88 (time and rcgen, test certificates only).
 
 What `make` builds:
 

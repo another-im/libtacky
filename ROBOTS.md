@@ -983,8 +983,9 @@ them. Line numbers drift.
   (`GATE_AUDIT=0` leaves it out). An `audit.toml` entry needs id, reason and
   date. Since 2026-10-27 it passes: rustls 0.23.46, rustls-webpki 0.103.16,
   webpki-roots 1.0.10 and tokio 1.53.3 taken. Since 1.2.0 (the Rust bump:
-  image Rust 1.99.1 from rustup, crates' rust-version 1.88, every lock file
-  `cargo update`d) time is 0.3.55 and its -0009 is gone; two advisories stay
+  image Rust 1.99.1 from rustup, 1.85.1 kept for wasm, crates'
+  rust-version still 1.85, every lock file `cargo update`d within it, the
+  dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone; two advisories stay
   allowed in audit.toml because their fixes are no mechanical lift:
   hickory-proto -0119 (0.26: an async-only resolver, and system-config
   reading Android's DNS over JNI and Apple's over SystemConfiguration;
