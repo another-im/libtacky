@@ -2443,6 +2443,65 @@ test muc-resumed-stream-keeps-rooms \
             [muc_occupant_nicks room@muc.example.com]
     } -result {1 {a b me}}
 
+# A gateway's room that ended (a Telegram group left, or moved to a
+# supergroup) answers a join with <gone/> while its bookmark may still say
+# autojoin until the gateway's retraction lands: the client tries once,
+# reads the room as gone and does not try again by itself.
+proc muc_gone_error {room nick} {
+    j presence -from $room/$nick -type error {
+        j x -ns http://jabber.org/protocol/muc
+        j error -type cancel {
+            j gone -ns urn:ietf:params:xml:ns:xmpp-stanzas \
+                -body xmpp:-1001234@telegram.example.com?join
+        }
+    }
+}
+
+test muc-gone-autojoin-room-is-tried-once \
+    {an autojoin room answering the rejoin with gone is tried once, reads as an error, and is not joined again by a resumed stream or a while of waiting} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        c.conn clear
+        muc_stream_up 0
+        set first [muc_join_presences room@muc.example.com me]
+        c.conn feed [muc_gone_error room@muc.example.com me]
+        set state [lindex [c bookmarks get] 0]
+        c.conn clear
+        muc_stream_up 1
+        after 50 {set ::waited 1}
+        vwait ::waited
+        list $first [dict get $state room_state] [dict get $state room_error] \
+            [c muc is_joined -jid room@muc.example.com] \
+            [muc_join_presences room@muc.example.com me]
+    } -result {1 error gone 0 0}
+
+test muc-destroyed-with-an-alternate-is-not-rejoined \
+    {an autojoin room destroyed with an alternate venue is told as <Destroyed> with -altRoom and is not joined again} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Destroyed> {apply {{ev} { set ::got $ev }}}
+        c bookmarks item -jid -1234@telegram.example.com -autojoin 1 -nick me
+        muc_join -1234@telegram.example.com me
+        c.conn clear
+        c.conn feed [j presence -from -1234@telegram.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy -jid -1001234@telegram.example.com {
+                    j reason -body "This group became a supergroup"
+                }
+                j status -code 110
+            }
+        }]
+        after 50 {set ::waited 1}
+        vwait ::waited
+        list [dict get $::got -altRoom] [dict get $::got -reason] \
+            [c muc is_joined -jid -1234@telegram.example.com] \
+            [muc_join_presences -1234@telegram.example.com me]
+    } -result {-1001234@telegram.example.com {This group became a supergroup} 0 0}
+
 # -- tacky listen filtering ---------------------------------------------------
 
 test muc-listen-filters-by-jid {tacky listen filters message <New> by -jid} \
