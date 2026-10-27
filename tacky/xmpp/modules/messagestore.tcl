@@ -920,6 +920,15 @@ snit::type tacky_messagestore {
         return $rows
     }
 
+    # The chats holding a pending row of ours with this own id (a stanza
+    # the session refused after it was queued names no chat of its own).
+    method pendingChatsOf {ownId} {
+        if {$ownId eq ""} { return {} }
+        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+            WHERE account_id=$account AND own_id != '' AND own_id=$ownId
+              AND kind='message' AND server_status='pending'}
+    }
+
     # Advance outgoing rows' remote_status from a XEP-0184/0333 marker.
     # Returns {chat_jid timestamp remote_status} dicts for every row that moved.
     # A read marker covers everything up to the row it names; a receipt only

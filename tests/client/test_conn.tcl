@@ -375,6 +375,16 @@ test conn-acked-emits-sm-ack {an acked event becomes the sm <Ack> emit message.t
         lmap s [lindex $acks 0] {xsearch $s -get @id}
     } -result {a b}
 
+test conn-refused-emits-sm-refused {a stanza the session refused at its flush is emitted as sm <Refused> with its stanza, too_large and text} \
+    {*}$common \
+    -body {
+        c connect
+        drive_to_ready
+        mocksession::event [h] [list type refused node [j message -id big] op 7 too_large 1 text "over the 4096"]
+        list [lmap s [lindex [emitted <Refused> -stanzas] 0] {xsearch $s -get @id}] \
+            [emitted <Refused> -too_large] [emitted <Refused> -error]
+    } -result {big 1 {{over the 4096}}}
+
 # -- failures --------------------------------------------------------------------
 
 test conn-conn-error-emits-and-keeps-going {a retried failure emits <ConnError> and no -ondisconnect} \

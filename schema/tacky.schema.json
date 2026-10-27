@@ -9357,6 +9357,15 @@
           "args": {
             "stanzas": {"type": "string"}
           }
+        },
+        "Refused": {
+          "doc": "A stanza queued while no stream was ready that the next stream refused when it flushed, dropped unsent and never to be acknowledged (for the modules): message fails its row with fail_reason `too-large` when it is over that server's XEP-0478 limit.",
+          "since": "1.1.5",
+          "args": {
+            "error": {"type": "string", "doc": "The refusal, as `send` would have answered it."},
+            "stanzas": {"type": "string"},
+            "too_large": {"type": "string", "doc": "1 when the stanza is over the server's limit, else 0."}
+          }
         }
       }
     },

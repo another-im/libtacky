@@ -785,11 +785,36 @@ proc ::tacky::xmpp::session::session::Flush {S} {
             return
         }
         if {[catch {Write $S {*}[lindex $pending $i]} err]} {
-            # Checked when it was queued; one the stream refuses anyway is
-            # dropped with a word rather than stopping the queue.
-            Log $S warning "a stanza the stream refused was dropped: $err"
+            # Checked when it was queued, against the limit in force then;
+            # one this stream refuses anyway (its server's XEP-0478 limit
+            # smaller than the last one, or than the fallback before any)
+            # is dropped rather than stopping the queue, and its op told
+            # with a `refused` event, TOO_LARGE as the queue-time check
+            # says it: until 2026-10-27 a log line was all, and the
+            # message it carried stayed pending with no ack ever coming
+            # (audit 2026-10-27 core M2).
+            Refused $S {*}[lindex $pending $i] $err
         }
     }
+}
+
+# A pending stanza the stream refused at Flush: dropped, and the host told
+# {type refused node NODE op OP too_large 0|1 text T}, too_large and the
+# text as `send` would have answered the same node at the call.
+proc ::tacky::xmpp::session::session::Refused {S node op err} {
+    set probe $node
+    if {[dict get $probe ns] eq ""} { dict set probe ns jabber:client }
+    set tooLarge 0
+    set text $err
+    if {![catch {tacky::core::xml::write $probe} written]} {
+        set over [OverLimit $S $written]
+        if {$over ne ""} {
+            set tooLarge 1
+            set text "send: the element is [lindex $over 0] bytes written, over the [lindex $over 1] this stream's server accepts in one element"
+        }
+    }
+    Log $S warning "a stanza the stream refused was dropped: $text"
+    Emit $S [dict create type refused node $node op $op too_large $tooLarge text $text]
 }
 
 # Bytes the stream holds not yet on the wire; 0 when it cannot say.

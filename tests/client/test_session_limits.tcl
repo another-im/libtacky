@@ -109,6 +109,26 @@ test limits-a-stanza-held-while-not-ready-is-checked-against-the-last-limit {sen
     lset out 2 [string match "*5000 bytes written, over the 4096*" [lindex $out 2]]
 } -result {1 {ARG TOO_LARGE} 1 0 1 1}
 
+test limits-a-held-stanza-the-next-stream-refuses-is-told {held under the last stream's 8192, a 6000-byte stanza meets the next stream's 4096 at the flush: nothing written, a refused event with its op, TOO_LARGE and send's words, the one under it still goes (audit 2026-10-27 core M2)} -body {
+    set S [ready "" [limits 8192] -autoreconnect 1 -backoff {100}]
+    drop
+    rig::events
+    set out [lindex [try_send $S [sized held-big 6000]] 0]
+    lappend out [lindex [try_send $S [sized held-ok 3000]] 0] [rig::st pending]
+    rig::advance 100
+    rig::open
+    signin "" [limits 4096]
+    set wire [rig::wire]
+    lappend out [string match *id='held-big'* $wire] [string match *id='held-ok'* $wire]
+    set r [lsearch -inline -index 1 [rig::notable] refused]
+    lappend out [expr {$r ne ""}]
+    if {$r ne ""} {
+        lappend out [xsearch [dict get $r node] -get @id] [string is integer -strict [dict get $r op]] \
+            [dict get $r too_large] [string match "*6000 bytes written, over the 4096*" [dict get $r text]]
+    }
+    lappend out [rig::st pending]
+} -result {0 0 2 0 1 1 held-big 1 1 1 0}
+
 test limits-a-node-the-writer-refuses-is-ARG-alone {a node the stream cannot write at all is ARG without the TOO_LARGE word, held or sent at once} -body {
     set bad [rig::msg bad]
     dict set bad children [list [dict create tag "no space" ns {} attrs {} body {} tail {} children {}]]
