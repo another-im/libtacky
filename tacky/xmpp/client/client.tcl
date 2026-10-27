@@ -1067,6 +1067,8 @@ snit::type tacky_type {
     # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
+        # `offline`: every session held or let go (OfflineChanged).
+        if {$key eq "offline"} { $self OfflineChanged [expr {$value eq "1"}] }
         if {$key eq "keep_attachments_decrypted"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client file OnSetting $key $value}
@@ -1186,6 +1188,56 @@ snit::type tacky_type {
     method active {} { return $Active }
     # And what `conn set_online` last said.
     method online {} { return $Online }
+
+    # The installation setting `offline` (`1`; unset or anything else is
+    # off): the user's word that this installation touches no network at
+    # all, kept in the store so a process started later -- after a restart,
+    # or with no page at all -- holds it from its first connect. While it
+    # is on no account dials (tacky_client's connect and resume), no
+    # registration or device link opens a session, and the transfer object
+    # starts no HTTP exchange; a client that exists keeps its store and its
+    # outbox, so what is written meanwhile goes at the next connect.
+    # Readable before the setting module exists, straight from the store,
+    # as keepAttachmentsDecrypted is.
+    method offline {} {
+        set v ""
+        catch {set v [$setting Get offline]}
+        if {$v eq ""} {
+            catch {
+                set v [encoding convertfrom utf-8 \
+                    [[$storage store] app_get_bytes setting offline]]
+            }
+        }
+        return [expr {$v eq "1"}]
+    }
+
+    # `offline` was written. On: every built client ends what it has going
+    # and closes its stream (tacky_client hold) -- the account stays
+    # enabled, nothing is written to its row. Off: every enabled account
+    # whose stream is down dials again as `account enable` would, its
+    # credentials and endpoint read afresh; one that is up (offline was
+    # already off) is left alone.
+    method OfflineChanged {on} {
+        if {$account eq ""} return
+        if {$on} {
+            foreach jid [$self account list] {
+                set client [$account live_client -acc $jid]
+                if {$client eq ""} continue
+                if {[catch {$client hold offline} err]} {
+                    jlog warn "offline: an account did not let go: $err" -acc $jid
+                }
+            }
+            return
+        }
+        foreach jid [$self account list -enabled 1] {
+            set client [$account live_client -acc $jid]
+            if {$client ne "" && ![catch {$client conn state} st]
+                    && $st ni {disconnected suspended}} continue
+            if {[catch {$account enable -acc $jid} err]} {
+                jlog warn "offline off: an account did not dial: $err" -acc $jid
+            }
+        }
+    }
 
     delegate method * using {%s _routeToClient %m}
 

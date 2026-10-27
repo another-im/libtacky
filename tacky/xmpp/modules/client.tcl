@@ -262,10 +262,30 @@ snit::type tacky_client {
         if {$options($opt)} { set Closed 0 }
     }
 
-    # A disabled account does not dial.
+    # A disabled account does not dial, nor any while the installation is
+    # offline (the backend's `offline` setting).
     method connect {} {
-        if {!$options(-enabled)} return
+        if {!$options(-enabled) || [$self Offline]} return
         $conn connect
+    }
+
+    # Whether the owner holds the installation offline; an owner without
+    # the word (a test's, a component's) never does.
+    method Offline {} {
+        return [expr {![catch {$options(-owner) offline} v] && $v eq "1"}]
+    }
+
+    # The installation went offline (backend OfflineChanged): what the
+    # account has going ends as a shutdown ends it -- <Closing> -reason R
+    # first, so calls hang up and transfers fail while the link is up, then
+    # the stream closes politely, then every request still out is answered
+    # with R -- but the client stays enabled and keeps its outbox, so what
+    # is written while offline goes at the next connect, and nothing redials
+    # until the backend lets go.
+    method hold {reason} {
+        $self PublishStanza <Closing> -reason $reason
+        $self disconnect
+        $iq failAll $reason
     }
 
     # -- the entity interface ---------------------------------------------------
@@ -470,6 +490,7 @@ snit::type tacky_client {
         return [$conn suspend]
     }
     method resume {args} {
+        if {[$self Offline]} { return 0 }
         return [$conn resume]
     }
     method network_changed {args} {
@@ -717,6 +738,7 @@ snit::type tacky_client {
         set acc [jid bare $options(-jid)]
         set new [$options(-owner) account reroll_resource -acc $acc]
         $conn configure -resource $new
+        if {[$self Offline]} return
         $conn connect
     }
 

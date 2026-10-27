@@ -166,6 +166,10 @@ snit::type tacky_register {
             set opts(-host) ""
         }
         if {$opts(-domain) eq ""} { error "register connect: -domain is required" }
+        # The installation is offline (the backend's `offline` setting).
+        if {![catch {$options(-owner) offline} held] && $held eq "1"} {
+            error "offline"
+        }
         set endpoint [$self Endpoint $opts(-domain) $opts(-host) $opts(-port) $opts(-tls) \
             $opts(-url) $opts(-proxy) $opts(-tor) $opts(-i2p)]
 

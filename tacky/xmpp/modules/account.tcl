@@ -880,6 +880,8 @@ snit::type tacky_account {
         if {[dict get $row password] eq "" && [dict get $row oauth_token] eq ""} {
             error "Account holds no password or OAuth token: linking a device needs one"
         }
+        # The installation is offline (the backend's `offline` setting).
+        if {![catch {$options(-owner) offline} held] && $held eq "1"} { error "offline" }
         set ua [GenUserAgentId]
         set ws [dict get $row websocket_url]
         set link ${selfns}::link[incr LinkSeq]

@@ -184,6 +184,12 @@ snit::type tacky_transfer {
                 || ($options(-backend) eq "memory" && $o(-file) ne "")} {
             error "no transfer backend"
         }
+        # The installation is offline (the backend's `offline` setting): no
+        # exchange starts, whoever asks -- the host's `http`, a file, an
+        # avatar by url, a sticker.
+        if {![catch {$options(-owner) offline} held] && $held eq "1"} {
+            error "offline"
+        }
         if {![string is boolean -strict $o(-public)]} {
             error "transfer request: -public must be a boolean"
         }
