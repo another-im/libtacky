@@ -625,9 +625,12 @@ test omemo-muc-our-other-device-is-read {a message our other device wrote to the
     {*}$::t::common -body {
         ::t::privateRoom $::t::P
         set h [::t::device $::t::JBARE 77]
-        # On our list, as a device of ours is.
+        # On our list with its bundle, as a device of ours is.
         srv put $::t::JBARE [::xmpp::client::omemo::devicesNode $::t::P] current \
             [::xmpp::client::omemo::deviceListToNode $::t::P [list [c omemo device_id] 77]]
+        srv put $::t::JBARE [::xmpp::client::omemo::bundlesNode $::t::P 77] \
+            [expr {$::t::P eq "v2" ? 77 : "current"}] \
+            [::xmpp::client::omemo::bundleToNode [$h bundle $::t::P]]
         c omemo FetchDevicelist $::t::JBARE $::t::P [list apply {args {}}]
         ::t::settle
         ::t::learnJuliet $h $::t::P
@@ -636,6 +639,181 @@ test omemo-muc-our-other-device-is-read {a message our other device wrote to the
         ::t::settle
         dict get [lindex [::t::rows] end] body
     } -result {from my phone}
+
+# -- What a room says is no key (the audit of 2026-10-27, H1) -----------------
+#
+# A room names the real JID of who wrote a message, and nothing else vouches
+# for it: anyone running a room service can claim a member wrote a key
+# exchange of its own making. Such a message never moves a pin, a trust or a
+# session, and never sends anything to the JID it named.
+
+# A device under $jid's id $dev that is not $jid's: another identity key.
+proc ::t::impostor {jid dev} {
+    variable H
+    set h [omemo_peer $jid $dev]
+    set H(impostor,$jid,$dev) $h
+    set ::t::Owner($h) $jid
+    return $h
+}
+
+# {key trust new_key} of the row of $jid/$dev, its key told as whose it is.
+proc ::t::rowOf {jid dev {real ""}} {
+    set row [c omemo Row $jid $dev]
+    if {$row eq ""} { return {} }
+    set key [dict get $row key]
+    if {$real ne ""} { set key [expr {$key eq [$real fingerprint] ? "real" : "other"}] }
+    list $key [dict get $row trust] [expr {[dict get $row new_key] eq "" ? "" : "new_key"}]
+}
+
+# The messages Juliet wrote to $jid (bare, or any of its resources).
+proc ::t::messagesTo {jid} {
+    llength [lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [catch {jid bare [xsearch $s -get @to]} to]
+                || $to ne $jid} continue
+        set s
+    }]
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    test omemo-muc-forged-key-exchange-changes-no-pin-$::p \
+        "a room message a room says a member's listed device wrote, under another identity than that device's bundle, is refused: the pin, the trust and the session stay, blind trust takes nothing, nothing is told but the claimed key ($::p)" \
+        {*}$::t::common -body {
+            ::t::privateRoom $::p
+            set real $::t::H($::t::ROMEO,11)
+            set fake [::t::impostor $::t::ROMEO 11]
+            ::t::learnJuliet $fake $::p
+            set ::_emitted {}
+            c conn clear
+            c conn feed [::t::groupchat $fake $::t::ROMEO romeo occ-romeo "forged" $::p]
+            ::t::settle
+            # The real device still reads what Juliet sends, and is read.
+            ::t::learnJuliet $real $::p
+            c conn feed [::t::groupchat $real $::t::ROMEO romeo occ-romeo "real" $::p]
+            ::t::settle
+            list [::t::bodies] [::t::rowOf $::t::ROMEO 11 $real] \
+                [llength [::t::events <TrustChanged>]] [llength [::t::events <FingerprintChanged>]] \
+                [::t::messagesTo $::t::ROMEO]
+        } -result [list [list {[OMEMO] Sender's identity key changed - possible MITM} real] \
+            {real undecided new_key} 0 0 1]
+
+    test omemo-muc-forged-key-exchange-over-a-session-is-refused-$::p \
+        "a forged key exchange for a device we hold a session with is refused under blind trust, and the session goes on ($::p)" \
+        {*}$::t::common -body {
+            ::t::privateRoom $::p
+            set real $::t::H($::t::ROMEO,11)
+            ::t::learnJuliet $real $::p
+            c conn feed [::t::groupchat $real $::t::ROMEO romeo occ-romeo "one" $::p]
+            ::t::settle
+            set fake [::t::impostor $::t::ROMEO 11]
+            ::t::learnJuliet $fake $::p
+            set ::_emitted {}
+            c conn feed [::t::groupchat $fake $::t::ROMEO romeo occ-romeo "forged" $::p]
+            ::t::settle
+            c conn feed [::t::groupchat $real $::t::ROMEO romeo occ-romeo "two" $::p]
+            ::t::settle
+            list [::t::bodies] [::t::rowOf $::t::ROMEO 11 $real] [llength [::t::events <TrustChanged>]]
+        } -result [list [list one {[OMEMO] Sender's identity key changed - possible MITM} two] \
+            {real undecided new_key} 0]
+}
+unset ::p
+
+test omemo-muc-forged-key-exchange-compromises-nothing {blind trust off, a forged key exchange a room gives a member's or our own listed device leaves each undecided, never compromised} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c omemo set_blind_trust -value 0
+        set mine [::t::device $::t::JBARE 77]
+        srv put $::t::JBARE [::xmpp::client::omemo::devicesNode $::t::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::t::P [list [c omemo device_id] 77]]
+        srv put $::t::JBARE [::xmpp::client::omemo::bundlesNode $::t::P 77] \
+            [expr {$::t::P eq "v2" ? 77 : "current"}] \
+            [::xmpp::client::omemo::bundleToNode [$mine bundle $::t::P]]
+        c omemo FetchDevicelist $::t::JBARE $::t::P [list apply {args {}}]
+        ::t::settle
+        set fake [::t::impostor $::t::ROMEO 12]
+        ::t::learnJuliet $fake $::t::P
+        set fakeMe [::t::impostor $::t::JBARE 77]
+        ::t::learnJuliet $fakeMe $::t::P
+        c conn feed [::t::presence juliet-phone $::t::JBARE/phone owner occ-phone]
+        set ::_emitted {}
+        c conn feed [::t::groupchat $fake $::t::ROMEO romeo occ-romeo "forged" $::t::P]
+        c conn feed [::t::groupchat $fakeMe $::t::JBARE juliet-phone occ-phone "forged too" $::t::P]
+        ::t::settle
+        list [::t::rowOf $::t::ROMEO 12 $::t::H($::t::ROMEO,12)] [::t::rowOf $::t::JBARE 77 $mine] \
+            [llength [::t::events <TrustChanged>]]
+    } -result {{real undecided new_key} {real undecided new_key} 0}
+
+test omemo-muc-unlisted-device-is-refused-with-no-row {a key exchange a room says comes from a device the member's own list does not name is refused, with no row} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set fake [::t::impostor $::t::ROMEO 13]
+        ::t::learnJuliet $fake $::t::P
+        c conn feed [::t::groupchat $fake $::t::ROMEO romeo occ-romeo "who" $::t::P]
+        ::t::settle
+        list [::t::bodies] [c omemo Row $::t::ROMEO 13]
+    } -result {{{[OMEMO] Message from a device the sender does not list}} {}}
+
+test omemo-muc-no-pin-for-an-occupant-whose-list-is-unknown {a key exchange from an occupant who is no member, whose device list was never read, is not pinned (no provisional device from a room), and nothing is fetched from it} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set h [::t::device $::t::MAL 31]
+        ::t::learnJuliet $h $::t::P
+        c conn feed [::t::presence mallory $::t::MAL/x none occ-mal]
+        c conn clear
+        c conn feed [::t::groupchat $h $::t::MAL mallory occ-mal "hi" $::t::P]
+        ::t::settle
+        list [::t::bodies] [c omemo Row $::t::MAL 31] [::t::fetchedFrom $::t::MAL]
+    } -result {{{[OMEMO] Could not decrypt message: no key for this device yet}} {} 0}
+
+test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a key exchange from a member's listed device whose bundle is not in yet is not pinned from the message: the placeholder, the bundle asked for, and the device's next message read under the bundle's key} \
+    {*}$::t::common -body {
+        ::t::up
+        set h11 [::t::device $::t::ROMEO 11]
+        set h13 [::t::device $::t::ROMEO 13]
+        ::t::device $::t::MERC 21
+        ::t::publish $::t::ROMEO $::t::P {11}
+        ::t::publish $::t::MERC $::t::P {21}
+        # 13 on the list, its bundle not published yet.
+        srv put $::t::ROMEO [::xmpp::client::omemo::devicesNode $::t::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::t::P {11 13}]
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC admin]
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        ::t::learnJuliet $h13 $::t::P
+        c conn feed [::t::groupchat $h13 $::t::ROMEO romeo occ-romeo "early" $::t::P]
+        ::t::settle
+        set first [c omemo Row $::t::ROMEO 13]
+        ::t::publish $::t::ROMEO $::t::P {11 13}
+        c conn feed [::t::groupchat $h13 $::t::ROMEO romeo occ-romeo "still early" $::t::P]
+        ::t::settle
+        set second [::t::rowOf $::t::ROMEO 13 $h13]
+        c conn feed [::t::groupchat $h13 $::t::ROMEO romeo occ-romeo "now" $::t::P]
+        ::t::settle
+        list [::t::bodies] $first $second
+    } -result [list [list {[OMEMO] Could not decrypt message: no key for this device yet} \
+        {[OMEMO] Could not decrypt message: no key for this device yet} now] {} {real undecided {}}]
+
+test omemo-muc-no-heal-on-a-rooms-word {an unreadable room message a room says a member's device wrote, where we hold no session with it, sends that member nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set h $::t::H($::t::ROMEO,12)
+        ::t::learnJuliet $h $::t::P
+        set s [::t::groupchat $h $::t::ROMEO romeo occ-romeo "x" $::t::P]
+        # Its key garbled: no key exchange, so no session to read it with.
+        set kids [lmap c [dict get $s children] {
+            if {[dict get $c tag] eq "encrypted"} {
+                set enc [::xmpp::client::omemo::encFromNode $c]
+                dict set enc keys [lmap k [dict get $enc keys] {
+                    dict replace $k data [string repeat \x01 48] kex 0
+                }]
+                set c [::xmpp::client::omemo::encToNode $enc]
+            }
+            set c
+        }]
+        dict set s children $kids
+        c conn clear
+        c conn feed $s
+        ::t::settle
+        list [lindex [::t::bodies] end] [::t::messagesTo $::t::ROMEO]
+    } -result {{[OMEMO] Could not decrypt message} 0}
 
 # -- The room's archive -------------------------------------------------------
 
@@ -853,6 +1031,20 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
         } -result {{{psst omemo}} {} {} {}}
 }
 unset ::p
+
+test omemo-muc-forged-private-message-changes-no-pin {a room's private message a room says a member's listed device wrote, under another identity, is refused and the pin stays, blind trust or not} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set fake [::t::impostor $::t::ROMEO 11]
+        ::t::learnJuliet $fake $::t::P
+        set ::_emitted {}
+        c conn feed [::t::pm $fake $::t::ROMEO romeo "psst" $::t::P]
+        ::t::settle
+        list [lmap r [c message messagestore rows $::t::ROOM/romeo] {
+                if {[dict get $r notice] ne ""} continue
+                dict get $r body
+            }] [::t::rowOf $::t::ROMEO 11 $::t::H($::t::ROMEO,11)] [llength [::t::events <TrustChanged>]]
+    } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} {real undecided new_key} 0}
 
 test omemo-muc-private-message-key-is-found-under-the-real-jid {a room's private message names its key by sender_fp, which find_key finds among the occupant's real JID's devices with its trust, case, spaces and colons ignored; an unknown key finds nothing} \
     {*}$::t::common -body {
