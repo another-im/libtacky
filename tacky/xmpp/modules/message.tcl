@@ -1466,6 +1466,9 @@ snit::type tacky_message {
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
+                # A XEP-0466 negotiation of ours refused (a gateway's
+                # not-acceptable): the chat's timer as it was.
+                if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id} }
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
@@ -5880,6 +5883,11 @@ snit::type tacky_message {
         if {$row ne "" && [string is true -strict [dict getdef $row silent 0]]} {
             set stanza [WithSilent $stanza]
         }
+        # A row sent under a XEP-0466 timer carries it (ephemeral.tcl), in
+        # the clear beside any encryption.
+        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0} {
+            set stanza [ephemeral::with $stanza [dict get $row eph_ttl]]
+        }
         try {
             $client write $stanza
         } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
@@ -8075,6 +8083,20 @@ snit::type tacky_message {
         # live 1:1 ones never get here (OnMessage takes them first): this is
         # the archive's copy, which moves the same state -- the peer's
         # remote_status, or our read point for a marker of our own.
+        # XEP-0466: a message naming a timer sets the chat's when it is the
+        # newest to (ephemeral.tcl Observe), whatever else it is; read off
+        # the stanza as it came, where our sends put it (outside any
+        # encryption).
+        set eph [ephemeral::parse $msgNode]
+        if {$eph ne "" && [$client has ephemeral]} {
+            $client ephemeral Observe $chatJid $msgNode $ts
+            # The negotiation is the notice Observe wrote, not a message:
+            # a bodiless one, or one whose body is only the fallback of
+            # the change (a gateway's words for it), never stored itself.
+            if {[ephemeral::negotiation $msgNode]} {
+                return [dict create verdict drop timestamp $ts]
+            }
+        }
         set marker [$self ParseMarker $chatJid $msgNode $ts]
         if {$marker ne ""} { return $marker }
         # XEP-0482 answers to a call invite patch that invite's row, and are
@@ -8166,6 +8188,7 @@ snit::type tacky_message {
             }
             dict set msg unreadable $why
             if {$silent} { dict set msg silent 1 }
+            dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
             return [dict create verdict unreadable timestamp $ts seen 0 reason $why msg $msg]
         }
         if {$sealed} {
@@ -8179,6 +8202,7 @@ snit::type tacky_message {
             return [dict create verdict drop timestamp $ts]
         }
         if {$silent} { dict set msg silent 1 }
+        dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
         return [dict create verdict new timestamp $ts msg $msg]
     }
 

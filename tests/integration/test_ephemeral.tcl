@@ -1,0 +1,180 @@
+# XEP-0466 Ephemeral Messages and XEP-0441 MAM Preferences against a real
+# server. romeo's device A (the `tacky` account) and device B (a second
+# libtacky client of romeo with a store of its own), and juliet. A sets a
+# timer in the chat with juliet: juliet's client and B follow it (the
+# negotiation, B through its carbon); a message sent under it reaches both
+# with its timer, B and A count down from the send, juliet from her read,
+# and each deletes it at the end. MAM preferences: romeo's archive answers
+# them, takes default never and gives them back.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::eph_int {
+
+    variable HOST example.local
+    variable TIMEOUT 20000
+    variable ROMEO romeo@example.local
+    variable JULIET juliet@example.local
+    variable B ""
+    variable Seq 0
+
+    proc settle {ms} {
+        after $ms [list set [namespace current]::_settled 1]
+        vwait [namespace current]::_settled
+    }
+
+    proc waitUntil {script {ms 20000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            if {[uplevel 1 [list expr $script]]} return
+            settle 100
+        }
+        error "never true within ${ms} ms: $script"
+    }
+
+    proc twin {name resource} {
+        variable HOST
+        set c [tacky_client [namespace current]::$name -username romeo \
+            -password romeopass -host $HOST -resource $resource -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $c connect
+        waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
+        return $c
+    }
+
+    proc setup {} {
+        variable HOST
+        variable ROMEO
+        variable JULIET
+        variable B
+        variable TIMEOUT
+        server_tacky
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account enable -acc $ROMEO
+        tacky account enable -acc $JULIET
+        wait_events [list \
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]] $TIMEOUT
+        server_befriend $ROMEO $JULIET
+        foreach acc [list $ROMEO $JULIET] peer [list $JULIET $ROMEO] {
+            [tacky client $acc] omemo set_enabled -jid $peer -value 0
+        }
+        set B [twin devb devb]
+        $B omemo set_enabled -jid $JULIET -value 0
+        settle 1500
+    }
+
+    proc cleanup {} {
+        variable B
+        if {$B ne ""} { catch {$B destroy} }
+        set B ""
+        server_tacky_destroy
+    }
+
+    proc row {c chat body} {
+        foreach m [dict get [$c message messagestore get latest $chat] messages] {
+            if {[::test::helpers::msgText $m] eq $body} { return $m }
+        }
+        return ""
+    }
+
+    proc timer {c chat} { $c ephemeral get_timer -jid $chat }
+
+    # A synchronous mam prefs / set_prefs of client $c: {ok R} or {error E}.
+    proc prefs {c args} {
+        variable TIMEOUT
+        set v [namespace current]::_p[incr [namespace current]::Seq]
+        set $v ""
+        $c mam {*}$args \
+            -command [list apply {{v r} { set $v [list ok $r] }} $v] \
+            -onerror [list apply {{v e} { set $v [list error $e] }} $v]
+        wait_var $v $TIMEOUT
+        set $v
+    }
+
+    set common {
+        -setup { ::test::eph_int::setup }
+        -cleanup { ::test::eph_int::cleanup }
+    }
+
+    test ephemeral-int-a-timer-reaches-the-peer-and-our-other-device \
+        {A's set_timer is juliet's chat timer and B's, each with the notice, through the bodiless negotiation and its carbon} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            set a [tacky client $ROMEO]
+            set ju [tacky client $JULIET]
+            tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 3600
+            waitUntil {[timer $ju $ROMEO] == 3600 && [timer $B $JULIET] == 3600}
+            set notices {}
+            foreach {c chat} [list $ju $ROMEO $B $JULIET] {
+                foreach m [dict get [$c message messagestore get latest $chat] messages] {
+                    if {[dict get $m content type] eq "ephemeral_timer"} {
+                        lappend notices [list [dict get $m content by] [dict get $m content own]]
+                    }
+                }
+            }
+            list [timer $a $JULIET] [timer $ju $ROMEO] [timer $B $JULIET] $notices
+        } -result {3600 3600 3600 {{romeo@example.local 0} {romeo@example.local 1}}}
+
+    test ephemeral-int-a-message-under-the-timer-carries-it-and-goes \
+        {a message A sends under a 3 s timer reaches juliet and B with ttl 3; A and B delete it about 3 s after the send, juliet 3 s after her read} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            set a [tacky client $ROMEO]
+            set ju [tacky client $JULIET]
+            tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 3
+            waitUntil {[timer $ju $ROMEO] == 3 && [timer $B $JULIET] == 3}
+            set body "vanishing [clock milliseconds]"
+            tacky message send -acc $ROMEO -chat $JULIET -body $body
+            waitUntil {[row $ju $ROMEO $body] ne "" && [row $B $JULIET $body] ne ""}
+            set rj [row $ju $ROMEO $body]
+            set rb [row $B $JULIET $body]
+            set got [list [dict get $rj ttl] [dict exists $rj expires_at] \
+                [dict get $rb ttl] [dict exists $rb expires_at]]
+            # A and B: gone on their own, from the send.
+            waitUntil {[row $a $JULIET $body] eq "" && [row $B $JULIET $body] eq ""} 8000
+            # juliet: still there until she reads it, then gone.
+            settle 3500
+            lappend got [expr {[row $ju $ROMEO $body] ne ""}]
+            tacky message mark_own_read -acc $JULIET -chat $ROMEO -timestamp [dict get $rj timestamp]
+            waitUntil {[row $ju $ROMEO $body] eq ""} 8000
+            lappend got gone
+        } -result {3 0 3 1 1 gone}
+
+    test ephemeral-int-juliet-turning-it-off-reaches-both-of-romeos-devices \
+        {juliet's timer 0 turns it off at A and at B} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            set a [tacky client $ROMEO]
+            tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 600
+            waitUntil {[timer [tacky client $JULIET] $ROMEO] == 600 && [timer $B $JULIET] == 600}
+            tacky ephemeral set_timer -acc $JULIET -jid $ROMEO -seconds 0
+            waitUntil {[timer $a $JULIET] == 0 && [timer $B $JULIET] == 0}
+            list [timer $a $JULIET] [timer $B $JULIET]
+        } -result {0 0}
+
+    test mamprefs-int-the-archive-takes-default-never-and-back \
+        {romeo's archive answers its preferences, takes default never with a list, answers that when asked again, and goes back to always} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            set a [tacky client $ROMEO]
+            set first [prefs $a prefs]
+            set set1 [prefs $a set_prefs -default never -always [list $JULIET]]
+            set again [prefs $a prefs]
+            set back [prefs $a set_prefs -default always]
+            list [lindex $first 0] [lsearch -exact {always never roster} [dict get [lindex $first 1] default]] \
+                [dict get [lindex $set1 1] default] [dict get [lindex $again 1] default] \
+                [dict get [lindex $again 1] always] [dict get [lindex $back 1] default]
+        } -result {ok 0 never never juliet@example.local always}
+}

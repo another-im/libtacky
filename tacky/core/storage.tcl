@@ -350,6 +350,12 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- clock C}, ts and clock those of the correction that set it (0
         -- for the message's own), '' for none.
         quick          TEXT   NOT NULL DEFAULT '',
+        -- XEP-0466 ephemeral messages (EPHEMERAL_COLUMNS, since 1.1.9): the
+        -- timer in seconds the message came or went with (0 for none) and,
+        -- once its countdown runs, when it ends (microseconds; 0 while it
+        -- does not). At that stamp the row is deleted (modules/ephemeral.tcl).
+        eph_ttl        INTEGER NOT NULL DEFAULT 0,
+        eph_expires    INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -372,6 +378,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @PENDING_INDEX@
     @OWN_UNREAD_INDEX@
     @CONTENT_SQL@
+    @EPHEMERAL_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -595,6 +602,19 @@ set ::tacky::core::storage::LINKMETA_COLUMNS {
 # replaced by the sender's corrections.
 set ::tacky::core::storage::QUICK_COLUMNS {
     quick {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's XEP-0466 columns (HISTORY_SQL), added in place the same
+# way (1.1.9): the timer a message came or went with and when it ends
+# (modules/ephemeral.tcl), with the index the expiry sweep reads.
+set ::tacky::core::storage::EPHEMERAL_COLUMNS {
+    eph_ttl     {INTEGER NOT NULL DEFAULT 0}
+    eph_expires {INTEGER NOT NULL DEFAULT 0}
+}
+set ::tacky::core::storage::EPHEMERAL_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_eph_expires
+        ON chat_message (account_id, eph_expires) WHERE eph_expires != 0;
+    CREATE INDEX IF NOT EXISTS chat_message_eph_unstarted
+        ON chat_message (account_id, chat_jid, timestamp) WHERE eph_ttl != 0 AND eph_expires = 0;
 }
 # Their indexes, and the votes of polls (modules/polls.tcl,
 # urn:tacky:poll:0, since 1.1.5): one row per (poll, voter), keyed by the
@@ -870,6 +890,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
     @OWN_UNREAD_INDEX@ $::tacky::core::storage::OWN_UNREAD_INDEX \
     @CONTENT_SQL@ $::tacky::core::storage::CONTENT_SQL \
+    @EPHEMERAL_INDEX@ $::tacky::core::storage::EPHEMERAL_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -1047,10 +1068,11 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
+        variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
-                                   $LINKMETA_COLUMNS $QUICK_COLUMNS] {
+                                   $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
@@ -1058,6 +1080,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
+            $db eval $EPHEMERAL_INDEX
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL

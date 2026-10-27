@@ -1,29 +1,75 @@
 if 0 {
-    tacky_ephemeral - XEP-0466 Ephemeral Messages. RESERVED: not implemented.
+    tacky_ephemeral - XEP-0466 Ephemeral Messages (version 0.1.0), since
+    1.1.9 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6).
 
-    The API is reserved at 0.9.9-alpha6 (reserved.tcl); every method answers
-    "not implemented: ephemeral <method> (XEP-0466; reserved in the API at
-    0.9.9-alpha6)" and does nothing else. No disco feature is advertised.
+    A chat (a contact, or a room as room@service?join) has a timer, 0 for
+    off. While it runs every message we send there carries it, and every
+    message stored under a timer -- ours, the peer's, the room's -- is
+    deleted from this device once its time is up, on each of our devices
+    alike (each computes the same end; nothing is sent at expiry).
 
-    What it will do: keep a per-chat disappearing-messages timer, agreed
-    with the peer (or the room) as XEP-0466 describes; a message sent while
-    a timer runs carries its expiry, and a row whose expiry passes is
-    deleted here and announced as `message <Expired>`. The message row's
-    `expires_at` field is reserved for that stamp and left unset today.
+    The wire (no namespace of ours):
+      * a content message sent while the chat's timer is N > 0 carries
+        <ephemeral xmlns='urn:xmpp:ephemeral:0' timer='N'/> as a direct
+        child of <message/>, outside any OMEMO <encrypted/>: OMEMO 0.3 has
+        no envelope to put it in, so both versions carry it in the clear,
+        where the server and a gateway read it too (the XEP's SHOULD for the
+        wrapper is not followed; the timer is not secret, the words are);
+      * `set_timer` sends the implicit negotiation of section 3.2: a
+        message with that element, an origin-id, XEP-0334's <store/> and no
+        body, to the contact (type chat) or the room (groupchat); timer='0'
+        turns it off (the opt-out <i-want-out/> of section 3.3 has no
+        namespace in the spec and is neither sent nor read);
+      * any message of the chat carrying <ephemeral/>, from the peer, the
+        room or our own other device (a carbon, the archive), sets the
+        chat's timer to its value when it is newer than the last one seen
+        (its stamp) and the value differs; a message without the element
+        changes nothing (a client that does not speak the XEP);
+      * a message whose body is only the change's XEP-0428 fallback (a
+        <fallback for='urn:xmpp:ephemeral:0'/> over the whole body, as
+        tackygram words Telegram's auto-delete changes) is a negotiation
+        too: it sets the timer and is not stored, our notice stands for it;
+      * a bounce of our negotiation (a type error message naming its id: a
+        gateway that takes only some values answers not-acceptable) puts
+        the chat's timer back to what it was before, told as <TimerChanged>
+        by the chat.
+    So the timer follows the newest message that named one, on all of our
+    devices, through carbons and the archive.
+
+    The countdown (the XEP: "once a user has seen/read a message"): a
+    message of ours runs from its stamp; a received one from the moment our
+    read point passes it (message mark_displayed here, or another device's
+    read, XEP-0490/0333), or from its own stamp when it arrives already
+    read. A gateway's contact (XEP-0100: its domain's disco identity is of
+    category gateway, asked once a session through roster IfGateway when
+    its chat first names a timer) is the exception: its network deletes a
+    message a time after it was sent (Telegram's auto-delete), so its
+    received rows count from their stamps too, those already waiting for a
+    display as soon as the answer comes. Its end is the row's `expires_at` (Message.ttl the timer); at the
+    end the row is deleted with everything that names it (its edits,
+    reactions, votes, its downloaded files) and `message <Expired>` says so.
+    A message whose end passed before it was stored (the archive's copy of
+    one long gone) is not stored at all.
+
+    Ephemeral wins over `preserve_history` (2026-10-27): the master switch
+    keeps every other message's earlier forms and a cleared chat's rows,
+    but an ephemeral row is deleted outright at its end, its revisions with
+    it, and a cleared chat's ephemeral rows are deleted rather than kept.
+
+    A change of the timer, ours or the peer's, is a notice in the chat
+    (content type `ephemeral_timer`: seconds, by, own) and the event
+    <TimerChanged>.
 
     Tacky API:
         tacky ephemeral set_timer -acc $acc -jid $chat -seconds $n
-            n seconds after it is sent (or read), a message disappears;
-            0 turns the timer off.
+            -> the id of the negotiation message sent
         tacky ephemeral get_timer -acc $acc -jid $chat
             -> the chat's timer in seconds, 0 for off
-
-    Events (reserved; nothing emits them yet):
+    Events:
         ephemeral <TimerChanged>  -jid $chat -seconds $n -by $who
-        message <Expired>         -jid $chat -id $id
+        message <Expired>         -jid $chat -id $id -timestamp $ts
 
-    The skeleton (since 1.1.6), XEP-0466 version 0.1.0 (2022-05-17): the
-    wire form as pure procs over message nodes, called by nothing yet.
+    The wire form as pure procs over message nodes:
         ephemeral::node seconds      -> <ephemeral xmlns='urn:xmpp:ephemeral:0'
                                         timer='seconds'/>
         ephemeral::parse msgNode     -> the timer in seconds of the message's
@@ -33,8 +79,9 @@ if 0 {
                                      -> 1 when the message is an implicit
                                         timer negotiation (an <ephemeral/> and
                                         no <body/>, section 3.2), else 0
-    The opt-out <i-want-out/> of section 3.3 has no namespace in the spec
-    (a TODO there) and is neither built nor read.
+        ephemeral::with stanza seconds
+                                     -> the stanza with the element as a
+                                        direct child, once
 }
 
 namespace eval ephemeral {
@@ -69,34 +116,289 @@ proc ephemeral::parse {msgNode} {
 }
 
 # An implicit negotiation: a timer and no body (XEP-0466 3.2; it carries
-# XEP-0334's <store/> so offline clients see it).
+# XEP-0334's <store/> so offline clients see it), or a timer and a body
+# that is only its XEP-0428 fallback (a <fallback for='urn:xmpp:ephemeral:0'/>
+# covering the whole body: a gateway's words for the change, tackygram's).
 proc ephemeral::negotiation {msgNode} {
+    variable NS
     if {[ephemeral::parse $msgNode] eq ""} { return 0 }
+    set body ""
+    set hasBody 0
     foreach child [dict getdef $msgNode children {}] {
-        if {[dict get $child tag] eq "body"} { return 0 }
+        if {[dict get $child tag] eq "body"} {
+            set hasBody 1
+            set body [dict getdef $child body ""]
+        }
     }
-    return 1
+    if {!$hasBody} { return 1 }
+    foreach child [dict getdef $msgNode children {}] {
+        if {[dict get $child tag] ne "fallback" || [dict get $child ns] ne "urn:xmpp:fallback:0"
+                || [dict getdef [dict get $child attrs] for ""] ne $NS} continue
+        set ranges [lmap b [dict getdef $child children {}] {
+            if {[dict get $b tag] ne "body"} continue
+            set b
+        }]
+        if {![llength $ranges]} { return 1 }
+        foreach b $ranges {
+            set a [dict get $b attrs]
+            set start [dict getdef $a start 0]
+            set end [dict getdef $a end ""]
+            if {[string is entier -strict $start] && $start <= 0
+                    && [string is entier -strict $end] && $end >= [string length $body]} {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+
+# The stanza with <ephemeral timer=SECONDS/> as a direct child, replacing
+# one it carried.
+proc ephemeral::with {stanza seconds} {
+    variable NS
+    set kids {}
+    foreach child [dict getdef $stanza children {}] {
+        if {[dict get $child tag] eq "ephemeral" && [dict get $child ns] eq $NS} continue
+        lappend kids $child
+    }
+    lappend kids [ephemeral::node $seconds]
+    dict set stanza children $kids
+    return $stanza
 }
 
 snit::type tacky_ephemeral {
     option -client -readonly yes
 
+    variable client
+    variable store
+    variable accountId
+    # chat -> {seconds S stamp T by B own O}: the timer and the stamp of
+    # the newest message that named it (module_state ephemeral/chat:<chat>).
+    variable Chats {}
+    # The `after` of the next expiry, and the stamp (us) it is armed for.
+    variable Timer ""
+    variable TimerAt 0
+    # chat -> 1 once this session asked whether its domain is a gateway.
+    variable AskedGateway {}
+    # Our negotiations still answerable by a bounce: id -> {chat entry},
+    # entry the chat's timer before it (Bounced). The newest 32.
+    variable Pending {}
+
     constructor args {
         $self configurelist $args
+        set client $options(-client)
+        set store [$client store]
+        set accountId [$client account_id]
+        foreach {key value} [$store module_prefix $accountId ephemeral chat:] {
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {dict get $v seconds}]} continue
+            dict set Chats [string range $key 5 end] $v
+        }
+        $client caps addFeature $::ephemeral::NS
+        $client bus subscribe $self messagestore:<Inserted> [mymethod Arm]
+        $client bus subscribe $self messagestore:<EphemeralStarted> [mymethod OnStarted]
+        # The rows whose time ran out while the client was not running go
+        # once every module is in (message's UncacheUrls, file's uncache).
+        set Timer [after idle [mymethod Sweep]]
+        set TimerAt 0
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        if {$Timer ne ""} { after cancel $Timer }
+    }
+
+    # The chat a host names: a room's ?join form kept, else the bare JID.
+    proc Chat {jid} {
+        if {[string match {*\?join} $jid]} {
+            regsub {\?join$} $jid {} room
+            return "[jid norm [jid bare $room]]?join"
+        }
+        return [jid norm [jid bare $jid]]
     }
 
     tackymethod set_timer {args} {
-        tacky_not_implemented "ephemeral set_timer" XEP-0466
+        set chat [Chat [dict get $args -jid]]
+        set seconds [dict get $args -seconds]
+        if {![string is entier -strict $seconds] || $seconds < 0 || $seconds > $::ephemeral::MAX_TIMER} {
+            error "ephemeral set_timer: -seconds must be 0 to $::ephemeral::MAX_TIMER"
+        }
+        set seconds [expr {$seconds}]
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} to
+            set type groupchat
+        } else {
+            set to $chat
+            set type chat
+        }
+        if {[catch {binary encode hex [::tacky::omemo::random 8]} id]} {
+            set id [format %08x%08x [expr {int(rand() * 0xffffffff)}] [clock clicks]]
+        }
+        set id eph-$id
+        set stanza [j message -to $to -type $type -id $id {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j #as-is [ephemeral::node $seconds]
+            j store -ns urn:xmpp:hints
+        }]
+        set prev [expr {[dict exists $Chats $chat] ? [dict get $Chats $chat]
+            : [dict create seconds 0 stamp 0 by "" own 0]}]
+        dict set Pending $id [list $chat $prev]
+        if {[dict size $Pending] > 32} { set Pending [dict remove $Pending [lindex [dict keys $Pending] 0]] }
+        $client write $stanza
+        $self Apply $chat $seconds [clock microseconds] [jid bare [$client cget -jid]] 1
+        return $id
     }
 
     tackymethod get_timer {args} {
-        tacky_not_implemented "ephemeral get_timer" XEP-0466
+        $self timerOf [dict get $args -jid]
     }
 
-    # Store hooks of the skeleton (since 1.1.6), empty and called by nothing:
-    # where an implementation will read a received message's timer (keep the
-    # chat's agreed timer, stamp the row's expires_at once it is displayed)
-    # and drop a row whose expiry passed.
-    method OnMessage {chat msgNode} {}
-    method Expire {chat id} {}
+    # The chat's timer in seconds, 0 for off (messagestore EphemeralRow).
+    method timerOf {jid} {
+        set chat [Chat $jid]
+        if {![dict exists $Chats $chat]} { return 0 }
+        dict get $Chats $chat seconds
+    }
+
+    # Whether a received message of the chat counts down from its stamp
+    # rather than from its display: a contact of a gateway (XEP-0100, a
+    # disco identity of category gateway on its domain), whose network
+    # deletes a message a time after it was sent (Telegram's auto-delete,
+    # tackygram), so ours does the same; known once this session asked
+    # (Observe), kept with the chat.
+    method fromSend {jid} {
+        set chat [Chat $jid]
+        expr {[dict exists $Chats $chat] && [dict getdef [dict get $Chats $chat] from read] eq "sent"}
+    }
+
+    # A message of the chat came carrying <ephemeral/> (message.tcl
+    # Classify): live, a carbon, the archive's copy, ours or not. The
+    # newest one to name a timer sets it.
+    method Observe {chatJid msgNode ts} {
+        set seconds [ephemeral::parse $msgNode]
+        if {$seconds eq ""} return
+        set chat [Chat $chatJid]
+        if {[dict exists $Chats $chat] && $ts <= [dict get $Chats $chat stamp]} return
+        if {[catch {$client message resolveSender $chatJid $msgNode} sender]} return
+        set own [dict get $sender is_own]
+        set from [xsearch $msgNode -get @from]
+        if {[string match {*\?join} $chat]} {
+            set by [expr {$own ? [jid bare [$client cget -jid]] : $from}]
+        } else {
+            set by [expr {$own ? [jid bare [$client cget -jid]] : [jid norm [jid bare $from]]}]
+        }
+        $self Apply $chat $seconds $ts $by $own
+        $self AskGateway $chat
+    }
+
+    # Is the chat's domain a gateway? Asked once a session (roster
+    # IfGateway, cached there per domain) for a contact's chat whose timer
+    # was named; yes makes its received rows count from their stamps, the
+    # ones still waiting for a display included.
+    method AskGateway {chat} {
+        if {[string match {*\?join} $chat] || [dict exists $AskedGateway $chat]} return
+        if {[catch {list [jid resource $chat] [jid username $chat]} parts]
+                || [lindex $parts 0] ne "" || [lindex $parts 1] eq ""} return
+        dict set AskedGateway $chat 1
+        catch {$client roster IfGateway [jid domain $chat] \
+            [mymethod GatewayChat $chat 1] [mymethod GatewayChat $chat 0]}
+    }
+
+    method GatewayChat {chat gw} {
+        if {![dict exists $Chats $chat]} return
+        set from [expr {$gw ? "sent" : "read"}]
+        if {[dict getdef [dict get $Chats $chat] from read] eq $from} return
+        dict set Chats $chat from $from
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            ephemeral chat:$chat [dict get $Chats $chat]]]
+        if {!$gw} return
+        set started [$client message messagestore ephemeralFromStamp $chat]
+        if {[llength $started]} {
+            $self OnStarted -jid $chat -timestamps $started
+        }
+    }
+
+    # A bounce of a negotiation of ours (message.tcl OnMessage: a type
+    # error message naming its id, a gateway refusing a value): the chat's
+    # timer goes back to what it was before, told as <TimerChanged> by the
+    # chat, unless a newer message named one meanwhile.
+    method Bounced {chatJid id} {
+        if {![dict exists $Pending $id]} return
+        lassign [dict get $Pending $id] chat prev
+        dict unset Pending $id
+        if {![dict exists $Chats $chat] || ![dict get $Chats $chat own]} return
+        set from [dict getdef [dict get $Chats $chat] from read]
+        set cur [dict get $Chats $chat seconds]
+        dict set prev from $from
+        dict set Chats $chat $prev
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            ephemeral chat:$chat $prev]]
+        if {$cur != [dict get $prev seconds]} {
+            $client emit ephemeral <TimerChanged> -jid $chat -seconds [dict get $prev seconds] -by $chat
+        }
+    }
+
+    # The chat's timer is $seconds as of $ts: kept, and when it changed a
+    # notice at $ts and <TimerChanged>. The same value only moves the stamp,
+    # in memory (a write a message would cost a commit each).
+    method Apply {chat seconds ts by own} {
+        set old [expr {[dict exists $Chats $chat] ? [dict get $Chats $chat seconds] : 0}]
+        set from [expr {[dict exists $Chats $chat] ? [dict getdef [dict get $Chats $chat] from read] : "read"}]
+        set entry [dict create seconds $seconds stamp $ts by $by own $own from $from]
+        dict set Chats $chat $entry
+        if {$old == $seconds} return
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            ephemeral chat:$chat $entry]]
+        $self Notice $chat $seconds $ts $by $own
+        $client emit ephemeral <TimerChanged> -jid $chat -seconds $seconds -by $by
+    }
+
+    method Notice {chat seconds ts by own} {
+        set notice [dict create type ephemeral_timer seconds $seconds by $by own $own]
+        set msg [dict create timestamp $ts chat_jid $chat \
+            from_jid "" body "" server_status "" notice $notice]
+        set inserted [dict get [$client message messagestore store [list $msg]] inserted]
+        if {![llength $inserted]} return
+        $client emit message <New> -jid $chat \
+            -message [lindex [$client message messagestore get ids $chat $inserted] 0]
+        catch {$client message EmitTail $chat}
+    }
+
+    # Received rows' countdowns started (messagestore markOwnRead): each
+    # comes again with its expires_at, and the sweep is armed.
+    method OnStarted {args} {
+        set chat [dict get $args -jid]
+        foreach ts [dict get $args -timestamps] {
+            catch {$client message EmitMessagePatch $chat $ts}
+        }
+        $self Arm
+    }
+
+    # Arm the sweep for the soonest end, unless it is armed for that or
+    # sooner already.
+    method Arm {args} {
+        set next [$client message messagestore ephemeralNext]
+        if {$next eq ""} return
+        if {$Timer ne "" && $TimerAt != 0 && $TimerAt <= $next} return
+        if {$Timer ne ""} { after cancel $Timer }
+        set ms [expr {max(0, ($next - [clock microseconds] + 999) / 1000)}]
+        # `after` takes at most a 32-bit count of milliseconds: a far end is
+        # looked at again in a day.
+        set ms [expr {min($ms, 86400000)}]
+        set TimerAt $next
+        set Timer [after $ms [mymethod Sweep]]
+    }
+
+    # Delete every row whose time is up, tell the host, arm for the next.
+    method Sweep {} {
+        set Timer ""
+        set TimerAt 0
+        foreach due [$client message messagestore ephemeralDue [clock microseconds]] {
+            lassign $due chat ts id
+            if {[catch {$client message messagestore expireRow $chat $ts} gone] || $gone eq ""} continue
+            catch {$client message UncacheUrls [dict get $gone urls]}
+            $client emit message <Expired> -jid $chat -id $id -timestamp $ts
+        }
+        $self Arm
+    }
 }

@@ -1,11 +1,11 @@
 # The messaging features reserved in the wire API at 0.9.9-alpha6 and not
-# implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
-# (XEP-0466), WebXDC (XEP-0491) and XEP-0518
-# Payment Required (module payment), whose wire forms
+# implemented yet (tacky/xmpp/modules/reserved.tcl): WebXDC (XEP-0491)
+# and XEP-0518 Payment Required (module payment), whose wire forms
 # test_skeletons_messaging.tcl reads. (XEP-0377's blocking report is live
 # since 1.1.9: test_blocking.tcl; XEP-0514's custom emoji too:
-# test_custom_emoji.tcl; XEP-0441 MAM preferences, reserved here once at
-# 1.1.6, too: test_mamprefs.tcl.) Each such method answers one error and
+# test_custom_emoji.tcl; XEP-0466 ephemeral messages and XEP-0441 MAM
+# preferences, reserved here once, too: test_ephemeral.tcl,
+# test_mamprefs.tcl.) Each such method answers one error and
 # does nothing else. (Contact cards and polls, reserved here once, are live
 # since 1.1.5: test_content.tcl; XEP-0511 link previews, reserved here at
 # first, are live since 1.1.6: test_linkmeta.tcl, and here only a preview
@@ -28,8 +28,6 @@ proc sm_reserved {what ref {since 0.9.9-alpha6}} {
 
 # Every reserved call with plausible arguments, and the error it answers.
 set ::sm_calls [list \
-    {ephemeral set_timer} {-jid alice@example.com -seconds 86400} [sm_reserved "ephemeral set_timer" XEP-0466] \
-    {ephemeral get_timer} {-jid alice@example.com} [sm_reserved "ephemeral get_timer" XEP-0466] \
     {webxdc send_app} {-jid alice@example.com -path /tmp/app.xdc} [sm_reserved "webxdc send_app" XEP-0491] \
     {webxdc send_update} {-jid alice@example.com -app_id m1 -payload {{"a":1}}} [sm_reserved "webxdc send_update" XEP-0491] \
     {webxdc updates} {-jid alice@example.com -app_id m1 -since 0} [sm_reserved "webxdc updates" XEP-0491] \
@@ -51,7 +49,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {9 {}}
+    } -result {7 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -63,7 +61,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {9 1}
+    } -result {7 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -82,11 +80,11 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral (custom emoji, XEP-0514, are implemented since 1.1.9), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
+    {our disco features name none of the reserved protocols (custom emoji, XEP-0514, and ephemeral messages, XEP-0466, are implemented since 1.1.9):, link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
-            foreach pat {*ephemeral* *mmn* *link-metadata* *ogp.me*
+            foreach pat {*mmn* *link-metadata* *ogp.me*
                          *rdf-syntax* *reporting* *webxdc* *otr* *bytestreams*
                          *payment*} {
                 if {[string match $pat $f]} { lappend hits $f }

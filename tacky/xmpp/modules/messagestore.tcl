@@ -127,7 +127,7 @@ snit::type tacky_messagestore {
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
-                poll contact spans link_metadata quick}
+                poll contact spans link_metadata quick eph_ttl eph_expires}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -333,6 +333,12 @@ snit::type tacky_messagestore {
                 set ts [dict get $m timestamp]
                 if {$ts <= $prevTs} { set ts [expr {$prevTs + 1}] }
                 set ts [BumpTs $db $account $jid $ts 1]
+                # XEP-0466: the row's timer, and when it ends where that is
+                # known already; one whose end has passed (the archive's
+                # copy of a message that expired here, or before this
+                # device came) is not stored at all (EphemeralRow).
+                set m [$self EphemeralRow $jid $m $ts]
+                if {$m eq ""} continue
                 dict with m {
                     $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
                             from_jid, from_resource, body, server_id, own_id, origin_id,
@@ -342,7 +348,8 @@ snit::type tacky_messagestore {
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
-                            attached_ts, attach, poll, contact, spans, link_metadata, quick)
+                            attached_ts, attach, poll, contact, spans, link_metadata, quick,
+                            eph_ttl, eph_expires)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -352,7 +359,8 @@ snit::type tacky_messagestore {
                             $omemo_profiles, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
-                            $contact, $spans, $link_metadata, $quick)}
+                            $contact, $spans, $link_metadata, $quick,
+                            $eph_ttl, $eph_expires)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -368,6 +376,51 @@ snit::type tacky_messagestore {
                 -jid $jid -timestamps $inserted
         }
         return [dict create confirmed $confirmed inserted $inserted]
+    }
+
+    # XEP-0466 (ephemeral.tcl): the message's eph_ttl and eph_expires as
+    # the row at $ts keeps them, or "" when it has expired already and is
+    # not to be stored. A row of ours that names no timer is a send being
+    # made here (not a notice or a call): it takes the chat's (ephemeral
+    # timerOf). Every received message, and our own from another device or
+    # the archive, names the timer it came with (message.tcl Classify), 0
+    # when it named none. A countdown runs
+    # from the stamp for ours, for one received when our read point is
+    # already past it (read on another device) and for one from a gateway's
+    # contact (ephemeral fromSend); from the moment it is displayed for the
+    # rest (markOwnRead).
+    method EphemeralRow {jid m ts} {
+        set ttl [dict get $m eph_ttl]
+        set own [expr {[dict get $m own_id] ne ""}]
+        if {![dict get $m eph_set] && $own
+                && [dict get $m notice] eq "" && [dict get $m call] eq ""
+                && $options(-client) ne ""
+                && ![catch {$options(-client) ephemeral timerOf $jid} t]} {
+            set ttl $t
+        }
+        dict unset m eph_set
+        if {![string is entier -strict $ttl] || $ttl <= 0} {
+            dict set m eph_ttl 0
+            dict set m eph_expires 0
+            return $m
+        }
+        set ttl [expr {$ttl}]
+        dict set m eph_ttl $ttl
+        set expires 0
+        if {$own} {
+            set expires [expr {$ts + $ttl * 1000000}]
+        } else {
+            set readTs [One $db {SELECT read_ts FROM chat_own_read
+                WHERE account_id=$account AND chat_jid=$jid}]
+            if {($readTs ne "" && $ts <= $readTs)
+                    || ($options(-client) ne ""
+                        && ![catch {$options(-client) ephemeral fromSend $jid} fs] && $fs)} {
+                set expires [expr {$ts + $ttl * 1000000}]
+            }
+        }
+        if {$expires > 0 && $expires <= [clock microseconds]} { return "" }
+        dict set m eph_expires $expires
+        return $m
     }
 
     # The row form of a message dict: every text field present ("" for what
@@ -393,6 +446,12 @@ snit::type tacky_messagestore {
         # A silent message (urn:tacky:silent:0, message.tcl IsSilent): 0 or 1.
         set si [dict getdef $m silent 0]
         dict set row silent [expr {[string is true -strict $si] ? 1 : 0}]
+        # XEP-0466's timer (EphemeralRow): eph_set 1 when the caller named
+        # one (0 included), which a send of ours then keeps.
+        dict set row eph_set [dict exists $m eph_ttl]
+        set et [dict getdef $m eph_ttl 0]
+        dict set row eph_ttl [expr {[string is entier -strict $et] && $et > 0 ? $et : 0}]
+        dict set row eph_expires 0
         # An invite's room and id are the dict's, kept beside it as columns.
         set inv [dict get $row invite]
         dict set row invite_room [expr {$inv eq "" ? "" : [dict getdef $inv room ""]}]
@@ -990,6 +1049,7 @@ snit::type tacky_messagestore {
         if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
         set ts [Int $ts]
         set moved 0
+        set started {}
         $db transaction {
             set prev [One $db {SELECT read_ts FROM chat_own_read
                 WHERE account_id=$account AND chat_jid=$chatJid}]
@@ -999,8 +1059,110 @@ snit::type tacky_messagestore {
             $db eval {INSERT OR REPLACE INTO chat_own_read(account_id, chat_jid, read_ts, read_id)
                 VALUES ($account, $chatJid, $ts, $refId)}
             set moved 1
+            # XEP-0466: a received message's countdown starts once it is
+            # displayed (here, or on another device of ours).
+            set now [clock microseconds]
+            set started [$db eval {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND eph_ttl != 0
+                  AND eph_expires = 0 AND timestamp <= $ts AND own_id = ''}]
+            if {[llength $started]} {
+                $db eval {UPDATE chat_message SET eph_expires = $now + eph_ttl * 1000000
+                    WHERE account_id=$account AND chat_jid=$chatJid AND eph_ttl != 0
+                      AND eph_expires = 0 AND timestamp <= $ts AND own_id = ''}
+            }
+        }
+        if {[llength $started] && $options(-client) ne ""} {
+            $options(-client) bus publish messagestore:<EphemeralStarted> \
+                -jid $chatJid -timestamps $started
         }
         return $moved
+    }
+
+    # --- XEP-0466 expiry (ephemeral.tcl) -------------------------------------
+
+    # A gateway's chat (ephemeral fromSend): its received rows still
+    # waiting for a display count from their stamps now. Answers their
+    # stamps.
+    method ephemeralFromStamp {chatJid} {
+        set started {}
+        $db transaction {
+            set started [$db eval {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND eph_ttl != 0
+                  AND eph_expires = 0 AND own_id = ''}]
+            $db eval {UPDATE chat_message SET eph_expires = timestamp + eph_ttl * 1000000
+                WHERE account_id=$account AND chat_jid=$chatJid AND eph_ttl != 0
+                  AND eph_expires = 0 AND own_id = ''}
+        }
+        return $started
+    }
+
+    # The soonest end of a running countdown in microseconds, "" for none.
+    method ephemeralNext {} {
+        One $db {SELECT MIN(eph_expires) FROM chat_message
+            WHERE account_id=$account AND eph_expires != 0}
+    }
+
+    # The rows whose countdown ended by $now, as {chat_jid timestamp id}
+    # triples, oldest end first; id the one a host names it by (the
+    # server's, else the origin-id, else ours).
+    method ephemeralDue {now} {
+        set now [Int $now]
+        set out {}
+        $db eval {SELECT chat_jid, timestamp, server_id, origin_id, own_id FROM chat_message
+            WHERE account_id=$account AND eph_expires != 0 AND eph_expires <= $now
+            ORDER BY eph_expires} r {
+            set id [expr {$r(server_id) ne "" ? $r(server_id)
+                : ($r(origin_id) ne "" ? $r(origin_id) : $r(own_id))}]
+            lappend out [list $r(chat_jid) $r(timestamp) $id]
+        }
+        return $out
+    }
+
+    # Delete the row at $ts for good, whatever `preserve_history` says
+    # (XEP-0466: an expired message is gone): the row, its revisions, the
+    # reactions, votes, patches and aliases that name it, an archived copy
+    # of it. Answers {row R urls U}: the row as it was, and the urls of its
+    # files that no live row still shows, for message.tcl UncacheUrls; ""
+    # when there was no such row.
+    method expireRow {chatJid ts} {
+        set ts [Int $ts]
+        set row [$self rowAt $chatJid $ts]
+        if {$row eq ""} { return "" }
+        set ids {}
+        foreach k {server_id origin_id own_id} {
+            if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
+        }
+        set urls {}
+        $db transaction {
+            $db eval {DELETE FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts}
+            $db eval {SELECT attachments AS atts FROM message_revision
+                WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
+                  AND attachments != ''} {
+                foreach a $atts { lappend urls [dict getdef $a url ""] }
+            }
+            $db eval {DELETE FROM message_revision WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_ts=$ts}
+            $db eval {DELETE FROM message_archive WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts}
+            foreach id $ids {
+                $db eval {DELETE FROM message_reaction WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id}
+                $db eval {DELETE FROM message_patch WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$id}
+                $db eval {DELETE FROM message_alias WHERE account_id=$account
+                    AND chat_jid=$chatJid AND (target_id=$id OR alias_id=$id)}
+                $db eval {DELETE FROM poll_vote WHERE account_id=$account
+                    AND chat_jid=$chatJid AND poll_id=$id}
+            }
+        }
+        foreach a [dict get $row attachments] { lappend urls [dict getdef $a url ""] }
+        set out {}
+        foreach u [lsort -unique $urls] {
+            if {$u ne "" && ![$self showsUrl $u]} { lappend out $u }
+        }
+        $self Scrub
+        return [list row $row urls $out]
     }
 
     # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments silent}.
@@ -2099,7 +2261,7 @@ snit::type tacky_messagestore {
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
-                   attach poll contact spans link_metadata quick} { dict unset d $k }
+                   attach poll contact spans link_metadata quick eph_ttl eph_expires} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2326,6 +2488,9 @@ snit::type tacky_messagestore {
             # Each row copied as it is read, never the chat's rows at once.
             $db eval {SELECT * FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND kind='message'} r {
+                # An ephemeral message (XEP-0466) is not kept past its
+                # time, so not in the archive either: it goes.
+                if {$r(eph_ttl) != 0} continue
                 set row {}
                 foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
                 set rowTs $r(timestamp)
@@ -2795,7 +2960,14 @@ snit::type tacky_messagestore {
                 && ![catch {$options(-client) mtproto RowTimer [dict get $d chat_jid] \
                     [dict getdef $d origin_id ""]} timer]} {
             set d [dict merge $d $timer]
+        } elseif {[dict getdef $d eph_ttl 0] > 0} {
+            # XEP-0466 (ephemeral.tcl): the row's timer, and its end once
+            # the countdown runs.
+            dict set d ttl [dict get $d eph_ttl]
+            if {[dict get $d eph_expires] > 0} { dict set d expires_at [dict get $d eph_expires] }
         }
+        dict unset d eph_ttl
+        dict unset d eph_expires
         if {([dict get $d edited] || [dict get $d retracted])
                 && [$self HasRevisions [dict get $d chat_jid] [dict get $d timestamp]]} {
             dict set d has_history 1
@@ -3117,6 +3289,16 @@ proc NoticeBody {n} {
         mtproto_screenshot {
             return "The peer took a screenshot"
         }
+        ephemeral_timer {
+            # XEP-0466 (ephemeral.tcl): a chat's timer set or turned off.
+            set s [dict getdef $n seconds 0]
+            set who [expr {[dict getdef $n own 0] ? "You" : [dict getdef $n by ""]}]
+            if {$who eq ""} { set who "The peer" }
+            if {![string is entier -strict $s] || $s <= 0} {
+                return "$who turned disappearing messages off"
+            }
+            return "$who set disappearing messages to [EphemeralSpan $s]"
+        }
         service {
             # A network's service message (service-0.md): the gateway's
             # English words, which name who did it, else tacky's own.
@@ -3125,6 +3307,18 @@ proc NoticeBody {n} {
         }
     }
     return ""
+}
+
+# A timer in words for a notice: the largest whole unit, "1 day", "2 weeks",
+# "90 seconds" (one that divides it).
+proc EphemeralSpan {s} {
+    foreach {unit n} {week 604800 day 86400 hour 3600 minute 60} {
+        if {$s >= $n && $s % $n == 0} {
+            set k [expr {$s / $n}]
+            return "$k $unit[expr {$k == 1 ? "" : "s"}]"
+        }
+    }
+    return "$s second[expr {$s == 1 ? "" : "s"}]"
 }
 
 # A poll as a host gets it (MessageContent.poll; polls.tcl, poll-0.md): the
