@@ -845,7 +845,7 @@
       }
     },
     "MamDefault": {
-      "doc": "Which messages the account's archive keeps when neither of its lists names the JID (XEP-0441 MAM Preferences; reserved since 1.1.6): `always`, `never`, or `roster` (only those with a roster contact).",
+      "doc": "Which messages the account's archive keeps when neither of its lists names the JID (XEP-0441 MAM Preferences, since 1.1.9): `always`, `never`, or `roster` (only those with a roster contact).",
       "kind": "enum",
       "values": ["always", "never", "roster"]
     },
@@ -859,7 +859,7 @@
       }
     },
     "MamPrefs": {
-      "doc": "The account's archiving preferences, as its archive answers them (XEP-0441 <prefs xmlns='urn:xmpp:mam:2'/>). Reserved since 1.1.6; nothing returns it yet.",
+      "doc": "The account's archiving preferences, as its archive answers them (XEP-0441 <prefs xmlns='urn:xmpp:mam:2'/>; `mam prefs`, `mam set_prefs`, since 1.1.9).",
       "kind": "object",
       "fields": {
         "always": {"type": "list<jid>", "required": true, "doc": "Bare JIDs whose messages are always archived."},
@@ -5797,13 +5797,12 @@
         },
         "prefs": {
           "kind": "request",
-          "doc": "The account's archiving preferences, asked of its archive (XEP-0441: an IQ get of <prefs xmlns='urn:xmpp:mam:2'/>); a server that does not let them be configured answers feature-not-implemented.",
+          "doc": "The account's archiving preferences, asked of its archive (XEP-0441: an IQ get of <prefs xmlns='urn:xmpp:mam:2'/>); a server that does not let them be configured answers feature-not-implemented. Implemented since 1.1.9.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
-          "reply": "MamPrefs",
-          "notes": "Reserved since 1.1.6, not implemented: every call answers the error \"not implemented: mam prefs (XEP-0441; reserved in the API at 1.1.6)\", sends nothing and changes nothing."
+          "reply": "MamPrefs"
         },
         "query": {
           "kind": "request",
@@ -5825,7 +5824,7 @@
         },
         "set_prefs": {
           "kind": "request",
-          "doc": "Set the account's archiving preferences (XEP-0441: an IQ set of <prefs/>, the lists replaced whole); answers what the archive then holds. Wanted for the archive-off privacy switch (default never).",
+          "doc": "Set the account's archiving preferences (XEP-0441: an IQ set of <prefs/>, the lists replaced whole; implemented since 1.1.9); answers what the archive then holds (its echo, else what was set when its result is empty), or the server's error text. A JID in both lists, or a full JID, is refused before anything is sent. For an archive-off privacy switch: default `never`, the lists passed back as `prefs` answered them; with `never` the server archives nothing new, so other devices and a new sign-in no longer catch up on what they missed.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5833,8 +5832,7 @@
             "default": {"type": "MamDefault", "required": true, "doc": "What is archived for a JID neither list names."},
             "never": {"type": "list<jid>", "required": false, "doc": "Bare JIDs never archived; absent is none."}
           },
-          "reply": "MamPrefs",
-          "notes": "Reserved since 1.1.6, not implemented: every call answers the error \"not implemented: mam set_prefs (XEP-0441; reserved in the API at 1.1.6)\", sends nothing and changes nothing."
+          "reply": "MamPrefs"
         }
       },
       "events": {

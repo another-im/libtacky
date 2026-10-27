@@ -1,11 +1,11 @@
 # The messaging features reserved in the wire API at 0.9.9-alpha6 and not
 # implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
 # (XEP-0466), WebXDC (XEP-0491) and XEP-0518
-# Payment Required (module payment); since 1.1.6 XEP-0441 MAM preferences
-# (mam prefs, set_prefs), whose wire forms
+# Payment Required (module payment), whose wire forms
 # test_skeletons_messaging.tcl reads. (XEP-0377's blocking report is live
 # since 1.1.9: test_blocking.tcl; XEP-0514's custom emoji too:
-# test_custom_emoji.tcl.) Each such method answers one error and
+# test_custom_emoji.tcl; XEP-0441 MAM preferences, reserved here once at
+# 1.1.6, too: test_mamprefs.tcl.) Each such method answers one error and
 # does nothing else. (Contact cards and polls, reserved here once, are live
 # since 1.1.5: test_content.tcl; XEP-0511 link previews, reserved here at
 # first, are live since 1.1.6: test_linkmeta.tcl, and here only a preview
@@ -36,9 +36,7 @@ set ::sm_calls [list \
     {payment invoices} {} [sm_reserved "payment invoices" XEP-0518] \
     {payment get_invoice} {-jid bot@example.com -service chat -target bot@example.com} [sm_reserved "payment get_invoice" XEP-0518] \
     {payment pay} {-session inv1 -proof_type lightning-preimage -proof abc} [sm_reserved "payment pay" XEP-0518] \
-    {payment dismiss} {-session inv1} [sm_reserved "payment dismiss" XEP-0518] \
-    {mam prefs} {} [sm_reserved "mam prefs" XEP-0441 1.1.6] \
-    {mam set_prefs} {-default never -always {alice@example.com} -never {}} [sm_reserved "mam set_prefs" XEP-0441 1.1.6]]
+    {payment dismiss} {-session inv1} [sm_reserved "payment dismiss" XEP-0518]]
 
 proc sm_latest {jid} {
     dict get [$::_client message messagestore get latest $jid] messages
@@ -53,7 +51,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {11 {}}
+    } -result {9 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -65,7 +63,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {11 1}
+    } -result {9 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -116,7 +114,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         ::tacky::core::wire::dispatch {["webxdc","updates",{"acc":"u@example.com","jid":"a@example.com","app_id":"m1"},"t2"]}
         ::tacky::core::wire::dispatch {["payment","pay",{"acc":"u@example.com","session":"inv1","proof_type":"lightning-preimage","proof":"abc"},"t8"]}
         ::tacky::core::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
-        ::tacky::core::wire::dispatch {["mam","set_prefs",{"acc":"u@example.com","default":"never","always":[],"never":["s@example.com"]},"t10"]}
         ::tacky::core::wire::dispatch {["linkmeta","preview",{"acc":"u@example.com","url":"https://example.com/"},"t11"]}
         update
         lmap f $::smFrames {
@@ -129,7 +126,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         [list error t2 [sm_reserved "webxdc updates" XEP-0491]] \
         [list error t8 [sm_reserved "payment pay" XEP-0518]] \
         [list error t9 [sm_reserved "payment invoices" XEP-0518]] \
-        [list error t10 [sm_reserved "mam set_prefs" XEP-0441 1.1.6]] \
         [list error t11 "linkmeta preview: link_previews is not always"]]
 
 test stubs-a-send-without-custom-emoji-is-sent-as-before \

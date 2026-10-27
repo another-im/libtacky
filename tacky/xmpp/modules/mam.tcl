@@ -22,11 +22,10 @@ if 0 {
     For DM archives on user's server, omit -to (or pass -with $contactJid).
 
     XEP-0441 Message Archive Management Preferences, version 0.2.0
-    (2020-08-25): a skeleton since 1.1.6, nothing sent. The wire API's
-    `mam prefs` and `mam set_prefs` answer "not implemented: mam prefs
-    (XEP-0441; reserved in the API at 1.1.6)" (reserved.tcl) and send no IQ; the pure procs below
-    build and read the <prefs/> they will exchange with the account's
-    archive, and nothing calls them yet.
+    (2020-08-25), since 1.1.9 (a skeleton in 1.1.6): `mam prefs` asks the
+    account's archive for its rules and `mam set_prefs` replaces them, both
+    answering the MamPrefs the archive holds; the pure procs below build and
+    read the <prefs/> they exchange.
         mamprefs::query                -> the empty <prefs xmlns='urn:xmpp:mam:2'/>
                                           of a get
         mamprefs::node default always never
@@ -414,19 +413,68 @@ snit::type tacky_mam {
     # Callback receives dict: start_id start_timestamp end_id end_timestamp
     # Empty archive: all values are empty strings.
     # IQ error: -onerror, with the server's text or else its condition.
-    # XEP-0441, reserved since 1.1.6 (reserved.tcl): no <prefs/> is asked
-    # for or set, nothing is stored and nothing is advertised.
-    tackymethod prefs {args} {
-        tacky_not_implemented "mam prefs" XEP-0441 1.1.6
+    # XEP-0441 MAM Preferences (since 1.1.9): the account's own archive's
+    # rules, asked (`prefs`) or replaced whole (`set_prefs`) by an IQ to our
+    # bare JID; each answers the MamPrefs the archive then holds. A server
+    # that does not let them be configured answers an error, passed on with
+    # its text. Nothing is kept here: the archive is the only copy.
+    #   prefs -acc A -command cb ?-onerror ecb?
+    #   set_prefs -acc A -default D ?-always {J ..}? ?-never {J ..}? -command cb ?-onerror ecb?
+    method prefs {args} {
+        set opts [dict merge {-command "" -onerror ""} $args]
+        $client iq request -type get -payload [mamprefs::query] \
+            -command [mymethod OnPrefs "" [dict get $opts -command] [dict get $opts -onerror]]
+        return
     }
 
-    tackymethod set_prefs {args} {
-        tacky_not_implemented "mam set_prefs" XEP-0441 1.1.6
+    method set_prefs {args} {
+        set opts [dict merge {-command "" -onerror "" -always {} -never {}} $args]
+        if {![dict exists $opts -default]} { error "mam set_prefs: -default is required" }
+        set lists {}
+        foreach k {-always -never} {
+            set out {}
+            foreach jid [dict get $opts $k] {
+                if {![jid valid $jid] || [jid resource $jid] ne ""} {
+                    error "mam set_prefs: $k takes bare JIDs: $jid"
+                }
+                set b [jid norm $jid]
+                if {$b ni $out} { lappend out $b }
+            }
+            lappend lists $out
+        }
+        lassign $lists always never
+        foreach b $always {
+            if {$b in $never} { error "mam set_prefs: $b is in both -always and -never" }
+        }
+        # mamprefs::node refuses a default that is none of the three.
+        set node [mamprefs::node [dict get $opts -default] $always $never]
+        $client iq request -type set -payload $node \
+            -command [mymethod OnPrefs [dict create default [dict get $opts -default] \
+                always $always never $never] [dict get $opts -command] [dict get $opts -onerror]]
+        return
     }
 
-    # The skeleton's store hook, empty: where an implementation will keep the
-    # archive's answer (for the archive-off privacy switch) and tell the host.
-    method OnPrefs {prefs} {}
+    # The archive's answer to a get or a set: its <prefs/>; a set's result
+    # may be empty (XEP-0441 lets the server echo or not), and then what was
+    # set is what it holds. Only an answer from our own bare JID (or the
+    # server, which the iq layer checks the from of) counts.
+    method OnPrefs {sent command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
+            return
+        }
+        set got ""
+        set node [lindex [xsearch $stanza prefs -ns $::mamprefs::NS] 0]
+        if {$node ne ""} { set got [mamprefs::parse $node] }
+        if {$got eq ""} {
+            if {$sent eq ""} {
+                if {$onerror ne ""} { {*}$onerror "the archive answered no preferences" }
+                return
+            }
+            set got $sent
+        }
+        if {$command ne ""} { {*}$command $got }
+    }
 
     method metadata {args} {
         set defaults [dict create -to "" -command "" -onerror ""]
