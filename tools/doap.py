@@ -9,7 +9,8 @@
 The project block is the XSF template's (xmpp.org's data/doap_template.xml):
 name, descriptions, homepage, bug database, licence, languages, systems and
 the repository. One xmpp:SupportedXep per XEP row of the table, its status
-mapped (DONE and MOSTLY: complete, WIP: partial, TODO: planned), the version
+mapped (DONE and MOSTLY: complete, WIP: partial, TODO: planned, NOT
+SUPPORTED: wontfix), the version
 when the row names one ("version 1.2", "v1.2", or the title followed by a
 number, as in "**OMEMO.** OMEMO 0.3"), and the row's bold title as the note.
 RFC rows, namespaced rows (urn:...) and libtacky's own rows are not XEPs and
@@ -43,6 +44,7 @@ STATUS = {
     'MOSTLY': 'complete',
     'WIP': 'partial',
     'TODO': 'planned',
+    'NOT SUPPORTED': 'wontfix',
 }
 
 _XEP = re.compile(r'^XEP-(\d{4})$')

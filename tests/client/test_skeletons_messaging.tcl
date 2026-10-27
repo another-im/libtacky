@@ -1,8 +1,7 @@
 # The messaging skeletons of 1.1.6: the wire forms of XEP-0511 Link
 # Metadata (linkmeta.tcl), XEP-0466 Ephemeral Messages (ephemeral.tcl),
 # XEP-0377 Spam Reporting (blocking.tcl), XEP-0441 MAM Preferences
-# (mam.tcl), XEP-0514 Emoji Markup (emojimarkup.tcl) and XEP-0518 Payment
-# Required (payment.tcl), as pure procs that nothing calls yet. Each reads
+# (mam.tcl) and XEP-0518 Payment Required (payment.tcl), as pure procs that nothing calls yet. Each reads
 # its specification's own examples (fixtures/messaging-xep/, the version in
 # each file's first line) and what it builds reads back the same. The
 # methods over them are stubs: test_stubs_messaging.tcl.
@@ -179,50 +178,6 @@ test skeleton-mamprefs-refuses-an-unknown-default \
         list [catch {mamprefs::node sometimes {} {}}] \
             [mamprefs::parse [j prefs -ns urn:xmpp:mam:2 -default sometimes]]
     } -result {1 {}}
-
-# --- XEP-0514 Emoji Markup ------------------------------------------------------
-
-test skeleton-emojimarkup-reads-the-specs-examples \
-    {the first example's one emoji and the second's two read as their spans, names and hashes, each matched to its own file} \
-    -body {
-        set one [emojimarkup::parse [sk_fx xep0514-ex1.xml]]
-        set two [emojimarkup::parse [sk_fx xep0514-ex2.xml]]
-        set e [lindex $one 0]
-        list [llength $one] [dict get $e begin] [dict get $e end] [dict get $e name] \
-            [dict get $e hashes] [dict get $e file name] [dict get $e file height] \
-            [lmap x $two {list [dict get $x begin] [dict get $x end] [dict get $x name] [file tail [dict get $x file url]]}]
-    } -result {1 42 43 pondering {sha3-256 ENeyvkxcfv8dmL4HBrF3JU1OX1BfpNV3YbhlEb20ReU=} pondering 64 {{34 44 laughing laughing.png} {69 80 pondering pondering.png}}}
-
-test skeleton-emojimarkup-built-markup-reads-back-the-same \
-    {the markup and the files built from what the second example read cross the wire and read back unchanged} \
-    -body {
-        set m [sk_fx xep0514-ex2.xml]
-        set read [emojimarkup::parse $m]
-        set kids [list [j body -ns jabber:client -body [xsearch $m body -get body]] \
-            [emojimarkup::markup $read]]
-        foreach e $read { lappend kids [emojimarkup::file_sharing [dict get $e file]] }
-        expr {[emojimarkup::parse [sk_wire [sk_msg $kids]]] eq $read}
-    } -result 1
-
-test skeleton-emojimarkup-inserts-at-an-empty-span-and-refuses-a-hashless-one \
-    {start equal to end is an insertion and reads back, with no file matching it; an emoji with no hash is neither built nor read} \
-    -body {
-        set e [dict create begin 5 end 5 name x hashes {sha-256 AAAA}]
-        set back [emojimarkup::parse [sk_wire [sk_msg [list [emojimarkup::markup [list $e]]]]]]
-        set hashless [j markup -ns urn:xmpp:markup:0]
-        set span [j span -ns urn:xmpp:markup:0 -start 0 -end 1]
-        dict lappend span children [j emoji -ns urn:xmpp:markup:emoji:0 -name y]
-        dict lappend hashless children $span
-        list $back [catch {emojimarkup::markup {{begin 0 end 1 name y hashes {}}}}] \
-            [emojimarkup::parse [sk_msg [list $hashless]]]
-    } -result {{{begin 5 end 5 name x hashes {sha-256 AAAA} file {}}} 1 {}}
-
-test skeleton-emojimarkup-is-no-style-to-the-markup-reader \
-    {the message module's XEP-0394 reader makes nothing of an emoji span, so a received custom emoji shows as its fallback text as in 1.1.5} \
-    -body {
-        set m [sk_fx xep0514-ex2.xml]
-        content::parse_markup $m [xsearch $m body -get body] {}
-    } -result {}
 
 # --- XEP-0518 Payment Required ---------------------------------------------------
 

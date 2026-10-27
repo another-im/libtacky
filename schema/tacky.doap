@@ -1155,8 +1155,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0514.html"/>
-        <xmpp:status>planned</xmpp:status>
-        <xmpp:version>0.1.1</xmpp:version>
+        <xmpp:status>wontfix</xmpp:status>
         <xmpp:note>Emoji Markup</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
