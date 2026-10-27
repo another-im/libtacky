@@ -1050,22 +1050,71 @@ impl Keyring {
 
 /// Put the written temporary `tmp` at `path` only if nothing is there yet:
 /// a hard link, which fails on an existing name as a rename does not, and
-/// then the temporary's own name removed. Where the file system has no hard
-/// links (Emscripten's), the name is claimed with an O_EXCL create instead
-/// and the temporary renamed over the claim, which leaves an empty file
-/// rather than a keyring if the process dies between the two.
+/// then the temporary's own name removed. Where hard links are refused
+/// (Emscripten's file system; Android's SELinux policy for app data), see
+/// [`publish_by_claim`].
 fn publish_new(tmp: &Path, path: &Path) -> std::io::Result<()> {
-    match fs::hard_link(tmp, path) {
+    publish_new_with(tmp, path, |a, b| fs::hard_link(a, b), |a, b| fs::rename(a, b))
+}
+
+/// [`publish_new`] with the link and the rename passed in, so a test can
+/// refuse the link and watch the path at the rename.
+fn publish_new_with(
+    tmp: &Path,
+    path: &Path,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    match link(tmp, path) {
         Ok(()) => {
             let _ = fs::remove_file(tmp);
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) => {
-            fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-            fs::rename(tmp, path)
-        }
+        Err(_) => publish_by_claim(tmp, path, rename),
     }
+}
+
+/// How old a claim left by a creator that died may be before the next
+/// creator takes it over. A live creator holds it for one rename.
+const CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The no-hard-link publish: the name is claimed with an O_EXCL side file
+/// `<path>.claim` (the mutual exclusion between two creators), `path` is
+/// checked to be free, the temporary renamed to it (the atomic publish) and
+/// the claim removed. `path` therefore never exists without its whole
+/// content; until 2026-10-27 the claim was an empty file at `path` itself,
+/// and a crash before the rename left an empty keyring beside a new store
+/// (audit 2026-10-27 native L3). A crash now leaves at worst the claim
+/// beside a complete keyring, or beside nothing, where a claim older than
+/// [`CLAIM_STALE`] is taken over.
+fn publish_by_claim(tmp: &Path, path: &Path, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut claim = path.as_os_str().to_owned();
+    claim.push(".claim");
+    let claim = PathBuf::from(claim);
+    let take = || fs::OpenOptions::new().write(true).create_new(true).open(&claim).map(drop);
+    match take() {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if fs::symlink_metadata(path).is_ok() {
+                return Err(e);
+            }
+            let age = fs::symlink_metadata(&claim).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if !age.is_some_and(|a| a >= CLAIM_STALE) {
+                return Err(e);
+            }
+            fs::remove_file(&claim)?;
+            take()?;
+        }
+        Err(e) => return Err(e),
+    }
+    let published = if fs::symlink_metadata(path).is_ok() {
+        Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+    } else {
+        rename(tmp, path)
+    };
+    let _ = fs::remove_file(&claim);
+    published
 }
 
 /// Sync the directory holding `path`, so a rename into it is durable. Best
@@ -2177,6 +2226,85 @@ mod tests {
             k.unwrap(&Secret::key([3u8; 32])).unwrap_err(),
             KeyringError::Format("device slot wraps a key of the wrong size".into())
         );
+        let _ = fs::remove_file(&path);
+    }
+
+    // ---- the no-hard-link publish (audit 2026-10-27 native L3) ----------
+
+    fn refuse_link(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
+    fn claim_of(path: &Path) -> PathBuf {
+        let mut c = path.as_os_str().to_owned();
+        c.push(".claim");
+        PathBuf::from(c)
+    }
+
+    #[test]
+    fn without_hard_links_the_path_never_holds_an_empty_keyring() {
+        let path = temp("nolink");
+        let tmp = path.with_extension("keys.tmp.nolink");
+        fs::write(&tmp, b"{\"whole\": true}").unwrap();
+        let _ = fs::remove_file(claim_of(&path));
+        // The rename is the last step: at that instant nothing may be at
+        // the path, neither the keyring nor an empty stand-in for it. A
+        // kill there (the rename failing stands in for it) leaves no file.
+        let killed = publish_new_with(&tmp, &path, refuse_link, |_, p| {
+            assert!(fs::symlink_metadata(p).is_err(), "something at {} before the rename", p.display());
+            Err(std::io::Error::other("killed"))
+        });
+        assert!(killed.is_err());
+        assert!(fs::symlink_metadata(&path).is_err(), "a kill before the rename leaves no keyring file at all");
+        assert!(!claim_of(&path).exists(), "the claim is given back on failure");
+
+        publish_new_with(&tmp, &path, refuse_link, |a, b| {
+            assert!(fs::symlink_metadata(b).is_err());
+            fs::rename(a, b)
+        })
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{\"whole\": true}");
+        assert!(!tmp.exists() && !claim_of(&path).exists());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn without_hard_links_an_existing_keyring_or_a_live_claim_is_refused() {
+        let path = temp("nolink-exists");
+        let tmp = path.with_extension("keys.tmp.exists");
+        let claim = claim_of(&path);
+        let _ = fs::remove_file(&claim);
+        fs::write(&tmp, b"new").unwrap();
+        fs::write(&path, b"old").unwrap();
+        let e = publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"old", "never replaced");
+        assert!(!claim.exists());
+        fs::remove_file(&path).unwrap();
+
+        // Another creator holds the claim: refused, its claim left alone.
+        fs::write(&claim, b"").unwrap();
+        let e = publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(claim.exists() && !path.exists());
+
+        // A claim a dead creator left long ago is taken over.
+        let old = std::time::SystemTime::now() - CLAIM_STALE - std::time::Duration::from_secs(5);
+        fs::OpenOptions::new().write(true).open(&claim).unwrap().set_modified(old).unwrap();
+        publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!claim.exists());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_fresh_keyring_is_written_whole_when_hard_links_work() {
+        let path = temp("link");
+        let tmp = path.with_extension("keys.tmp.link");
+        fs::write(&tmp, b"whole").unwrap();
+        publish_new_with(&tmp, &path, |a, b| fs::hard_link(a, b), |_, _| panic!("no rename on the link path")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"whole");
+        assert!(!tmp.exists());
         let _ = fs::remove_file(&path);
     }
 }
