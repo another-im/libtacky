@@ -980,6 +980,31 @@
         "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text."}
       }
     },
+    "MixChannel": {
+      "doc": "A XEP-0369 MIX channel: its information node and, for one the account is in, our place in it. Reserved at 1.1.6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "contact": {"type": "list<jid>", "doc": "The JIDs its information node names as contacts."},
+        "description": {"type": "string", "doc": "Its description, '' when none."},
+        "jid": {"type": "jid", "required": true, "doc": "The channel's bare JID."},
+        "name": {"type": "string", "doc": "Its name, '' when none."},
+        "nick": {"type": "string", "doc": "Our nick in it, '' when none."},
+        "nodes": {"type": "list<string>", "doc": "The nodes we are subscribed to (urn:xmpp:mix:nodes:*)."},
+        "participant_id": {"type": "string", "doc": "Our stable participant id in it (the roster's annotation, the join's answer), '' for a channel we are not in."}
+      }
+    },
+    "MixParticipant": {
+      "doc": "One participant of a XEP-0369 MIX channel (an item of its participants node). Reserved at 1.1.6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "available": {"type": "bool", "doc": "Whether a client of theirs is online in the channel (XEP-0403), where the channel shares presence."},
+        "id": {"type": "string", "required": true, "doc": "The stable participant id (the item's id)."},
+        "jid": {"type": "jid", "doc": "Their real bare JID, absent in a channel that hides it (XEP-0404)."},
+        "nick": {"type": "string", "doc": "Their nick, '' when none."}
+      }
+    },
     "Mood": {
       "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list, <Changed>); a mood past its expiry is none.",
       "kind": "object",
@@ -6454,6 +6479,269 @@
             "jid": {"type": "jid", "required": true, "doc": "Whose post it was."}
           },
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
+    "mix": {
+      "doc": "The MIX family of channels (XEP-0369 MIX-CORE, XEP-0403 MIX-PRESENCE, XEP-0405 MIX-PAM, XEP-0406 MIX-ADMIN, XEP-0407 MIX-MISC, with XEP-0404 MIX-ANON and XEP-0408 MIX-MUC interop): group chats as channels of pubsub nodes, joined through the account's own server and kept in its roster. A skeleton since 1.1.6, not implemented: every method answers \"not implemented: mix <method> (XEP-NNNN; reserved in the API at 1.1.6)\", nothing is sent and no disco feature (no urn:xmpp:mix:core:1 or urn:xmpp:mix:pam:2) is advertised.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/mix.tcl"],
+      "methods": {
+        "access": {
+          "kind": "request",
+          "doc": "The JIDs (users or whole domains) on a channel's allowed or banned node.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "list": {"type": "string", "required": true, "doc": "`allowed` or `banned`."}
+          },
+          "reply": "list<string>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix access (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "config": {
+          "kind": "request",
+          "doc": "A channel's configuration form (XEP-0406 config node), for its owners and administrators.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
+          },
+          "reply": "DataForm",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix config (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "create": {
+          "kind": "request",
+          "doc": "Create a channel on a MIX service, the account its owner (XEP-0369 <create/>). Answers the new channel's bare JID; without -channel the service names an ad-hoc one.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "string", "required": false, "doc": "The channel's local name; the service picks one when left out."},
+            "service": {"type": "jid", "required": true, "doc": "The MIX service's JID (a disco#info identity conference/mix)."}
+          },
+          "reply": "jid",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix create (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "describe": {
+          "kind": "request",
+          "doc": "The Tcl name behind `mix info`.",
+          "since": "1.1.6",
+          "internal": true,
+          "args": {},
+          "reply": "string"
+        },
+        "destroy": {
+          "kind": "request",
+          "doc": "Destroy a channel the account owns (XEP-0369 <destroy/> to its service).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix destroy (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "destroy_channel": {
+          "kind": "request",
+          "doc": "The Tcl name behind `mix destroy`.",
+          "since": "1.1.6",
+          "internal": true,
+          "args": {},
+          "reply": "string"
+        },
+        "info": {
+          "kind": "request",
+          "doc": "A channel's information node (name, description, contacts) and, for a channel of ours, our nick and participant id.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
+          },
+          "reply": "MixChannel",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix info (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "Invite a user to a channel: the channel is asked for an invitation (XEP-0407 <invite/>) and it is sent to the invitee in a message.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "invitee": {"type": "jid", "required": true, "doc": "The invitee's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix invite (XEP-0407; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "join": {
+          "kind": "request",
+          "doc": "Join a channel through the account's own server (XEP-0405 <client-join/>), subscribing to its messages, participants and information nodes and, with -presence, its presence node (XEP-0403); the server adds it to the roster. Answers the channel as joined, with our participant id.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "nick": {"type": "string", "required": false, "doc": "The nick to take in it; the channel's own choice or none when left out."},
+            "presence": {"type": "bool", "required": false, "doc": "Whether to share our presence with the channel and follow its participants' (XEP-0403); 1 when left out."}
+          },
+          "reply": "MixChannel",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix join (XEP-0405; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "leave": {
+          "kind": "request",
+          "doc": "Leave a channel through the account's own server (XEP-0405 <client-leave/>), which takes it off the roster.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix leave (XEP-0405; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "list": {
+          "kind": "request",
+          "doc": "The MIX channels the account is a participant of, as its server's roster marks them (XEP-0405 roster annotation, each with our participant id).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<MixChannel>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix list (XEP-0405; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "messages": {
+          "kind": "request",
+          "doc": "A channel's history from its MAM archive, newest page first.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this archive id (the oldest the previous page answered); the newest page when left out."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "max": {"type": "int", "required": false, "doc": "At most this many; 50 when left out."}
+          },
+          "reply": "list<Message>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix messages (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "participants": {
+          "kind": "request",
+          "doc": "A channel's participants node: each participant's stable id, nick and real JID (absent in a channel that hides JIDs, XEP-0404), with presence where the channel shares it (XEP-0403).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."}
+          },
+          "reply": "list<MixParticipant>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix participants (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "register_nick": {
+          "kind": "request",
+          "doc": "Register a nick with a MIX service for every channel on it (XEP-0407 <register/>, where the service advertises urn:xmpp:mix:misc:0#nick-register); a nick taken is refused.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "nick": {"type": "string", "required": true, "doc": "The nick."},
+            "service": {"type": "jid", "required": true, "doc": "The MIX service's JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix register_nick (XEP-0407; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "retract": {
+          "kind": "request",
+          "doc": "Retract one of our messages in a channel (XEP-0407 <retract/>).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "id": {"type": "string", "required": true, "doc": "The message's id in the channel (its stanza id)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix retract (XEP-0407; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "set_access": {
+          "kind": "request",
+          "doc": "Put a JID on, or take it off, a channel's allowed or banned node.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "add": {"type": "bool", "required": false, "doc": "1 (the default) to add it, 0 to remove it."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "jid": {"type": "string", "required": true, "doc": "A bare JID or a domain."},
+            "list": {"type": "string", "required": true, "doc": "`allowed` or `banned`."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix set_access (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "set_config": {
+          "kind": "request",
+          "doc": "Submit a channel's configuration form (published to its config node).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "form": {"type": "dict", "required": true, "doc": "A data form, as the form helpers encode it (config's answer, filled)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix set_config (XEP-0406; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "set_nick": {
+          "kind": "request",
+          "doc": "Set our nick in a channel (XEP-0369 <setnick/>); \"\" asks the channel to assign one. Answers the nick the channel took.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID (local@mix-service)."},
+            "nick": {"type": "string", "required": true, "doc": "The nick, \"\" for the channel's choice."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: mix set_nick (XEP-0369; reserved in the API at 1.1.6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "The account's channels changed (joined, left, or one's information); mix list has the new state.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
+          },
+          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Invited": {
+          "doc": "A contact sent the account an invitation to a channel (XEP-0407 <invitation/>).",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID."},
+            "inviter": {"type": "jid", "required": true, "doc": "Who invited us, as the invitation names them."},
+            "text": {"type": "string", "doc": "The message's body, '' when none."},
+            "token": {"type": "string", "required": true, "doc": "The invitation's token, which a join presents."}
+          },
+          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "ParticipantsChanged": {
+          "doc": "A channel's participants node changed; mix participants has the new list.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID."}
+          },
+          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "PresenceChanged": {
+          "doc": "A participant's presence in a channel changed (XEP-0403).",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "available": {"type": "bool", "required": true, "doc": "Whether that client is online."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID."},
+            "jid": {"type": "string", "doc": "The participant's real full JID, '' in a channel that hides it."},
+            "nick": {"type": "string", "doc": "The participant's nick, '' when none."},
+            "participant": {"type": "string", "required": true, "doc": "The participant's stable id."},
+            "resource": {"type": "string", "doc": "The client's resource behind the participant's proxy JID."},
+            "show": {"type": "string", "doc": "Its <show/>, '' for plain available."},
+            "status": {"type": "string", "doc": "Its <status/> text, '' when none."}
+          },
+          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }
       }
     },

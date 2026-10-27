@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto payment microblog schedule
+        stickers stories spaces otr mtproto payment microblog schedule mix
     }
     variable _modules $mods
     foreach mod $mods {
@@ -55,6 +55,9 @@ snit::type tacky_client {
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
     # `storage info`.
     delegate method {disco info} to disco as describe
+    # The same for `mix info` and `mix destroy` (snit's `destroy` too).
+    delegate method {mix info} to mix as describe
+    delegate method {mix destroy} to mix as destroy_channel
     # `gateway resolve` is the search module's: it knows the gateways the
     # domain's disco walk found (search.tcl). `gateway` is no module of the
     # client.

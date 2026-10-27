@@ -255,6 +255,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         tag_match   {}
         space       {rooms list}
         socks5_proxy {port int}
+        mix_channel {contact list nodes list}
+        mix_participant {available bool}
         invoice     {expires int options {list payment_option}}
         payment_option {}
         receipt     {settled int}
@@ -367,6 +369,13 @@ snit::type ::tacky::core::wire::jsonify_type {
         spaces/list             {list space}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
+        mix/list                {list mix_channel}
+        mix/join                mix_channel
+        mix/info                mix_channel
+        mix/participants        {list mix_participant}
+        mix/messages            {list message}
+        mix/config              form
+        mix/access              list
         payment/invoices        {list invoice}
         payment/get_invoice     invoice
         microblog/posts         {list microblog_post}
@@ -613,6 +622,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustSynced>        {dict {device_ids {list int}}}
 
         audio/<Volume>          {dict {volume double}}
+        mix/<PresenceChanged>   {dict {available bool}}
         calls/<Incoming>        {dict {video bool}}
         calls/<Ended>           {dict {duration_ms int video bool}}
         calls/<Failed>          {dict {duration_ms int video bool}}

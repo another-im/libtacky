@@ -124,6 +124,10 @@ namespace eval ::tacky::core::wire {
         microblog {
             comment comments posts publish retract subscribe unsubscribe
         }
+        mix {
+            access config create destroy info invite join leave list messages
+            participants register_nick retract set_access set_config set_nick
+        }
         mood {
             clear get list set
         }
@@ -451,6 +455,22 @@ namespace eval ::tacky::core::wire {
         microblog/retract {acc id}
         microblog/subscribe {acc jid}
         microblog/unsubscribe {acc jid}
+        mix/access {acc channel list}
+        mix/config {acc channel}
+        mix/create {acc service}
+        mix/destroy {acc channel}
+        mix/info {acc channel}
+        mix/invite {acc channel invitee}
+        mix/join {acc channel}
+        mix/leave {acc channel}
+        mix/list {acc}
+        mix/messages {acc channel}
+        mix/participants {acc channel}
+        mix/register_nick {acc nick service}
+        mix/retract {acc channel id}
+        mix/set_access {acc channel jid list}
+        mix/set_config {acc channel form}
+        mix/set_nick {acc channel nick}
         mood/clear {acc}
         mood/get {acc jid}
         mood/list {acc}
@@ -768,6 +788,10 @@ namespace eval ::tacky::core::wire {
         microblog/comments {max int}
         microblog/posts {max int}
         microblog/publish {categories list comments bool links list}
+        mix/join {presence bool}
+        mix/messages {max int}
+        mix/set_access {add bool}
+        mix/set_config {form dict}
         mood/set {expires int}
         mtproto/set_ttl {seconds int}
         muc/accept_invite {timestamp int}
