@@ -60,7 +60,7 @@ SilentEl`):
 Sender:
 
 - Every send of the `message` module (`send`, `send_file`, `send_album`,
-  `send_location`, `send_contact`, `send_dice`), `polls send` and
+  `send_location`, `send_contact`), `polls send` and
   `stickers send` take `silent: bool`.
   The row records it (`chat_message.silent`), and a retry of the row sends
   it again.
