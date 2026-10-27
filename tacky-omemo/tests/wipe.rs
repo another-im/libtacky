@@ -85,7 +85,7 @@ unsafe fn look(ptr: *mut u8, size: usize) {
     LOOKING.fetch_add(1, Ordering::SeqCst);
     if ARMED.load(Ordering::SeqCst) {
         // SAFETY: armed, so the watch is not being written (see Watch).
-        let keys = unsafe { &(*WATCH.0.get())[..WATCH_LEN.load(Ordering::SeqCst)] };
+        let keys = unsafe { &(&*WATCH.0.get())[..WATCH_LEN.load(Ordering::SeqCst)] };
         // SAFETY: by this function's contract.
         let block = unsafe { std::slice::from_raw_parts(ptr, size) };
         for key in keys {
@@ -113,7 +113,7 @@ fn found_while(secrets: &[Key], run: impl FnOnce()) -> usize {
         std::hint::spin_loop();
     }
     // SAFETY: disarmed and no look under way: nothing reads the watch.
-    unsafe { (*WATCH.0.get())[..secrets.len()].copy_from_slice(secrets) };
+    unsafe { (&mut *WATCH.0.get())[..secrets.len()].copy_from_slice(secrets) };
     WATCH_LEN.store(secrets.len(), Ordering::SeqCst);
     FOUND.store(0, Ordering::SeqCst);
     ARMED.store(true, Ordering::SeqCst);

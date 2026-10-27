@@ -1271,7 +1271,8 @@ test-tacky: another-tacky stream-relay
 ##   Cargo workspace member), with -C instrument-coverage (cargo's own target
 ##   tree under COV_DIR), merged with llvm-profdata and summarised by
 ##   llvm-cov export over every crate's test binaries; the image has
-##   llvm-19, which is rustc 1.85's LLVM, and no cargo-llvm-cov. Measures
+##   the toolchain's own llvm-tools (ANOTHER_IM_RUST_LLVM_BIN, rustc's LLVM;
+##   llvm-19 where it is not set) and no cargo-llvm-cov. Measures
 ##   tacky-crypto and tacky-omemo too now, not only the keyring and the core.
 ## coverage-c: core, crypto,
 ##   and omemo rebuilt -O0 --coverage into COV_DIR/ext, their own
@@ -1282,8 +1283,11 @@ test-tacky: another-tacky stream-relay
 ##   instrumenter is not in the image
 COV_DIR       ?= $(TACKY_DIR)/_build/cov
 override COV_DIR := $(abspath $(COV_DIR))
-LLVM_PROFDATA ?= $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata)
-LLVM_COV      ?= $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov)
+# The profiles are written by rustc's LLVM, so its own tools read them: the
+# image's rustup llvm-tools (ANOTHER_IM_RUST_LLVM_BIN), else llvm-19's, else
+# whatever is on PATH.
+LLVM_PROFDATA ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-profdata) $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata))
+LLVM_COV      ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-cov) $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov))
 GCOV          ?= gcov
 COV_EXTS      := core crypto omemo
 

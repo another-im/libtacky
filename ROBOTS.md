@@ -982,12 +982,15 @@ them. Line numbers drift.
   refreshes the index entries the yanked check reads). docker/gate.sh runs it before the lanes
   (`GATE_AUDIT=0` leaves it out). An `audit.toml` entry needs id, reason and
   date. Since 2026-10-27 it passes: rustls 0.23.46, rustls-webpki 0.103.16,
-  webpki-roots 1.0.10 and tokio 1.53.3 taken; three advisories allowed in
-  audit.toml because their fixes need a newer Rust than the 1.85 floor
-  (Debian's rustc in the image): time -0009 (0.3.47 needs 1.88; dev-only via
-  rcgen), hickory-proto -0119 (0.26 needs 1.88; encoder-side, our resolver
-  only encodes its own query) and crypto-bigint -0387 (0.7.9 needs 1.87; the
-  fixed leaks are 0.7-line code). Raising the floor retires all three. libtacky's own C is built with `_FORTIFY_SOURCE=2` and
+  webpki-roots 1.0.10 and tokio 1.53.3 taken. Since 1.2.0 (the Rust bump:
+  image Rust 1.99.1 from rustup, crates' rust-version 1.88, every lock file
+  `cargo update`d) time is 0.3.55 and its -0009 is gone; two advisories stay
+  allowed in audit.toml because their fixes are no mechanical lift:
+  hickory-proto -0119 (0.26: an async-only resolver, and system-config
+  reading Android's DNS over JNI and Apple's over SystemConfiguration;
+  encoder-side, our resolver only encodes its own query) and crypto-bigint
+  -0387 (0.7.10: a new API over rand_core 0.10, with the RustCrypto 0.11
+  generation; the fixed leaks are 0.7-line code). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
   `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds
   and the wasm and MinGW targets are not.
 
