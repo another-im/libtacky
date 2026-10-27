@@ -902,6 +902,32 @@ snit::type tacky_stickers {
             -silent [dict getdef $args -silent 0] -at [dict getdef $args -at ""]
     }
 
+    # A sticker of a held pack as a XEP-0514 custom emoji (message send
+    # -custom_emoji's pack_id and sticker_id): {name N hashes {ALGO B64 ..}
+    # url U media_type M size S width W height H}, every hash the pack's
+    # item states. An error for no such pack or sticker, or one with no
+    # source to send.
+    method EmojiOf {packId stickerId} {
+        set db [$self Db]
+        set acc [$client account_id]
+        set row [$db eval {SELECT mime, name, size, width, height, urls FROM sticker
+                           WHERE account_id = $acc AND pack_id = $packId AND id = $stickerId
+                           ORDER BY position LIMIT 1}]
+        if {![$self Has $packId] || [llength $row] == 0} {
+            error "custom emoji: no sticker \"$stickerId\" in a pack \"$packId\""
+        }
+        lassign $row mime name size width height urls
+        set url [lindex $urls 0]
+        if {$url eq ""} { error "custom emoji: the sticker \"$stickerId\" has no source to send" }
+        set item [$self ItemOf $packId $stickerId]
+        set hashes {}
+        foreach pair [hash_nodes [lindex [xsearch $item file -ns $NS_META] 0]] {
+            lappend hashes {*}$pair
+        }
+        dict create name $name hashes $hashes url $url media_type $mime \
+            size $size width $width height $height
+    }
+
     # -- the account's own node ----------------------------------------------
 
     method OnReady {args} {

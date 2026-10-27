@@ -2,9 +2,10 @@
 # implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
 # (XEP-0466), WebXDC (XEP-0491) and XEP-0518
 # Payment Required (module payment); since 1.1.6 XEP-0441 MAM preferences
-# (mam prefs, set_prefs) and XEP-0514 custom emoji (message send -custom_emoji), whose wire forms
+# (mam prefs, set_prefs), whose wire forms
 # test_skeletons_messaging.tcl reads. (XEP-0377's blocking report is live
-# since 1.1.9: test_blocking.tcl.) Each such method answers one error and
+# since 1.1.9: test_blocking.tcl; XEP-0514's custom emoji too:
+# test_custom_emoji.tcl.) Each such method answers one error and
 # does nothing else. (Contact cards and polls, reserved here once, are live
 # since 1.1.5: test_content.tcl; XEP-0511 link previews, reserved here at
 # first, are live since 1.1.6: test_linkmeta.tcl, and here only a preview
@@ -37,8 +38,7 @@ set ::sm_calls [list \
     {payment pay} {-session inv1 -proof_type lightning-preimage -proof abc} [sm_reserved "payment pay" XEP-0518] \
     {payment dismiss} {-session inv1} [sm_reserved "payment dismiss" XEP-0518] \
     {mam prefs} {} [sm_reserved "mam prefs" XEP-0441 1.1.6] \
-    {mam set_prefs} {-default never -always {alice@example.com} -never {}} [sm_reserved "mam set_prefs" XEP-0441 1.1.6] \
-    {message send} {-chat alice@example.com -body {hi :party:} -custom_emoji {{begin 3 end 10 name party algo sha-256 hash AAAA}}} [sm_reserved "message send -custom_emoji" XEP-0514 1.1.6]]
+    {mam set_prefs} {-default never -always {alice@example.com} -never {}} [sm_reserved "mam set_prefs" XEP-0441 1.1.6]]
 
 proc sm_latest {jid} {
     dict get [$::_client message messagestore get latest $jid] messages
@@ -53,7 +53,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {12 {}}
+    } -result {11 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -65,7 +65,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {12 1}
+    } -result {11 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -84,13 +84,13 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, custom emoji (XEP-0514), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
+    {our disco features name none of the reserved protocols: ephemeral (custom emoji, XEP-0514, are implemented since 1.1.9), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*ephemeral* *mmn* *link-metadata* *ogp.me*
                          *rdf-syntax* *reporting* *webxdc* *otr* *bytestreams*
-                         *payment* *markup:emoji*} {
+                         *payment*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
         }
@@ -118,7 +118,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         ::tacky::core::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
         ::tacky::core::wire::dispatch {["mam","set_prefs",{"acc":"u@example.com","default":"never","always":[],"never":["s@example.com"]},"t10"]}
         ::tacky::core::wire::dispatch {["linkmeta","preview",{"acc":"u@example.com","url":"https://example.com/"},"t11"]}
-        ::tacky::core::wire::dispatch {["message","send",{"acc":"u@example.com","chat":"a@example.com","body":"x","custom_emoji":[{"begin":0,"end":1,"algo":"sha-256","hash":"AAAA"}]},"t12"]}
         update
         lmap f $::smFrames {
             set d [::tacky::core::json::parse $f]
@@ -131,8 +130,7 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         [list error t8 [sm_reserved "payment pay" XEP-0518]] \
         [list error t9 [sm_reserved "payment invoices" XEP-0518]] \
         [list error t10 [sm_reserved "mam set_prefs" XEP-0441 1.1.6]] \
-        [list error t11 "linkmeta preview: link_previews is not always"] \
-        [list error t12 [sm_reserved "message send -custom_emoji" XEP-0514 1.1.6]]]
+        [list error t11 "linkmeta preview: link_previews is not always"]]
 
 test stubs-a-send-without-custom-emoji-is-sent-as-before \
     {message send with an empty -custom_emoji, the 1.1.5 call, stores its row and writes its stanza as a send without it does} \
