@@ -368,6 +368,51 @@
         "rgb": {"type": "list<int>"}
       }
     },
+    "ConferenceEndpoint": {
+      "doc": "A device of a user on a mixed call (RFC 4575 <endpoint/>). Reserved since 1.1.6.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "display": {"type": "string", "doc": "Its name, '' when none."},
+        "entity": {"type": "string", "required": true, "doc": "The device's URI."},
+        "media": {"type": "list<ConferenceMedia>", "doc": "What it sends."},
+        "status": {"type": "string", "doc": "connected, disconnected, on-hold, muted-via-focus, pending, alerting, dialing-in, dialing-out or disconnecting (RFC 4575 §5.6.3)."}
+      }
+    },
+    "ConferenceInfo": {
+      "doc": "A call's conference as its mixer describes it (XEP-0298 Coin over RFC 4575 conference-info). Reserved since 1.1.6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "entity": {"type": "string", "doc": "The conference's URI as the mixer names it."},
+        "focus": {"type": "bool", "required": true, "doc": "Whether the peer said it mixes the call (<conference-info xmlns='urn:xmpp:coin:1' isfocus='true'/>)."},
+        "subject": {"type": "string", "doc": "The conference's subject, '' when none."},
+        "user_count": {"type": "int", "doc": "How many users the mixer says are on the call, which may be more than it lists."},
+        "users": {"type": "list<ConferenceUser>", "required": true, "doc": "The users listed."},
+        "version": {"type": "int", "doc": "The version of the last document merged."}
+      }
+    },
+    "ConferenceMedia": {
+      "doc": "A stream an endpoint sends on a mixed call (RFC 4575 <media/>). Reserved since 1.1.6.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "display": {"type": "string", "doc": "Its label for people, '' when none."},
+        "id": {"type": "string", "required": true, "doc": "The media's id within its endpoint."},
+        "status": {"type": "string", "doc": "sendrecv, sendonly, recvonly or inactive, '' when not said."},
+        "type": {"type": "string", "doc": "audio, video, text or message."}
+      }
+    },
+    "ConferenceUser": {
+      "doc": "A user on a mixed call (RFC 4575 <user/>). Reserved since 1.1.6.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "display": {"type": "string", "doc": "The name the mixer gives, '' when none."},
+        "endpoints": {"type": "list<ConferenceEndpoint>", "required": true, "doc": "The user's devices on the call."},
+        "entity": {"type": "string", "required": true, "doc": "The user's URI as the mixer wrote it (xmpp:, sip:, ...); not verified."}
+      }
+    },
     "ConnState": {
       "doc": "A session's state, as `conn <State>` reports it (connection.tcl).",
       "kind": "enum",
@@ -823,6 +868,17 @@
         "fallback": {"type": "bool", "required": true, "doc": "Always 0: one native backend per build, and a backend that will not open leaves media unavailable, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it."},
         "reason": {"type": "string", "required": true, "doc": "Why the backend would not initialise, \"\" when it did."},
         "requested": {"type": "string", "required": true, "doc": "The backend -media-backend named: webrtc, datachannel, host, remote or auto (whichever of webrtc and datachannel this build carries; `backend` says which opened). The old names (its first name, another-rtc and rtc) are reported as datachannel, which they are read as."}
+      }
+    },
+    "Meeting": {
+      "doc": "An HTTP online meeting (XEP-0483): its service type and the URLs to join and to create it. Reserved since 1.1.6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "desc": {"type": "string", "doc": "Its description, '' when none."},
+        "initiate_url": {"type": "string", "doc": "What the requester opens first to create and configure it (<initiate><url/>), '' when the server created it already."},
+        "type": {"type": "string", "required": true, "doc": "The meeting service's type (jitsi, galene, ...)."},
+        "url": {"type": "string", "required": true, "doc": "What invitees open to join (the invitation's <external uri/>)."}
       }
     },
     "Mention": {
@@ -3128,6 +3184,17 @@
           },
           "reply": "string"
         },
+        "conference_info": {
+          "kind": "request",
+          "doc": "The conference information a call's mixer last sent (XEP-0298 Coin, RFC 4575): who is on the call through the peer and what each sends. Empty `users` when the peer does not mix the call.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
+          },
+          "reply": "ConferenceInfo",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: calls conference_info (XEP-0298; reserved in the API at 1.1.6)\" and sends nothing."
+        },
         "data_low": {
           "kind": "request",
           "doc": "The page's data channel drained below its low-water mark (the remote media backend).",
@@ -3347,6 +3414,17 @@
             "sid": {"type": "string"},
             "since": {"type": "timestamp_us", "doc": "When the call first connected, in microseconds since the epoch: the same across an ICE restart, so a call timer runs from the start. Since 1.0.0-rc5."}
           }
+        },
+        "ConferenceInfo": {
+          "doc": "The peer of a call announced itself a mixer, or sent new conference information (XEP-0298); the whole merged state.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "info": {"type": "ConferenceInfo", "required": true, "doc": "The conference as it now stands."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
+          },
+          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         },
         "Encryption": {
           "doc": "A call's encryption was established.",
@@ -5708,6 +5786,135 @@
         }
       }
     },
+    "meetings": {
+      "doc": "XEP-0483 HTTP Online Meetings: a meeting on a web service (Jitsi, Galene, ...) requested from the account's server, and XEP-0482 invitations to it. Reserved since 1.1.6, not implemented: every method answers \"not implemented: meetings <method> (XEP-0483; reserved in the API at 1.1.6)\", nothing is sent and no disco feature is advertised. Joining a meeting is the host's: it opens the URL.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/meetings.tcl"],
+      "methods": {
+        "accept": {
+          "kind": "request",
+          "doc": "Accept an invitation; the host then opens the meeting's URL.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id (<Invited>'s id, or what invite answered)."},
+            "jid": {"type": "jid", "required": true, "doc": "The other side of the invitation: who it went to (retract) or who sent it."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings accept (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "create": {
+          "kind": "request",
+          "doc": "Ask the server to set up an online meeting of a type it offers. Answers the Meeting; open its initiate_url first when it has one.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "desc": {"type": "string", "required": false, "doc": "A description for people."},
+            "id": {"type": "string", "required": false, "doc": "The meeting's name to ask for; the server picks one when left out (and refuses one in use)."},
+            "type": {"type": "string", "required": true, "doc": "One of services' types."}
+          },
+          "reply": "Meeting",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings create (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "Invite a contact or a room to a meeting: an XEP-0482 invitation with the meeting's URL, and a body and OOB link for clients without it. Answers the invitation's message id.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "desc": {"type": "string", "required": false, "doc": "Its description."},
+            "jid": {"type": "jid", "required": true, "doc": "Who to invite: a bare JID, or a room."},
+            "type": {"type": "string", "required": true, "doc": "The meeting's type (Meeting.type)."},
+            "url": {"type": "string", "required": true, "doc": "The meeting's URL (Meeting.url)."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings invite (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "leave": {
+          "kind": "request",
+          "doc": "Tell the inviter the account left the meeting.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id (<Invited>'s id, or what invite answered)."},
+            "jid": {"type": "jid", "required": true, "doc": "The other side of the invitation: who it went to (retract) or who sent it."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings leave (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "reject": {
+          "kind": "request",
+          "doc": "Decline an invitation.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id (<Invited>'s id, or what invite answered)."},
+            "jid": {"type": "jid", "required": true, "doc": "The other side of the invitation: who it went to (retract) or who sent it."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings reject (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "retract": {
+          "kind": "request",
+          "doc": "Withdraw an invitation the account sent.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id (<Invited>'s id, or what invite answered)."},
+            "jid": {"type": "jid", "required": true, "doc": "The other side of the invitation: who it went to (retract) or who sent it."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings retract (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        },
+        "services": {
+          "kind": "request",
+          "doc": "The meeting service types the account's server offers to create meetings with (its disco#info: urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#<type> each); empty when it offers none.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<string>",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: meetings services (XEP-0483; reserved in the API at 1.1.6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "Answered": {
+          "doc": "An invitee answered an invitation the account sent: accepted, rejected or left the meeting.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "answer": {"type": "string", "required": true, "doc": "accept, reject or left."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id."},
+            "jid": {"type": "jid", "required": true, "doc": "Who answered."}
+          },
+          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Invited": {
+          "doc": "Someone invited the account to an online meeting.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id, what accept, reject and leave take."},
+            "jid": {"type": "jid", "required": true, "doc": "Who invited (a bare JID, or the room it came through)."},
+            "meeting": {"type": "Meeting", "required": true, "doc": "The meeting."}
+          },
+          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Retracted": {
+          "doc": "An invitation to the account was withdrawn by its sender.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's message id."},
+            "jid": {"type": "jid", "required": true, "doc": "Who withdrew it."}
+          },
+          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
     "message": {
       "doc": "Messages: history and paging, sending, edits, reactions, retractions, receipts, read markers, search, threads and uploads.",
       "scope": "account",
@@ -6495,6 +6702,19 @@
           },
           "reply": "string",
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog retract (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "retract_comment": {
+          "kind": "request",
+          "doc": "Retract one of the account's own comments from a post's comments node.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "comment": {"type": "string", "required": true, "doc": "The comment's item id (MicroblogPost.id of the comment)."},
+            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "jid": {"type": "jid", "required": true, "doc": "The post's author (MicroblogPost.jid of the post)."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: microblog retract_comment (XEP-0277; reserved in the API at 1.1.6)\" and sends nothing."
         },
         "subscribe": {
           "kind": "request",
@@ -10394,6 +10614,17 @@
             "story": {"type": "Story", "required": true, "doc": "The story."}
           },
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Retracted": {
+          "doc": "A story was retracted by its publisher or expired; a host drops it.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose story it was."}
+          },
+          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }
       }
     },
@@ -10760,7 +10991,20 @@
             "path": {"type": "string", "required": true, "doc": "The .xdc file on disk."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc send_app (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the app message's id, the instance's app_id."
+          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc send_app (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the instance's app_id: the widget message's <thread/> (XEP-0491 names an instance by its thread)."
+        },
+        "send_realtime": {
+          "kind": "request",
+          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 §5): a headline message with no-store, never archived or stored.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "app_id": {"type": "string", "required": true, "doc": "The instance."},
+            "data": {"type": "base64", "required": true, "doc": "The bytes the app sends."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+          },
+          "reply": "string",
+          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: webxdc send_realtime (XEP-0491; reserved in the API at 1.1.6)\" and sends nothing."
         },
         "send_update": {
           "kind": "request",
@@ -10790,6 +11034,19 @@
         }
       },
       "events": {
+        "Realtime": {
+          "doc": "Realtime data of an app instance arrived from a peer online now; it is not stored.",
+          "since": "1.1.6",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "app_id": {"type": "string", "required": true, "doc": "The instance."},
+            "data": {"type": "base64", "required": true, "doc": "The bytes."},
+            "from": {"type": "string", "required": true, "doc": "Who sent it: a contact's bare JID, or a room occupant's occupant id (XEP-0421)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID."}
+          },
+          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
         "Update": {
           "doc": "A state update of an app instance arrived (or ours was stored); fetch it with `webxdc updates`.",
           "since": "1.0.0-beta2",

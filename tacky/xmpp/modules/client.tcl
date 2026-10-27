@@ -11,6 +11,7 @@ snit::type tacky_client {
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
         stickers stories spaces otr mtproto payment microblog schedule mix linkmeta
+        meetings
     }
     variable _modules $mods
     foreach mod $mods {

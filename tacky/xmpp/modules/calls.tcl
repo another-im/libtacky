@@ -18,6 +18,11 @@
 # tacky calls list   -acc $jid ?-command $cb?
 #   ;# -> one dict per live call: sid peer direction state peer_ringing
 #
+# tacky calls set_screen_share -acc $jid -sid $sid -enabled 0|1
+#   ;# reserved (XEP-0507): answers "not implemented"
+# tacky calls conference_info  -acc $jid -sid $sid
+#   ;# reserved since 1.1.6 (XEP-0298 Coin): answers "not implemented"
+#
 # Enumeration and the persisted preferred device + volume live on the
 # process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
 # has no per-call override — `tacky audio set_volume` is the only knob.
@@ -3472,6 +3477,38 @@ snit::type tacky_calls {
     tackymethod set_screen_share {args} {
         tacky_not_implemented "calls set_screen_share" XEP-0507
     }
+
+    # The skeleton since 1.1.6 (modules/jinglecategory.tcl): the content's
+    # <category/> children and the camera|screen mapping, pure procs. The
+    # hook below is where a session-initiate's, a content-add's and a
+    # session-accept's description will be read; nothing calls it, so a
+    # peer's <category/> is ignored as before.
+    method OnContentCategory {sid from descriptionNode} {}
+
+    # -- reserved: XEP-0298 Coin (since 1.1.6) -----------------------------
+    #
+    # Reserved in the wire API, not implemented: answers "not implemented:
+    # calls conference_info (XEP-0298; reserved in the API at 1.1.6)",
+    # sends nothing and advertises
+    # no urn:xmpp:coin:1. What it will do: when the peer of a call is a
+    # mixer (its session-initiate, session-accept or session-info carries
+    # <conference-info xmlns='urn:xmpp:coin:1' isfocus='true'/>), keep the
+    # RFC 4575 conference-info documents it sends in IQs naming the
+    # session, merged by version (state full, partial, deleted), answer
+    # them with conference_info and announce each with <ConferenceInfo>.
+    # The element builders and parsers are modules/coin.tcl's.
+    tackymethod conference_info {args} {
+        tacky_not_implemented "calls conference_info" XEP-0298 1.1.6
+    }
+
+    # Hooks of the Coin implementation to come; nothing calls them and no
+    # IQ handler is registered for urn:ietf:params:xml:ns:conference-info,
+    # which the IQ layer still answers service-unavailable.
+    #   OnFocus: a Jingle action's <conference-info isfocus/> (coin::parse_focus).
+    #   OnConferenceInfo: a mixer's document (coin::parse_info), merged into
+    #   the call's ConferenceInfo by version.
+    method OnFocus {sid from jingleNode} {}
+    method OnConferenceInfo {sid from iqNode} {}
 }
 
 # =========================================================================

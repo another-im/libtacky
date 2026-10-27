@@ -20,12 +20,14 @@ set mbCalls {
     posts       {jid bob@example.com max 20 before post9}
     comments    {jid bob@example.com id post1 max 20}
     comment     {jid bob@example.com id post1 content Agreed}
+    retract_comment {jid bob@example.com id post1 comment c1}
     subscribe   {jid news@example.com}
     unsubscribe {jid news@example.com}
 }
 
 proc mb_reserved {method} {
-    return "not implemented: microblog $method (XEP-0277; reserved in the API at 0.9.9-alpha6)"
+    set at [expr {$method eq "retract_comment" ? "1.1.6" : "0.9.9-alpha6"}]
+    return "not implemented: microblog $method (XEP-0277; reserved in the API at $at)"
 }
 
 # The schema's microblog module, read as the generators read it.
@@ -98,18 +100,19 @@ test microblog-a-call-with-command-alone-reports-a-method-error \
     } -result [list microblog posts [mb_reserved posts]]
 
 test microblog-the-schema-the-dispatch-and-the-module-name-the-same-methods \
-    {the schema's methods are the pairs the wire admits and the module's own verbs, and the suite calls every one} \
+    {the schema's methods are the pairs the wire admits and the module's own public verbs (its capitalised hooks are private), and the suite calls every one} \
     {*}$mbEnv -body {
         set schema [lsort [dict keys [dict get [mb_schema] methods]]]
         set wire [lsort [dict get $::tacky::core::wire::methods microblog]]
         set own [lsort [lmap m [$::_client.microblog info methods] {
-            if {$m in {cget configure configurelist destroy info}} continue
+            if {$m in {cget configure configurelist destroy info}
+                || [string is upper [string index $m 0]]} continue
             set m
         }]]
         set called [lsort [dict keys $::mbCalls]]
         list [expr {$schema eq $wire}] [expr {$schema eq $own}] \
             [expr {$schema eq $called}] $schema
-    } -result {1 1 1 {comment comments posts publish retract subscribe unsubscribe}}
+    } -result {1 1 1 {comment comments posts publish retract retract_comment subscribe unsubscribe}}
 
 test microblog-the-schemas-events-are-reserved \
     {Post, Retracted and Comment are in the schema marked dead: a host may subscribe, nothing emits them} \

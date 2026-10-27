@@ -262,6 +262,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         receipt     {settled int}
         mam_prefs   {always list never list}
         microblog_post {published int updated int links list categories list}
+        conference_info {focus bool version int user_count int users {list conference_user}}
+        conference_user {endpoints {list conference_endpoint}}
+        conference_endpoint {media {list {dict {}}}}
+        meeting     {}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
@@ -355,6 +359,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         schedule/list           {list message}
         schedule/supported      {dict {supported bool max_at int}}
         stories/list            {list story}
+        calls/conference_info   conference_info
+        meetings/services       {list string}
+        meetings/create         meeting
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
         mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int}}
@@ -637,6 +644,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
+        calls/<ConferenceInfo>  {dict {info conference_info}}
+        meetings/<Invited>      {dict {meeting meeting}}
+        webxdc/<Realtime>       {dict {data base64}}
         payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
         payment/<PaymentPending> {dict {retry_after int}}
         payment/<Receipt>       {dict {settled int}}
@@ -664,6 +674,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc/set_avatar          {data base64}
         file/set_thumbnail      {data base64}
         storage/encrypt         {key base64 deviceKey base64}
+        webxdc/send_realtime    {data base64}
     }
 
 # -- helpers shared with entry-point dispatch ---------------------------

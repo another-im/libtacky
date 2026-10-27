@@ -43,10 +43,10 @@ namespace eval ::tacky::core::wire {
             storage
         }
         calls {
-            accept data_low data_message data_state hangup hide history list
-            local_candidate local_description media_failed media_state reject
-            set_devices set_hold set_mute set_screen_share set_video start
-            status
+            accept conference_info data_low data_message data_state hangup
+            hide history list local_candidate local_description media_failed
+            media_state reject set_devices set_hold set_mute set_screen_share
+            set_video start status
         }
         caps {
             server_features server_identities software_version time
@@ -117,6 +117,9 @@ namespace eval ::tacky::core::wire {
         media {
             backend backends capabilities host_event list status
         }
+        meetings {
+            accept create invite leave reject retract services
+        }
         message {
             cancel chat_state clear_history clear_reactions edit forward goto
             goto_reply history mark_displayed mark_own_read media media_counts
@@ -126,7 +129,8 @@ namespace eval ::tacky::core::wire {
             upload_slot uploaded
         }
         microblog {
-            comment comments posts publish retract subscribe unsubscribe
+            comment comments posts publish retract retract_comment subscribe
+            unsubscribe
         }
         mix {
             access config create destroy info invite join leave list messages
@@ -233,7 +237,7 @@ namespace eval ::tacky::core::wire {
             enumerate_cameras get_preferred_camera set_preferred_camera
         }
         webxdc {
-            send_app send_update updates
+            send_app send_realtime send_update updates
         }
     }
     variable required {
@@ -302,6 +306,7 @@ namespace eval ::tacky::core::wire {
         bookmarks/set_notification {acc jid value}
         bookmarks/storage {acc}
         calls/accept {acc sid}
+        calls/conference_info {acc sid}
         calls/data_low {acc sid}
         calls/data_message {acc b64 sid}
         calls/data_state {acc sid state}
@@ -420,6 +425,13 @@ namespace eval ::tacky::core::wire {
         mam/query {acc}
         mam/set_prefs {acc default}
         media/host_event {pc type}
+        meetings/accept {acc id jid}
+        meetings/create {acc type}
+        meetings/invite {acc jid type url}
+        meetings/leave {acc id jid}
+        meetings/reject {acc id jid}
+        meetings/retract {acc id jid}
+        meetings/services {acc}
         message/cancel {acc tag}
         message/chat_state {acc chat state}
         message/clear_history {acc}
@@ -461,6 +473,7 @@ namespace eval ::tacky::core::wire {
         microblog/posts {acc}
         microblog/publish {acc title}
         microblog/retract {acc id}
+        microblog/retract_comment {acc comment id jid}
         microblog/subscribe {acc jid}
         microblog/unsubscribe {acc jid}
         mix/access {acc channel list}
@@ -705,6 +718,7 @@ namespace eval ::tacky::core::wire {
         vcard/set_nick {acc nick}
         video/set_preferred_camera {id}
         webxdc/send_app {acc jid path}
+        webxdc/send_realtime {acc app_id data jid}
         webxdc/send_update {acc app_id jid payload}
         webxdc/updates {acc app_id jid}
     }
