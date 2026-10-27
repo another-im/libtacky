@@ -340,6 +340,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc/get_registration        form
         muc/room_info           room_info
         muc/members             {list {dict {}}}
+        muc/search              {list {dict {}}}
         muc/invite_links        {list muc_invite_link}
         muc/hats                {list hat}
         muc/assigned_hats       {list hat}

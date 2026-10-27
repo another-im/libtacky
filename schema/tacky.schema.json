@@ -1175,6 +1175,15 @@
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. The user marked the key compared with the peer (`mtproto verify`)."}
       }
     },
+    "MucFound": {
+      "doc": "Since 1.2.0: a room member found by muc search.",
+      "kind": "object",
+      "fields": {
+        "affiliation": {"type": "string", "required": true, "doc": "The row's affiliation field (owner, admin, member, none), \"\" when the room gave none."},
+        "jid": {"type": "string", "required": true, "doc": "The row's JID made bare, \"\" when the room gave none."},
+        "nick": {"type": "string", "required": true, "doc": "The row's nick field: the name to mention them by in the room, \"\" when the room gave none."}
+      }
+    },
     "MucHistory": {
       "doc": "How much of a room's history to ask for on joining (XEP-0045 §7.2.13); every field is optional, and the room applies all that are given.",
       "kind": "object",
@@ -7981,6 +7990,17 @@
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           }
+        },
+        "search": {
+          "kind": "request",
+          "doc": "The room's members found by name through XEP-0055 at the room's JID, for a room with members who have no presence (a gateway's group), so a mention picker can name someone not among the occupants. The room's search form is asked first and the text goes into its search field (`search`, else `nick`, else the first text field); a room that offers no search, or no text field, is an error. Rows in the room's order; a row with neither nick nor jid is left out.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "text": {"type": "string", "required": true, "doc": "What to look for (a name or a username); not empty."}
+          },
+          "reply": "list<MucFound>"
         },
         "set_avatar": {
           "kind": "request",

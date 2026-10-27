@@ -36,6 +36,7 @@
 # tacky muc rooms -acc $jid
 # tacky muc room_info -acc $jid -jid $room      ;# MucRoomInfo: the room's disco#info
 # tacky muc members -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?  ;# owners, admins, members
+# tacky muc search -acc $jid -jid $room -text $text ?-command $cb? ?-onerror $ecb?  ;# XEP-0055 at the room: {nick jid affiliation}
 # tacky muc people -acc $jid -jid $room      ;# {list groups me people}: who to show (see "People")
 # tacky muc person -acc $jid -jid $room -occupant $room/$nick ?-occupant_id $id?
 #   ;# one person, as `people` has them: who sent a message, joined or not (see "People")
@@ -674,6 +675,68 @@ snit::type tacky_muc {
                 {*}[dict get $st command] [dict values $byJid]
             }
         }
+    }
+
+    # search -jid $room -text $text: the room's members found by name, by
+    # XEP-0055 at the room's JID, as {{nick N jid J affiliation A} ...} in
+    # the room's order -- for a room that has members without presence (a
+    # gateway's group: tackygram's rooms answer jabber:iq:search with nick,
+    # jid and affiliation), so a mention picker can name someone not in the
+    # occupant list. The room's form is asked first and the text goes into
+    # its first text field (`search`, else `nick`, else the first
+    # text-single one; a legacy form's <nick/> or <first/>); a room that
+    # offers no search, or no text field, is an error. A row's nick and
+    # affiliation are its fields of those names ("" when absent), its jid
+    # the row's jid made bare ("" when none or not a JID); a row with
+    # neither nick nor jid is left out.
+    method search {args} {
+        array set opts {-command "" -onerror "" -text ""}
+        array set opts $args
+        set roomJid [jid norm [jid bare [dict get $args -jid]]]
+        set text [string trim $opts(-text)]
+        if {$text eq ""} { error "search: -text is empty" }
+        $client search form -service $roomJid \
+            -command [mymethod OnSearchForm $roomJid $text $opts(-command) $opts(-onerror)] \
+            -onerror [mymethod OnSearchFailed $opts(-onerror)]
+    }
+
+    method OnSearchForm {roomJid text command onerror form} {
+        set texts {}
+        foreach f [dict get $form fields] {
+            if {[dict get $f type] in {text-single ""} && [dict get $f var] ne ""} {
+                lappend texts [dict get $f var]
+            }
+        }
+        set var ""
+        foreach want {search nick first} {
+            if {$want in $texts} { set var $want; break }
+        }
+        if {$var eq "" && [llength $texts]} { set var [lindex $texts 0] }
+        if {$var eq ""} {
+            $self OnSearchFailed $onerror "The room offers no search by name"
+            return
+        }
+        $client search submit -service $roomJid -form $form -values [list $var $text] \
+            -command [mymethod OnSearchFound $command] \
+            -onerror [mymethod OnSearchFailed $onerror]
+    }
+
+    method OnSearchFound {command result} {
+        set out {}
+        foreach row [dict get $result rows] {
+            set fields [dict get $row fields]
+            set nick [dict getdef $fields nick ""]
+            set j_ [dict get $row jid]
+            set j_ [expr {$j_ ne "" && [jid valid $j_] ? [jid norm [jid bare $j_]] : ""}]
+            if {$nick eq "" && $j_ eq ""} continue
+            lappend out [dict create nick $nick jid $j_ \
+                affiliation [dict getdef $fields affiliation ""]]
+        }
+        if {$command ne ""} { {*}$command $out }
+    }
+
+    method OnSearchFailed {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text }
     }
 
     # =====================================================================
