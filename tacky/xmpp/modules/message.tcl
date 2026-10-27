@@ -8040,9 +8040,14 @@ snit::type tacky_message {
         # XEP-0466: a message naming a timer sets the chat's when it is the
         # newest to (ephemeral.tcl Observe), whatever else it is; read off
         # the stanza as it came, where our sends put it (outside any
-        # encryption).
+        # encryption). A sealed one (the MUC, MAM and catch-up paths hand
+        # in the wire form) is read once it is opened, below: a timer
+        # inside an OMEMO 2 envelope (section 5) wins there, as on the live
+        # path, and one beside the ciphertext still counts (omemo.tcl
+        # EITHER_SIDE; audit delta D2, 2026-10-27).
+        set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""}]
         set eph [ephemeral::parse $msgNode]
-        if {$eph ne "" && [$client has ephemeral]} {
+        if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
             # The negotiation is the notice Observe wrote, not a message:
             # a bodiless one, or one whose body is only the fallback of
@@ -8065,7 +8070,6 @@ snit::type tacky_message {
                 is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
                 from [xsearch $msgNode -get @from]]
         }
-        set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""}]
         if {!$sealed} {
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]
             if {$patch ne ""} { return $patch }
@@ -8125,9 +8129,22 @@ snit::type tacky_message {
         # original on failure / when already plaintext (the live path is
         # decrypted upstream, so this is a no-op there); ParseMessage returns
         # "" for a displayless one.
+        set wireNode $msgNode
         set msgNode [$client omemo decryptForwarded $msgNode $ts $FirstWalkLive]
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
+        }
+        # The sealed message's timer, as it was opened (above).
+        if {$sealed} {
+            set opened [ephemeral::parse $msgNode]
+            set named [expr {$opened ne "" ? $msgNode : $wireNode}]
+            if {$opened ne ""} { set eph $opened }
+            if {$eph ne "" && [$client has ephemeral]} {
+                $client ephemeral Observe $chatJid $named $ts
+                if {[ephemeral::negotiation $named]} {
+                    return [dict create verdict drop timestamp $ts]
+                }
+            }
         }
         set why [dict getdef $msgNode omemo_unreadable ""]
         if {$why ne ""} {

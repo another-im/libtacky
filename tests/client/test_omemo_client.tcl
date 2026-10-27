@@ -1777,3 +1777,26 @@ test omemo-client-ephemeral-inside-the-envelope-wins \
         ::test::omemoclient::settleClient
         list $a [::test::omemoclient::ttlOfLast]
     } -result {{inside 120 120} {both 240 240}}
+
+# The delta audit of 2026-10-27, D2: the MUC, MAM and catch-up paths hand
+# Classify the wire form; a timer only inside a :2 envelope (XEP-0466
+# section 5) is read once the message is opened, and wins over one beside.
+test omemo-client-ephemeral-envelope-only-on-the-archive-path \
+    {a sealed :2 message handed to Classify as the wire form (an archive page, a room) keeps a timer named only inside its envelope, and the envelope's wins over the outer one} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set s1 [::test::omemoclient::romeoSends "archived" v2 {} \
+            [list [::test::omemoclient::eph 180]]]
+        set v1 [c message Classify $::test::omemoclient::ROMEO $s1 \
+            [expr {[clock microseconds] - 2000000}] {mam-1 "" ""}]
+        set a [list [dict get $v1 verdict] [dict get $v1 msg eph_ttl] \
+            [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]]
+        set s2 [::test::omemoclient::romeoSends "both" v2 \
+            [list [::test::omemoclient::eph 0]] [list [::test::omemoclient::eph 420]]]
+        set v2 [c message Classify $::test::omemoclient::ROMEO $s2 \
+            [expr {[clock microseconds] - 1000000}] {mam-2 "" ""}]
+        list $a [dict get $v2 verdict] [dict get $v2 msg eph_ttl] \
+            [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
+    } -result {{new 180 180} new 420 420}
