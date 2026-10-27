@@ -1815,6 +1815,11 @@ snit::type tacky_omemo {
             }
             $self WarmBundles $jid $p $devices
             $self PruneIdleOwn $p $devices
+            # The host's list of our devices follows ours: a device another
+            # of ours added or removed, or one our prune took off, is every
+            # send's recipient or no longer one (before 1.1.5 a host saw
+            # neither until it reconnected).
+            if {$changed} { $self EmitTrustList $jid }
             # Our own devices are recipients of every send: wake parked sends.
             $client bus publish omemo:<SelfReady>
             return
@@ -6079,7 +6084,7 @@ snit::type tacky_omemo {
 
     # trust_list -jid J: an OmemoTrust per device known for the peer
     # (Devices): {jid device trust pending active fingerprint new_fingerprint
-    # label profiles downgrade last_active verified}. pending is the trust
+    # label profiles downgrade first_seen last_active verified}. pending is the trust
     # chosen for a device whose key is not in yet (untrusted), "" for none;
     # new_fingerprint is the key a device claims since its key changed
     # (KeyChanged), profiles what it speaks that we do (listed now, or
@@ -6112,6 +6117,7 @@ snit::type tacky_omemo {
                 }] \
                 downgrade       [expr {"legacy" in [dict get $row listed]
                     && [$self Downgraded $jid [dict get $row device]]}] \
+                first_seen      [dict get $row first_seen] \
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
                     && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}]

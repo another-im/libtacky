@@ -1185,9 +1185,15 @@ test omemo-own-device-without-times-counts-as-seen-at-the-upgrade {a row from be
         set before [list [::test::omdev::ownRow 777 first_seen] [::test::omdev::ownRow 777 last_active]]
         set t [clock seconds]
         ::test::omdev::reconnectAndWait
+        # trust_list hands the host the same first sighting (1.1.5).
+        set listed [lmap r [c omemo trust_list -jid $::test::omdev::JBARE] {
+            if {[dict get $r device] != 777} continue
+            dict get $r first_seen
+        }]
         list $before [expr {[::test::omdev::ownRow 777 first_seen] >= $t}] \
-            [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}]
-    } -result {{0 0} 1 1}
+            [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
+            [expr {$listed eq [list [::test::omdev::ownRow 777 first_seen]]}]
+    } -result {{0 0} 1 1 1}
 
 test omemo-own-device-old-message-read-by-a-new-watcher-is-kept {a device whose last message is old but which this device has only just started to watch stays listed} \
     {*}$idle -body {
@@ -1277,3 +1283,37 @@ test omemo-stored-identity-sends-no-identity-ready {an identity read from the st
         catch {c2 destroy}
         list [expr {$at == $dev}] $n
     } -result {1 0}
+
+# The host's list of our devices follows our device lists as they change on
+# the server (the user, 2026-10-27: a shield menu counting own devices the
+# account's Encryption page did not show): before, a change to our own list
+# was applied here and encrypted to, but no <TrustList> told the host, so
+# its list of our devices was stale until it reconnected.
+test omemo-own-list-change-tells-the-host {a change to our own device list sends <TrustList> for our JID with the device added, and again with it gone; the same list again sends nothing} \
+    {*}$common -body {
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        set J $::test::omdev::JBARE
+        set ours {{} {
+            set out {}
+            foreach e [c events <TrustList>] {
+                if {[dict get $e -jid] ne $::test::omdev::JBARE} continue
+                lappend out [lsort -integer [lmap r [dict get $e -trustList] {
+                    if {![dict get $r active]} continue
+                    dict get $r device
+                }]]
+            }
+            return $out
+        }}
+        c clear
+        c omemo ApplyDevicelist $J legacy [list $dev 777]
+        set added [apply $ours]
+        c clear
+        c omemo ApplyDevicelist $J legacy [list $dev 777]
+        set same [apply $ours]
+        c clear
+        c omemo ApplyDevicelist $J legacy [list $dev]
+        set gone [apply $ours]
+        list [expr {[lindex $added end] eq [lsort -integer [list $dev 777]]}] [llength $same] \
+            [expr {777 ni [lindex $gone end]}] [llength $gone]
+    } -result {1 0 1 1}
