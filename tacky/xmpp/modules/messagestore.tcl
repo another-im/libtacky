@@ -127,7 +127,7 @@ snit::type tacky_messagestore {
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
-                poll contact dice spans}
+                poll contact spans}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -342,7 +342,7 @@ snit::type tacky_messagestore {
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
-                            attached_ts, attach, poll, contact, dice, spans)
+                            attached_ts, attach, poll, contact, spans)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -352,7 +352,7 @@ snit::type tacky_messagestore {
                             $omemo_profiles, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
-                            $contact, $dice, $spans)}
+                            $contact, $spans)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -380,7 +380,7 @@ snit::type tacky_messagestore {
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
-                   contact dice spans} {
+                   contact spans} {
             dict set row $k [dict getdef $m $k ""]
         }
         # A caption folded into the row it names (message.tcl FoldCaption):
@@ -1591,7 +1591,7 @@ snit::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             # The content a correction carries (message.tcl ParseCorrection).
             dict for {col val} [dict getdef $stamp columns {}] {
-                if {$col ni {location contact dice poll spans}} continue
+                if {$col ni {location contact poll spans}} continue
                 $db eval "UPDATE chat_message SET $col=\$val WHERE account_id=\$account
                     AND chat_jid=\$chatJid AND timestamp=\$targetTs"
             }
@@ -2042,7 +2042,7 @@ snit::type tacky_messagestore {
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
-                   attach poll contact dice spans} { dict unset d $k }
+                   attach poll contact spans} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2852,9 +2852,6 @@ snit::type tacky_messagestore {
                 set content [dict create type contact body [dict get $d body] \
                     jid [dict getdef $card jid ""] name [dict getdef $card name ""] \
                     tel [dict getdef $card tel {}]]
-            } elseif {[dict getdef $d dice ""] ne ""} {
-                set content [dict create type dice body [dict get $d body] \
-                    emoji [dict get $d dice emoji] value [dict get $d dice value]]
             } elseif {[dict getdef $d location ""] ne ""} {
                 # XEP-0080 in a message (or a geo: URI body): the place,
                 # beside the body a client without it shows.
@@ -2950,7 +2947,7 @@ snit::type tacky_messagestore {
         }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location
-                   attach_to attached_ts attach poll contact dice} { dict unset d $k }
+                   attach_to attached_ts attach poll contact} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
                 && [dict get $d sender_fp] ne ""

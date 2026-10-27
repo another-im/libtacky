@@ -1,5 +1,5 @@
 # libtacky's own content (1.1.5, content-spec.md): contact cards
-# (urn:tacky:contact:0), dice (urn:tacky:dice:0), polls (urn:tacky:poll:0),
+# (urn:tacky:contact:0), polls (urn:tacky:poll:0),
 # service messages (urn:tacky:service:0), hidden links and spoilers
 # (urn:tacky:spans:0), venues and live locations (XEP-0080 with
 # urn:tacky:live-location:0), and the push hint (urn:tacky:push-hint:0).
@@ -63,50 +63,25 @@ test content-contact-received \
         list [dict get $c type] [dict get $c jid] [dict get $c name] [dict get $c tel] [dict get $c body]
     } -result {contact {} Ann 555 card}
 
-# --- dice ------------------------------------------------------------------------
+# --- dice, gone ------------------------------------------------------------------
 
-test content-dice-send-rolls-in-range \
-    {send_dice rolls in the die's range and sends <dice/> with "🎲 N"} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        set ok 1
-        foreach e {🎲 🏀 🎰} max {6 5 64} {
-            $::_client conn clear
-            tacky message send_dice -acc $acc -jid bob@example.com -emoji $e
-            set st [lindex [ct_written] end]
-            set v [xsearch $st dice -ns urn:tacky:dice:0 -get @value]
-            set c [dict get [ct_last bob@example.com] content]
-            if {$v < 1 || $v > $max || [xsearch $st body -get body] ne "$e $v"
-                    || [dict get $c type] ne "dice" || [dict get $c value] != $v
-                    || [dict get $c emoji] ne $e} { set ok 0 }
-        }
-        list $ok [catch {tacky message send_dice -acc $acc -jid bob@example.com -emoji 👍}]
-    } -result {1 1}
+# urn:tacky:dice:0 was 1.1.5-rc1's and is gone: no method sends one, the
+# feature is not advertised, and a received <dice/> is its body's text.
 
-test content-dice-out-of-range-is-text \
-    {a die whose value is out of its range is plain text} \
+test content-dice-is-gone \
+    {no send_dice, no urn:tacky:dice:0 feature, and a received die is a text row of its body} \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id d1 -from bob@example.com/pc {
-            j body -body "🎲 9"
-            j dice -ns urn:tacky:dice:0 -emoji 🎲 -value 9
-        }]
-        dict get [ct_last bob@example.com] content type
-    } -result text
-
-test content-dice-gateway-reroll-from-our-own-jid \
-    {a correction of our own die from our own bare JID (a gateway's echo) takes the network's value, with no revision kept} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        tacky message send_dice -acc $acc -jid bob@example.com -emoji 🎯
-        set row [ct_last bob@example.com]
-        $::_client conn feed [j message -type chat -id g1 -from $acc -to bob@example.com {
-            j body -body "🎯 6"
-            j replace -ns urn:xmpp:message-correct:0 -id [dict get $row origin_id]
-            j dice -ns urn:tacky:dice:0 -emoji 🎯 -value 6
+            j body -body "🎲 4"
+            j dice -ns urn:tacky:dice:0 -emoji 🎲 -value 4
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:dice:0
         }]
         set c [dict get [ct_last bob@example.com] content]
-        list [dict get $c value] [dict get $c body]
-    } -result {6 {🎯 6}}
+        list [catch {tacky message send_dice -acc $acc -jid bob@example.com -emoji 🎲}] \
+             [expr {"urn:tacky:dice:0" in [dict get [$::_client caps own] features]}] \
+             [expr {"urn:tacky:contact:0" in [dict get [$::_client caps own] features]}] \
+             [dict get $c type] [dict get $c body] [dict exists $c emoji] [dict exists $c value]
+    } -result {1 0 1 text {🎲 4} 0 0}
 
 # --- polls --------------------------------------------------------------------
 

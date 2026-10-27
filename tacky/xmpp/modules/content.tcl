@@ -1,8 +1,8 @@
-# libtacky's own message content (since 1.1.5): contact cards, dice,
-# service messages, live locations, hidden links and spoilers, and the push
-# hint, as pure procs over message nodes -- the wire forms of
-# docs/protocol/contact-0.md, dice-0.md, service-0.md, live-location-0.md,
-# spans-0.md and push-hint-0.md. The message module calls them where it
+# libtacky's own message content (since 1.1.5): contact cards, service
+# messages, live locations, hidden links and spoilers, and the push hint,
+# as pure procs over message nodes -- the wire forms of
+# docs/protocol/contact-0.md, service-0.md, live-location-0.md, spans-0.md
+# and push-hint-0.md. The message module calls them where it
 # builds and parses a message; nothing here touches a client or a store.
 #
 # Public procs:
@@ -12,11 +12,6 @@
 #   content::contact_node card        -> <contact/> of a card {jid name tel}
 #   content::contact_body card        -> the card's fallback body
 #   content::parse_contact msgNode    -> {jid name tel} or ""
-#   content::dice_range emoji         -> the die's highest value, 0 for none
-#   content::dice_node emoji value    -> <dice/>
-#   content::dice_body emoji value    -> "🎲 4"
-#   content::parse_dice msgNode       -> {emoji value} or ""
-#   content::roll emoji               -> a secure roll in the die's range
 #   content::parse_live geolocParent  -> {live_until T heading H live_stopped S}
 #                                        or "" (the <live/> beside a geoloc)
 #   content::parse_service msgNode    -> {kind actor attrs} or ""
@@ -32,12 +27,9 @@
 namespace eval content {
     variable NS_PUSH urn:tacky:push-hint:0
     variable NS_CONTACT urn:tacky:contact:0
-    variable NS_DICE urn:tacky:dice:0
     variable NS_LIVE urn:tacky:live-location:0
     variable NS_SERVICE urn:tacky:service:0
     variable NS_SPANS urn:tacky:spans:0
-    # Telegram's dice and their ranges (dice-0.md §3).
-    variable DICE [dict create 🎲 6 🎯 6 🎳 6 🏀 5 ⚽ 5 🎰 64]
 }
 
 # <no-push/>: the push service skips the message (push-hint-0.md). Always
@@ -106,48 +98,6 @@ proc content::parse_contact {msgNode} {
     if {$node eq ""} { return "" }
     contact_card [xsearch $node -get @jid] [xsearch $node -get @name] \
         [xsearch $node tel -gather body]
-}
-
-# --- Dice (dice-0.md) ---------------------------------------------------------
-
-# The highest value of a die, 0 for an emoji that is none.
-proc content::dice_range {emoji} {
-    variable DICE
-    dict getdef $DICE $emoji 0
-}
-
-proc content::dice_node {emoji value} {
-    variable NS_DICE
-    j dice -ns $NS_DICE -emoji $emoji -value $value
-}
-
-proc content::dice_body {emoji value} {
-    return "$emoji $value"
-}
-
-# A roll in the die's range from the secure generator.
-proc content::roll {emoji} {
-    set n [dice_range $emoji]
-    if {$n == 0} { error "not a die: $emoji" }
-    # Rejection sampling over one byte (64 divides 256; 5 and 6 do not).
-    set limit [expr {256 - 256 % $n}]
-    while 1 {
-        binary scan [::tacky::omemo::random 1] cu b
-        if {$b < $limit} { return [expr {$b % $n + 1}] }
-    }
-}
-
-# The die a message carries, {emoji value}, or "" (an unknown emoji, a value
-# out of its range).
-proc content::parse_dice {msgNode} {
-    variable NS_DICE
-    set node [lindex [xsearch $msgNode dice -ns $NS_DICE] 0]
-    if {$node eq ""} { return "" }
-    set emoji [xsearch $node -get @emoji]
-    set value [xsearch $node -get @value]
-    set n [dice_range $emoji]
-    if {$n == 0 || ![string is entier -strict $value] || $value < 1 || $value > $n} { return "" }
-    dict create emoji $emoji value [expr {int($value)}]
 }
 
 # --- Live location (live-location-0.md) -----------------------------------

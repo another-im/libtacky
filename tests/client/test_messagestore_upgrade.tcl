@@ -232,4 +232,31 @@ test messagestore-upgrade-mtproto-file-keyed-by-chat {AUDIT 2026-10-25 #13: an m
             [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'mtproto_file_old'}]
     } -result {{account_id chat_jid tg_id} {a@tg/e2e-1 mtproto:77/a.bin b@tg/e2e-2 mtproto:77/b/b.bin} a@tg/e2e-1 0}
 
+test messagestore-upgrade-a-1.1.5-rc1-die-reads-as-its-body {a store of 1.1.5-rc1 keeps its dice column, which nothing reads or writes: a die's row reads as a text row of its body, and new rows store beside it} \
+    -setup {
+        set path [file join $up_dir dice.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        set a [up_mk account_id juliet@example.com]
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {ALTER TABLE chat_message ADD COLUMN dice TEXT NOT NULL DEFAULT ''}
+        up_raw eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, from_jid, body, dice)
+                     VALUES ($a, 'alice@example.com', 7, 'alice@example.com/phone', '🎲 4', 'emoji 🎲 value 4')}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        up_ms store [list [dict create timestamp 9 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body hi server_id s9 own_id "" raw_xml ""]]
+        set rows [dict get [up_ms get latest alice@example.com] messages]
+        list [lmap m $rows {
+                list [dict get $m content type] [dict get $m content body] \
+                    [dict exists $m content emoji] [dict exists $m dice]
+            }] \
+            [dict get [up_ms lastMessage alice@example.com] content type] \
+            [[up_store db] eval {SELECT dice FROM chat_message ORDER BY timestamp}]
+    } -result {{{text {🎲 4} 0 0} {text hi 0 0}} text {{emoji 🎲 value 4} {}}}
+
 file delete -force $up_dir

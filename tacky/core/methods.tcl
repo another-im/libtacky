@@ -121,8 +121,8 @@ namespace eval ::tacky::core::wire {
             goto_reply history mark_displayed mark_own_read media media_counts
             moderate own_read p2p_target pending_uploads pull raw_xml react
             resend retract retry retry_upload revisions search send send_album
-            send_contact send_dice send_file send_location set_caption
-            thread_id threads upload_slot uploaded
+            send_contact send_file send_location set_caption thread_id threads
+            upload_slot uploaded
         }
         microblog {
             comment comments posts publish retract subscribe unsubscribe
@@ -440,7 +440,6 @@ namespace eval ::tacky::core::wire {
         message/send {acc body chat}
         message/send_album {acc chat files}
         message/send_contact {acc jid}
-        message/send_dice {acc emoji jid}
         message/send_file {acc chat}
         message/send_location {acc jid lat lon}
         message/set_caption {acc caption chat timestamp}
@@ -753,7 +752,6 @@ namespace eval ::tacky::core::wire {
         message/send {at int mentions list_dict reply_to_ts int silent bool}
         message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
-        message/send_dice {silent bool}
         message/send_file {at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict timestamp int}

@@ -604,8 +604,9 @@ and tail queries and by `get ids`, so every emitter of a row guards an empty
 answer and EmitMessagePatch/EmitRetracted redirect a caption to its media
 row. Late sources wait in message_patch (kind `sources`, the table rebuilt
 in place for its CHECK). The content kinds live in modules/content.tcl
-(pure procs), polls.tcl and new chat_message columns (`poll contact dice
-spans`, CONTENT_COLUMNS); `send` and `edit` take an internal `-content`
+(pure procs), polls.tcl and new chat_message columns (`poll contact
+spans`, CONTENT_COLUMNS; 1.1.5-rc1's `dice` stays in its stores, unread:
+urn:tacky:dice:0 was removed for 1.1.5, a die is the text of its body); `send` and `edit` take an internal `-content`
 {nodes columns outside}; a correction carries columns (ParseCorrection) and
 `norevision` for a live move or a poll's state. Votes are never rows:
 poll_vote, counted at read time by poll_view. Service messages are notice

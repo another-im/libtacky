@@ -188,7 +188,7 @@ namespace eval ::tacky_backup {
         remote_status encryption sender_fp fail_reason mentions_me attachments call
         forward thread thread_parent media mentions invite invite_room invite_id
         invite_state sticker sticker_pack sticker_pack_uri
-        attach_to attached_ts poll contact dice spans notice location silent
+        attach_to attached_ts poll contact spans notice location silent
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -501,7 +501,7 @@ proc ::tacky_backup::RowExtension {row} {
         lappend children [Node invite $NS_AIM {} [dict get $row invite]]
     }
     # Since 1.1.5: an attached caption's id and the row it is folded into,
-    # and a poll, a card, a die and spans, Tcl values as the store keeps them.
+    # and a poll, a card and spans, Tcl values as the store keeps them.
     if {[dict get $row attach_to] ne ""} { dict set attrs attach-to [dict get $row attach_to] }
     if {[dict get $row attached_ts] ne "" && [dict get $row attached_ts] != 0} {
         dict set attrs attached-ts [dict get $row attached_ts]
@@ -509,7 +509,7 @@ proc ::tacky_backup::RowExtension {row} {
     # And a notice (an OMEMO session's, a gateway's service message), a
     # shared place, and the silent mark (since 1.1.5 in the document).
     if {[dict get $row silent] ne "" && [dict get $row silent] != 0} { dict set attrs silent 1 }
-    foreach col {poll contact dice spans notice location} {
+    foreach col {poll contact spans notice location} {
         if {[dict get $row $col] ne ""} {
             lappend children [Node $col $NS_AIM {} [dict get $row $col]]
         }
@@ -2058,13 +2058,13 @@ proc ::tacky_backup::InsertRow {row} {
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
             forward, thread, thread_parent, media, mentions, invite, invite_room,
             invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
-            attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent)
+            attach_to, attached_ts, poll, contact, spans, notice, location, silent)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
             $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
-            $attach_to, $attached_ts, $poll, $contact, $dice, $spans, $notice, $location, $silent)}
+            $attach_to, $attached_ts, $poll, $contact, $spans, $notice, $location, $silent)}
     }
 }
 
@@ -2131,7 +2131,7 @@ proc ::tacky_backup::RowFromResult {result me} {
         set fwd [Child $ext $NS_AIM forward]
         dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
         dict set row silent [expr {[Attr $ext silent] eq "1" ? 1 : 0}]
-        foreach col {mentions invite poll contact dice spans notice location} {
+        foreach col {mentions invite poll contact spans notice location} {
             set el [Child $ext $NS_AIM $col]
             dict set row $col [expr {$el eq "" ? "" : [Text $el]}]
         }
