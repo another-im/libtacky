@@ -3271,6 +3271,16 @@ snit::type tacky_omemo {
             set row [$self Row $jid $dev]
             dict set d trust_changed 1
         }
+        if {$relayed && $row ne "" && [dict get $row key] ne $key} {
+            # The same on a room's word, which moves no trust (ClaimedKey).
+            lassign $kept storeBytes sessBytes
+            tacky::omemo::ratchet store free $Keys
+            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            set changed [$self ClaimedKey $jid $dev $key]
+            return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                trust_changed $changed sender_fingerprint $key]
+        }
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
             # the key is recorded, never pinned (KeyChanged).
@@ -3278,11 +3288,6 @@ snit::type tacky_omemo {
             tacky::omemo::ratchet store free $Keys
             set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
             $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
-            if {$relayed} {
-                set changed [$self ClaimedKey $jid $dev $key]
-                return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
-                    trust_changed $changed sender_fingerprint $key]
-            }
             set changed [$self KeyChanged $jid $dev $key]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
