@@ -63,7 +63,8 @@
 #
 # -redirect-allowed is called as `{*}$CMD $url` with each redirect's
 # resolved URL before it is followed, and a false answer ends the transfer
-# with error "redirect refused: URL" having dialed nothing there. Only the
+# with error "redirect refused: URL" having dialed nothing there; the answer
+# `public` follows it and makes the transfer -public 1 from that hop on. Only the
 # builtin backend can ask before following; the host backend's event has no
 # way to say it, so there the caller judges the `url` done reports.
 #

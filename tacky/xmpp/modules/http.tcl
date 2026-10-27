@@ -199,10 +199,11 @@ snit::type tacky_http {
             if {$o(-acc) eq ""} { error "http download: -auto needs -acc" }
             set why [$self AutofetchRefusal $o(-acc) $o(-url) $o(-from)]
             if {$why ne ""} { error "autofetch refused: $why" }
-            set rule [list -redirect-allowed [mymethod AutofetchHostAllowed $o(-acc)]]
+            set rule [list -redirect-allowed [mymethod AutofetchHop $o(-acc)]]
             # Beyond the account's own server, public-only (file.tcl
             # StartFetch has the rule; audit M5, 2026-10-27): an avatar by
-            # url and a host's -auto download alike.
+            # url and a host's -auto download alike. A redirect beyond it
+            # makes the rest public-only too (AutofetchHop, audit delta D1).
             if {![host_within [attachment_url_host $o(-url)] [jid domain $o(-acc)]]} {
                 lappend rule -public 1
             }
@@ -488,6 +489,15 @@ snit::type tacky_http {
         catch {set client [$options(-owner) account live_client -acc $acc]}
         if {$client eq "" || [catch {$client file HashVerdictFile $url $from $path} v]} { return 0 }
         return [expr {$v eq "mismatch"}]
+    }
+
+    # The redirect rule of an automatic download: within the account's own
+    # server as it began, beyond it (under attachment_autofetch_foreign)
+    # public-only from that hop on, else refused (file.tcl AutofetchHop).
+    method AutofetchHop {acc url} {
+        if {[host_within [attachment_url_host $url] [jid domain $acc]]} { return 1 }
+        if {[$self AutofetchHostAllowed $acc $url]} { return public }
+        return 0
     }
 
     method AutofetchHostAllowed {acc url} {

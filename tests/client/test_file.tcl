@@ -1425,6 +1425,28 @@ test file-autofetch-beyond-our-server-is-public-only \
         }
     } -result {{http://127.0.0.1:1/a.png 1} {https://cdn.elsewhere.example/b.png 1} {https://upload.test.example.com/c.png 0} {http://127.0.0.1:1/d.png 0}}
 
+# The delta audit of 2026-10-27, D1: the redirect rule of an automatic
+# fetch follows a hop within our own server as it began; one beyond it only
+# with foreign hosts on, and then public-only from there (`public`), so our
+# own server cannot redirect a fetch to this machine or the LAN.
+test file-autofetch-redirect-beyond-our-server-is-public-only \
+    {AutofetchHop: our own server 1, a foreign host 0 with foreign hosts off and public with them on} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        foreach u {https://upload.test.example.com/a http://127.0.0.1:1/b https://cdn.elsewhere.example/c} {
+            lappend out [$::_client file AutofetchHop $u]
+        }
+        tacky setting set -key attachment_autofetch_foreign -value 1
+        try {
+            foreach u {https://upload.test.example.com/a http://127.0.0.1:1/b https://cdn.elsewhere.example/c} {
+                lappend out [$::_client file AutofetchHop $u]
+            }
+        } finally {
+            tacky setting set -key attachment_autofetch_foreign -value 0
+        }
+        set out
+    } -result {1 0 0 1 public public}
+
 # The mode is the setting keep_attachments_decrypted alone, off by default:
 # neither backend's old option nor a value the old setting left in the store
 # changes anything.

@@ -37,7 +37,7 @@ any number of **transfers** at once, each started by `start` with a
 | `ca_file` | a PEM bundle trusted beside the platform's roots |
 | `tls_overrides` | `{{host H ?sha256 S? ?ignore_until EPOCH?} ...}`: certificates the user accepted for H although they do not verify |
 | `proxy` | `""` or `{host H port N ?username U? ?password W?}`: a SOCKS5 proxy every dial of the transfer goes through, redirects' included; the host is named to it and never looked up here, and nothing is dialled around it |
-| `redirect_allowed` | a command asked `{*}CMD URL` before each redirect is followed |
+| `redirect_allowed` | a command asked `{*}CMD URL` before each redirect is followed (true, false, or `public`: follow, public-only from there) |
 | `public` | `1`: a fetch nobody asked for, to the public internet only: https, no proxy, and no dial (a redirect's neither) to an address of this device or a private, shared, link-local, unique-local, multicast or reserved range |
 
 A GET with `path` streams its body to that file and never holds it in
@@ -95,7 +95,9 @@ deep. 303, and 301/302 of a PUT or POST, become a GET; 307 and 308 repeat
 the request, a file body from its start. Never from https to http. The
 caller's headers, and a text body carrying an OAuth secret, stay with the
 origin. `redirect_allowed`, when given, is asked first and a false answer
-refuses the hop before anything is dialled.
+refuses the hop before anything is dialled; the answer `public` follows the
+hop and holds the rest of the transfer to `public` (https, public addresses,
+no proxy).
 
 **The one-call verbs** `get`, `post` and `put` start a transfer on one
 process-wide handle and call back once with the done dict; `cancel ID`

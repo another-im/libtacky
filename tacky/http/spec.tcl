@@ -26,8 +26,9 @@
 #                    verify, the entry of the host being dialled handed to
 #                    the TLS plug as -pin and -ignore-until (connect.tcl)
 #   redirect_allowed a command prefix asked `{*}CMD URL` before each
-#                    redirect is followed; false, or an error, refuses it
-#                    (redirect.tcl)
+#                    redirect is followed; false, or an error, refuses it;
+#                    `public` follows it and makes the transfer public-only
+#                    (below) from that hop on (redirect.tcl)
 #   proxy            "" or {host H port N ?username U? ?password W?}: a
 #                    SOCKS5 proxy every dial of the transfer goes through,
 #                    redirects' included, the host named to it and never

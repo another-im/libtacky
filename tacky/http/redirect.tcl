@@ -16,7 +16,12 @@
 #   4. The caller's rule (the spec's redirect_allowed, the transfer
 #      module's -redirect-allowed), asked `{*}CMD URL` with the resolved URL
 #      before anything is dialled: false or an error refuses ("redirect
-#      refused: URL"), and the refused host is never connected to.
+#      refused: URL"), and the refused host is never connected to. The
+#      answer `public` follows the hop and makes the rest of the transfer
+#      public-only (spec.tcl's `public`) from that hop on: a hop that
+#      leaves the host a caller trusts for its own (an automatic fetch
+#      from the account's own server) is held to the public internet like
+#      any other host's (audit delta D1, 2026-10-27).
 #   5. 303, and 301/302 of a request that is not a GET, become a GET with
 #      no body; 307 and 308 repeat the request as it was, a file body from
 #      its start.
@@ -32,8 +37,9 @@
 # The hop a redirect makes. FROM is a dict of the exchange that answered:
 # cur origin status method body_kind text rule (the parsed URLs it went to
 # and started from, the answer's status, the request's method and body
-# kind, a text body, the caller's rule). -> {url U method M body_kind K},
-# U parsed; or Abort with the refusal's words (rules 1 to 6).
+# kind, a text body, the caller's rule). -> {url U method M body_kind K
+# public P}, U parsed, P 1 when the caller's rule answered `public`; or
+# Abort with the refusal's words (rules 1 to 6).
 proc ::tacky::http::RedirectHop {from location} {
     set cur [dict get $from cur]
     set next [Resolve $cur $location]
@@ -43,8 +49,14 @@ proc ::tacky::http::RedirectHop {from location} {
     if {![Allowed $next]} { Abort "plain http only to this machine: [Render $next]" }
     set to [Render $next]
     set rule [dict get $from rule]
-    if {$rule ne "" && ([catch {{*}$rule $to} ok] || ![string is true -strict $ok])} {
-        Abort "redirect refused: $to"
+    set public 0
+    if {$rule ne ""} {
+        if {[catch {{*}$rule $to} ok]} { Abort "redirect refused: $to" }
+        if {$ok eq "public"} {
+            set public 1
+        } elseif {![string is true -strict $ok]} {
+            Abort "redirect refused: $to"
+        }
     }
     set method [dict get $from method]
     set bodyKind [dict get $from body_kind]
@@ -57,7 +69,7 @@ proc ::tacky::http::RedirectHop {from location} {
             && [CarriesOAuthSecret [dict get $from text]]} {
         Abort "redirect refused: $to"
     }
-    return [dict create url $next method $method body_kind $bodyKind]
+    return [dict create url $next method $method body_kind $bodyKind public $public]
 }
 
 # Whether a form body carries one of OAuth's secrets.
@@ -77,5 +89,7 @@ proc ::tacky::http::Redirect {t location} {
     Put $t cur [dict get $hop url]
     Put $t method [dict get $hop method]
     Put $t body_kind [dict get $hop body_kind]
+    # Once public-only, the transfer stays so for every later hop.
+    if {[dict get $hop public]} { Put $t public 1 }
     Exchange $t
 }

@@ -678,6 +678,18 @@ snit::type tacky_file {
         return [$self OwnHost $url]
     }
 
+    # The redirect rule of an automatic fetch (StartFetch): a hop within
+    # our own server is followed as the fetch began; one beyond it only
+    # under `attachment_autofetch_foreign`, and then public-only from there
+    # on (tacky/http's `public` answer), so our own server's redirect
+    # cannot carry an automatic fetch to this machine or the LAN (audit
+    # delta D1, 2026-10-27).
+    method AutofetchHop {url} {
+        if {[$self OwnHost $url]} { return 1 }
+        if {[$self AutofetchHostAllowed $url]} { return public }
+        return 0
+    }
+
     # Whether $url's host is the account's domain or a subdomain of it.
     method OwnHost {url} {
         return [host_within [attachment_url_host $url] [jid domain [$client cget -jid]]]
@@ -874,14 +886,16 @@ snit::type tacky_file {
     # through a proxy), so a contact's share cannot make the client GET
     # http://127.0.0.1:PORT/... or probe the LAN on arrival (audit M5,
     # 2026-10-27). Our own server may be on a LAN or this machine (a
-    # self-hosted or test server) and is the one host trusted for it. The
+    # self-hosted or test server) and is the one host trusted for it; a
+    # redirect from it to any other host makes the rest of the fetch
+    # public-only (AutofetchHop, audit delta D1). The
     # user's own tap is not gated: it may fetch what it names, plain http
     # and private addresses included, as a browser would.
     method StartFetch {id full} {
         set t $Transfers($id)
         set rule {}
         if {[dict get $t auto]} {
-            set rule [list -redirect-allowed [mymethod AutofetchHostAllowed]]
+            set rule [list -redirect-allowed [mymethod AutofetchHop]]
             if {![$self OwnHost [dict get $t fetchurl]]} { lappend rule -public 1 }
         }
         if {[catch {

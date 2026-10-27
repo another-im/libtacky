@@ -792,6 +792,28 @@ test http-redirect-without-a-rule-goes-anywhere {with no rule (a user's download
     list [status $d1] [dict get $d1 body] [string match "redirect refused: *" [err $d2]] [srv_accepts $p2]
 } -result {200 ok 1 1}
 
+# The delta audit of 2026-10-27, D1: a rule answering `public` follows the
+# hop and holds the rest of the transfer to the public internet: the first
+# dial (to a host the caller trusts, here this machine) is plain, the hop's
+# is refused before anything is dialled there.
+test http-redirect-public-answer-makes-the-rest-public-only {a hop the rule answers `public` for is dialled public-only: http and this machine are refused, and that host gets no connection} -setup reset -body {
+    set p2 [srv_new [list [list send $::OK2]]]
+    set p1 [srv_new [list [list send [redirect_to [url $p2 /away]]]]]
+    set rule [list apply {{p1 url} {
+        expr {[string match "http://127.0.0.1:$p1/*" $url] ? 1 : "public"}
+    }} $p1]
+    set d [run [list url [url $p1 /x] redirect_allowed $rule]]
+    pump 50
+    list [status $d] [string match "*public-only fetch is https only*" [err $d]] \
+        [srv_accepts $p1] [srv_accepts $p2]
+} -result {0 1 1 0}
+
+test http-redirect-public-answer-is-not-a-refusal {a rule answering `public` for a hop within the same host follows it; only the later dial is public-only} -setup reset -body {
+    set p1 [srv_new [list [list send [redirect_to /there]] [list send $::OK2]]]
+    set d [run [list url [url $p1 /x] redirect_allowed {apply {{url} {return 1}}}]]
+    list [status $d] [dict get $d body] [err $d]
+} -result {200 ok {}}
+
 test http-redirect-bad-location {a Location that does not parse ends the transfer with the reason} -setup reset -body {
     set port [srv_new [list [list send [redirect_to ftp://elsewhere/x]]]]
     err [run [list url [url $port]]]
