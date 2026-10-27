@@ -3186,15 +3186,6 @@ snit::type tacky_messagestore {
         # on a tombstone. A caption's are the media row's.
         set sp [expr {$capRow ne "" ? [dict get $capRow spans] : [dict getdef $d spans ""]}]
         if {[catch {llength $sp}]} { set sp "" }
-        # XEP-0514 custom emoji (emojimarkup.tcl), kept beside them as
-        # kind emoji: Message.custom_emoji, absent when none and on a
-        # tombstone.
-        set ce [lmap s $sp { if {[dict getdef $s kind ""] ne "emoji"} continue; emojimarkup::host $s }]
-        if {![llength $ce] || [dict get $d retracted]} {
-            dict unset d custom_emoji
-        } else {
-            dict set d custom_emoji $ce
-        }
         set sp [lmap s $sp { if {[dict getdef $s kind ""] ni {link spoiler}} continue; set s }]
         if {![llength $sp] || [dict get $d retracted]} {
             dict unset d spans

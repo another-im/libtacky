@@ -366,15 +366,13 @@ snit::type tacky_message {
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
         # since 1.1.5 captions (XEP-0367) and contact cards
         # (urn:tacky:contact:0; polls.tcl says its own); since 1.1.7
-        # XEP-0439's quick responses; since 1.1.9 custom emoji (XEP-0514,
-        # emojimarkup.tcl).
+        # XEP-0439's quick responses.
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:tacky:silent:0 urn:xmpp:message-attaching:1
-                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response
-                         urn:xmpp:markup:emoji:0} {
+                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -3546,9 +3544,11 @@ snit::type tacky_message {
         set linkPreview [expr {![string is boolean -strict $opts(-link_preview)]
             || $opts(-link_preview)}]
         unset opts(-link_preview)
-        # XEP-0514 custom emoji (emojimarkup.tcl, since 1.1.9), checked
-        # before anything is stored or sent; a secret chat sends the text.
-        set emojiArg $opts(-custom_emoji)
+        # XEP-0514 custom emoji, reserved since 1.1.6 (emojimarkup.tcl):
+        # a send naming any is refused before anything is stored or sent.
+        if {[llength $opts(-custom_emoji)]} {
+            tacky_not_implemented "message send -custom_emoji" XEP-0514 1.1.6
+        }
         unset opts(-custom_emoji)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         # Scheduled (schedule.tcl): refused now when the chat cannot be.
@@ -3563,7 +3563,6 @@ snit::type tacky_message {
         set opts(-body) [XmlText $opts(-body)]
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
-        set emojiSpans [$self CustomEmojiSpans $opts(-body) $emojiArg]
 
         set ts [clock microseconds]
         set oid $ts
@@ -3626,8 +3625,6 @@ snit::type tacky_message {
         }
         # Content, like the body: inside an OMEMO envelope with it.
         set extra [MentionNodes $mentions $fbEnd]
-        # XEP-0514: the <markup/> and the pictures' <file-sharing/>s.
-        lappend extra {*}[emojimarkup::nodes $emojiSpans $fbEnd]
         # send_location's place (internal: no host sends -location).
         set location [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
         if {$location ne ""} {
@@ -3756,11 +3753,6 @@ snit::type tacky_message {
             silent $silent \
             link_metadata $linkMeta]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
-        # The custom emoji ride in the row's spans (kind emoji), for the
-        # host (Message.custom_emoji) and for a retry (RowParts).
-        if {[llength $emojiSpans]} {
-            dict set msg spans [concat [dict getdef $msg spans ""] $emojiSpans]
-        }
 
         # A scheduled message goes to its scheduler, not the stream, and its
         # row to scheduled_message, not the history (schedule.tcl).
@@ -3799,74 +3791,6 @@ snit::type tacky_message {
             $client linkmeta WaitFor $linkLater [mymethod LinkPreviewReady $opts(-chat) $oid]
         }
         return $newTs
-    }
-
-    # The XEP-0514 custom emoji of a send (-custom_emoji), as the row keeps
-    # them (emojimarkup::read's entries): each {begin B end E} over $body
-    # (0 <= B <= E <= its length, E == B inserting there) with either
-    # pack_id and sticker_id, a sticker of a pack the account holds
-    # (stickers EmojiOf: its name, hashes, url and metadata), or the
-    # picture itself: algo and hash (base64), an https url, and optionally
-    # name, media_type, size, width and height. At most 64. An error names
-    # the first bad entry; nothing is stored or sent then.
-    method CustomEmojiSpans {body list} {
-        if {[catch {llength $list}]} { error "custom_emoji must be a list" }
-        if {[llength $list] > 64} { error "custom_emoji: at most 64" }
-        set len [string length $body]
-        set out {}
-        set i 0
-        foreach e $list {
-            if {[catch {dict size $e}]} { error "custom_emoji $i: not a dict" }
-            set b [dict getdef $e begin ""]
-            set end [dict getdef $e end ""]
-            if {![string is entier -strict $b] || ![string is entier -strict $end]
-                    || $b < 0 || $end < $b || $end > $len} {
-                error "custom_emoji $i: begin and end must be 0 <= begin <= end <= [set len]: $b $end"
-            }
-            if {[dict getdef $e pack_id ""] ne "" || [dict getdef $e sticker_id ""] ne ""} {
-                if {![$client has stickers]} { error "custom_emoji $i: no sticker packs here" }
-                set pic [$client stickers EmojiOf [dict getdef $e pack_id ""] \
-                    [dict getdef $e sticker_id ""]]
-                if {[dict getdef $e name ""] ne ""} { dict set pic name [dict get $e name] }
-            } else {
-                set algo [string tolower [string trim [dict getdef $e algo ""]]]
-                set hash [string trim [dict getdef $e hash ""]]
-                set url [string trim [dict getdef $e url ""]]
-                if {![regexp {^[a-z0-9-]+$} $algo] || ![regexp {^[A-Za-z0-9+/]+=*$} $hash]} {
-                    error "custom_emoji $i: algo and a base64 hash name the picture"
-                }
-                if {![regexp -nocase {^https://[^/?#\s]+\S*$} $url]} {
-                    error "custom_emoji $i: the picture's url must be https: $url"
-                }
-                set pic [dict create name [dict getdef $e name ""] hashes [list $algo $hash] \
-                    url $url media_type [dict getdef $e media_type ""] \
-                    size [dict getdef $e size 0] width [dict getdef $e width 0] \
-                    height [dict getdef $e height 0]]
-            }
-            set span [dict create kind emoji begin [expr {$b}] end [expr {$end}] \
-                name [emojimarkup::Name [dict get $pic name]] hashes [dict get $pic hashes] \
-                url [dict get $pic url] media_type [dict get $pic media_type]]
-            foreach k {size width height} { dict set span $k [emojimarkup::Int [dict get $pic $k]] }
-            lappend out $span
-            incr i
-        }
-        return $out
-    }
-
-    # The hashes a received message's custom emoji pictures hash to go to
-    # the file module under their url and sender, as a share's do
-    # (ExpectAttachmentHashes), for the host's sticker-gated fetch of them.
-    method ExpectEmojiHashes {chatJid msgNode spans} {
-        set author ""
-        foreach s $spans {
-            if {[dict getdef $s kind ""] ne "emoji" || [dict getdef $s url ""] eq ""} continue
-            if {$author eq ""} {
-                set author [HashAuthorKey $chatJid [xsearch $msgNode -get @from] \
-                    [$self OccupantIdOf $msgNode]]
-            }
-            catch {$client file ExpectHashes -url [dict get $s url] \
-                -hashes [emojimarkup::pairs $s] -from $author}
-        }
     }
 
     # A sent row's XEP-0511 preview is there ($lms, {} for none: failed, or
@@ -5657,11 +5581,6 @@ snit::type tacky_message {
             # A card, a poll (since 1.1.5): the element and its
             # fallback, again.
             lappend extra {*}[ContentNodes $dbRow]
-            # Its XEP-0514 custom emoji (kept in the spans column).
-            set sp [dict getdef $dbRow spans ""]
-            if {![catch {llength $sp}]} {
-                lappend extra {*}[emojimarkup::nodes $sp 0]
-            }
             # A sticker's <sticker/> and share (stickers send), and the
             # fallback beside them (StickerFallbackWire): the picture's own
             # url in the clear; under OMEMO the aesgcm:// copy, uploaded
@@ -8483,10 +8402,8 @@ snit::type tacky_message {
                 || [llength [xsearch $plainNode markup -ns urn:xmpp:markup:0]]} {
             set fbR [reply::fallback_ranges $plainNode $wireBody \
                 [list urn:xmpp:reply:0 urn:tacky:spans:0 {*}$quickFors]]
-            set emoji [emojimarkup::read $plainNode $wireBody $fbR]
-            $self ExpectEmojiHashes $chatJid $msgNode $emoji
             dict set columns spans [concat [content::parse_spans $plainNode $wireBody $fbR] \
-                [content::parse_markup $plainNode $wireBody $fbR] $emoji]
+                [content::parse_markup $plainNode $wireBody $fbR]]
             set body [reply::strip_ranges $wireBody $fbR]
         } else {
             if {$quickFors ne ""} {
@@ -9131,10 +9048,9 @@ snit::type tacky_message {
         set mentions [$self MessageMentions $chatJid $msgNode $wireBody $fbRanges]
         # Before the classification: a XEP-0447 share may come with no body
         # at all, and is a message for having something to show.
-        # XEP-0514: the pictures custom emoji name are no attachments.
         set attachments [$self ExpectAttachmentHashes $chatJid \
             [HashAuthorKey $chatJid [xsearch $msgNode -get @from] [$self OccupantIdOf $msgNode]] \
-            [ExtractAttachments [emojimarkup::strip $msgNode] $body]]
+            [ExtractAttachments $msgNode $body]]
         set attachments [$self FetchThumbnails $chatJid $msgNode $args $attachments]
         # XEP-0367: words attached to an earlier message that brings no
         # file of its own and no <sources/> (those are late sources,
@@ -9189,10 +9105,8 @@ snit::type tacky_message {
         # Hidden links and spoilers, and XEP-0394 markup (the desktop's
         # Ctrl+B/I), kept together: RowToDict hands the first to the host as
         # `spans` and draws the second into `styled`.
-        set emoji [emojimarkup::read $msgNode $wireBody $fbRanges]
-        $self ExpectEmojiHashes $chatJid $msgNode $emoji
         set spans [concat [content::parse_spans $msgNode $wireBody $fbRanges] \
-            [content::parse_markup $msgNode $wireBody $fbRanges] $emoji]
+            [content::parse_markup $msgNode $wireBody $fbRanges]]
         set notice ""
         set serviceCall ""
         set service [content::parse_service $msgNode]
