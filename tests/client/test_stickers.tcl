@@ -755,7 +755,7 @@ proc st_sticker_msg {from id attrs {type chat} {extra {}}} {
 # the pubsub#owner values ({} for no such field, as Prosody's), $model the
 # publish_model; and, when $admins is given, the domain's disco#info after
 # it with those as XEP-0157 admin-addresses.
-proc st_answer_meta {{owners {}} {model publishers} {admins NONE}} {
+proc st_answer_meta {{owners {}} {model publishers} {admins NONE} {publishers {}}} {
     set iq ""
     foreach st [lreverse [$::_client conn get_written]] {
         if {[dict get $st tag] eq "iq"
@@ -764,7 +764,7 @@ proc st_answer_meta {{owners {}} {model publishers} {admins NONE}} {
             break
         }
     }
-    set ::st_meta [list $owners $model]
+    set ::st_meta [list $owners $model $publishers]
     st_answer $iq result {
         j query -ns http://jabber.org/protocol/disco#info -node urn:xmpp:stickers:0 {
             j identity -category pubsub -type leaf
@@ -774,6 +774,9 @@ proc st_answer_meta {{owners {}} {model publishers} {admins NONE}} {
                     j field -var pubsub#owner { foreach o [lindex $::st_meta 0] { j value -body $o } }
                 }
                 j field -var pubsub#publish_model { j value -body [lindex $::st_meta 1] }
+                if {[llength [lindex $::st_meta 2]]} {
+                    j field -var pubsub#publisher { foreach o [lindex $::st_meta 2] { j value -body $o } }
+                }
             }
         }
     }
@@ -1043,6 +1046,29 @@ test stickers-catalogue-is-the-servers-or-nothing \
         }
         set out
     } -result {ok 1 ok 1 ok 1 ok 0 ok 1 ok 1 ok 0 ok 0 ok 0}
+
+test stickers-catalogue-publishers-are-held-to-the-owners-rule \
+    {whoever the meta-data lists as a publisher must pass the owners' rule too: the user who made the node can make the domain an owner and keep publishing (ejabberd lets an owner add owners and demote itself once there are two), so a node owned by the domain but published to by a local user, or by a stranger, lists nothing; a publisher that is a component under the domain or one of its admins is fine (the audit of 2026-10-27 N3)} \
+    {*}$common -body {
+        set out {}
+        foreach {owners publishers admins} {
+            test.example.com mallory@test.example.com {}
+            test.example.com mallory@test.example.com {xmpp:admin@test.example.com}
+            test.example.com {telegram.test.example.com admin@test.example.com} {xmpp:admin@test.example.com}
+            test.example.com pubsub.test.example.com NONE
+            test.example.com mallory@evil.example {}
+        } {
+            st_call $::_client stickers catalogue -acc $acc
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                }
+            }
+            st_answer_meta $owners publishers $admins $publishers
+            lappend out [lindex $::st_r 0] [llength [lindex $::st_r 1]]
+        }
+        set out
+    } -result {ok 0 ok 0 ok 1 ok 1 ok 0}
 
 test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
     {*}$common -body {

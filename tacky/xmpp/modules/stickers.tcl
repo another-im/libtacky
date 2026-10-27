@@ -349,11 +349,13 @@ snit::type tacky_stickers {
     # cannot be read, the node is taken as the server's.
     method OnCatalogueMeta {service out command stanza} {
         set owners {}
+        set publishers {}
         set model ""
         if {[xsearch $stanza -get @type] eq "result"} {
             foreach x [xsearch $stanza query x -ns jabber:x:data] {
                 if {[lindex [FormValues $x FORM_TYPE] 0] ne "http://jabber.org/protocol/pubsub#meta-data"} continue
                 set owners [FormValues $x pubsub#owner]
+                set publishers [FormValues $x pubsub#publisher]
                 set model [lindex [FormValues $x pubsub#publish_model] 0]
             }
         }
@@ -367,7 +369,12 @@ snit::type tacky_stickers {
             Answer $command {}
             return
         }
-        set others [lmap o $owners {
+        # Whoever the meta-data says may publish is held to the owner's rule
+        # too: the user who made the node can hand its ownership to the
+        # domain and keep a publisher affiliation (ejabberd lets an owner add
+        # owners, and demote itself once there are two), and would still
+        # fill the catalogue (the audit of 2026-10-27 N3, after 2026-10-26 #17).
+        set others [lmap o [concat $owners $publishers] {
             if {[CatalogueOwnerOk $o $domain {}]} continue
             set o
         }]
