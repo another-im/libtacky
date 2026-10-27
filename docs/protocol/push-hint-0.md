@@ -19,7 +19,7 @@ elements are inside the envelope, so the sender adds this marker beside it.
 
 ## 2. Version history
 
-- v1.1.5: first version; `kind='otr'` on every OTR secret chat stanza.
+- v1.2.0: first version; `kind='otr'` on every OTR secret chat stanza.
 
 ## 3. Wire format
 
@@ -34,12 +34,12 @@ elements are inside the envelope, so the sender adds this marker beside it.
 - A direct child of the message, always outside any encryption (never inside
   the XEP-0420 envelope).
 - `kind` (informative): `vote`, `poll-results` (a correction with results or
-  the close), `live-location`, `caption`, `sources`, `otr` (since 1.1.5).
+  the close), `live-location`, `caption`, `sources`, `otr` (since 1.2.0).
   A reader ignores it.
 - libtacky writes it on its votes and poll closes and on an album's source
   messages, in the clear too, and on a caption under OMEMO (§4). It sends no
   live location and no results.
-- Since 1.1.5 every stanza of an OTR secret chat carries it with `kind='otr'`
+- Since 1.2.0 every stanza of an OTR secret chat carries it with `kind='otr'`
   (the query, the key exchange, data messages, SMP, the end, an error):
   a secret chat tells no push service, nor the platform's behind it, when
   it talks. Such a message is never a XEP-0461 reply in the clear, so the

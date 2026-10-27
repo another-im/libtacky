@@ -315,19 +315,19 @@
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
         "mtproto_capable": {"type": "bool", "doc": "Since 1.1.3. A 1:1 contact who is a gateway's user and whose caps or gateway carry urn:tacky:mtproto-e2e:0: a front end offers \"Start secret chat\" (`mtproto start`)."},
-        "mtproto_device": {"type": "string", "doc": "Since 1.1.5. A kind `mtproto` row of a direct chat: the resource of the peer's device the chat lives on; empty for a gateway's chat."},
-        "mtproto_direct": {"type": "bool", "doc": "Since 1.1.5. A kind `mtproto` row: a direct chat between two XMPP devices (urn:tacky:mtproto-direct:0, experimental), not one relayed by a gateway."},
-        "mtproto_direct_capable": {"type": "bool", "doc": "Since 1.1.5. A 1:1 contact who is no gateway's user, in the roster with a subscription, with a device online whose caps carry urn:tacky:mtproto-direct:0: a front end offers \"Start MTProto secret chat (experimental)\" (`mtproto start`, `mtproto devices` when there are several)."},
+        "mtproto_device": {"type": "string", "doc": "Since 1.2.0. A kind `mtproto` row of a direct chat: the resource of the peer's device the chat lives on; empty for a gateway's chat."},
+        "mtproto_direct": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: a direct chat between two XMPP devices (urn:tacky:mtproto-direct:0, experimental), not one relayed by a gateway."},
+        "mtproto_direct_capable": {"type": "bool", "doc": "Since 1.2.0. A 1:1 contact who is no gateway's user, in the roster with a subscription, with a device online whose caps carry urn:tacky:mtproto-direct:0: a front end offers \"Start MTProto secret chat (experimental)\" (`mtproto start`, `mtproto devices` when there are several)."},
         "mtproto_owner": {"type": "string", "doc": "Since 1.1.3. A kind `mtproto` row: the resource of the device that owns the chat (this one)."},
         "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
         "mtproto_ttl": {"type": "int", "doc": "Since 1.1.3. A kind `mtproto` row: the self-destruct timer in seconds, 0 for none."},
-        "mtproto_verified": {"type": "bool", "doc": "Since 1.1.5. A kind `mtproto` row: the user marked the key compared with the peer (`mtproto verify`); a new chat is unverified."},
+        "mtproto_verified": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: the user marked the key compared with the peer (`mtproto verify`); a new chat is unverified."},
         "muted_until": {"type": "string"},
         "name": {"type": "string", "doc": "The room's bookmark name; for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "name_source": {"type": "string", "doc": "Since 1.1.3, for a person's row: what `name` comes from, `roster` (the user's own name for the contact), `pep` (the nick the person publishes) or `carried` (the nick a stranger's own message or subscribe carried, which nobody vouched for: show the address beside it); '' for a room's, a PM's or no name. A carried nick arrives with control and invisible format characters (bidi overrides, zero-width) taken out."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark. A MUC PM's (`pm`): the occupant's nick in `room`."},
         "notify": {"type": "string"},
-        "otr_fingerprint_changed": {"type": "bool", "doc": "Since 1.1.5. A `kind secret` row's otr <State> `fingerprint_changed`: the peer's key changed and the chat holds its sends until the user has seen it; absent on other rows."},
+        "otr_fingerprint_changed": {"type": "bool", "doc": "Since 1.2.0. A `kind secret` row's otr <State> `fingerprint_changed`: the peer's key changed and the chat holds its sends until the user has seen it; absent on other rows."},
         "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Since 1.1.0-beta1."},
         "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Since 1.1.0-beta1."},
         "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0-beta1."},
@@ -1122,7 +1122,7 @@
       "kind": "object",
       "fields": {
         "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-        "direct": {"type": "bool", "required": true, "doc": "Since 1.1.5. A direct chat between two XMPP devices."},
+        "direct": {"type": "bool", "required": true, "doc": "Since 1.2.0. A direct chat between two XMPP devices."},
         "mine": {"type": "bool", "required": true, "doc": "Whether this device holds it."},
         "owner": {"type": "string", "required": true, "doc": "The owning device's resource."},
         "peer": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
@@ -1159,8 +1159,8 @@
       "kind": "object",
       "fields": {
         "created": {"type": "timestamp_s", "required": true, "doc": "When this device started or took the chat; 0 for one owned elsewhere."},
-        "device": {"type": "string", "required": true, "doc": "Since 1.1.5. A direct chat's peer device, its full JID; empty for a gateway's chat."},
-        "direct": {"type": "bool", "required": true, "doc": "Since 1.1.5. A direct chat between two XMPP devices (urn:tacky:mtproto-direct:0), not a gateway's."},
+        "device": {"type": "string", "required": true, "doc": "Since 1.2.0. A direct chat's peer device, its full JID; empty for a gateway's chat."},
+        "direct": {"type": "bool", "required": true, "doc": "Since 1.2.0. A direct chat between two XMPP devices (urn:tacky:mtproto-direct:0), not a gateway's."},
         "emoji": {"type": "list<string>", "required": true, "doc": "The original key's five emoji (Telegram's emojiSecret table); empty before the key."},
         "hex": {"type": "string", "required": true, "doc": "The original key's hash, its first 32 bytes as hex in four lines of eight, two groups of four, as Telegram's apps show it; empty before the key."},
         "key_hash": {"type": "base64", "required": true, "doc": "The original key's 36-byte hash (SHA-1 then SHA-256 of the key, cut); empty before the key."},
@@ -1172,7 +1172,7 @@
         "role": {"type": "string", "required": true, "doc": "`creator` (we asked) or `recipient`; empty for one owned elsewhere."},
         "state": {"type": "MtprotoChatState", "required": true, "doc": "Where the chat stands."},
         "ttl": {"type": "int", "required": true, "doc": "The self-destruct timer, seconds; 0 for none."},
-        "verified": {"type": "bool", "required": true, "doc": "Since 1.1.5. The user marked the key compared with the peer (`mtproto verify`)."}
+        "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. The user marked the key compared with the peer (`mtproto verify`)."}
       }
     },
     "MucHistory": {
@@ -1474,7 +1474,7 @@
       "values": ["asked", "progress", "succeeded", "failed", "aborted"]
     },
     "OtrSmpState": {
-      "doc": "Since 1.1.5. Where SMP stands in a secret chat, as `otr state` and otr <State> give it: `none` (nothing under way), `asked` (the peer started one and waits for `otr smp_respond`) or `running` (one we started, or answered, waits for the peer's next step).",
+      "doc": "Since 1.2.0. Where SMP stands in a secret chat, as `otr state` and otr <State> give it: `none` (nothing under way), `asked` (the peer started one and waits for `otr smp_respond`) or `running` (one we started, or answered, waits for the peer's next step).",
       "kind": "enum",
       "values": ["none", "asked", "running"]
     },
@@ -1491,8 +1491,8 @@
         "emoji": {"type": "string", "required": true, "doc": "The peer's fingerprint as the seven SAS emoji the calls use, space-separated; empty while none is known."},
         "fingerprint": {"type": "string", "required": true, "doc": "The peer's fingerprint, 40 hex in five groups of eight; empty while none is known."},
         "fingerprint_changed": {"type": "bool", "required": true, "doc": "Since 1.1.0-rc1. True when a key exchange in this chat brought another fingerprint than the one it had, or (since 1.1.5, after a restart or at another resource) one not trusted while another of the JID is SMP- or manually trusted: the chat holds every send (Message.fail_reason `otr_fingerprint_changed`), correction and retraction until the user has seen the new one, by `otr verify` with it (either value) or an SMP success. Show it, e.g. \"Romeo's key changed\"."},
-        "smp": {"type": "OtrSmpState", "required": true, "doc": "Since 1.1.5. Where an SMP verification stands while encrypted: `none`, `asked` (the peer asked: `otr smp_respond` is wanted, its question in `smp_question`) or `running` (ours, or our answer, under way); `none` otherwise. What <Smp> told, for a host that missed it."},
-        "smp_question": {"type": "string", "required": true, "doc": "Since 1.1.5. On smp `asked`: the peer's question, empty for none; empty otherwise."},
+        "smp": {"type": "OtrSmpState", "required": true, "doc": "Since 1.2.0. Where an SMP verification stands while encrypted: `none`, `asked` (the peer asked: `otr smp_respond` is wanted, its question in `smp_question`) or `running` (ours, or our answer, under way); `none` otherwise. What <Smp> told, for a host that missed it."},
+        "smp_question": {"type": "string", "required": true, "doc": "Since 1.2.0. On smp `asked`: the peer's question, empty for none; empty otherwise."},
         "ssid": {"type": "string", "required": true, "doc": "The session id, 16 hex, while encrypted; empty otherwise."},
         "ssid_bold": {"type": "string", "required": true, "doc": "Which half of the ssid an OTR client shows bold, `first` or `second`; empty with no ssid."},
         "state": {"type": "OtrState", "required": true, "doc": "Where the session stands."},
@@ -2013,8 +2013,8 @@
       "open": true,
       "fields": {
         "accounts": {"type": "list<jid>", "doc": "Only chats of these accounts (bare JIDs); absent or empty for any account."},
-        "chats": {"type": "list<jid>", "doc": "Chats always shown, whatever the selectors say: bare JIDs, lowercased, a room without its `?join`. A tag with chats and no selector shows these alone. Since 1.1.5; an older version keeps the key and ignores it."},
-        "exclude": {"type": "list<jid>", "doc": "Chats never shown, a chosen one or one the selectors pick: bare JIDs, lowercased, a room without its `?join`. Since 1.1.5; an older version keeps the key and ignores it."},
+        "chats": {"type": "list<jid>", "doc": "Chats always shown, whatever the selectors say: bare JIDs, lowercased, a room without its `?join`. A tag with chats and no selector shows these alone. Since 1.2.0; an older version keeps the key and ignores it."},
+        "exclude": {"type": "list<jid>", "doc": "Chats never shown, a chosen one or one the selectors pick: bare JIDs, lowercased, a room without its `?join`. Since 1.2.0; an older version keeps the key and ignores it."},
         "groups": {"type": "list<string>", "doc": "Only chats whose roster item is in at least one of these roster groups."},
         "jid": {"type": "string", "doc": "A glob the chat's bare JID must match, case-insensitively: `*@example.com`, `*@conference.*`, `alice@*`. Only `*` (any run) and `?` (any one character) are wildcards; every other character, `[`, `]` and `\\` among them, stands for itself."},
         "kind": {"type": "string", "doc": "`chat` for private chats (a contact or a room PM), `muc` for group chats; absent for both."},
@@ -7247,13 +7247,13 @@
       }
     },
     "mtproto": {
-      "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over urn:tacky:mtproto-e2e:0 (docs/protocol/mtproto-e2e-0.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>@<gateway>/e2e-<chat id>, a resource of the contact, `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. Since 1.1.5, experimental, the same chats run directly between two XMPP devices with no gateway (urn:tacky:mtproto-direct:0, docs/protocol/mtproto-direct-0.md: a \"Telegram-style secret chat\"): `start` on an ordinary contact, the chat jid <contact>/mtproto-<n> (local, never on the wire), ChatEntry `mtproto_direct`; every stanza an iq between the two devices' full JIDs (nothing archived, carbon-copied, stored offline or pushed), the DH group fixed (Telegram's prime, g 3), messages waiting on the sender while the peer's device is offline; no files yet ({MTPROTO REFUSED file}). `verify` records the user's comparison of the key, in both modes. The browser build has no module.",
+      "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over urn:tacky:mtproto-e2e:0 (docs/protocol/mtproto-e2e-0.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>@<gateway>/e2e-<chat id>, a resource of the contact, `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. Since 1.2.0, experimental, the same chats run directly between two XMPP devices with no gateway (urn:tacky:mtproto-direct:0, docs/protocol/mtproto-direct-0.md: a \"Telegram-style secret chat\"): `start` on an ordinary contact, the chat jid <contact>/mtproto-<n> (local, never on the wire), ChatEntry `mtproto_direct`; every stanza an iq between the two devices' full JIDs (nothing archived, carbon-copied, stored offline or pushed), the DH group fixed (Telegram's prime, g 3), messages waiting on the sender while the peer's device is offline; no files yet ({MTPROTO REFUSED file}). `verify` records the user's comparison of the key, in both modes. The browser build has no module.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mtproto.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
-          "doc": "Accept a pending offer (mtproto <Request>, state `offered`): the gateway's DH parameters fetched and checked, the creator's g_a checked, our half sent. Answers the chat's jid once the gateway took it; the chat goes `ready` (mtproto <State>). A direct chat's offer (since 1.1.5) is answered to the creator's device, which must be online.",
+          "doc": "Accept a pending offer (mtproto <Request>, state `offered`): the gateway's DH parameters fetched and checked, the creator's g_a checked, our half sent. Answers the chat's jid once the gateway took it; the chat goes `ready` (mtproto <State>). A direct chat's offer (since 1.2.0) is answered to the creator's device, which must be online.",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7296,7 +7296,7 @@
         "devices": {
           "kind": "request",
           "doc": "The contact's online devices whose caps carry the direct mode (urn:tacky:mtproto-direct:0), best first: the choice `start` needs when there are several.",
-          "since": "1.1.5",
+          "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
@@ -7370,7 +7370,7 @@
         },
         "start": {
           "kind": "request",
-          "doc": "Start a secret chat. With a contact who is a gateway's user (ChatEntry.mtproto_capable): the gateway's DH parameters fetched and checked, our half sent as a request. With an ordinary contact (since 1.1.5, experimental; ChatEntry.mtproto_direct_capable): a direct chat with one of its devices (urn:tacky:mtproto-direct:0), our half sent to that device. Answers the chat's jid once the gateway or the device took the request; the chat is `requested` until the peer accepts it, then `ready` (mtproto <State>).",
+          "doc": "Start a secret chat. With a contact who is a gateway's user (ChatEntry.mtproto_capable): the gateway's DH parameters fetched and checked, our half sent as a request. With an ordinary contact (since 1.2.0, experimental; ChatEntry.mtproto_direct_capable): a direct chat with one of its devices (urn:tacky:mtproto-direct:0), our half sent to that device. Answers the chat's jid once the gateway or the device took the request; the chat is `requested` until the peer accepts it, then `ready` (mtproto <State>).",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7393,7 +7393,7 @@
         "verify": {
           "kind": "request",
           "doc": "Mark the chat's key verified (or not): the user compared its picture, hex or emoji (`mtproto fingerprint`) with the peer. Kept with the chat on this device; a new chat is unverified and sending is allowed while it is. Emits mtproto <State>. Replies the new value.",
-          "since": "1.1.5",
+          "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID: <peer>@<gateway>/e2e-<chat id>, or <contact>/mtproto-<n> for a direct chat (ChatEntry kind `mtproto`)."},
@@ -7422,14 +7422,14 @@
           }
         },
         "Request": {
-          "doc": "The contact's Telegram app asked for a secret chat: a row of kind `mtproto`, state `offered`, is in the chat list until `mtproto accept` or `decline`. Offers are bounded: three per contact and 32 in all, the oldest dropped here. Since 1.1.5 also a contact's device asking for a direct chat (`-direct` 1, `-device` its full JID).",
+          "doc": "The contact's Telegram app asked for a secret chat: a row of kind `mtproto`, state `offered`, is in the chat list until `mtproto accept` or `decline`. Offers are bounded: three per contact and 32 in all, the oldest dropped here. Since 1.2.0 also a contact's device asking for a direct chat (`-direct` 1, `-device` its full JID).",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
             "date": {"type": "timestamp_s", "required": true, "doc": "When the peer asked, Telegram's clock."},
-            "device": {"type": "string", "required": true, "doc": "Since 1.1.5. The asking device's full JID for a direct chat; empty for a gateway's offer."},
-            "direct": {"type": "bool", "required": true, "doc": "Since 1.1.5. A direct chat's request from a contact's device."},
+            "device": {"type": "string", "required": true, "doc": "Since 1.2.0. The asking device's full JID for a direct chat; empty for a gateway's offer."},
+            "direct": {"type": "bool", "required": true, "doc": "Since 1.2.0. A direct chat's request from a contact's device."},
             "name": {"type": "string", "required": true, "doc": "The contact's name as the chat list gives it, empty when none."},
             "peer": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
           }
@@ -7449,15 +7449,15 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The secret chat's JID."},
-            "direct": {"type": "bool", "required": true, "doc": "Since 1.1.5. A direct chat between two XMPP devices."},
+            "direct": {"type": "bool", "required": true, "doc": "Since 1.2.0. A direct chat between two XMPP devices."},
             "emoji": {"type": "list<string>", "required": true, "doc": "The key's five emoji; empty before the key."},
             "key_hash": {"type": "base64", "required": true, "doc": "The original key's 36-byte hash; empty before the key."},
             "layer": {"type": "int", "required": true, "doc": "The layer written to the peer; 0 before the key."},
             "owner": {"type": "string", "required": true, "doc": "The resource of the device that owns the chat."},
-            "reason": {"type": "string", "required": true, "doc": "On `ended`: `peer` (the peer's app discarded it), `owner` (we did), `gateway` (the gateway no longer has it), `queue` (the gateway's limit for a device away too long), `key` (the key exchange failed), `lost` (a direct chat's peer device no longer has it, since 1.1.5), or an abort's `seq`, `gap`, `resend`, `dh`, `fingerprint`; empty otherwise."},
+            "reason": {"type": "string", "required": true, "doc": "On `ended`: `peer` (the peer's app discarded it), `owner` (we did), `gateway` (the gateway no longer has it), `queue` (the gateway's limit for a device away too long), `key` (the key exchange failed), `lost` (a direct chat's peer device no longer has it, since 1.2.0), or an abort's `seq`, `gap`, `resend`, `dh`, `fingerprint`; empty otherwise."},
             "state": {"type": "MtprotoChatState", "required": true, "doc": "Where the chat stands."},
             "ttl": {"type": "int", "required": true, "doc": "The self-destruct timer in seconds, 0 for none."},
-            "verified": {"type": "bool", "required": true, "doc": "Since 1.1.5. The user marked the key compared (`mtproto verify`)."}
+            "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. The user marked the key compared (`mtproto verify`)."}
           }
         },
         "Typing": {
@@ -9006,7 +9006,7 @@
       "events": {}
     },
     "otr": {
-      "doc": "OTR v3 secret chats (the Off-the-Record Messaging Protocol version 3 with the Socialist Millionaires' Protocol, carried as XEP-0364 says). A secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`) beside the contact's ordinary chat, which it never touches: its `jid` is the peer's FULL JID, so it is bound to one device of theirs and to this device of ours. Off the record on the wire: every stanza of it goes `type='chat'` to that full JID with the XEP-0334 <no-copy/>, <no-store/> and <no-permanent-store/> hints, the XEP-0280 <private/> and (since 1.1.5) urn:tacky:push-hint:0's <no-push kind='otr'/>, never OMEMO-wrapped, so neither the server's archive nor a carbon to our other devices keeps it and no push tells of it; no receipt, marker, chat state or XEP-0490 read point is sent for it. Off the record here: its rows (Message.encryption `otr`) live in this device's encrypted store only, never in a backup, the chat sync, the archive catch-up, the search index or a notification's text (`notify <Notify>` says `Secret message`), and `otr forget` ends the session and deletes the chat with its history. Text goes through `message send`, `edit` and `retract` with the secret chat's jid (a correction's or retraction's target rides inside OTR, a TLV of libtacky's own, never beside the body); what OTR cannot carry (files, albums, locations, reactions, stickers, forwards in or out) is refused with errorcode {OTR REFUSED secret}, never sent in clear. The protocol is Tcl (tacky/otr), every key and secret is tacky-crypto's behind handles. Only version 3 is spoken. Trust is per fingerprint (OtrTrust): `untrusted`, `smp` (an SMP run succeeded) or `manual` (the user compared fingerprints), smp ranking over manual. With the installation setting `otr_enabled` at 0 the module offers nothing and an OTR message is the foreign-encryption notice as before: turning it to 0 ends every live secret chat session (TLV 1 to an encrypted peer, otr <State> `finished` by us), and while it is 0 a send (its row failed, fail_reason `otr`), correction, retraction, SMP and `otr accept` are refused with errorcode {OTR REFUSED disabled}; at 1 (unset is 1) a contact's OTR query or key exchange opens a pending secret chat the user accepts (`otr accept`) or declines (`otr decline`), never started on its own; a stranger's (no roster subscription and no chat history) and a room occupant's are dropped.",
+      "doc": "OTR v3 secret chats (the Off-the-Record Messaging Protocol version 3 with the Socialist Millionaires' Protocol, carried as XEP-0364 says). A secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`) beside the contact's ordinary chat, which it never touches: its `jid` is the peer's FULL JID, so it is bound to one device of theirs and to this device of ours. Off the record on the wire: every stanza of it goes `type='chat'` to that full JID with the XEP-0334 <no-copy/>, <no-store/> and <no-permanent-store/> hints, the XEP-0280 <private/> and (since 1.2.0) urn:tacky:push-hint:0's <no-push kind='otr'/>, never OMEMO-wrapped, so neither the server's archive nor a carbon to our other devices keeps it and no push tells of it; no receipt, marker, chat state or XEP-0490 read point is sent for it. Off the record here: its rows (Message.encryption `otr`) live in this device's encrypted store only, never in a backup, the chat sync, the archive catch-up, the search index or a notification's text (`notify <Notify>` says `Secret message`), and `otr forget` ends the session and deletes the chat with its history. Text goes through `message send`, `edit` and `retract` with the secret chat's jid (a correction's or retraction's target rides inside OTR, a TLV of libtacky's own, never beside the body); what OTR cannot carry (files, albums, locations, reactions, stickers, forwards in or out) is refused with errorcode {OTR REFUSED secret}, never sent in clear. The protocol is Tcl (tacky/otr), every key and secret is tacky-crypto's behind handles. Only version 3 is spoken. Trust is per fingerprint (OtrTrust): `untrusted`, `smp` (an SMP run succeeded) or `manual` (the user compared fingerprints), smp ranking over manual. With the installation setting `otr_enabled` at 0 the module offers nothing and an OTR message is the foreign-encryption notice as before: turning it to 0 ends every live secret chat session (TLV 1 to an encrypted peer, otr <State> `finished` by us), and while it is 0 a send (its row failed, fail_reason `otr`), correction, retraction, SMP and `otr accept` are refused with errorcode {OTR REFUSED disabled}; at 1 (unset is 1) a contact's OTR query or key exchange opens a pending secret chat the user accepts (`otr accept`) or declines (`otr decline`), never started on its own; a stranger's (no roster subscription and no chat history) and a room occupant's are dropped.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/otr.tcl"],
       "notes": "The module was a stub at 1.0.0 and was rewritten for 1.1.0-beta1: its smp_answer method, the <Ended>, <SmpRequest> and <SmpResult> events and the OtrSmpResult type of the stub are gone, verify takes a fingerprint since, and the `since` of what the stub had reads 1.1.0-beta1. A binding generated from the 1.0.0 schema breaks here and nowhere else.",
@@ -9184,7 +9184,7 @@
           }
         },
         "State": {
-          "doc": "A secret chat's session state or its fingerprint's trust changed (also on `otr start`, `accept`, `end` and `verify`), a key exchange brought another fingerprint (`fingerprint_changed`), or an SMP verification moved (since 1.1.5, beside <Smp>: `smp`, `smp_question`); pullable with `otr pull`.",
+          "doc": "A secret chat's session state or its fingerprint's trust changed (also on `otr start`, `accept`, `end` and `verify`), a key exchange brought another fingerprint (`fingerprint_changed`), or an SMP verification moved (since 1.2.0, beside <Smp>: `smp`, `smp_question`); pullable with `otr pull`.",
           "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -9193,8 +9193,8 @@
             "fingerprint": {"type": "string", "required": true, "doc": "The peer's fingerprint, 40 hex in five groups of eight; empty while none is known."},
             "fingerprint_changed": {"type": "bool", "required": true, "doc": "Since 1.1.0-rc1. True when a key exchange in this chat brought another fingerprint than the one it had, or (since 1.1.5, after a restart or at another resource) one not trusted while another of the JID is SMP- or manually trusted: the chat holds every send (Message.fail_reason `otr_fingerprint_changed`), correction and retraction until the user has seen the new one, by `otr verify` with it (either value) or an SMP success. Show it, e.g. \"Romeo's key changed\"."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid."},
-            "smp": {"type": "OtrSmpState", "required": true, "doc": "Since 1.1.5. Where an SMP verification stands while encrypted: `none`, `asked` (the peer asked: `otr smp_respond` is wanted, its question in `smp_question`) or `running` (ours, or our answer, under way); `none` otherwise. What <Smp> told, for a host that missed it."},
-            "smp_question": {"type": "string", "required": true, "doc": "Since 1.1.5. On smp `asked`: the peer's question, empty for none; empty otherwise."},
+            "smp": {"type": "OtrSmpState", "required": true, "doc": "Since 1.2.0. Where an SMP verification stands while encrypted: `none`, `asked` (the peer asked: `otr smp_respond` is wanted, its question in `smp_question`) or `running` (ours, or our answer, under way); `none` otherwise. What <Smp> told, for a host that missed it."},
+            "smp_question": {"type": "string", "required": true, "doc": "Since 1.2.0. On smp `asked`: the peer's question, empty for none; empty otherwise."},
             "ssid": {"type": "string", "required": true, "doc": "The session id, 16 hex, while encrypted or finished; empty otherwise."},
             "ssid_bold": {"type": "string", "required": true, "doc": "Which half of the ssid an OTR client shows bold, `first` or `second`; empty with no ssid."},
             "state": {"type": "OtrState", "required": true, "doc": "Where the session stands."},
@@ -10882,7 +10882,7 @@
         "order": {
           "kind": "request",
           "doc": "Put the custom tags in a new order: the ids given first, in that order, every custom tag left out after them as it was; the built-ins stay first. Synced as any change and told as `<Changed>` when the order moved. Refused for a built-in or an id that is no custom tag.",
-          "since": "1.1.5",
+          "since": "1.2.0",
           "args": {
             "ids": {"type": "list<string>", "required": true, "doc": "Custom tag ids in their new order."}
           },

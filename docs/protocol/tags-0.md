@@ -32,7 +32,7 @@ other devices through each account's node.
   `<draft/>` of the drafts:1 seal until v1.0.0-alpha5, which made it a
   XEP-0477 item under `sealed:1`; the old envelope was read for a while and
   is no longer read (since v1.0.0-rc1, where `tacky_pte_list` took over).
-- Since 1.1.5 two more criteria, `chats` (`<chat/>`) and `exclude`
+- Since 1.2.0 two more criteria, `chats` (`<chat/>`) and `exclude`
   (`<exclude/>`), the included and excluded chats, and the custom
   tags' order can be changed (`tags order`). The element names are new
   children of `<tag/>`; an older version keeps them as unknown criteria and
@@ -86,7 +86,7 @@ named in the singular):
   `<chat/>` is then shown; any other is shown when the selectors `group`,
   `jid` and `kind` all hold, and -- when the tag has no selector -- only
   when it names no `<chat/>`. A tag with no `<chat/>` and no `<exclude/>`
-  is the plain AND of the criteria, as before 1.1.5.
+  is the plain AND of the criteria, as before 1.2.0.
 - An unknown child element is a criterion a newer client wrote: kept with
   its text, written back as it came, ignored when matching.
 - Tags appear in the order the user put them (`tags order`), new ones
