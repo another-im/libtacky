@@ -61,6 +61,7 @@ if [ "${AUDIT_OFFLINE:-0}" = 1 ]; then
 else
     tmp=$db.fetch
     rm -rf "$tmp"
+    mkdir -p "$(dirname "$db")" || die "cannot create $(dirname "$db")"
     if git clone --quiet --depth 1 "$url" "$tmp" 2>"$tmp.err"; then
         rm -rf "$db" "$tmp.err" && mv "$tmp" "$db"
     else
@@ -75,7 +76,12 @@ else
     echo "audit: advisory database of $(git -C "$db" log -1 --format=%cs) ($(git -C "$db" rev-parse --short HEAD))"
 fi
 
+# Online, cargo-audit is let fetch too: the database it then finds current,
+# and the crates.io index entries of each lock's crates, which the yanked
+# check reads (with --no-fetch it reads only what the cargo home's cache
+# holds, and says "couldn't check if the package is yanked" for the rest).
 flags=
+[ "${AUDIT_OFFLINE:-0}" = 1 ] && flags=--no-fetch
 for id in $ignores; do flags="$flags --ignore $id"; done
 [ -z "$ignores" ] || echo "audit: allowed by $(basename "$allow"): $(echo $ignores)"
 
@@ -85,7 +91,7 @@ for lock in "$@"; do
     echo ""
     echo "=== $lock"
     # shellcheck disable=SC2086
-    if ! "$tool" audit --no-fetch --db "$db" --file "$lock" $flags; then
+    if ! "$tool" audit --db "$db" --file "$lock" $flags; then
         failed="$failed $lock"
     fi
 done

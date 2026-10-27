@@ -977,8 +977,8 @@ them. Line numbers drift.
   `tacky-*/Cargo.lock` and `tacky-*/fuzz/Cargo.lock` against the RustSec
   database, fetched into `_build/advisory-db` at each run (`AUDIT_OFFLINE=1`
   uses that copy); cargo-audit 0.22.2 is pinned in docker/linux.Dockerfile.
-  A vulnerability fails, unmaintained/unsound/yanked warn (yanked needs the
-  cargo home's index cache). docker/gate.sh runs it before the lanes
+  A vulnerability fails, unmaintained/unsound/yanked warn (online, cargo-audit
+  refreshes the index entries the yanked check reads). docker/gate.sh runs it before the lanes
   (`GATE_AUDIT=0` leaves it out). An `audit.toml` entry needs id, reason and
   date. On 2026-10-27 it fails: tacky-core (and its fuzz lock) on rustls
   0.23.45 (RUSTSEC-2026-0346..0349, fixed 0.23.46), rustls-webpki 0.103.15
