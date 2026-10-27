@@ -429,19 +429,19 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         Tcl_Obj *v;
         const char *why = NULL;
         Tcl_DStringFree(&phost);
-        if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("host", -1), &v) != TCL_OK || v == NULL
+        if (atcl_dict_get(NULL, proxy, "host", &v) != TCL_OK || v == NULL
             || !strict_utf8(v, &phost) || Tcl_DStringLength(&phost) == 0) {
             why = "-proxy takes a dict with a host and a port";
-        } else if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("port", -1), &v) != TCL_OK || v == NULL
+        } else if (atcl_dict_get(NULL, proxy, "port", &v) != TCL_OK || v == NULL
             || Tcl_GetWideIntFromObj(NULL, v, &pport) != TCL_OK || pport < 1 || pport > 65535) {
             why = "-proxy's port must be 1 to 65535";
         } else {
             Tcl_DStringFree(&puser);
             Tcl_DStringFree(&ppass);
-            if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("username", -1), &v) == TCL_OK && v != NULL
+            if (atcl_dict_get(NULL, proxy, "username", &v) == TCL_OK && v != NULL
                 && !strict_utf8(v, &puser)) {
                 why = "-proxy's username must be text";
-            } else if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("password", -1), &v) == TCL_OK && v != NULL
+            } else if (atcl_dict_get(NULL, proxy, "password", &v) == TCL_OK && v != NULL
                 && !strict_utf8(v, &ppass)) {
                 why = "-proxy's password must be text";
             }

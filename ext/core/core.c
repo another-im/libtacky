@@ -582,19 +582,19 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
         } else if (strcmp(key, "proxy") == 0) {
             Tcl_Obj *pv;
             if (Tcl_GetCharLength(v) == 0) continue;
-            if (Tcl_DictObjGet(interp, v, Tcl_NewStringObj("host", -1), &pv) != TCL_OK) {
+            if (atcl_dict_get(interp, v, "host", &pv) != TCL_OK) {
                 rc = TCL_ERROR;
             } else if (pv == NULL || Tcl_GetCharLength(pv) == 0) {
                 rc = ts_arg(interp, "proxy takes a dict with a host and a port");
             } else {
                 cfg.proxy_host = ts_str(pv);
-                if (Tcl_DictObjGet(interp, v, Tcl_NewStringObj("port", -1), &pv) != TCL_OK) rc = TCL_ERROR;
+                if (atcl_dict_get(interp, v, "port", &pv) != TCL_OK) rc = TCL_ERROR;
                 else if (pv == NULL || Tcl_GetWideIntFromObj(NULL, pv, &w) != TCL_OK || w < 1 || w > 65535)
                     rc = ts_arg(interp, "proxy's port must be 1 to 65535");
                 else cfg.proxy_port = (uint16_t) w;
-                if (rc == TCL_OK && Tcl_DictObjGet(interp, v, Tcl_NewStringObj("username", -1), &pv) == TCL_OK && pv)
+                if (rc == TCL_OK && atcl_dict_get(interp, v, "username", &pv) == TCL_OK && pv)
                     cfg.proxy_username = ts_str(pv);
-                if (rc == TCL_OK && Tcl_DictObjGet(interp, v, Tcl_NewStringObj("password", -1), &pv) == TCL_OK && pv)
+                if (rc == TCL_OK && atcl_dict_get(interp, v, "password", &pv) == TCL_OK && pv)
                     cfg.proxy_password = ts_str(pv);
             }
         } else if (strcmp(key, "overrides") == 0) {

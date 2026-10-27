@@ -113,6 +113,24 @@ atcl_new_text(const char *p, size_t len)
 }
 
 /*
+ * Tcl_DictObjGet with a C string key. The key object is held for the lookup
+ * and freed after it: Tcl_DictObjGet neither takes nor frees its key, so a
+ * bare Tcl_NewStringObj there (refcount 0) leaked one object per lookup
+ * (audit 2026-10-27 core L2, the proxy dicts of core.c and net.c). The value
+ * found stays owned by `dict`.
+ */
+static inline int
+atcl_dict_get(Tcl_Interp *interp, Tcl_Obj *dict, const char *key, Tcl_Obj **valuePtr)
+{
+    Tcl_Obj *k = Tcl_NewStringObj(key, -1);
+    int rc;
+    Tcl_IncrRefCount(k);
+    rc = Tcl_DictObjGet(interp, dict, k, valuePtr);
+    Tcl_DecrRefCount(k);
+    return rc;
+}
+
+/*
  * Handle table. Extensions hand scripts an opaque string like "tackystorage1" rather
  * than a pointer. Names are looked up in a per-interp hash table that is torn
  * down (closing every live handle through `closer`) when the interp dies, so a
