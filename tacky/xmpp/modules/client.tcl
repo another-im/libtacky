@@ -50,7 +50,19 @@ snit::type tacky_client {
     # does without it is calls.tcl's ("The call tier"), and what the client
     # does with the stanzas none of these take is OnStanza's and
     # MessageChain's.
-    typevariable CALL_MODULES {caps presence extdisco calls disco}
+    #   mam       not for the call: the archive walk of a fresh session
+    #             (CallInboxWalk), whose pages are sealed for the main tier
+    #             as the live messages are (callinbox.tcl); it keeps no
+    #             state but its queries in flight
+    typevariable CALL_MODULES {caps presence extdisco calls disco mam}
+    # The walk's page: smaller than message.tcl's forward pages, as each
+    # is one sealed row, opened whole at the replay.
+    typevariable CALL_WALK_PAGE 100
+    # Pages of one walk at most; the next session goes on from the cursor.
+    typevariable CALL_WALK_PAGES 50
+    # A walk from a stamp alone (a cursor with no archive id) starts this
+    # far before it, as message.tcl's does from its anchor.
+    typevariable CALL_WALK_MARGIN_US [expr {5 * 60 * 1000000}]
 
     # `disco info` is the wire name; snit reserves `info` on every
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
@@ -240,6 +252,11 @@ snit::type tacky_client {
     # sealed, so that its replay goes through OnStanza whole.
     variable CallTierSealed 0
     variable ChainOriginal ""
+    # The call tier's archive walk (CallInboxWalk): its run, bumped by each
+    # fresh session so a page of an earlier one is dropped, and what it
+    # sealed so far.
+    variable WalkRun 0
+    variable WalkSealed 0
 
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
@@ -688,6 +705,7 @@ snit::type tacky_client {
         # store as it was, so a gap from before the call tier is still
         # walked; before anything the new stream brings, which is newer.
         $self CallInboxReplay
+        if {!$resumed} { $self CallInboxWalk }
     }
 
     method OnDisconnect {msg} {
@@ -1022,7 +1040,8 @@ snit::type tacky_client {
         #            the chain (claims the encrypted original).
         #   message: DM        → store under user@domain
         #
-        # The call tier has calls alone: JMI is all it reads. A message
+        # The call tier has calls alone, and mam for its own archive walk's
+        # results (CallInboxWalk): JMI is all it reads. A message
         # for anything else -- a chat message, a carbon of one, the offline
         # flush, a receipt, a marker, a pubsub event, a room's invite to its
         # call (XEP-0482) -- is sealed into the account's call inbox in
@@ -1042,6 +1061,8 @@ snit::type tacky_client {
         # without holding back every one after it, the call's own
         # signalling too. Counted, and said when the client goes.
         if {$options(-tier) eq "call"} {
+            # The walk's own results (CallInboxWalk), gathered for its page.
+            if {[$mam onResultMessage $stanza]} return
             if {[$calls OnMessage $stanza]} return
             set why [$self CallInboxKeep $stanza]
             if {$why eq ""} return
@@ -1104,6 +1125,125 @@ snit::type tacky_client {
         return ""
     }
 
+    # -- the call tier's archive walk (callinbox.tcl) -------------------
+    #
+    # A call-tier client's fresh session walks the account archive forward
+    # from the cursor in accounts.db and seals each page whole, the cursor
+    # moved on in the same commit, so what the server archived while no
+    # client took it live (a process frozen or killed behind the lock
+    # screen, a push the only word of it) is in the inbox by the unlock.
+    # Told as message <CatchupStarted> and <CatchupDone> for the account
+    # (-jid ""), with -count the results sealed: a host that runs the call
+    # tier for a push alone (the Android push job) stops it once done.
+    # Nothing without a cursor (no full client of the account has written
+    # one), without an inbox key, or past the inbox's caps; a page the
+    # archive refuses ends the walk there, for the next session.
+    method CallInboxWalk {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "call" || $cs eq ""} return
+        set jid [jid bare $options(-jid)]
+        if {[catch {::tacky::callinbox::can_seal $cs $jid} ok] || !$ok} return
+        lassign [::tacky::callinbox::cursor $cs $jid] after ts
+        if {$after eq "" && $ts eq ""} return
+        set run [incr WalkRun]
+        set WalkSealed 0
+        $self emit message <CatchupStarted> -jid ""
+        $self CallInboxWalkPage $run $after $ts 1
+    }
+
+    method CallInboxWalkPage {run after ts page} {
+        set q [list -max $CALL_WALK_PAGE]
+        if {$after ne ""} {
+            lappend q -after $after
+        } else {
+            lappend q -start [FormatTimestampISO [expr {max(0, $ts - $CALL_WALK_MARGIN_US)}]]
+        }
+        $mam query {*}$q -command [mymethod OnCallInboxWalk $run $after $ts $page]
+    }
+
+    method OnCallInboxWalk {run after ts page result} {
+        if {$run != $WalkRun} return
+        set cs $options(-call-store)
+        set jid [jid bare $options(-jid)]
+        if {[dict exists $result error]} {
+            set cond [dict getdef $result error_condition ""]
+            # An id the archive no longer knows: from its stamp then.
+            if {$cond eq "item-not-found" && $after ne "" && $ts ne ""} {
+                $self CallInboxWalkPage $run "" $ts $page
+                return
+            }
+            $self CallInboxWalkDone $run "archive refused: $cond"
+            return
+        }
+        set results [dict get $result messages]
+        set last [dict getdef $result last ""]
+        if {[llength $results]} {
+            # The newest result's id and stamp: where the next walk starts.
+            set node [lindex $results end]
+            set id [xsearch $node -get @id]
+            if {$id eq ""} { set id $last }
+            set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
+            set stamp [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            if {$stamp eq ""} { set stamp $ts }
+            set op [::tacky::callinbox::cursor_op $cs $jid $id $stamp]
+            if {[catch {::tacky::callinbox::seal $cs $jid \
+                    [::tacky::callinbox::page_stanza $results] [clock microseconds] \
+                    [expr {$op eq "" ? {} : [list $op]}]} why]} {
+                jlog error "call tier: an archive page was not kept: $why" -obj $self
+                $self CallInboxWalkDone $run "not kept"
+                return
+            }
+            if {$why ne ""} {
+                $self CallInboxWalkDone $run $why
+                return
+            }
+            incr WalkSealed [llength $results]
+            set after $id
+            set ts $stamp
+        }
+        if {[dict get $result complete] || $last eq "" || ![llength $results]} {
+            $self CallInboxWalkDone $run ""
+            return
+        }
+        if {$page >= $CALL_WALK_PAGES} {
+            $self CallInboxWalkDone $run "page cap"
+            return
+        }
+        $self CallInboxWalkPage $run $after $ts [expr {$page + 1}]
+    }
+
+    method CallInboxWalkDone {run reason} {
+        if {$run != $WalkRun} return
+        incr WalkRun
+        if {$reason ne ""} {
+            jlog warn "call tier: the archive walk stopped ($reason) after $WalkSealed message(s); the next session goes on" -obj $self
+            $self emit message <CatchupDone> -jid "" -count $WalkSealed -reason $reason
+            return
+        }
+        if {$WalkSealed} {
+            jlog inform "call tier: $WalkSealed archived message(s) kept sealed" -obj $self
+        }
+        $self emit message <CatchupDone> -jid "" -count $WalkSealed
+    }
+
+    # The call tier's cursor written from this full client: the newest
+    # 1:1 message its store holds (message.tcl CatchupAnchor), when its
+    # last account walk ended complete and none runs since (message.tcl
+    # walkComplete), so everything up to it is here. Called by that walk's
+    # end (SettleCatchup) and by tacky_type's DemoteClients as the main
+    # tier closes, for the live messages since.
+    method CallInboxCursor {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        if {[catch {$message walkComplete} complete] || !$complete} return
+        if {[catch {
+            lassign [$message CatchupAnchor] _ sid ts
+            ::tacky::callinbox::put_cursor $cs [jid bare $options(-jid)] $sid $ts
+        } err]} {
+            jlog warn "call inbox: the archive cursor was not written: $err" -obj $self
+        }
+    }
+
     # The rows the call tier sealed for this account, opened and filed
     # through HandleStanza in the order they came (callinbox.tcl), by a full
     # client over the account's own store. One burst a batch: the batch's
@@ -1122,6 +1262,8 @@ snit::type tacky_client {
         set domain [jid domain $options(-jid)]
         set filed 0
         set unread 0
+        set pageCounts [dict create]
+        set pages 0
         while 1 {
             set rows [::tacky::callinbox::rows $cs $options(-jid) 200]
             if {![llength $rows]} break
@@ -1136,10 +1278,24 @@ snit::type tacky_client {
                     continue
                 }
                 lassign $row at stanza
-                set stanza [::tacky::callinbox::stamped $stanza $at $domain [jid bare $options(-jid)]]
                 set Replaying 1
-                if {[catch {$self HandleStanza $stanza} err]} {
-                    jlog error "call inbox: a kept message failed: $err" -obj $self
+                if {[::tacky::callinbox::is_page $stanza]} {
+                    # A page of the archive the call tier walked: filed as
+                    # the full walk files one, its chats told at the end.
+                    incr pages
+                    if {[catch {
+                        dict for {chat n} [$message ReplaySealedPage \
+                                [::tacky::callinbox::page_results $stanza]] {
+                            dict incr pageCounts $chat $n
+                        }
+                    } err]} {
+                        jlog error "call inbox: a kept archive page failed: $err" -obj $self
+                    }
+                } else {
+                    set stanza [::tacky::callinbox::stamped $stanza $at $domain [jid bare $options(-jid)]]
+                    if {[catch {$self HandleStanza $stanza} err]} {
+                        jlog error "call inbox: a kept message failed: $err" -obj $self
+                    }
                 }
                 set Replaying 0
                 # A commit inside the batch (a message of ours it made, an
@@ -1164,7 +1320,16 @@ snit::type tacky_client {
             }
             ::tacky::callinbox::remove $cs $options(-jid) $keys
         }
-        jlog inform "call inbox: $filed message(s) the call tier kept filed, $unread unreadable" -obj $self
+        # The archive pages' new rows told per chat, as a walk tells them
+        # (notify alerts on them, a front end reconciles its open chat).
+        dict for {chat n} $pageCounts {
+            if {$n > 0} { $self emit message <CatchupDone> -jid $chat -count $n }
+        }
+        # What OMEMO holds back while an archive query runs (a pre-key
+        # republish, heals, heartbeats) waits for a query's end: the pages
+        # filed here were one.
+        if {$pages} { $bus publish mam:<QueryEnd> -id callinbox }
+        jlog inform "call inbox: $filed row(s) the call tier kept filed, $unread unreadable" -obj $self
     }
 
     # Called at the top of OnStanza, before the stanza is handled: see

@@ -45,6 +45,26 @@
 #   written (callinbox/seq in accounts.db), so the order holds across
 #   processes and a clock that steps back.
 #
+# - What the server archived while no call-tier client was there to take it
+#   live (the process frozen or killed behind the lock screen, the phone
+#   in Doze, a push being all that came) is fetched too (the user,
+#   2026-10-27: "these call worker, can't it sync messages in
+#   background?" "Or when push received"): at each fresh session a
+#   call-tier client walks the account archive forward from a cursor and
+#   seals each page as it came, its <result/>s in a <page/> of PAGE_NS, one
+#   row a page (client.tcl CallInboxWalk). The replay files a page as the
+#   full client's own walk files one (message.tcl ReplaySealedPage), so at
+#   the unlock what the archive held is in at once, and the full client's
+#   walk finds it there. The cursor, `cursor` in accounts.db, is the
+#   archive id and stamp of the newest message the account has filed or
+#   sealed: a full client writes it at the end of each complete walk of
+#   its own and as the main tier closes (`put_cursor`), a call-tier client
+#   moves it on with each page it seals, in the same commit. It is what
+#   K1 shows beyond the rows' times: one archive id and its stamp, never a
+#   word or an address. With no cursor yet (no full client has run since
+#   this came) nothing is walked, and MAM brings it after the unlock as
+#   before.
+#
 # Where nothing is sealed and today's ack-and-drop stays (counted and
 # logged as before, client.tcl): an account with no public key in
 # accounts.db (no full client has run since this code came), and an inbox
@@ -59,6 +79,9 @@ namespace eval ::tacky::callinbox {
     variable LABEL tacky-callinbox-v1
     variable MAX_ROWS 50000
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
+    # The element a sealed page of the account archive is kept in
+    # (CallInboxWalk), the archive's <result/>s as they came, in order.
+    variable PAGE_NS urn:tacky:callinbox:0
     # What `seal` knows of each accounts.db inbox: callStore,jid -> {rows
     # bytes seq}, read from the file once per process and kept up to date by
     # `seal` and `remove`.
@@ -105,10 +128,11 @@ proc ::tacky::callinbox::Counters {callStore acc} {
 }
 
 # A stanza sealed into the account's inbox in accounts.db, committed when
-# this returns. Returns "" when it was, else why not: `nokey` (no public key
-# yet), `full` (past the caps), `noaccount`. A failed write raises: the
+# this returns, with EXTRA (more ops of accounts.db's, the walk's cursor) in
+# the same commit. Returns "" when it was, else why not: `nokey` (no public
+# key yet), `full` (past the caps), `noaccount`. A failed write raises: the
 # caller acks nothing.
-proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs} {
+proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}}} {
     variable MODULE
     variable LABEL
     variable MAX_ROWS
@@ -131,13 +155,81 @@ proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs} {
     set key [format q:%020lld $seq]
     $callStore commit [list \
         [::tacky::core::storage::op_module_put $acc $MODULE $key $env] \
-        [::tacky::core::storage::op_module_put_text $acc $MODULE seq $seq]]
+        [::tacky::core::storage::op_module_put_text $acc $MODULE seq $seq] \
+        {*}$extra]
     # Settled at once should the store ever be held: the row is the ack's.
     if {[$callStore holding]} { $callStore settle }
     dict set Known [list $callStore $acc] [dict create \
         rows [expr {[dict get $c rows] + 1}] \
         bytes [expr {[dict get $c bytes] + [string length $env]}] seq $seq]
     return ""
+}
+
+# Whether a call-tier client of JID can seal at all: an accounts.db row
+# with the inbox's public key.
+proc ::tacky::callinbox::can_seal {callStore jid} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return 0 }
+    expr {[string length [$callStore module_get $acc $MODULE pub]] == 32}
+}
+
+# The archive cursor (the header): {id stamp}, the archive id ("" when the
+# message had none) and the stamp in microseconds ("" when none is kept).
+proc ::tacky::callinbox::cursor {callStore jid} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return [list "" ""] }
+    set v [$callStore module_get_text $acc $MODULE cursor]
+    if {[llength $v] != 2} { return [list "" ""] }
+    lassign $v id ts
+    if {$ts ne "" && ![string is wide -strict $ts]} { set ts "" }
+    list $id $ts
+}
+
+# The op that writes the cursor, for a commit of the caller's; "" when the
+# account has no row.
+proc ::tacky::callinbox::cursor_op {callStore jid id ts} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return "" }
+    ::tacky::core::storage::op_module_put_text $acc $MODULE cursor [list $id $ts]
+}
+
+# The cursor written now (a full client's, CLIENT's walk complete or its
+# tier closing): the newest message it filed, never one older than the
+# cursor kept, since a call-tier client may have sealed past it meanwhile.
+# Nothing when it has neither an id nor a stamp.
+proc ::tacky::callinbox::put_cursor {callStore jid id ts} {
+    if {$id eq "" && $ts eq ""} return
+    lassign [cursor $callStore $jid] _ kept
+    if {$kept ne "" && $ts ne "" && $ts < $kept} return
+    set op [cursor_op $callStore $jid $id $ts]
+    if {$op eq ""} return
+    $callStore commit [list $op]
+}
+
+# A page of the account archive, its <result/> nodes as they came, as the
+# stanza `seal` keeps; and back.
+proc ::tacky::callinbox::page_stanza {results} {
+    variable PAGE_NS
+    dict create body {} tail {} children $results ns $PAGE_NS attrs {} tag page
+}
+
+proc ::tacky::callinbox::page_results {stanza} {
+    variable PAGE_NS
+    if {[dict getdef $stanza tag ""] ne "page" || [dict getdef $stanza ns ""] ne $PAGE_NS} {
+        return -code error "not a page"
+    }
+    lmap n [dict get $stanza children] {
+        if {[dict getdef $n tag ""] ne "result"} continue
+        set n
+    }
+}
+
+proc ::tacky::callinbox::is_page {stanza} {
+    variable PAGE_NS
+    expr {[dict getdef $stanza tag ""] eq "page" && [dict getdef $stanza ns ""] eq $PAGE_NS}
 }
 
 # Up to LIMIT rows of the account's inbox after key AFTER, oldest first, as

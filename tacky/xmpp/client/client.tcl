@@ -897,6 +897,9 @@ snit::type tacky_type {
             set client $self.client($jid)
             if {[info commands $client] eq ""} continue
             catch {$client Durable}
+            # Where the call tier's archive walk starts: the newest message
+            # this client filed (tacky_client CallInboxCursor).
+            catch {$client CallInboxCursor}
             catch {$client destroy}
         }
     }

@@ -252,6 +252,12 @@ snit::type tacky_message {
     # page: one retry, then the run settles and the next connect walks
     # again from the same anchor.
     variable CatchupRetried 0
+    # The account walk last settled ended complete (SettleCatchup) and no
+    # other has started since (CatchupStart): the store holds every 1:1
+    # message up to its newest, live ones following on the stream. What
+    # lets the client write the call tier's archive cursor (client.tcl
+    # CallInboxCursor, callinbox.tcl).
+    variable WalkComplete 0
     # XEP-0490 items naming a stanza-id this device does not hold yet, chat
     # -> stanza-id. The node is read at <Ready>, before the archive walk has
     # landed the rows the items point at, so on a fresh device every one
@@ -511,7 +517,10 @@ snit::type tacky_message {
     method CatchupStart {jid} {
         if {[dict exists $CatchupInFlight $jid]} { return 0 }
         dict set CatchupInFlight $jid [incr CatchupSeq]
-        if {$jid eq ""} { set RunCounts {} }
+        if {$jid eq ""} {
+            set RunCounts {}
+            set WalkComplete 0
+        }
         $client emit message <CatchupStarted> -jid $jid
         return 1
     }
@@ -988,6 +997,10 @@ snit::type tacky_message {
             # nothing new arrived for that chat (no page swept it then).
             $messagestore hole remove [dict get $acc anchorJid] newer [dict get $acc anchorTs]
         }
+        if {$complete && [dict exists $acc run]
+                && [$self CatchupCurrent "" [dict get $acc run]]} {
+            set WalkComplete 1
+        }
         # Before the chats' <CatchupDone>: a front end reconciling on that
         # finds the rows' ticks already told.
         $self FlushSyncMarkers
@@ -998,6 +1011,7 @@ snit::type tacky_message {
             incr totalCount $n
         }
         $self CatchupSettled "" $totalCount $reason
+        if {$WalkComplete} { catch {$client CallInboxCursor} }
         # Anything still pending after the archive has had its say either
         # never reached the server or predates what the archive covered.
         $self RetryPending [dict get $acc floor] $complete
@@ -1399,6 +1413,22 @@ snit::type tacky_message {
             $self EmitTail $jid
         }
         return [list $perChatCount $archiveFloor $perChatMin]
+    }
+
+    method walkComplete {} { return $WalkComplete }
+
+    # A page of the account archive the call tier walked and sealed
+    # (client.tcl CallInboxWalk, callinbox.tcl), its <result/> nodes as
+    # they came, filed by CallInboxReplay as a page of our own walk is:
+    # the same verdicts, so what is here already is a duplicate and what
+    # the full walk brings again is one. It proves nothing of the span
+    # around it (no sweep floor, and the walk that follows still starts
+    # from the store's own anchor). Returns the new rows per chat, which
+    # the replay tells as <CatchupDone>.
+    method ReplaySealedPage {results} {
+        lassign [$self CatchupPage [dict create messages $results complete 0 \
+            first "" last ""] "" ""] counts
+        return $counts
     }
 
     method OnDisconnect {args} {

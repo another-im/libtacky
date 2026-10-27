@@ -6599,17 +6599,17 @@
           }
         },
         "CatchupDone": {
-          "doc": "A chat's catch-up finished.",
+          "doc": "A chat's catch-up finished. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed, and the unlock tells each chat its sealed archive pages filed into with one of these.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "count": {"type": "int"},
             "jid": {"type": "jid"},
-            "reason": {"type": "string", "doc": "Why the walk ended short of the server's `complete` (`repeating-last`, `page-cap`); absent on a normal end."}
+            "reason": {"type": "string", "doc": "Why the walk ended short of the server's `complete` (`repeating-last`, `page-cap`; a call-tier walk's own words, such as `page cap`, `full` or `archive refused: <condition>`); absent on a normal end."}
           }
         },
         "CatchupStarted": {
-          "doc": "A chat's catch-up started.",
+          "doc": "A chat's catch-up started. With `jid` empty, the account's archive walk, a call-tier client's too since 1.1.9 (see `CatchupDone`).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

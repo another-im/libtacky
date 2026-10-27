@@ -111,6 +111,16 @@ keep the call tier's device key ungated. Then:
   whose main tier has not been opened since this release has no such key
   yet, and an inbox past 50,000 messages or 64 MiB is full: then messages
   are dropped as before, and only the archive (MAM) brings them back.
+- Since 1.1.9 each fresh session in `call` also walks the account's
+  archive (MAM) forward from where the account last was, and seals what
+  it finds the same way, a page at a time: what the server kept while no
+  session took it live (a process frozen behind the lock screen, a start
+  for a push alone) is in by the time the main tier opens.
+  `message <CatchupStarted>` and `<CatchupDone>` with an empty `jid` say
+  when it runs, so a host that connects in `call` for a push can stop once
+  it is done. Where it starts is one archive id and its time, kept in the
+  account list's database, readable with the call tier's key; nothing
+  else of the messages is.
 
 A store that was never split works as before.
 

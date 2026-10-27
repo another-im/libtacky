@@ -734,3 +734,218 @@ test closemain-a-sealed-silent-message-says-so \
             dict get [::tacky::callinbox::notice $m $own ""] silent
         }
     } -result {1 1 0}
+
+# -- The call tier's archive walk (2026-10-27) ---------------------------------
+#
+# What the server archived while no call-tier client took it live (the
+# process frozen or killed behind the lock screen, a push the only word of
+# it) is walked by the next fresh call-tier session from the cursor in
+# accounts.db and sealed a page a row; the unlock files it at once.
+
+# The last MAM query $c wrote to its own archive, or "".
+proc walktest_query {c} {
+    set found ""
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq ""} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+# The RSM <after/> and the form's start of a query, as {after start}.
+proc walktest_bounds {iq} {
+    set q [xsearch $iq query -ns urn:xmpp:mam:2 -get node]
+    set after [xsearch $q set -ns http://jabber.org/protocol/rsm after -get body]
+    set start ""
+    foreach f [xsearch $q x -ns jabber:x:data field] {
+        if {[xsearch $f -get @var] eq "start"} { set start [xsearch $f value -get body] }
+    }
+    list $after $start
+}
+
+# Answer $iq on $c's stream: each {id stamp message} a result, then the fin.
+proc walktest_answer {c iq results {complete true}} {
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set own [jid bare [$c cget -jid]]
+    set last ""
+    foreach {id stamp msg} $results {
+        $c conn feed [j message -from $own -to [$c cget -jid] {
+            j result -ns urn:xmpp:mam:2 -id $id -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j #as-is $msg
+                }
+            }
+        }]
+        set last $id
+    }
+    $c conn feed [j iq -type result -id [dict get $iq attrs id] {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {$last ne ""} { j last -body $last }
+            }
+        }
+    }]
+}
+
+proc walktest_refuse {c iq cond} {
+    $c conn feed [j iq -type error -id [dict get $iq attrs id] {
+        j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+proc walktest_msg {from to id body} {
+    j message -from $from -to $to -type chat -id $id { j body -body $body }
+}
+
+proc walktest_cursor {jid} {
+    ::tacky::callinbox::cursor [t storage store] $jid
+}
+
+# A full client of alice whose walk has run complete over one live message
+# with archive id a0: the cursor in accounts.db is a0 when it returns.
+proc walktest_full_with_cursor {} {
+    set a [callstate_ready alice@example.com]
+    walktest_answer $a [walktest_query $a] {}
+    $a conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m0 {
+        j body -body before
+        j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id a0
+    }]
+    callstate_ready alice@example.com
+    walktest_answer $a [walktest_query $a] {}
+    return $a
+}
+
+test walk-a-complete-walk-of-a-full-client-writes-the-cursor \
+    {a full client's account walk ended complete writes its newest message's archive id and stamp to accounts.db as the call tier's cursor; one stopped short or still running writes nothing} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        walktest_answer $a [walktest_query $a] {}
+        set none [walktest_cursor alice@example.com]
+        $a conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m0 {
+            j body -body before
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id a0
+        }]
+        callstate_ready alice@example.com
+        set running [walktest_cursor alice@example.com]
+        walktest_answer $a [walktest_query $a] {}
+        lassign [walktest_cursor alice@example.com] id ts
+        list $none $running $id [string is wide -strict $ts]
+    } -result {{{} {}} {{} {}} a0 1}
+
+test walk-the-call-tier-walks-the-archive-and-the-unlock-files-it \
+    {after close_main a fresh call-tier session asks the archive after the cursor, seals the page whole (unreadable in accounts.db) with the cursor moved in the same commit, and tells the walk as message <CatchupStarted>/<CatchupDone> -jid {}; the unlock files both messages, ours included, at their archive stamps before any query is answered, tells the chat, and the full walk bringing them again adds nothing} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set q [walktest_query $c]
+        set bounds [walktest_bounds $q]
+        set s1 [clock format [expr {[clock seconds] + 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set s2 [clock format [expr {[clock seconds] + 120}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set page [list \
+            a1 $s1 [walktest_msg peer@example.com/phone alice@example.com/x m1 "while locked"] \
+            a2 $s2 [walktest_msg alice@example.com/laptop peer@example.com m2 "mine elsewhere"]]
+        walktest_answer $c $q $page
+        set rows [::tacky::callinbox::rows [t storage store] alice@example.com]
+        set clear [expr {[string first "while locked" [lindex $rows 1]] >= 0}]
+        set walk [list [closetest_events message <CatchupStarted>] [closetest_events message <CatchupDone>]]
+        set cursor [lindex [walktest_cursor alice@example.com] 0]
+        closetest_capture
+        t storage unlock -mainKey $K2
+        set full [callstate_ready alice@example.com]
+        set filed [lmap r [closetest_rows alice@example.com peer@example.com] {
+            set ts [lindex $r 1]
+            list [lindex $r 0] [expr {$ts == [ParseTimestamp $s1] ? "s1" : $ts == [ParseTimestamp $s2] ? "s2" : "now"}]
+        }]
+        set told [closetest_events message <CatchupDone>]
+        walktest_answer $full [walktest_query $full] $page
+        list $bounds [expr {[llength $rows] / 2}] $clear $walk $cursor $filed $told \
+            [llength [closetest_rows alice@example.com peer@example.com]] \
+            [closetest_inbox alice@example.com] [lindex [walktest_cursor alice@example.com] 0]
+    } -result {{a0 {}} 1 0 {{{-acc alice@example.com -jid {}}} {{-acc alice@example.com -jid {} -count 2}}} a2 {{before now} {{while locked} s1} {{mine elsewhere} s2}} {{-acc alice@example.com -jid peer@example.com -count 2}} 3 0 a2}
+
+test walk-pages-on-until-complete-and-goes-on-from-the-cursor \
+    {an incomplete page asks the next after its last id, each page its own row; the next fresh session starts after the cursor the last page left} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [list \
+            b1 2026-10-27T08:00:00Z [walktest_msg peer@example.com/phone alice@example.com/x n1 one]] false
+        set q2 [walktest_query $c]
+        set second [walktest_bounds $q2]
+        walktest_answer $c $q2 [list \
+            b2 2026-10-27T08:01:00Z [walktest_msg peer@example.com/phone alice@example.com/x n2 two]]
+        set inbox [closetest_inbox alice@example.com]
+        callstate_ready alice@example.com
+        set third [walktest_bounds [walktest_query $c]]
+        list $second $inbox $third
+    } -result {{b1 {}} 2 {b2 {}}}
+
+test walk-nothing-without-a-cursor \
+    {with no cursor written yet the call tier asks the archive nothing and tells no walk} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        list [walktest_query $c] [closetest_events message <CatchupStarted>] [walktest_cursor alice@example.com]
+    } -result {{} {} {{} {}}}
+
+test walk-nothing-on-a-resumed-stream \
+    {a resumed call-tier stream walks nothing: the server kept what it owed it} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn configure -bound-jid alice@example.com/res
+        $c conn fire_ready 1
+        walktest_query $c
+    } -result {}
+
+test walk-an-unknown-cursor-id-goes-on-from-its-stamp \
+    {an archive that no longer knows the cursor's id (item-not-found) is asked again from the cursor's stamp, less the margin} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        lassign [walktest_cursor alice@example.com] _ ts
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        walktest_refuse $c [walktest_query $c] item-not-found
+        lassign [walktest_bounds [walktest_query $c]] after start
+        list $after [expr {[ParseTimestamp $start] == $ts - 5 * 60 * 1000000}]
+    } -result {{} 1}
+
+test walk-a-refused-page-ends-the-walk-with-the-reason \
+    {an archive refusing a page ends the walk there: <CatchupDone> says why, the cursor stays} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_refuse $c [walktest_query $c] service-unavailable
+        list [closetest_events message <CatchupDone>] [lindex [walktest_cursor alice@example.com] 0]
+    } -result {{{-acc alice@example.com -jid {} -count 0 -reason {archive refused: service-unavailable}}} a0}
+
+test walk-close-main-writes-the-cursor-of-the-live-messages-since \
+    {a full client whose walk was complete writes the newest live message as the cursor when the main tier closes} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        $a conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m9 {
+            j body -body later
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id a9
+        }]
+        set before [lindex [walktest_cursor alice@example.com] 0]
+        t storage close_main
+        list $before [lindex [walktest_cursor alice@example.com] 0]
+    } -result {a0 a9}
