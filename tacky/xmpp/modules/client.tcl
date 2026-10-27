@@ -599,7 +599,7 @@ snit::type tacky_client {
     method ToMtprotoChat {stanza} {
         if {$mtproto eq ""} { return 0 }
         set to [dict getdef [dict get $stanza attrs] to ""]
-        if {![string match */e2e-* $to]} { return 0 }
+        if {![string match */e2e-* $to] && ![string match */mtproto-* $to]} { return 0 }
         expr {[$self privateChat $to] eq "mtproto"}
     }
 
