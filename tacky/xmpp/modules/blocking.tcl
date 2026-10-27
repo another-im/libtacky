@@ -363,6 +363,14 @@ snit::type tacky_blocking {
 
     # The items of a block, unblock or report ($op) sent again to each
     # gateway they name whose disco#info lists $feature, grouped by domain.
+    # Only a gateway the account is registered with (XEP-0100: the
+    # transport's bare domain in the roster at subscription to or both, as
+    # registration leaves it; roster transportUser) is asked or told: a
+    # domain that merely says it is a gateway is the blocked party's own
+    # server as often as not, and would learn of the block (XEP-0191 means
+    # it to be invisible), read the report's text and see the disco probe
+    # (audit M3, 2026-10-27). A registered transport already has our
+    # presence, so its probe tells it nothing new.
     method GatewayCopies {op feature items} {
         set own [$client cget -jid]
         set ownDomain [expr {$own eq "" ? "" : [jid compared [jid domain $own]]}]
@@ -372,6 +380,8 @@ snit::type tacky_blocking {
             if {[catch {jid domain $j_} dom] || [jid username $j_] eq ""} continue
             set dom [jid compared $dom]
             if {$dom eq $ownDomain} continue
+            if {![$client has roster]
+                    || [catch {$client roster transportUser [jid norm [jid bare $j_]]} reg] || !$reg} continue
             dict lappend byDomain $dom $item
         }
         dict for {dom its} $byDomain {

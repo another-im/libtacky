@@ -546,6 +546,11 @@ proc gw_to {to} {
     }
     return ""
 }
+# The account registered with the transport $dom (XEP-0100: its bare
+# domain in the roster at subscription both), which a copy needs (audit M3).
+proc gw_registered {args} {
+    foreach dom $args { c roster StoreItem [j item -jid $dom -subscription both] }
+}
 # Answer the disco#info asked of $dom: a gateway identity when $gw, and
 # $features.
 proc gw_disco {dom gw features} {
@@ -567,6 +572,7 @@ test blocking-gateway-copy-of-a-block \
     {blocking a JID of a gateway that lists urn:xmpp:blocking also sends the same <block/> to the gateway's domain once its disco#info says so; the caller's answer follows the account's server alone} \
     {*}$blocking_ready_common \
     -body {
+        gw_registered gw.example.net
         set ::gw_ok 0
         c.conn clear
         c blocking block -jid 123@gw.example.net -command {apply {{_} { set ::gw_ok 1 }}}
@@ -584,6 +590,7 @@ test blocking-gateway-copy-of-an-unblock-uses-the-cached-answer \
     {an unblock after a block sends the gateway its <unblock/> at once, from this session's disco#info answer, with no second ask} \
     {*}$blocking_ready_common \
     -body {
+        gw_registered gw.example.net
         c blocking block -jid 123@gw.example.net
         gw_disco gw.example.net 1 {urn:xmpp:blocking}
         c.conn clear
@@ -596,6 +603,7 @@ test blocking-gateway-copy-of-a-report-carries-the-report \
     {a report to a gateway that lists urn:xmpp:reporting:1 carries the same <report/>, ids passed through as given, by the reported JID} \
     {*}$blocking_ready_common \
     -body {
+        gw_registered gw.example.net
         c.conn clear
         c blocking report -jid 123@gw.example.net -reason spam -ids {tg-123-77 m1} -text hi
         gw_disco gw.example.net 1 {urn:xmpp:blocking urn:xmpp:reporting:1}
@@ -608,6 +616,7 @@ test blocking-gateway-copy-needs-the-gateway-and-its-feature \
     {no copy goes to a domain that is no gateway, nor a report to a gateway that does not list urn:xmpp:reporting:1, nor anything for the account's own domain or a bare domain} \
     {*}$blocking_ready_common \
     -body {
+        gw_registered other.example gw2.example.net gw3.example.net
         c.conn clear
         c blocking block -jid alice@other.example
         gw_disco other.example 0 {urn:xmpp:blocking}
@@ -622,6 +631,7 @@ test blocking-gateway-refusal-is-logged-and-said \
     {a gateway that refuses its copy is said as blocking <GatewayError> with the gateway, the operation, the JIDs and its text} \
     {*}$blocking_ready_common \
     -body {
+        gw_registered gw.example.net
         set ::gw_err {}
         tacky listen blocking <GatewayError> {apply {{ev} { set ::gw_err $ev }}}
         c blocking block -jid 123@gw.example.net
@@ -636,3 +646,21 @@ test blocking-gateway-refusal-is-logged-and-said \
         update idletasks
         list [dict get $::gw_err -gateway] [dict get $::gw_err -op] [dict get $::gw_err -jids] [dict get $::gw_err -error]
     } -result {gw.example.net block 123@gw.example.net {no such chat}}
+
+test blocking-gateway-copy-only-to-a-registered-gateway \
+    {a domain the account is not registered with (no bare-domain roster item at to or both) is neither asked its disco#info nor sent a block, an unblock or a report with its text, whatever it would say (audit M3)} \
+    {*}$blocking_ready_common \
+    -body {
+        c roster StoreItem [j item -jid gw4.example.net -subscription from]
+        c.conn clear
+        c blocking block -jid 1@evil.example
+        c blocking report -jid 2@evil.example -reason abuse -text "my words"
+        c blocking unblock -jid 1@evil.example
+        c blocking block -jid 3@gw4.example.net
+        set out {}
+        foreach st [c.conn get_written] {
+            set to [xsearch $st -get @to]
+            if {$to ne "" && $to ne "test.example.com"} { lappend out $to }
+        }
+        set out
+    } -result {}
