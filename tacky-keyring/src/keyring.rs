@@ -1096,7 +1096,8 @@ const CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(60);
 /// [`CLAIM_STALE`] is taken over.
 ///
 /// Since the final audit of 2026-10-27 (L6): a claim whose time is in the
-/// future (the clock set back after a crash) is stale too, where it used to
+/// future by [`CLAIM_STALE`] or more (the clock set back after a crash; one
+/// less far ahead is live, the delta audit's D4) is stale too, where it used to
 /// block every create until deleted by hand; a claim a live creator holds
 /// is `WouldBlock` ("being created"), not the `AlreadyExists` of a keyring
 /// that is there; and a stale claim is taken over by renaming it to a name
@@ -1116,7 +1117,13 @@ fn publish_by_claim(tmp: &Path, path: &Path, rename: impl Fn(&Path, &Path) -> st
             }
             let busy = || std::io::Error::new(std::io::ErrorKind::WouldBlock, "a keyring is being created");
             let stale = match fs::symlink_metadata(&claim).and_then(|m| m.modified()) {
-                Ok(t) => t.elapsed().map_or(true, |a| a >= CLAIM_STALE),
+                // Dated ahead by less than CLAIM_STALE (a clock stepped
+                // back a little under a live creator) it is still live,
+                // and self-heals once the clock passes it (delta audit D4).
+                Ok(t) => match t.elapsed() {
+                    Ok(age) => age >= CLAIM_STALE,
+                    Err(ahead) => ahead.duration() >= CLAIM_STALE,
+                },
                 Err(_) => false,
             };
             if !stale {
@@ -2336,6 +2343,13 @@ mod tests {
         let _ = fs::remove_file(&path);
         fs::write(&tmp, b"new").unwrap();
         fs::write(&claim, b"").unwrap();
+        // A little ahead (a clock stepped back under a live creator; delta
+        // audit D4): still that creator's, busy.
+        let near = std::time::SystemTime::now() + CLAIM_STALE / 2;
+        fs::OpenOptions::new().write(true).open(&claim).unwrap().set_modified(near).unwrap();
+        let e = publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(claim.exists() && !path.exists());
         let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
         fs::OpenOptions::new().write(true).open(&claim).unwrap().set_modified(ahead).unwrap();
         publish_new_with(&tmp, &path, refuse_link, |a, b| fs::rename(a, b)).unwrap();
