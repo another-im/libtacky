@@ -483,6 +483,25 @@ test sm-r14-a-fresh-session-replays-no-answered-request {a refused resume does n
     list [string match *id='q1'* $w] [string match *id='q2'* $w]
 } -result {0 1}
 
+test sm-r14-a-forged-answer-marks-nothing-answered {a `result` with a pending request's id from anyone but the entity asked does not mark the request answered: a fresh session still replays it (the audit of 2026-10-26 #23)} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [j iq -type get -id q1 -to example.test { j ping -ns urn:xmpp:ping }]
+    tacky::xmpp::session::send $S [j iq -type get -id q2 -to juliet@example.test/phone { j ping -ns urn:xmpp:ping }]
+    tacky::xmpp::session::send $S [j iq -type get -id q3 { j ping -ns urn:xmpp:ping }]
+    rig::wire
+    rig::el "<iq type='result' id='q1' from='mallory@evil.test/x'/>"
+    rig::el "<iq type='result' id='q2' from='juliet@example.test/laptop'/>"
+    rig::el "<iq type='result' id='q3' from='mallory@evil.test'/>"
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [string match *id='q1'* $w] [string match *id='q2'* $w] [string match *id='q3'* $w]
+} -result {1 1 1}
+
 test sm-r14-a-refused-resume-then-a-foreign-bind-keeps-no-id {a refused resume, then a fresh bind to someone else's JID: the auth error, and neither id is kept} -body {
     set S [ready]
     tacky::xmpp::session::suspend $S

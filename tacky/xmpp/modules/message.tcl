@@ -4063,7 +4063,7 @@ snit::type tacky_message {
                 body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption $encMode attachments $atts \
                 thread $opts(-thread) thread_parent $opts(-thread_parent) \
-                server_status uploading silent $silent]
+                server_status uploading silent $silent mentions $mentions]
             if {$encMode ne ""} {
                 # Into an OMEMO chat each file is scheduled as itself, the
                 # caption a second after them; the answer is the last file's
@@ -7904,7 +7904,18 @@ snit::type tacky_message {
         set fromRoom 0
         if {[IsRoomChatJid $chatJid] && ![catch {jid bare [xsearch $msgNode -get @from]} fb]} {
             regsub {\?join$} $chatJid {} roomBare
-            set fromRoom [expr {[jid norm $fb] eq [jid norm $roomBare]}]
+            if {[jid norm $fb] eq [jid norm $roomBare]} {
+                # ... and under our own nick, or our own occupant id where the
+                # room vouches for one: another occupant's copy carrying our
+                # origin-id (a hostile room) must not give our acked row its
+                # ids, which SameAuthor would then let correct or retract it
+                # (the audit of 2026-10-26 #29).
+                set nick [jid resource [xsearch $msgNode -get @from]]
+                set myNick [expr {[catch {$client muc my_nick -jid $roomBare} n] ? "" : $n}]
+                set myOcc [expr {[catch {$client muc my_occupant_id -jid $roomBare} o] ? "" : $o}]
+                set fromRoom [expr {($myNick ne "" && $nick eq $myNick)
+                    || ($myOcc ne "" && $occ ne "" && $occ eq $myOcc)}]
+            }
         }
         set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn $fromRoom]
         switch [dict get $v verdict] {
@@ -8906,8 +8917,14 @@ snit::type tacky_message {
         # the plain case where the body *is* the attachment's url; this is
         # the encrypted one, where the body names the ciphertext and the
         # attachment the aesgcm:// form, and the two never compare equal.
+        # Where the body is replaced below, the mentions and spans computed
+        # over the wire body index text the row no longer has: cleared,
+        # rather than handed to a host that would index out of range (the
+        # audit of 2026-10-26 #37).
         if {[llength $attachments] > 0 && [sfs_fallback_is_whole_body $msgNode]} {
             set body ""
+            set mentions {}
+            set spans {}
         } elseif {[llength $attachments] > 0 && [llength $fbRanges] == 0} {
             # An album's body (send_album): the caption, then the urls
             # marked by range as the shares' stand-in.
@@ -8923,6 +8940,8 @@ snit::type tacky_message {
         if {$sticker && ([sfs_fallback_is_whole_body $msgNode]
                 || [sfs_fallback_is_whole_body $msgNode urn:xmpp:stickers:0])} {
             set body [string trim [dict getdef [lindex $attachments 0] desc ""]]
+            set mentions {}
+            set spans {}
         }
         # XEP-0297 as a user-visible forward: the outer body is the
         # XEP-0428 fallback, the inner message is what was forwarded.
@@ -8937,6 +8956,7 @@ snit::type tacky_message {
                     set body $innerBody
                     # The outer references index the stand-in text.
                     set mentions {}
+                    set spans {}
                 } elseif {$body ne ""} {
                     # No words inside: Dino's forward of a file puts the
                     # share on the inner message only and its own stand-in
@@ -8947,6 +8967,7 @@ snit::type tacky_message {
                     if {[llength $ranges] > 0} {
                         set body [string trim [reply::strip_ranges $body $ranges]]
                         set mentions {}
+                        set spans {}
                         foreach a $attachments {
                             if {$body eq [dict getdef $a url ""]} { set body ""; break }
                         }

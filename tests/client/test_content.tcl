@@ -269,6 +269,25 @@ test content-poll-close-and-results \
              [dict getdef [ct_last bob@example.com] has_history 0]
     } -result {1 1 poll-results 1 {0 0} 1 {2 5} 7 1 1 1 0}
 
+test content-poll-chosen-marks-our-choice-in-a-1-1-chat-only \
+    {a results correction's `chosen` is a gateway's word for our own vote in a 1:1 chat; in a room it is the author's say-so and marks nothing (the audit of 2026-10-26 #36)} \
+    {*}$common -body {
+        set poll [$::_client polls ParsePoll [j message {
+            j poll -ns urn:tacky:poll:0 {
+                j question -body Q
+                j option -id 0 -body x
+                j option -id 1 -body y
+                j results -total 3 { j option -id 0 -voters 1; j option -id 1 -voters 2 -chosen 1 }
+            }
+        }]]
+        set out {}
+        foreach chat {bob@example.com room@muc.example.com?join} {
+            set row [dict create poll $poll chat_jid $chat server_id s1 origin_id "" own_id "" encryption ""]
+            lappend out [dict get [poll_view $row {}] my_choices]
+        }
+        set out
+    } -result {1 {}}
+
 test content-poll-room-vote-needs-an-occupant-id \
     {a room vote with no occupant id is dropped (ParseVote)} \
     {*}$common -body {

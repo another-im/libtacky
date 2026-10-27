@@ -1316,8 +1316,11 @@ snit::type tacky_calls {
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
                     return
                 }
+                # The reason is the host's; the peer, and every server on the
+                # path, gets a bare security-error, not our trust decision
+                # about their device in clear (the audit of 2026-10-26 #45).
                 lassign [calls_unsealed_reason $peer $dev $trust] why text
-                $self FailCall $sid $why security-error $text
+                $self FailCall $sid $why security-error ""
                 return
             }
             set jingle $sealed
@@ -1625,7 +1628,7 @@ snit::type tacky_calls {
                 # peer's answer to be given up (a later one would follow).
                 $self CancelRestartWait $sid
                 dict set Calls $sid ice_restarts 0
-                if {[dict get $Calls $sid restarting] == 3} { dict set Calls $sid restarting 0 }
+                if {[dict get $Calls $sid restarting] in {2 3}} { dict set Calls $sid restarting 0 }
                 # The first time only: a reconnect after an ICE restart
                 # keeps the stamp, so the host's timer runs from the start.
                 if {[dict get $Calls $sid answered_ts] eq ""} {
@@ -1704,7 +1707,10 @@ snit::type tacky_calls {
     method RestartTimedOut {sid} {
         if {![dict exists $Calls $sid restart_timer]} return
         dict unset Calls $sid restart_timer
-        if {[dict get $Calls $sid restarting] == 3} { dict set Calls $sid restarting 0 }
+        # Ours (2) as the peer's (3): a restart whose answer never came while
+        # the path recovered on its own must not block the next (the audit
+        # of 2026-10-26 #46).
+        if {[dict get $Calls $sid restarting] in {2 3}} { dict set Calls $sid restarting 0 }
         if {[dict get $Calls $sid media_up]} return
         jlog inform "call $sid: the ICE restart did not reconnect"
         $self MediaFailed $sid

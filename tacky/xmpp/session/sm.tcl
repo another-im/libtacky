@@ -170,13 +170,43 @@ proc ::tacky::xmpp::session::sm::Count {S node} {
     P $S received [expr {([G $S received] + 1) & 0xFFFFFFFF}]
     if {[dict get $node tag] eq "iq" && [llength [G $S unacked]]} {
         set attrs [dict get $node attrs]
-        if {[dict getdef $attrs type ""] in {result error} && [dict getdef $attrs id ""] ne ""} {
+        if {[dict getdef $attrs type ""] in {result error} && [dict getdef $attrs id ""] ne ""
+                && [AnswersOurs $S [dict get $attrs id] [dict getdef $attrs from ""]]} {
             set answered [G $S answered]
             if {[dict size $answered] >= $MAX_ANSWERED} { set answered {} }
             dict set answered [dict get $attrs id] 1
             P $S answered $answered
         }
     }
+}
+
+# Whether an iq answer with $id from $from answers a request in the unacked
+# queue: one the queue holds with that id, sent to $from (bare or full, as
+# it was addressed), or to nobody (our own account or server), which our
+# bare JID, our server or no sender answers. Anyone else's `result` with
+# our id is noise, not an answer: it would make a fresh session skip the
+# request (FreshReplay) and the host wait out the iq timeout for nothing
+# (the audit of 2026-10-26 #23).
+proc ::tacky::xmpp::session::sm::AnswersOurs {S id from} {
+    set from [string tolower $from]
+    set bound [string tolower [Get $S bound_jid]]
+    set bare [lindex [split $bound /] 0]
+    set domain [lindex [split $bare @] end]
+    foreach e [G $S unacked] {
+        set node [lindex $e 1]
+        if {[dict get $node tag] ne "iq"} continue
+        set attrs [dict get $node attrs]
+        if {[dict getdef $attrs id ""] ne $id || [dict getdef $attrs type ""] ni {get set}} continue
+        set to [string tolower [dict getdef $attrs to ""]]
+        if {$to eq ""} { return [expr {$from in [list "" $bare $domain]}] }
+        if {$from eq $to} { return 1 }
+        # A request to a bare JID answered by the account's server or a
+        # resource of it; one to a full JID by its bare.
+        if {[string first / $to] < 0 && [lindex [split $from /] 0] eq $to} { return 1 }
+        if {[string first / $from] < 0 && [lindex [split $to /] 0] eq $from} { return 1 }
+        return 0
+    }
+    return 0
 }
 
 # The h of the stanza being handed to the host, in the host's count.

@@ -1857,12 +1857,19 @@ test jinglefile-incoming-sessions-capped {past INCOMING_PER_PEER from one accoun
         ::ftt::offer_from $nurse/kitchen ft-cap5 f5.bin 100
         ::ftt::offer_from $nurse/kitchen ft-cap6 f6.bin 100
         set out [lmap n {1 2 3 4 5 6} { ::ftt::answer_to i-ft-cap$n }]
+        # One refused resource-constraint (type wait) and sent again with
+        # its sid once there is room is no replay (the audit of 2026-10-26
+        # #47): taken, not conflict.
+        set ::tacky_jinglefile::INCOMING_MAX 4
+        d conn clear
+        ::ftt::offer_from $nurse/kitchen ft-cap6 f6.bin 100
+        lappend out [::ftt::answer_to i-ft-cap6]
     } finally {
         set ::tacky_jinglefile::INCOMING_PER_PEER $per
         set ::tacky_jinglefile::INCOMING_MAX $all
     }
     list $out [lsort [::ftt::sids d]]
-} -result {{result// result// error/wait/resource-constraint error/wait/resource-constraint result// error/wait/resource-constraint} {ft-cap1 ft-cap2 ft-cap5}}
+} -result {{result// result// error/wait/resource-constraint error/wait/resource-constraint result// error/wait/resource-constraint result//} {ft-cap1 ft-cap2 ft-cap5 ft-cap6}}
 
 # ---- XEP-0264: the offer's thumbnail -----------------------------------------
 

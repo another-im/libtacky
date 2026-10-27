@@ -998,8 +998,11 @@ snit::type tacky_chatsync {
         set eventNode [lindex $eventNodes 0]
         # The node emptied or gone: no chat has a draft on the server now.
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
+            # The node emptied or gone, which the server can say unsigned:
+            # nothing on the server, but what was typed here stays (the
+            # audit of 2026-10-26 #25); a signed, newer draft or clear of
+            # another device replaces it as ever.
             set DraftQueue {}
-            foreach jid [dict keys $Drafts] { $self ClearDraft $jid 0 }
             return
         }
         set gather [$self Gathering]

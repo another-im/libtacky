@@ -250,8 +250,8 @@ test draft-own-echo-after-a-restart-does-not-return \
         list $afterReplay [draft_texts]
     } -result {{} {alice@example.com {from the phone}}}
 
-test drafts-node-purge-clears-every-draft \
-    {a purge of the drafts node from our own account clears every draft here without retracting anything} \
+test drafts-node-purge-keeps-what-is-typed-here \
+    {a purge of the drafts node, which the server can send unsigned, clears no draft here and retracts nothing: only a newer signed draft or clear of another device replaces what was typed (the audit of 2026-10-26 #25)} \
     {*}$drafts_env -body {
         draft_remote alice@example.com "one"
         draft_remote bob@example.com "two"
@@ -262,7 +262,7 @@ test drafts-node-purge-clears-every-draft \
             }
         }]
         list [draft_texts] [draft_iqs]
-    } -result {{} {}}
+    } -result {{alice@example.com one bob@example.com two} {}}
 
 test draft-item-carries-its-microseconds \
     {the published item carries the microseconds within its second beside the RFC 3339 stamp} \

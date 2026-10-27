@@ -3074,7 +3074,10 @@ proc poll_view {row votes} {
             set i [dict get $o id]
             if {$i < 0 || $i >= $n} continue
             lset counts $i [dict getdef $o voters 0]
-            if {[dict getdef $o chosen 0] && ![llength $mine]} { lappend chosen $i }
+            # `chosen` is a gateway's word for our own vote (poll-0 §3.3): in a
+            # 1:1 chat only, in a room it is the author's say-so for every
+            # reader (the audit of 2026-10-26 #36).
+            if {[dict getdef $o chosen 0] && ![llength $mine] && !$room} { lappend chosen $i }
             if {[dict getdef $o correct 0]} { lappend correct $i }
         }
         if {[info exists chosen]} { set mine [lsort -integer $chosen] }

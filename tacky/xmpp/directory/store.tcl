@@ -310,6 +310,7 @@ proc ::tacky::xmpp::directory::import {S chan} {
     set bad {}
     set good {}
     set codes {}
+    set codeLines {}
     set lineNo 0
     foreach r $rows {
         lassign $r lineNo fields
@@ -329,10 +330,10 @@ proc ::tacky::xmpp::directory::import {S chan} {
         if {[catch {Code $code} code]} { lappend bad "line $lineNo: not a personal code"; continue }
         if {$code ne ""} {
             if {[dict exists $codes $code] && [dict get $codes $code] ne $j} {
-                lappend bad "line $lineNo: the code is line [dict get $codes $code,line]'s too"; continue
+                lappend bad "line $lineNo: the code is line [dict get $codeLines $code]'s too"; continue
             }
             dict set codes $code $j
-            dict set codes $code,line $lineNo
+            dict set codeLines $code $lineNo
             set holder ""
             $S eval {SELECT jid AS h, provisioned AS p FROM people WHERE code = $code} {
                 if {$p && $h ne $j} { set holder $h }

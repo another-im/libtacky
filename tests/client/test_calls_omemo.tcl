@@ -402,10 +402,13 @@ test calls-omemo-initiate-for-an-unverified-device-fails-here {a call answered o
         $new destroy
         set term [::test::callsomemo::jingleSent session-terminate]
         set failed [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        # The terminate is a bare security-error: our trust decision about
+        # their device is the host's reason, not the peer's or the path's
+        # (the audit of 2026-10-26 #45).
         list [expr {[::test::callsomemo::jingleSent session-initiate] eq ""}] \
              [xsearch $term reason * -gather tag] [xsearch $term reason text -get body] \
              [string match "*new device (4343)*not verified*" [dict get $failed -reason]]
-    } -result {1 {security-error text} {the other side has not verified this device's OMEMO key} 1}
+    } -result {1 security-error {} 1}
 
 test calls-omemo-terminate-text-reaches-the-reason {a peer's session-terminate with a fault and a <text/> fails the call with both} \
     {*}$::test::callsomemo::env -body {

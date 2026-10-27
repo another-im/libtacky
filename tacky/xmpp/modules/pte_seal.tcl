@@ -446,9 +446,12 @@ snit::type tacky_pte_seal {
         return 0
     }
 
+    # ... the user themselves (the row's `verified`, as OwnDeviceVerified
+    # reads it), not blind trust, which OMEMO's AnyVerified skips too (the
+    # audit of 2026-10-26 #44).
     proc OwnVerified {h acc} {
         foreach row [$h trust_list -jid $acc] {
-            if {[dict get $row trust] eq "trusted"} { return 1 }
+            if {[dict get $row verified]} { return 1 }
         }
         return 0
     }

@@ -867,6 +867,10 @@ snit::type tacky_jinglefile {
             $self IqError $stanza resource-constraint
             return
         }
+        # Taken past the cap: remembered now, so one refused with
+        # resource-constraint (type wait) and sent again with its sid is no
+        # replay (the audit of 2026-10-26 #47).
+        $self SeenInitiate $sid $from
         # XEP-0234 §5: senders=responder asks us for a file we hold.
         if {[xsearch $content -get @senders] eq "responder"} {
             $self HandleRequest $stanza $jingle $sid $from $content $fileNode
@@ -1665,7 +1669,7 @@ snit::type tacky_jinglefile {
     # secret (bound to our bare JID, not to this device) sent again from
     # the server's copy. Another of our devices, which never saw the
     # first, is not protected by this (docs/proposals/jet-omemo-2.md §8).
-    method SeenInitiate {sid from} {
+    method SeenInitiate {sid from {remember 1}} {
         set now [clock milliseconds]
         set key "$sid|[jid norm $from]"
         set seen 0
@@ -1676,7 +1680,7 @@ snit::type tacky_jinglefile {
             if {$k eq $key} { set seen 1; continue }
             lappend kept $e
         }
-        lappend kept [list $key $now]
+        if {$remember} { lappend kept [list $key $now] }
         set SeenInitiates [lrange $kept end-[expr {$SEEN_INITIATES_MAX - 1}] end]
         return $seen
     }
@@ -1698,7 +1702,7 @@ snit::type tacky_jinglefile {
     # leaves a session with nothing in it (content-remove ends it), and
     # nothing a transfer does rides in a description-info or security-info.
     method OnJingleIq {stanza jingle action sid from} {
-        if {$action eq "session-initiate" && [$self SeenInitiate $sid $from]} {
+        if {$action eq "session-initiate" && [$self SeenInitiate $sid $from 0]} {
             jlog inform "direct transfer $sid from $from: a session-initiate already read here is refused"
             $self IqError $stanza conflict
             return
