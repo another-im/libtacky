@@ -76,6 +76,76 @@ namespace eval ::test::otr_int {
 
     proc full {acc} { [tacky client $acc] cget -jid }
 
+    # The account's archive with WITH since this case began, as the server
+    # hands it out: every result's body (the client's <Message>, before any
+    # module).
+    proc archived {acc with} {
+        variable START
+        set ::test::otr_int::archived {}
+        set ::test::otr_int::done ""
+        set client [tacky client $acc]
+        $client bus subscribe otrspy <Message> [list apply {{args} {
+            set stanza [lindex $args end]
+            foreach m [xsearch $stanza result -ns urn:xmpp:mam:2 forwarded -ns urn:xmpp:forward:0 message] {
+                lappend ::test::otr_int::archived [xsearch $m body -get body]
+            }
+        }}]
+        $client iq request -type set -payload [j query -ns urn:xmpp:mam:2 -queryid otrcheck {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:mam:2 }
+                j field -var with { j value -body $with }
+                j field -var start { j value -body $START }
+            }
+            j set -ns http://jabber.org/protocol/rsm { j max -body 200 }
+        }] -command [list apply {{args} { set ::test::otr_int::done 1 }}]
+        wait_var ::test::otr_int::done 10000
+        $client bus unsubscribe otrspy
+        return $::test::otr_int::archived
+    }
+
+    # Which privacy rules a <message/> with an OTR body breaks, as it
+    # crossed the wire ("" for none): test_otr.tcl's breaches, on the XML
+    # the client's console kept.
+    # The <private/> is checked on what the client wrote only: XEP-0280 §6
+    # has the server take it off before delivery (Prosody does, ejabberd
+    # does not).
+    proc breaches {xml dir} {
+        set s [::tacky::core::xml::parse $xml]
+        set out {}
+        if {[xsearch $s -get @type] ne "chat"} { lappend out type }
+        set want {no-copy urn:xmpp:hints  no-store urn:xmpp:hints  no-permanent-store urn:xmpp:hints}
+        if {$dir eq "out"} { lappend want private urn:xmpp:carbons:2 }
+        foreach {tag ns} $want {
+            if {![llength [xsearch $s $tag -ns $ns]]} { lappend out no-$tag }
+        }
+        if {[xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] ne "urn:xmpp:otr:0"} { lappend out eme }
+        if {[xsearch $s no-push -ns urn:tacky:push-hint:0 -get @kind] ne "otr"} { lappend out no-push }
+        foreach {tag ns} {
+            request urn:xmpp:receipts  received urn:xmpp:receipts
+            markable urn:xmpp:chat-markers:0  displayed urn:xmpp:chat-markers:0
+            active http://jabber.org/protocol/chatstates  composing http://jabber.org/protocol/chatstates
+            store urn:xmpp:hints
+        } {
+            if {[llength [xsearch $s $tag -ns $ns]]} { lappend out $tag }
+        }
+        foreach child [dict get $s children] {
+            if {[dict get $child tag] eq "encrypted"} { lappend out encrypted }
+        }
+        return $out
+    }
+
+    # The console's <message/> elements with an OTR body, {dir xml} each:
+    # out what the client wrote, in what the server delivered.
+    proc otr_wire {acc} {
+        set out {}
+        foreach e [[tacky client $acc] conn console 1] {
+            set xml [dict get $e xml]
+            if {![string match <message* $xml] || ![string match *?OTR* $xml]} continue
+            lappend out [list [expr {[string match out* [dict get $e dir]] ? "out" : "in"}] $xml]
+        }
+        return $out
+    }
+
     # juliet asks romeo's device; romeo accepts; both encrypted.
     proc ake {} {
         variable ROMEO
@@ -156,29 +226,78 @@ namespace eval ::test::otr_int {
             await message <New> [list -acc $ROMEO -jid [full $JULIET]] {
                 tacky message send -acc $JULIET -chat $rfull -body "not for the archive"
             }
-            # The archive as the server hands it out since this case began,
-            # every result stanza seen as it arrives (the client's
-            # <Message>, before any module).
-            set ::test::otr_int::archived {}
-            set ::test::otr_int::done ""
-            set client [tacky client $JULIET]
-            $client bus subscribe otrspy <Message> [list apply {{args} {
-                set stanza [lindex $args end]
-                foreach m [xsearch $stanza result -ns urn:xmpp:mam:2 forwarded -ns urn:xmpp:forward:0 message] {
-                    lappend ::test::otr_int::archived [xsearch $m body -get body]
-                }
-            }}]
-            $client iq request -type set -payload [j query -ns urn:xmpp:mam:2 -queryid otrcheck {
-                j x -ns jabber:x:data -type submit {
-                    j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:mam:2 }
-                    j field -var with { j value -body $ROMEO }
-                    j field -var start { j value -body $START }
-                }
-                j set -ns http://jabber.org/protocol/rsm { j max -body 100 }
-            }] -command [list apply {{args} { set ::test::otr_int::done 1 }}]
-            wait_var ::test::otr_int::done 10000
-            $client bus unsubscribe otrspy
+            set ::test::otr_int::archived [archived $JULIET $ROMEO]
             list [expr {"hello, $ROMEO" in $::test::otr_int::archived}] \
                 [llength [lsearch -all -glob $::test::otr_int::archived {?OTR*}]]
         } -result {1 0}
+
+    test otr-int-off-the-record-on-the-wire-and-in-both-archives \
+        {with OMEMO on for each other: every OTR stanza either side wrote or got carries the hints and no-push, nothing leaks a receipt, marker, chat state or read point, and neither account's archive keeps any of it} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set rfull [full $ROMEO]
+            set jfull [full $JULIET]
+            foreach {acc peer} [list $JULIET $ROMEO $ROMEO $JULIET] {
+                catch {[tacky client $acc] omemo set_enabled -jid $peer -value 1}
+                [tacky client $acc] conn console_backlog 4000
+            }
+            ake
+            set got [await message <New> [list -acc $ROMEO -jid $jfull] {
+                tacky message send -acc $JULIET -chat $rfull -body "off the record"
+            }]
+            await message <New> [list -acc $JULIET -jid $rfull] {
+                tacky message send -acc $ROMEO -chat $jfull -body "and off the server"
+            }
+            # romeo reads it, types and answers a question: none of it may
+            # leave as a marker, a read point or a chat state.
+            tacky message mark_displayed -acc $ROMEO -chat $jfull -timestamp [dict get $got -message timestamp]
+            catch {tacky message chat_state -acc $ROMEO -chat $jfull -state composing}
+            await otr <Smp> [list -acc $ROMEO -jid $jfull -phase asked] {
+                tacky otr smp_start -acc $JULIET -jid $rfull -secret "verona" -question "where?"
+            }
+            await otr <Smp> [list -acc $JULIET -jid $rfull -phase succeeded] {
+                tacky otr smp_respond -acc $ROMEO -jid $jfull -secret "verona"
+            }
+            await otr <State> [list -acc $ROMEO -jid $jfull -state finished] {
+                tacky otr end -acc $JULIET -jid $rfull
+            }
+            # Let any late write (a deferred read point) go out.
+            after 1500 {set ::test::otr_int::tick 1}
+            vwait ::test::otr_int::tick
+            set bad {}
+            set counts {}
+            foreach acc [list $JULIET $ROMEO] {
+                set wire [otr_wire $acc]
+                foreach dir {out in} {
+                    dict set counts $acc $dir [llength [lsearch -all -index 0 -exact $wire $dir]]
+                }
+                foreach e $wire {
+                    lassign $e dir xml
+                    set b [breaches $xml $dir]
+                    if {[llength $b]} { lappend bad [list $acc $dir $b $xml] }
+                }
+                # Nothing of the secret chat in the clear: no marker or
+                # receipt to the device, no read point naming it.
+                foreach e [[tacky client $acc] conn console 1] {
+                    if {![string match out* [dict get $e dir]]} continue
+                    set xml [dict get $e xml]
+                    set peerFull [expr {$acc eq $JULIET ? $rfull : $jfull}]
+                    if {[string match *urn:xmpp:mds:displayed:0* $xml] && [string match *$peerFull* $xml]} {
+                        lappend bad [list $acc mds $xml]
+                    }
+                    if {[string match *$peerFull* $xml] && ![string match *?OTR* $xml]
+                            && [string match <message* $xml]} {
+                        lappend bad [list $acc clear $xml]
+                    }
+                }
+            }
+            set jarch [archived $JULIET $ROMEO]
+            set rarch [archived $ROMEO $JULIET]
+            set enough [expr {[dict get $counts $JULIET out] >= 5 && [dict get $counts $ROMEO out] >= 4
+                && [dict get $counts $JULIET in] >= 4 && [dict get $counts $ROMEO in] >= 5}]
+            list $bad $enough \
+                [llength [lsearch -all -glob $jarch {?OTR*}]] [llength [lsearch -all -glob $rarch {?OTR*}]] \
+                [llength [lsearch -all -glob $jarch {*off the*}]] [llength [lsearch -all -glob $rarch {*off the*}]]
+        } -result {{} 1 0 0 0 0}
 }

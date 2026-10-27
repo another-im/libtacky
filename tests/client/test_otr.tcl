@@ -977,3 +977,129 @@ test otr-off-refuses-a-send-on-a-session-still-up \
             [::otrt::code {c otr accept -jid $::otrt::RBARE/other}] \
             [llength [::otrt::messages c]] [::otrt::state c $::otrt::RFULL]
     } -result {{OTR REFUSED disabled} failed {OTR REFUSED disabled} 0 encrypted}
+
+# ---- off the record on the wire, whatever else the chat has (feat/otr-ready) ----
+
+# Every OTR stanza of both sides: which of the privacy rules it breaks, ""
+# when none. The rules: type chat to the peer's full JID, XEP-0334's
+# no-copy, no-store and no-permanent-store, XEP-0280's <private/>,
+# XEP-0380 naming OTR, push-hint's <no-push kind='otr'/>, an OTR body; and
+# nothing that would ask for a receipt or a marker, a chat state, a
+# <store/>, an OMEMO (or any other) <encrypted/>, a correction or
+# retraction beside the body, or a body that is not the protocol's.
+proc ::otrt::breaches {s} {
+    set out {}
+    lassign [shape $s] type to nocopy nostore noperm private eme otr
+    if {$type ne "chat"} { lappend out type=$type }
+    if {[jid resource $to] eq ""} { lappend out bare-to }
+    foreach {flag name} [list $nocopy no-copy $nostore no-store $noperm no-permanent-store \
+            $private private $otr otr-body] {
+        if {!$flag} { lappend out no-$name }
+    }
+    if {$eme ne "urn:xmpp:otr:0"} { lappend out eme=$eme }
+    if {[xsearch $s no-push -ns urn:tacky:push-hint:0 -get @kind] ne "otr"} { lappend out no-push }
+    foreach {tag ns} {
+        request urn:xmpp:receipts  received urn:xmpp:receipts
+        markable urn:xmpp:chat-markers:0  displayed urn:xmpp:chat-markers:0
+        active http://jabber.org/protocol/chatstates  composing http://jabber.org/protocol/chatstates
+        store urn:xmpp:hints
+        replace urn:xmpp:message-correct:0  retract urn:xmpp:message-retract:1
+    } {
+        if {[llength [xsearch $s $tag -ns $ns]]} { lappend out $tag }
+    }
+    foreach child [dict get $s children] {
+        if {[dict get $child tag] eq "encrypted"} { lappend out encrypted }
+    }
+    return $out
+}
+
+# What a body of the protocol is: query, ake, data, error or other.
+proc ::otrt::kind {body} {
+    if {[string match {[?]OTRv*} $body]} { return query }
+    if {[string match {[?]OTR Error:*} $body]} { return error }
+    if {[string match {[?]OTR:AAMD*} $body]} { return data }
+    if {[regexp {^\?OTR:AAM[CKRS]} $body]} { return ake }
+    return other
+}
+
+test otr-every-stanza-is-off-the-record-on-the-wire \
+    {with OMEMO on for the contact: the query, the AKE, data both ways, a correction, a retraction, SMP, an error and the end all carry every privacy hint, no-push included, and nothing that leaks or wraps them} \
+    {*}$::otrt::common -body {
+        catch {c omemo set_enabled -jid $::otrt::RBARE -value 1}
+        catch {d omemo set_enabled -jid $::otrt::JBARE -value 1}
+        ::otrt::ake
+        set ts [c message send -chat $::otrt::RFULL -body "first"]
+        ::otrt::pump
+        d message send -chat $::otrt::JFULL -body "second"
+        ::otrt::pump
+        c message edit -chat $::otrt::RFULL -timestamp $ts -body "first!"
+        c message retract -chat $::otrt::RFULL -timestamp $ts
+        ::otrt::pump
+        c otr smp_start -jid $::otrt::RFULL -secret s -question q
+        ::otrt::pump
+        d otr smp_respond -jid $::otrt::JFULL -secret s
+        ::otrt::pump
+        # c loses its session (a restart): d's next message is answered
+        # with OTR's error.
+        c otr DropSession $::otrt::RFULL
+        d message send -chat $::otrt::JFULL -body "lost"
+        ::otrt::pump
+        c otr start -jid $::otrt::RFULL
+        ::otrt::pump
+        # d's chat is armed still: its session may take the query alone.
+        catch {d otr accept -jid $::otrt::JFULL}
+        ::otrt::pump
+        d otr end -jid $::otrt::JFULL
+        ::otrt::pump
+        set bad {}
+        set kinds {}
+        foreach side {c d} {
+            foreach s $::otrt::Wire($side) {
+                set b [::otrt::breaches $s]
+                if {[llength $b]} { lappend bad [list $side [::tacky::core::xml::write $s] $b] }
+                set k [::otrt::kind [xsearch $s body -get body]]
+                if {$k ni $kinds} { lappend kinds $k }
+            }
+        }
+        list $bad [lsort $kinds] [expr {[llength $::otrt::Wire(c)] + [llength $::otrt::Wire(d)] > 20}]
+    } -result {{} {ake data error query} 1}
+
+test otr-an-incoming-receipt-or-marker-request-is-never-answered \
+    {an OTR data message asking for a receipt and a marker (another client's habit): stored in the secret chat, and neither a receipt nor a marker nor a read point goes back} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        d message send -chat $::otrt::JFULL -body "receipt?"
+        set body [xsearch [lindex [d conn get_written] 0] body -get body]
+        d conn clear
+        c conn feed [::otrt::chat $::otrt::RFULL $body \
+            [j request -ns urn:xmpp:receipts] [j markable -ns urn:xmpp:chat-markers:0] \
+            [j active -ns http://jabber.org/protocol/chatstates]]
+        update
+        set row [lindex [c message messagestore rows $::otrt::RFULL] 0]
+        c message mark_displayed -chat $::otrt::RFULL -timestamp [dict get $row timestamp]
+        update
+        list [dict get $row body] [llength [c conn get_written]] \
+            [llength [c message messagestore rows $::otrt::RBARE]]
+    } -result {receipt? 0 0}
+
+test otr-state-says-where-smp-stands \
+    {otr state and <State> carry smp and smp_question: asked with the question on the asked side, running on the asking one, none once it is over} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set before [dict get [c otr state -jid $::otrt::RFULL] smp]
+        set ::_emitted {}
+        c otr smp_start -jid $::otrt::RFULL -secret s -question "whose balcony?"
+        ::otrt::pump
+        set cs [c otr state -jid $::otrt::RFULL]
+        set ds [d otr state -jid $::otrt::JFULL]
+        set ev [::otrt::last $::otrt::RBARE otr <State>]
+        set entry [::otrt::entry d $::otrt::JFULL]
+        d otr smp_respond -jid $::otrt::JFULL -secret s
+        ::otrt::pump
+        list $before [dict get $cs smp] [dict get $cs smp_question] \
+            [dict get $ds smp] [dict get $ds smp_question] \
+            [dict get $ev -smp] [dict get $ev -smp_question] \
+            [dict get [c otr state -jid $::otrt::RFULL] smp] [dict get [d otr state -jid $::otrt::JFULL] smp] \
+            [dict get [::otrt::last $::otrt::RBARE otr <State>] -smp] \
+            [dict get $entry otr_fingerprint_changed]
+    } -result {none running {} asked {whose balcony?} asked {whose balcony?} none none none 0}
