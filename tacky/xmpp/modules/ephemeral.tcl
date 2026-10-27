@@ -20,11 +20,27 @@ if 0 {
         body, to the contact (type chat) or the room (groupchat); timer='0'
         turns it off (the opt-out <i-want-out/> of section 3.3 has no
         namespace in the spec and is neither sent nor read);
-      * any message of the chat carrying <ephemeral/>, from the peer, the
-        room or our own other device (a carbon, the archive), sets the
-        chat's timer to its value when it is newer than the last one seen
-        (its stamp) and the value differs; a message without the element
-        changes nothing (a client that does not speak the XEP);
+      * any message of a 1:1 chat carrying <ephemeral/>, from the peer or
+        our own other device (a carbon, the archive), sets the chat's timer
+        to its value when it is newer than the last one seen (its stamp)
+        and the value differs (section 3.3: "Sending a message with an
+        ephemeral tag is how a delay is negotiated in a chat"); a message
+        without the element changes nothing (a client that does not speak
+        the XEP). A room PM (room@service/nick) is a chat of its own, never
+        folded into the room (AUDIT final-libtacky L7);
+      * in a room the XEP says nothing of who may set the timer (3.2 only
+        sends "as is specified for groupchats"), and a timer there binds
+        every member's sends, so it is a room setting: only the negotiation
+        form (bodiless, or the fallback alone) counts, and only from the
+        room's own JID, from one of our devices, or from an occupant who
+        moderates it (XEP-0045 role moderator, or affiliation owner or
+        admin: muc Moderates; from history only where the room vouches for
+        occupant ids). Anyone else's timer is ignored for the room; it still
+        counts down that sender's own message, which names it (AUDIT
+        final-js #2 High, final-libtacky M4);
+      * a timer under MIN_TIMER (60 s) that is not ours is taken as
+        MIN_TIMER: a peer cannot make our own words vanish a second after
+        we write them;
       * a message whose body is only the change's XEP-0428 fallback (a
         <fallback for='urn:xmpp:ephemeral:0'/> over the whole body, as
         a gateway words its network's auto-delete changes) is a negotiation
@@ -88,6 +104,8 @@ namespace eval ephemeral {
     variable NS urn:xmpp:ephemeral:0
     # xs:unsignedInt's upper bound.
     variable MAX_TIMER 4294967295
+    # The shortest chat timer another party sets here (ours may be shorter).
+    variable MIN_TIMER 60
 }
 
 # The <ephemeral/> a message carries while a timer runs; SECONDS a
@@ -208,12 +226,16 @@ snit::type tacky_ephemeral {
         if {$Timer ne ""} { after cancel $Timer }
     }
 
-    # The chat a host names: a room's ?join form kept, else the bare JID.
+    # The chat a host names: a room's ?join form kept, a room PM's
+    # room@service/nick kept whole (message.tcl PeerChat files it so), else
+    # the bare JID.
     proc Chat {jid} {
         if {[string match {*\?join} $jid]} {
             regsub {\?join$} $jid {} room
             return "[jid norm [jid bare $room]]?join"
         }
+        set nick [jid resource $jid]
+        if {$nick ne ""} { return "[jid norm [jid bare $jid]]/$nick" }
         return [jid norm [jid bare $jid]]
     }
 
@@ -282,6 +304,10 @@ snit::type tacky_ephemeral {
         if {[catch {$client message resolveSender $chatJid $msgNode} sender]} return
         set own [dict get $sender is_own]
         set from [xsearch $msgNode -get @from]
+        if {!$own && ![$self MayTime $chat $msgNode $from]} return
+        if {!$own && $seconds > 0 && $seconds < $::ephemeral::MIN_TIMER} {
+            set seconds $::ephemeral::MIN_TIMER
+        }
         if {[string match {*\?join} $chat]} {
             set by [expr {$own ? [jid bare [$client cget -jid]] : $from}]
         } else {
@@ -289,6 +315,30 @@ snit::type tacky_ephemeral {
         }
         $self Apply $chat $seconds $ts $by $own
         $self AskGateway $chat
+    }
+
+    # Whether $from, not one of our devices, may set the chat's timer with
+    # $msgNode (the header): in a room only a negotiation from the room or
+    # a moderator of it, in a 1:1 chat or a PM only the peer.
+    method MayTime {chat msgNode from} {
+        if {$from eq "" || ![jid valid $from]} { return 0 }
+        set bare [jid norm [jid bare $from]]
+        set nick [jid resource $from]
+        if {[string match {*\?join} $chat]} {
+            if {![ephemeral::negotiation $msgNode]} { return 0 }
+            regsub {\?join$} $chat {} room
+            if {$bare ne $room} { return 0 }
+            if {$nick eq ""} { return 1 }
+            set history [expr {[dict getdef $msgNode archived 0]
+                || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]] > 0}]
+            if {[catch {$client message OccupantIdOf $msgNode} occ]} { set occ "" }
+            if {[catch {$client muc Moderates $room $nick $occ $history} ok]} { return 0 }
+            return $ok
+        }
+        if {[jid resource $chat] ne ""} {
+            return [expr {$nick ne "" && "$bare/$nick" eq $chat}]
+        }
+        expr {$bare eq $chat}
     }
 
     # Is the chat's domain a gateway? Asked once a session (roster

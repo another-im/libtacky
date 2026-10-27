@@ -343,6 +343,15 @@ snit::type tacky_groupcall {
                 || ([catch {$client bookmarks Row $room} bm] == 0 && $bm ne "")} {
             error "join: $room is one of your group chats, not a call's room"
         }
+        # A call a chat invited us to only on a service that chat could
+        # have put it on, as `start` and Liveness judge (MayAsk): anyone in
+        # the chat may post an invite naming any room, and joining sends our
+        # presence, real JID and microphone where they chose (AUDIT
+        # final-libtacky M7, final-js #6). A room the host names with no
+        # -chat is the host's own choice, as `muc join` is.
+        if {$opts(-chat) ne "" && ![$self MayAsk $opts(-chat) $room]} {
+            error "join: $room is not on a service this chat's calls use"
+        }
         # A hosted call: its room, under a nick no other device of ours has.
         set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
         if {![$client iq IsLive]} {

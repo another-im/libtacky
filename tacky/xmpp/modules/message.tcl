@@ -6367,7 +6367,15 @@ snit::type tacky_message {
     # message of the chat; the sender answers with a message of its own or
     # by correcting the one with the buttons. Any message's actions may be
     # pressed, not only the newest one's. An action the row does not offer,
-    # a row of ours, a tombstone and a room's chat are refused.
+    # a row of ours, a tombstone and a room's chat are refused, and so is a
+    # row that came encrypted (OMEMO, OTR, a Telegram secret chat): the
+    # sender protected the action's id, which may say what it does
+    # ("approve-transfer-42"), and a bodiless <action-selected/> cannot go
+    # sealed (OMEMO 0.3, XEP-0384, encrypts the <body> alone; XEP-0439
+    # leaves encryption to the message and a bot reads no OMEMO 2
+    # envelope), so it would go to both servers in the clear (AUDIT
+    # final-libtacky L9, final-js #12). The host answers such buttons with
+    # an ordinary, encrypted message instead.
     tackymethod select_action {args} {
         array set opts $args
         set chatJid $opts(-chat)
@@ -6378,6 +6386,9 @@ snit::type tacky_message {
         if {$row eq "" || [dict get $row kind] ne "message" || [dict get $row retracted]
                 || [dict get $row own_id] ne ""} {
             error "select_action: no such message"
+        }
+        if {[dict getdef $row encryption ""] ne ""} {
+            error "select_action: the message came encrypted; its action would go in the clear"
         }
         set quick [dict get $row quick]
         if {[catch {dict size $quick}]} { set quick {} }

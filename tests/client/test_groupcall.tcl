@@ -1185,6 +1185,15 @@ test groupcall-join-own-room-refused {an invite naming one of our group chats is
             [c muc IsHidden $ROOM] [gc_last_join] [c.groupcall list]
     } -result [list 1 "join: $ROOM is one of your group chats, not a call's room" 0 "" {}]
 
+test groupcall-join-foreign-host-refused {an invite naming a room on a service the chat would not use is refused before any presence goes there (AUDIT final M7)} \
+    {*}$groupcall_env -body {
+        c.conn feed [gc_call_invite $BOB chat -room call@conference.evil.example -id inv8]
+        set ts [lindex [gc_call_rows bob@example.com] 0 0]
+        c.conn clear
+        list [catch {c.groupcall join -chat bob@example.com -timestamp $ts} err] $err \
+            [gc_last_join] [c.groupcall list]
+    } -result {1 {join: call@conference.evil.example is not on a service this chat's calls use} {} {}}
+
 test groupcall-call-row-active {a call row reads active while we are in its call} \
     {*}$groupcall_env -body {
         c.conn feed [gc_call_invite $BOB chat -room call@muc.example.com]

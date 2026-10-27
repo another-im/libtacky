@@ -293,21 +293,37 @@ test ephemeral-a-cleared-chat-does-not-keep-its-ephemeral-rows \
         }
     } -result {kept}
 
+# Join room@muc.example.com as "me" (a participant), with bob there in
+# $bobRole.
+proc eph_join_room {{bobRole moderator} {bobAffil member}} {
+    $::_client muc join -jid room@muc.example.com -nick me
+    $::_client conn feed [j presence -from room@muc.example.com/bob {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role $bobRole -affiliation $bobAffil
+        }
+    }]
+    $::_client conn feed [j presence -from room@muc.example.com/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+    update
+}
+proc eph_room_msg {id from timer {body ""}} {
+    $::_client conn feed [j message -type groupchat -id $id -from $from {
+        if {$body ne ""} { j body -body $body }
+        j ephemeral -ns $::NS_EPH -timer $timer
+        if {$body eq ""} { j store -ns urn:xmpp:hints }
+    }]
+    update
+}
+
 test ephemeral-a-rooms-negotiation-names-the-occupant \
-    {in a room a groupchat negotiation from an occupant sets the room's timer, by room/nick, and set_timer on a room sends groupchat to it} \
+    {in a room a moderator's groupchat negotiation sets the room's timer, by room/nick, and set_timer on a room sends groupchat to it} \
     {*}$eph_common -body {
-        $::_client muc join -jid room@muc.example.com -nick me
-        $::_client conn feed [j presence -from room@muc.example.com/me {
-            j x -ns http://jabber.org/protocol/muc#user {
-                j item -role participant -affiliation member
-                j status -code 110
-            }
-        }]
-        $::_client conn feed [j message -type groupchat -id g1 -from room@muc.example.com/bob {
-            j ephemeral -ns $::NS_EPH -timer 7200
-            j store -ns urn:xmpp:hints
-        }]
-        update
+        eph_join_room moderator
+        eph_room_msg g1 room@muc.example.com/bob 7200
         set got [list [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join] \
             [lindex $::eph_events end]]
         $::_client conn clear
@@ -315,6 +331,95 @@ test ephemeral-a-rooms-negotiation-names-the-occupant \
         set m [lindex [eph_written] end]
         lappend got [xsearch $m -get @to] [xsearch $m -get @type]
     } -result {7200 {timer room@muc.example.com?join 7200 room@muc.example.com/bob} room@muc.example.com groupchat}
+
+test ephemeral-a-participants-timer-leaves-the-room-alone \
+    {a plain participant's (or a visitor's, or an absent nick's) timer='1' leaves the room's timer at 0, no notice (AUDIT final-js #2, final-libtacky M4)} \
+    {*}$eph_common -body {
+        eph_join_room participant
+        eph_room_msg g1 room@muc.example.com/bob 1
+        eph_room_msg g2 room@muc.example.com/ghost 1
+        list [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join] \
+            [llength [eph_notices room@muc.example.com?join]] $::eph_events
+    } -result {0 0 {}}
+
+test ephemeral-a-participant-cannot-turn-a-rooms-timer-off \
+    {after a moderator set the room's timer a participant's timer='0' changes nothing} \
+    {*}$eph_common -body {
+        eph_join_room moderator
+        $::_client conn feed [j presence -from room@muc.example.com/eve {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role visitor -affiliation none }
+        }]
+        eph_room_msg g1 room@muc.example.com/bob 3600
+        eph_room_msg g2 room@muc.example.com/eve 0
+        tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join
+    } -result 3600
+
+test ephemeral-an-owner-or-the-room-itself-sets-the-timer \
+    {an owner (whatever its role) and the room's own JID set the room's timer} \
+    {*}$eph_common -body {
+        eph_join_room participant owner
+        eph_room_msg g1 room@muc.example.com/bob 600
+        set a [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join]
+        set m [j message -type groupchat -id g2 -from room@muc.example.com {
+            j ephemeral -ns $::NS_EPH -timer 86400
+        }]
+        $::_client ephemeral Observe room@muc.example.com?join $m [clock microseconds]
+        list $a [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join]
+    } -result {600 86400}
+
+test ephemeral-a-moderators-plain-message-does-not-set-a-rooms-timer \
+    {in a room only the negotiation form counts: a moderator's message with a body and a timer keeps its own ttl but leaves the room's timer} \
+    {*}$eph_common -body {
+        eph_join_room moderator
+        eph_room_msg m1 room@muc.example.com/bob 3600 "hello"
+        list [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join] \
+            [dict get [lindex [eph_messages room@muc.example.com?join] end] ttl]
+    } -result {0 3600}
+
+test ephemeral-a-moderators-timer-from-history-is-not-taken-without-occupant-ids \
+    {a delayed (history) negotiation in a room that vouches for no occupant ids is not taken: whoever holds the nick now may not have sent it} \
+    {*}$eph_common -body {
+        eph_join_room moderator
+        $::_client conn feed [j message -type groupchat -id h1 -from room@muc.example.com/bob {
+            j ephemeral -ns $::NS_EPH -timer 3600
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2026-01-01T00:00:00Z
+        }]
+        update
+        tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join
+    } -result 0
+
+test ephemeral-a-room-pm-has-its-own-timer \
+    {a PM's negotiation sets the timer of that PM alone, not the room's nor a 1:1 chat with the room (AUDIT final-libtacky L7)} \
+    {*}$eph_common -body {
+        eph_join_room participant
+        $::_client conn feed [j message -type chat -id p1 -from room@muc.example.com/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j ephemeral -ns $::NS_EPH -timer 3600
+            j store -ns urn:xmpp:hints
+        }]
+        update
+        list [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com/bob] \
+            [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com/carol] \
+            [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com] \
+            [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join]
+    } -result {3600 0 0 0}
+
+test ephemeral-a-peers-tiny-timer-is-raised-to-the-minimum \
+    {a peer's timer under 60 s sets the chat's to 60; ours may be shorter} \
+    {*}$eph_common -body {
+        eph_from_alice n1 "" 1
+        set a [tacky ephemeral get_timer -acc $acc -jid alice@example.com]
+        tacky ephemeral set_timer -acc $acc -jid alice@example.com -seconds 5
+        list $a [tacky ephemeral get_timer -acc $acc -jid alice@example.com]
+    } -result {60 5}
+
+test ephemeral-a-third-partys-message-filed-in-a-chat-changes-nothing \
+    {a timer the peer did not send (Observe called for alice's chat with mallory's message) changes nothing} \
+    {*}$eph_common -body {
+        set m [j message -type chat -id x1 -from mallory@evil.example/r { j ephemeral -ns $::NS_EPH -timer 3600 }]
+        $::_client ephemeral Observe alice@example.com $m [clock microseconds]
+        tacky ephemeral get_timer -acc $acc -jid alice@example.com
+    } -result 0
 
 test ephemeral-the-feature-is-advertised \
     {our disco features carry urn:xmpp:ephemeral:0 (XEP-0466 3.1)} \

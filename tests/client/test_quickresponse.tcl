@@ -165,7 +165,7 @@ test quickresponse-select-action-sends-a-bodyless-message {select_action sends t
             [xsearch $st action-selected -ns $::NS_QR -get @id] [llength [qr_rows]]
     } -result {1 bot@gw.example chat 0 0 55:Tm8 1}
 
-test quickresponse-select-action-under-omemo-stays-clear {with OMEMO on for the chat the action still goes in the clear} \
+test quickresponse-select-action-under-omemo-stays-clear {with OMEMO on for the chat an action a cleartext message offered still goes in the clear} \
     {*}$qr_common -body {
         qr_feed_keyboard
         $::_client omemo set_enabled -jid bot@gw.example -value 1
@@ -175,6 +175,18 @@ test quickresponse-select-action-under-omemo-stays-clear {with OMEMO on for the 
         set st [lindex [$::_client conn get_written] end]
         list [llength [xsearch $st encrypted]] [xsearch $st action-selected -ns $::NS_QR -get @id]
     } -result {0 55:WWVz}
+
+test quickresponse-select-action-of-an-encrypted-message-is-refused {an action an encrypted message offered is refused, nothing written: its id would go in the clear (AUDIT final L9)} \
+    {*}$qr_common -body {
+        qr_feed_keyboard
+        set ts [dict get [qr_row] timestamp]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET encryption='omemo' WHERE chat_jid='bot@gw.example' AND timestamp=$ts
+        }
+        $::_client conn clear
+        list [catch {tacky message select_action -acc $acc -chat bot@gw.example -timestamp $ts -id 55:Tm8} err] \
+            [string match *encrypted* $err] [llength [$::_client conn get_written]]
+    } -result {1 1 0}
 
 test quickresponse-select-action-refusals {an id the message does not offer, a message not stored and a room's chat are refused, nothing sent} \
     {*}$qr_common -body {

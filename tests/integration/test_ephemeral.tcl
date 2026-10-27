@@ -123,7 +123,7 @@ namespace eval ::test::eph_int {
         } -result {3600 3600 3600 {{romeo@example.local 0} {romeo@example.local 1}}}
 
     test ephemeral-int-a-message-under-the-timer-carries-it-and-goes \
-        {a message A sends under a 3 s timer reaches juliet and B with ttl 3; A and B delete it about 3 s after the send, juliet 3 s after her read} \
+        {a message A sends under a 3 s timer reaches juliet and B with ttl 3 (juliet's chat timer is the 60 s minimum); A and B delete it about 3 s after the send, juliet 3 s after her read} \
         {*}$common -constraints withServer -body {
             variable ROMEO
             variable JULIET
@@ -131,7 +131,9 @@ namespace eval ::test::eph_int {
             set a [tacky client $ROMEO]
             set ju [tacky client $JULIET]
             tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 3
-            waitUntil {[timer $ju $ROMEO] == 3 && [timer $B $JULIET] == 3}
+            # juliet's own sends take at least a minute (MIN_TIMER): another's
+            # timer never makes her words go sooner; romeo's message keeps its 3.
+            waitUntil {[timer $ju $ROMEO] == 60 && [timer $B $JULIET] == 3}
             set body "vanishing [clock milliseconds]"
             tacky message send -acc $ROMEO -chat $JULIET -body $body
             waitUntil {[row $ju $ROMEO $body] ne "" && [row $B $JULIET $body] ne ""}

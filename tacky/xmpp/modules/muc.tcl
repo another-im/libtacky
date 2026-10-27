@@ -96,6 +96,13 @@
 #   $client muc NickOfMention $room $occupantId $realBareJid
 #     ;# the nick of the occupant here a XEP-0513 mention names, by the
 #     ;# occupant id the room vouches for or else by real JID; "" if none
+#   $client muc Moderates $room $nick $occupantId $history
+#     ;# whether the occupant here under $nick moderates the room (role
+#     ;# moderator, or affiliation owner or admin, XEP-0045 5.1-5.2): where
+#     ;# the room vouches for occupant ids the stanza's id must be theirs;
+#     ;# elsewhere a stanza from history ($history 1: the join replay, the
+#     ;# archive) never counts, whoever holds the nick now may not have
+#     ;# sent it; 0 for anyone not here
 #   $client muc IsHidden $room
 #   $client muc SetMemberSource $cmd
 #     ;# who `people` lists as absent: {*}$cmd $room answers {list L
@@ -1657,6 +1664,21 @@ snit::type tacky_muc {
         if {[info exists Rooms($jid)]} { return [dict get $Rooms($jid) occupants] }
         if {[info exists SubRooms($jid)]} { return [dict get $SubRooms($jid) occupants] }
         return {}
+    }
+
+    # muc Moderates (the header's list for the other modules).
+    method Moderates {roomJid nick occId history} {
+        set roomJid [jid norm $roomJid]
+        set occs [$self OccupantsOf $roomJid]
+        if {$nick eq "" || ![dict exists $occs $nick]} { return 0 }
+        set occ [dict get $occs $nick]
+        if {[$self TrustsOccupantId $roomJid]} {
+            if {$occId eq "" || [dict getdef $occ occupant_id ""] ne $occId} { return 0 }
+        } elseif {$history} {
+            return 0
+        }
+        expr {[dict getdef $occ role ""] eq "moderator"
+              || [dict getdef $occ affiliation ""] in {owner admin}}
     }
 
     tackymethod occupants {args} {
