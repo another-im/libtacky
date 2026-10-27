@@ -251,7 +251,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         story       {published int expires int viewed bool}
         pinned_message {at int timestamp int}
         tag         {builtin bool filter tag_filter}
-        tag_filter  {accounts list groups list muted bool unread bool}
+        tag_filter  {accounts list chats list exclude list groups list muted bool unread bool}
         tag_match   {}
         space       {rooms list}
         socks5_proxy {port int}
@@ -376,6 +376,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         chats/pinned_messages   {list pinned_message}
         tags/list               {list tag}
         tags/set                tag
+        tags/order              {list tag}
         tags/match              {list tag_match}
         spaces/list             {list space}
         jinglefile/proxies      {list socks5_proxy}

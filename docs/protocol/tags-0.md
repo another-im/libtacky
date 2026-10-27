@@ -32,6 +32,12 @@ other devices through each account's node.
   `<draft/>` of the drafts:1 seal until v1.0.0-alpha5, which made it a
   XEP-0477 item under `sealed:1`; the old envelope was read for a while and
   is no longer read (since v1.0.0-rc1, where `tacky_pte_list` took over).
+- Since 1.1.5 two more criteria, `chats` (`<chat/>`) and `exclude`
+  (`<exclude/>`), the included and excluded chats, and the custom
+  tags' order can be changed (`tags order`). The element names are new
+  children of `<tag/>`; an older version keeps them as unknown criteria and
+  ignores them when matching, so on it a tag of chosen chats alone shows
+  every chat.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -53,6 +59,11 @@ named in the singular):
     <muted>0</muted>
     <unread>1</unread>
   </tag>
+  <tag id='t3a9b0c11' name='Family'>
+    <chat>mum@example.com</chat>
+    <chat>family@muc.example.com</chat>
+    <exclude>uncle@example.com</exclude>
+  </tag>
   <tag id='t0d44f7e2' name='Rooms'>
     <kind>muc</kind>
   </tag>
@@ -66,10 +77,20 @@ named in the singular):
 - Criteria (`tags.tcl:Normalize`): `account` (a bare JID, lowercased;
   repeated for several), `group` (a roster group, any of them; repeated),
   `jid` (a glob over the chat's bare JID, case-insensitive), `kind` (`chat`
-  or `muc`), `muted` and `unread` (`0` or `1`).
+  or `muc`), `muted` and `unread` (`0` or `1`), `chat` (a chat always
+  shown: a bare JID, lowercased, a room without `?join`; repeated) and
+  `exclude` (a chat never shown, likewise; repeated).
+- Matching (`tags.tcl:Matches`): `exclude`, `account`, `unread` and `muted`
+  hold for every chat, a listed one too ("exclude muted" and "exclude read"
+  leave out an included chat as well); a chat named by a
+  `<chat/>` is then shown; any other is shown when the selectors `group`,
+  `jid` and `kind` all hold, and -- when the tag has no selector -- only
+  when it names no `<chat/>`. A tag with no `<chat/>` and no `<exclude/>`
+  is the plain AND of the criteria, as before 1.1.5.
 - An unknown child element is a criterion a newer client wrote: kept with
   its text, written back as it came, ignored when matching.
-- Tags appear in the order they were made.
+- Tags appear in the order the user put them (`tags order`), new ones
+  last; the item carries them in that order.
 
 On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
 `current`, published with the private options; see
