@@ -76,6 +76,53 @@ fn dh_through_the_abi() {
 }
 
 #[test]
+fn dh_outputs_may_be_the_input_buffers() {
+    // The header lets an output be an input buffer itself. Each call here
+    // goes through one buffer for an input and an output, and its result
+    // must be the separate-buffer call's (under Miri, the aliasing of the
+    // old `&mut` beside `&` was undefined behaviour).
+    let v = vector("dh", "telegram-g3");
+    let (p, g) = (&v["p"], number(&v["g"]) as i32);
+    unsafe {
+        let mut in_place = [0u8; 256];
+        in_place.copy_from_slice(&v["a"]);
+        let p_a = in_place.as_mut_ptr();
+        assert_eq!(tacky_mtproto_dh_agree(p.as_ptr(), p_a, v["gb"].as_ptr(), 256, p_a), 0);
+        assert_eq!(in_place.to_vec(), v["key"], "key_out == a");
+
+        let mut peer = v["gb"].clone();
+        let p_peer = peer.as_mut_ptr();
+        assert_eq!(tacky_mtproto_dh_agree(p.as_ptr(), v["a"].as_ptr(), p_peer, 256, p_peer), 0);
+        assert_eq!(peer, v["key"], "key_out == peer");
+
+        let mut prime = p.clone();
+        let p_prime = prime.as_mut_ptr();
+        assert_eq!(tacky_mtproto_dh_agree(p_prime, v["a"].as_ptr(), v["gb"].as_ptr(), 256, p_prime), 0);
+        assert_eq!(prime, v["key"], "key_out == p");
+
+        // a_out over server_random, then g_a_out over p: the pair must still agree with b.
+        let (mut random, mut ga) = ([7u8; 256], [0u8; 256]);
+        let p_random = random.as_mut_ptr();
+        assert_eq!(tacky_mtproto_dh_keypair(p.as_ptr(), g, p_random, p_random, ga.as_mut_ptr()), 0);
+        let (mut k1, mut k2) = ([0u8; 256], [0u8; 256]);
+        assert_eq!(tacky_mtproto_dh_agree(p.as_ptr(), random.as_ptr(), v["gb"].as_ptr(), 256, k1.as_mut_ptr()), 0);
+        assert_eq!(tacky_mtproto_dh_agree(p.as_ptr(), v["b"].as_ptr(), ga.as_ptr(), 256, k2.as_mut_ptr()), 0);
+        assert_eq!(k1, k2, "a_out == server_random");
+        let (mut a, mut ga) = ([0u8; 256], p.clone());
+        let p_ga = ga.as_mut_ptr();
+        assert_eq!(tacky_mtproto_dh_keypair(p_ga, g, [7u8; 256].as_ptr(), a.as_mut_ptr(), p_ga), 0);
+        assert_eq!(tacky_mtproto_dh_agree(p.as_ptr(), a.as_ptr(), v["gb"].as_ptr(), 256, k1.as_mut_ptr()), 0);
+        assert_eq!(tacky_mtproto_dh_agree(p.as_ptr(), v["b"].as_ptr(), ga.as_ptr(), 256, k2.as_mut_ptr()), 0);
+        assert_eq!(k1, k2, "g_a_out == p");
+
+        // A NULL output is refused before anything is written.
+        let mut untouched = [UNTOUCHED; 256];
+        assert_eq!(tacky_mtproto_dh_keypair(p.as_ptr(), g, [7u8; 256].as_ptr(), untouched.as_mut_ptr(), null_mut()), TACKY_CRYPTO_E_NULL);
+        assert_eq!(untouched, [UNTOUCHED; 256], "a_out not written when g_a_out is NULL");
+    }
+}
+
+#[test]
 fn seal_and_open_through_the_abi() {
     let v = vector("seal", "x8-text-pad79");
     let (key, tl) = (&v["key"], &v["tl"]);

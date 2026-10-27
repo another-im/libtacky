@@ -920,6 +920,15 @@ snit::type tacky_messagestore {
         return $rows
     }
 
+    # The chats holding a pending row of ours with this own id (a stanza
+    # the session refused after it was queued names no chat of its own).
+    method pendingChatsOf {ownId} {
+        if {$ownId eq ""} { return {} }
+        $db eval {SELECT DISTINCT chat_jid FROM chat_message
+            WHERE account_id=$account AND own_id != '' AND own_id=$ownId
+              AND kind='message' AND server_status='pending'}
+    }
+
     # Advance outgoing rows' remote_status from a XEP-0184/0333 marker.
     # Returns {chat_jid timestamp remote_status} dicts for every row that moved.
     # A read marker covers everything up to the row it names; a receipt only
@@ -1675,6 +1684,8 @@ snit::type tacky_messagestore {
                   AND kind='message'}
             if {[$db changes]} { set out $targetTs }
         }
+        # Off, the words are gone for good: out of the -wal too.
+        if {!$preserve && $out ne ""} { $self Scrub }
         return $out
     }
 
@@ -1731,7 +1742,9 @@ snit::type tacky_messagestore {
             }
             $db eval {DELETE FROM message_revision WHERE account_id=$account}
             $db eval {DELETE FROM message_archive WHERE account_id=$account}
+            set purged [$db changes]
         }
+        if {$purged} { $self Scrub }
         return $urls
     }
 
@@ -2315,7 +2328,16 @@ snit::type tacky_messagestore {
             }
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
         }
+        $self Scrub
         return $n
+    }
+
+    # After a purge: the store checkpoints and truncates its write-ahead
+    # log, whose frames still hold the deleted rows (tacky_store scrub; a
+    # no-op inside a caller's transaction or burst).
+    method Scrub {} {
+        catch {$options(-store) scrub}
+        return
     }
 
     # The rows clearChat moved out of $chatJid (every chat's with ""), as

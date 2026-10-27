@@ -266,8 +266,11 @@
 # -message -relink (relink 1: the account's only credential, its FAST token,
 # was refused as dead and kept -- the device needs linking again; 0 for any
 # other refusal), conn <Features> -features (the server's post-auth feature
-# namespaces, on every ready), and sm <Ack> -stanzas (the stanzas the server
-# just acknowledged, which message.tcl turns into delivery status).
+# namespaces, on every ready), sm <Ack> -stanzas (the stanzas the server
+# just acknowledged, which message.tcl turns into delivery status), and sm
+# <Refused> -stanzas -too_large -error (a stanza queued while no stream was
+# ready that the next stream refused, dropped unsent: message.tcl fails its
+# row, too-large when it is over the server's limit).
 #
 # A probe that goes unanswered, and a resume the server never answers, are
 # redialled at once: the state goes to `connecting` straight from `connected`
@@ -1080,6 +1083,15 @@ snit::type conn {
             acked {
                 if {$options(-emit) ne ""} {
                     {*}$options(-emit) sm <Ack> -stanzas [dict get $ev stanzas]
+                }
+            }
+            refused {
+                # A queued stanza the new stream refused when it flushed
+                # (its server's limit smaller than the one it was checked
+                # against): dropped, never to be acked.
+                if {$options(-emit) ne ""} {
+                    {*}$options(-emit) sm <Refused> -stanzas [list [dict get $ev node]] \
+                        -too_large [dict get $ev too_large] -error [dict get $ev text]
                 }
             }
             console {

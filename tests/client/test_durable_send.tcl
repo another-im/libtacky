@@ -490,6 +490,40 @@ test ds-resend-too-large-fails-again {resending a too-large message fails it aga
         list $::ds_statuses [llength [c.conn get_written]]
     } -result {{{pending {}} {failed too-large}} 0}
 
+# The same message held by the session while no stream was ready, checked
+# then against the last stream's limit (or the 256 KiB fallback), and
+# refused by the next stream's smaller one when it flushed: the session
+# drops it and says so (refused -> sm <Refused>, connection.tcl). The row
+# fails too-large as at the call, instead of staying pending with no ack
+# ever coming (audit 2026-10-27 core M2).
+test ds-a-held-message-the-next-stream-refuses-fails {a message the session refused at its flush is marked failed too-large and not retried} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        set ts [c message send -chat bob@example.com -body [string repeat x 1000]]
+        set stanza [lindex [c.conn get_written] end]
+        set before [dict get [c message messagestore rowAt bob@example.com $ts] server_status]
+        ds_status_events
+        c.conn clear
+        c emit sm <Refused> -stanzas [list $stanza] -too_large 1 \
+            -error "send: the element is 1100 bytes written, over the 500 this stream's server accepts in one element"
+        set dsRow [c message messagestore rowAt bob@example.com $ts]
+        c message RetryPending
+        list $before [dict get $dsRow server_status] [dict get $dsRow fail_reason] \
+            [string match "*over the 500*" [dict get $dsRow fail_text]] \
+            $::ds_statuses [llength [c.conn get_written]]
+    } -result {pending failed too-large 1 {{failed too-large}} 0}
+
+test ds-a-refusal-not-over-the-limit-leaves-the-row-pending {a refusal at the flush for another reason leaves the row pending for the retry} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        set ts [c message send -chat bob@example.com -body hello]
+        set stanza [lindex [c.conn get_written] end]
+        c emit sm <Refused> -stanzas [list $stanza] -too_large 0 -error "not writable"
+        dict get [c message messagestore rowAt bob@example.com $ts] server_status
+    } -result pending
+
 test ds-send-under-limit-unaffected {a message under the limit is written and stays pending} \
     {*}$ds_msg_common \
     -body {

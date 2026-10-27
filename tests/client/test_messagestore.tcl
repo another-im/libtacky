@@ -2117,3 +2117,121 @@ test messagestore-pending-sends-read-the-pending-rows-not-the-account \
         }
         set out
     } -result {waiting few {waiting waiting} few}
+
+# --- What a purge leaves in the files (audit 2026-10-27 core M1, L1) --------
+#
+# A store on a real, unkeyed file, so its bytes can be read for a word only
+# one message said. preserve_history off (a stand-in client answers the
+# setting), so clearChat deletes. Keyed, the same bytes would be under the
+# key: what these pin is that the words are not there for the key to open.
+
+proc ms_fake_client {args} {
+    if {[lindex $args 0] eq "cget"} { return ::ms_fake_owner }
+    return
+}
+# `setting get -key preserve_history` -> 0, as tacky_setting_get asks it.
+proc ms_fake_owner {args} { return 0 }
+
+proc ms_file_has {path token} {
+    if {![file exists $path]} { return 0 }
+    set fh [open $path rb]
+    set data [read $fh]
+    close $fh
+    expr {[string first $token $data] >= 0}
+}
+
+proc ms_purge_dir {} {
+    set dir [file join [::tcltest::temporaryDirectory] mspurge-[pid]-[incr ::ms_purge_n]]
+    file delete -force $dir
+    file mkdir $dir
+    return $dir
+}
+
+test messagestore-cleared-words-leave-the-full-text-index \
+    {a cleared chat's words are not left in the store file by the full-text index} -body {
+    set path [file join [ms_purge_dir] m.db]
+    tacky_store create ms_file -path $path
+    tacky_messagestore create pstore -store ms_file \
+        -account [ms_file account_id juliet@example.com] -client ms_fake_client
+    pstore store [list [ms_msg timestamp 1000 server_id a body "meet at zzfuchsiaplacezz tonight"]]
+    foreach i {1 2 3 4 5} {
+        pstore store [list [ms_msg timestamp [expr {1000 + $i}] server_id b$i body "hello world $i"]]
+    }
+    set found [llength [pstore search alice@example.com zzfuchsiaplacezz]]
+    pstore clearChat alice@example.com
+    pstore destroy
+    ms_file destroy
+    list $found [ms_file_has $path zzfuchsiaplacezz] [ms_file_has $path-wal zzfuchsiaplacezz]
+} -result {1 0 0}
+
+test messagestore-an-older-store-is-optimised-once \
+    {a store written before FTS5 secure-delete loses the words its index kept at the next open} -body {
+    set path [file join [ms_purge_dir] m.db]
+    tacky_store create ms_file -path $path
+    set acct [ms_file account_id juliet@example.com]
+    ms_file destroy
+    # The file as an older build left it: no secure-delete option, and a
+    # message deleted through the triggers.
+    sqlite3 ms_raw $path
+    ms_raw eval {PRAGMA secure_delete = ON}
+    ms_raw eval {DELETE FROM chat_fts_config WHERE k = 'secure-delete'}
+    ms_raw close
+    sqlite3 ms_raw $path
+    ms_raw eval {PRAGMA secure_delete = ON}
+    ms_raw eval {INSERT INTO chat_message (account_id, timestamp, chat_jid, kind, body)
+                 VALUES ($acct, 1000, 'alice@example.com', 'message', 'zzvermilionzz was here')}
+    foreach i {1 2 3 4 5} {
+        ms_raw eval {INSERT INTO chat_message (account_id, timestamp, chat_jid, kind, body)
+                     VALUES ($acct, 1000 + $i, 'alice@example.com', 'message', 'hello ' || $i)}
+    }
+    ms_raw eval {DELETE FROM chat_message WHERE timestamp = 1000}
+    ms_raw close
+    set before [ms_file_has $path zzvermilionzz]
+    tacky_store create ms_file -path $path
+    set flag [ms_file db]
+    set flag [$flag onecolumn {SELECT v FROM chat_fts_config WHERE k = 'secure-delete'}]
+    tacky_messagestore create pstore -store ms_file -account $acct
+    set still [llength [pstore search alice@example.com hello]]
+    pstore destroy
+    ms_file destroy
+    list $before $flag $still [ms_file_has $path zzvermilionzz]
+} -result {1 1 5 0}
+
+test messagestore-a-purge-truncates-the-write-ahead-log \
+    {after a clear with preserve_history off the -wal holds no frame of the deleted rows while the store stays open} -body {
+    set path [file join [ms_purge_dir] m.db]
+    tacky_store create ms_file -path $path
+    tacky_messagestore create pstore -store ms_file \
+        -account [ms_file account_id juliet@example.com] -client ms_fake_client
+    pstore store [list [ms_msg timestamp 1000 server_id a body "zzcinnabarzz at noon"]]
+    set logged [ms_file_has $path-wal zzcinnabarzz]
+    pstore clearChat alice@example.com
+    set after [list [ms_file_has $path-wal zzcinnabarzz] [file size $path-wal]]
+    pstore destroy
+    ms_file destroy
+    list $logged {*}$after
+} -result {1 0 0}
+
+test messagestore-a-retraction-with-preserve-off-truncates-the-log \
+    {a retraction with preserve_history off leaves its words in neither the -wal nor the file} -body {
+    set path [file join [ms_purge_dir] m.db]
+    tacky_store create ms_file -path $path
+    tacky_messagestore create pstore -store ms_file \
+        -account [ms_file account_id juliet@example.com] -client ms_fake_client
+    pstore store [list [ms_msg timestamp 1000 server_id a body "zzcobaltzz is the word"]]
+    pstore applyRetractAt alice@example.com 1000
+    set open [list [ms_file_has $path-wal zzcobaltzz] [ms_file_has $path zzcobaltzz]]
+    pstore destroy
+    ms_file destroy
+    set open
+} -result {0 0}
+
+test messagestore-scrub-waits-out-a-burst {the store does not checkpoint inside a burst} -body {
+    tacky_store create ms_file
+    ms_file hold
+    set in [ms_file scrub]
+    ms_file settle
+    set out [ms_file scrub]
+    ms_file destroy
+    list $in $out
+} -result {0 1}

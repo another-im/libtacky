@@ -3996,3 +3996,33 @@ test omemo-plain-message-flagged-as-key-exchange-is-read {a plain message on a w
         ::test::omemo::settle
         ::test::omemo::bodies
     } -result plain
+
+# The ratchet command itself: one Tcl value passed as both BYTES and PREKEY.
+# The boolean conversion of PREKEY shimmers the value and frees its byte
+# array; decrypt_key used to take its pointer into the bytes first and hand
+# the freed memory to the ratchet (audit 2026-10-27 native L1). Tcl's own
+# allocator keeps freed blocks intact, so a plain run cannot see the old read
+# of freed memory; under ASan it is a heap-use-after-free. What a plain run
+# pins: the call is refused cleanly as a malformed message and the session
+# still decrypts nothing it should not.
+test omemo-ratchet-decrypt-key-one-value-for-bytes-and-prekey {decrypt_key given one value as BYTES and PREKEY refuses it cleanly} -body {
+    set A [tacky::omemo::ratchet store new]
+    set B [tacky::omemo::ratchet store new]
+    set b [tacky::omemo::ratchet store bundle $B]
+    set spk [dict get $b signed_prekey]
+    set pk [lindex [dict get $b prekeys] 0]
+    set s [tacky::omemo::ratchet session initiate $A \
+        -identity [tacky::omemo::ratchet store identity $B] \
+        -signed_prekey [dict create id [dict get $spk id] key [dict get $spk key] signature [dict get $spk signature]] \
+        -prekey [dict create id [dict get $pk id] key [dict get $pk key]]]
+    set out {}
+    foreach v {1 0 true no} {
+        set m [binary format a* $v]
+        lappend out [catch {tacky::omemo::ratchet session decrypt_key $s $A $m $m} err]
+    }
+    tacky::omemo::ratchet session free $s
+    tacky::omemo::ratchet store free $A
+    tacky::omemo::ratchet store free $B
+    set out
+} -result {1 1 1 1}
+

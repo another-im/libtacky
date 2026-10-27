@@ -303,6 +303,7 @@ snit::type tacky_message {
         set CatchupInFlight [dict create]
         set MdsPending [dict create]
         $client bus subscribe $self sm:<Ack>     [mymethod OnSmAck]
+        $client bus subscribe $self sm:<Refused> [mymethod OnSmRefused]
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>   [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Subject> [mymethod OnMucSubject]
@@ -5037,6 +5038,29 @@ snit::type tacky_message {
         }
         if {[llength $ownIds] == 0} return
         $self ConfirmOwnIds $ownIds
+    }
+
+    # A message stanza queued while no stream was ready that the next
+    # stream refused at its flush and dropped (session.tcl Refused): over
+    # that server's XEP-0478 limit, which can be smaller than the one the
+    # send was checked against (the 256 KiB fallback offline, or the last
+    # stream's). No ack will ever come, so the row fails as WriteOrFail
+    # fails one the session refuses at the call, too-large with the
+    # session's text; a refusal for any other reason leaves the row
+    # pending for the next retry, which meets the refusal at the call.
+    method OnSmRefused {args} {
+        if {![string is true -strict [dict getdef $args -too_large 0]]} return
+        set text [dict getdef $args -error ""]
+        foreach stanza [dict get $args -stanzas] {
+            if {[dict get $stanza tag] ne "message"} continue
+            set oid [xsearch $stanza -get @id]
+            if {$oid eq ""} continue
+            $self ClearWired $oid
+            foreach chatJid [$messagestore pendingChatsOf $oid] {
+                jlog warn "message to $chatJid not sent: too large for the server ($text)"
+                $self MarkOutgoingFailed $chatJid $oid too-large 0 $text
+            }
+        }
     }
 
     # Rows of ours settled as the server's: SM acked their stanzas, or
