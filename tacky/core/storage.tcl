@@ -31,7 +31,7 @@
 #   ::tacky::core::storage::op_otr_fingerprint_put ACCOUNT PEER FP TRUST FIRST LAST
 #       one peer fingerprint's row (otr_fingerprint), replaced whole
 #   ::tacky::core::storage::op_mtproto_chat_put ACCOUNT CHAT FIELDS
-#       a Telegram secret chat's row (mtproto_chat), replaced whole; FIELDS a
+#       an MTProto secret chat's row (mtproto_chat), replaced whole; FIELDS a
 #       dict of chat_id peer access_hash role owner state created state_blob
 #   ::tacky::core::storage::op_mtproto_chat_delete ACCOUNT CHAT
 #       the chat's row and its files' rows
@@ -807,16 +807,16 @@ set ::tacky::core::storage::STICKER_SQL {
 # take the same condition as the insert and never drop an entry that was not
 # made. A file made before has the triggers without it and gets these in
 # place (Migrate): it holds no secret chat's row yet.
-# Telegram secret chats (modules/mtproto.tcl, since 1.1.3), made in place
+# MTProto secret chats (modules/mtproto.tcl, since 1.1.3), made in place
 # like the sticker tables, with no version step: a store an older build
 # opens keeps them unread. One row per chat of this device (its JID
 # <peer>@D/e2e-<chat_id>), the engine's state and the module's bookkeeping
 # as one blob (a Tcl dict string's UTF-8), replaced whole on every change;
-# one row per file a message brought or we sent, by its chat and Telegram's
+# one row per file a message brought or we sent, by its chat and the network's
 # file id (since 2026-10-26: by the id alone, one chat's reference could
 # replace another's key, AUDIT 2026-10-25 #13; Migrate rebuilds an older
 # table), with the key and iv the sealed message carried (the ciphertext lives on
-# Telegram and is fetched when opened). The key material is here only:
+# the gateway's network and is fetched when opened). The key material is here only:
 # never in accounts.db, a backup or the gateway.
 set ::tacky::core::storage::MTPROTO_SQL {
     CREATE TABLE IF NOT EXISTS mtproto_chat (
@@ -990,7 +990,7 @@ proc ::tacky::core::storage::ProbeKey {db} {
 # about the size of the text of every indexed message, once; on a phone with
 # a few hundred thousand messages a few seconds at the first open. Not
 # `rebuild`: that would read every chat_message row back into the index,
-# the OTR and Telegram rows the triggers keep out of it included. Needs
+# the OTR and MTProto rows the triggers keep out of it included. Needs
 # SQLite 3.43 (the build image's SQLCipher 4.14 is 3.51.3); an older one
 # refuses the option, which is left as it was rather than failing the open.
 proc ::tacky::core::storage::FtsSecureDelete {db} {
@@ -1116,7 +1116,7 @@ proc ::tacky::core::storage::Migrate {db path} {
                 }
             }
             # The full-text triggers that leave a secret chat's rows out
-            # (OTR's since 1.1.0-beta1, Telegram's since 1.1.3).
+            # (OTR's since 1.1.0-beta1, MTProto's since 1.1.3).
             variable FTS_TRIGGERS
             set trig [$db onecolumn {SELECT sql FROM sqlite_master
                                      WHERE type = 'trigger' AND name = 'chat_fts_insert'}]
@@ -1701,7 +1701,7 @@ snit::type tacky_store {
         return $out
     }
 
-    # ---- Telegram secret chats (modules/mtproto.tcl) -------------------------
+    # ---- MTProto secret chats (modules/mtproto.tcl) -------------------------
 
     # Every secret chat of the account on this device, {chat_jid chat_id peer
     # access_hash role owner state created state_blob} each.
@@ -1875,7 +1875,7 @@ proc ::tacky::core::storage::op_otr_key_put {account key created} {
     dict create op put_otr_key account $account key $key created $created
 }
 
-# A Telegram secret chat's row (mtproto_chat), replaced whole.
+# An MTProto secret chat's row (mtproto_chat), replaced whole.
 proc ::tacky::core::storage::op_mtproto_chat_put {account chat fields} {
     set op [dict create op put_mtproto_chat account $account chat $chat]
     foreach k {chat_id peer access_hash role owner state created state_blob} {

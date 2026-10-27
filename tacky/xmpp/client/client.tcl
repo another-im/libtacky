@@ -1062,7 +1062,7 @@ snit::type tacky_type {
     # the file modules react to `keep_attachments_decrypted` by sweeping
     # their files (modules/file.tcl), `preserve_history` turned off purges
     # the messages' kept history, `otr_enabled` turned to 0 ends the secret
-    # chats' sessions, `mtproto_enabled` advertises Telegram secret chats or
+    # chats' sessions, `mtproto_enabled` advertises MTProto secret chats or
     # withdraws them, and the sessions take a new
     # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.

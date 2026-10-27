@@ -143,8 +143,9 @@ proc content::parse_service {msgNode} {
     dict create kind $kind actor $actor attrs $attrs
 }
 
-# A service notice's line in English, from its kind and attributes; "" for
-# a kind tacky does not word (the sender's body is shown then).
+# A service notice's line in English, from its kind and attributes, for a
+# notice that came without a body (one with a body keeps the gateway's own
+# words); "" for a kind tacky does not word.
 proc content::service_body {service} {
     set attrs [dict getdef $service attrs {}]
     set who [dict getdef $service actor ""]
@@ -157,7 +158,7 @@ proc content::service_body {service} {
             return "$who set messages to auto-delete after [content::duration_words $p]"
         }
         screenshot { return "$who took a screenshot" }
-        joined { return "$who joined Telegram" }
+        joined { return "$who joined" }
         theme { return "$who changed the chat theme" }
         gift { return "$who sent a gift" }
         photo-suggested { return "$who suggested a profile photo" }

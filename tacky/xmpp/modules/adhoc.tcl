@@ -73,7 +73,7 @@
 # Where a command lives: without -at, at the entity's own address alone (a
 # component's D, a client's JID); with it, at every address AT admits, the
 # entity's own included, so a component can offer commands on the entities
-# it serves (a gateway's room@D: "leave on Telegram", "invite link") and
+# it serves (a gateway's room@D: "leave the group", "invite link") and
 # keep them off D. A command is run only where it lives (item-not-found
 # elsewhere, as for an unknown node), REQ's `to` naming the address as it
 # came, and a session is bound to that address as to its requester. The

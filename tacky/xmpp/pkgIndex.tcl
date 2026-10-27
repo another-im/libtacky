@@ -28,7 +28,7 @@ package ifneeded tacky::xmpp::sce 0.1 [list source [file join $dir sce.tcl]]
 # tacky::crypto's OTR objects; no XMPP in it, so a test or an interop harness
 # drives it with no client.
 package ifneeded tacky::xmpp::otr 0.1 [list source [file join $dir otr.tcl]]
-# Telegram's secret chats, MTProto 2.0 end to end (mtproto.tcl): the TL codec
+# MTProto secret chats, MTProto 2.0 end to end (mtproto.tcl): the TL codec
 # and one chat's state machine over tacky::crypto's mtproto commands; no
 # XMPP in it, the state a dict its caller keeps.
 package ifneeded tacky::xmpp::mtproto 0.1 [list source [file join $dir mtproto.tcl]]

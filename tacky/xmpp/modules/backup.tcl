@@ -771,7 +771,7 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
 }
 
 # The secret chats' JIDs: OTR's (otr.tcl's module_state `otr` `chats`) and
-# Telegram's (mtproto.tcl's mtproto_chat, whose rows and files are never in
+# MTProto's (mtproto.tcl's mtproto_chat, whose rows and files are never in
 # a backup either: the key lives on this device only).
 proc ::tacky_backup::SecretChats {db acc} {
     set out {}

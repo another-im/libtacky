@@ -174,7 +174,7 @@ revealed `correct` and `solution`.
 ## 7. Interoperability
 
 Other clients see the fallback body and, with a gateway, the tallies as edits
-of it. tackygram (0.3.5) maps Telegram polls: `<poll/>` to
+of it. A Telegram gateway maps Telegram polls: `<poll/>` to
 `InputMediaPoll`, a vote to `messages.sendVote`, the close to
 `messages.editMessage`, and Telegram's `updateMessagePoll` to the author's
 results correction.

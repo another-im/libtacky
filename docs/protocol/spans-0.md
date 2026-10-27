@@ -57,6 +57,6 @@ A hidden link hides where it goes: a host shows `href` before opening it
 
 ## 6. Interoperability
 
-Other clients see `text (url)` and the spoiler's words. tackygram (0.3.5)
+Other clients see `text (url)` and the spoiler's words. A Telegram gateway
 writes these for Telegram's `text_url` and `spoiler` entities and reads them
 back into entities.

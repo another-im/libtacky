@@ -73,6 +73,6 @@ taken only from the chat's own JID, so a room occupant cannot fake one.
 
 ## 6. Interoperability
 
-Other clients show the English body. tackygram (0.3.5) sends them for
+Other clients show the English body. A Telegram gateway sends them for
 Telegram's service actions; our own pins (`urn:tacky:pins:0`) are not
 touched.

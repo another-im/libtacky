@@ -321,8 +321,25 @@ test content-service-english-without-body \
     {a bodyless service message reads tacky's own line} \
     -body {
         list [content::service_body {kind ttl actor 4711@gw.example.org attrs {period 86400}}] \
-             [content::service_body {kind screenshot attrs {}}]
-    } -result {{4711 set messages to auto-delete after 1 day} {Someone took a screenshot}}
+             [content::service_body {kind screenshot attrs {}}] \
+             [content::service_body {kind joined actor 4711@gw.example.org attrs {}}]
+    } -result {{4711 set messages to auto-delete after 1 day} {Someone took a screenshot} {4711 joined}}
+
+test content-service-joined-keeps-the-gateways-words \
+    {a joined notice with a body reads the gateway's body, tacky's neutral line only without one} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id j1 -from 4711@gw.example.org {
+            j body -body "Reed joined the network"
+            j service -ns urn:tacky:service:0 -kind joined -actor 4711@gw.example.org
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:service:0
+        }]
+        set a [dict get [ct_last 4711@gw.example.org] content]
+        $::_client conn feed [j message -type chat -id j2 -from 4711@gw.example.org {
+            j service -ns urn:tacky:service:0 -kind joined -actor 4711@gw.example.org
+        }]
+        set b [dict get [ct_last 4711@gw.example.org] content]
+        list [dict get $a kind] [dict get $a body] [dict get $b kind] [dict get $b body]
+    } -result {joined {Reed joined the network} joined {4711 joined}}
 
 # --- spans ------------------------------------------------------------------------
 

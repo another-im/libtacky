@@ -76,5 +76,5 @@ the ordinary subscription request the user would have sent by hand.
 ## 7. Interoperability
 
 Other clients show the fallback body: the name, the phones, and the
-`xmpp:` URI most render as a link. tackygram (0.3.5) bridges Telegram's
+`xmpp:` URI most render as a link. A Telegram gateway can bridge Telegram's
 shared contacts both ways in this form.

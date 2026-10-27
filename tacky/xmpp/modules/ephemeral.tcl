@@ -27,7 +27,7 @@ if 0 {
         changes nothing (a client that does not speak the XEP);
       * a message whose body is only the change's XEP-0428 fallback (a
         <fallback for='urn:xmpp:ephemeral:0'/> over the whole body, as
-        tackygram words Telegram's auto-delete changes) is a negotiation
+        a gateway words its network's auto-delete changes) is a negotiation
         too: it sets the timer and is not stored, our notice stands for it;
       * a bounce of our negotiation (a type error message naming its id: a
         gateway that takes only some values answers not-acceptable) puts
@@ -43,7 +43,7 @@ if 0 {
     read. A gateway's contact (XEP-0100: its domain's disco identity is of
     category gateway, asked once a session through roster IfGateway when
     its chat first names a timer) is the exception: its network deletes a
-    message a time after it was sent (Telegram's auto-delete), so its
+    message a time after it was sent (an auto-delete), so its
     received rows count from their stamps too, those already waiting for a
     display as soon as the answer comes. Its end is the row's `expires_at` (Message.ttl the timer); at the
     end the row is deleted with everything that names it (its edits,
@@ -118,7 +118,7 @@ proc ephemeral::parse {msgNode} {
 # An implicit negotiation: a timer and no body (XEP-0466 3.2; it carries
 # XEP-0334's <store/> so offline clients see it), or a timer and a body
 # that is only its XEP-0428 fallback (a <fallback for='urn:xmpp:ephemeral:0'/>
-# covering the whole body: a gateway's words for the change, tackygram's).
+# covering the whole body: a gateway's words for the change).
 proc ephemeral::negotiation {msgNode} {
     variable NS
     if {[ephemeral::parse $msgNode] eq ""} { return 0 }
@@ -263,9 +263,9 @@ snit::type tacky_ephemeral {
     # Whether a received message of the chat counts down from its stamp
     # rather than from its display: a contact of a gateway (XEP-0100, a
     # disco identity of category gateway on its domain), whose network
-    # deletes a message a time after it was sent (Telegram's auto-delete,
-    # tackygram), so ours does the same; known once this session asked
-    # (Observe), kept with the chat.
+    # deletes a message a time after it was sent (an auto-delete), so ours
+    # does the same; known once this session asked (Observe), kept with the
+    # chat.
     method fromSend {jid} {
         set chat [Chat $jid]
         expr {[dict exists $Chats $chat] && [dict getdef [dict get $Chats $chat] from read] eq "sent"}

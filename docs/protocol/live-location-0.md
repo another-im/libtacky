@@ -38,7 +38,7 @@ The first message is a location share (libtacky's `send_location` form) with
 ```
 
 Each move is a XEP-0308 correction of it with the new `<geoloc/>`, body and
-`<live/>` (a sender throttles them, tackygram to one per 30 s). The stop is a
+`<live/>` (a sender throttles them, a gateway to one per 30 s, say). The stop is a
 last correction with `stopped='1'` (and `until` the moment it stopped).
 
 - `until`: XEP-0082 date-time, when it ends; required.

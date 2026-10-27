@@ -11,7 +11,7 @@
 # (TACKY COMPONENT ARG) and turns its calls into the module's:
 #
 #   bob H put TYPE BYTES ?-max-age S?   -> put TYPE BYTES ?-max-age S?, the
-#                                          cid; tackygram's QR code
+#                                          cid; a gateway's QR code
 #                                          (`bob $H put image/png $bytes -max-age 30`)
 #   bob H get CID                       -> get CID, {mime base64} or {}
 #   bob H drop CID                      -> drop CID

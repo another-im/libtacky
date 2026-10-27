@@ -2953,7 +2953,7 @@ snit::type tacky_messagestore {
         }
         dict set d edited [expr {[dict get $d edited_ts] != 0}]
         dict set d retracted [expr {[dict get $d retracted] != 0}]
-        # A Telegram secret chat's self-destruct timer (mtproto.tcl
+        # An MTProto secret chat's self-destruct timer (mtproto.tcl
         # RowTimer): `ttl`, and `expires_at` once the countdown runs.
         if {[dict getdef $d encryption ""] eq "mtproto" && ![dict get $d retracted]
                 && $options(-client) ne ""

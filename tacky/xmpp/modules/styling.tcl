@@ -15,7 +15,7 @@
 #   styling::flatten body         -> {text T entities {ENTITY ...}}: the body
 #                                    with its directives taken out and the
 #                                    styles as entities over T (since 1.1.5,
-#                                    for a gateway: Telegram's entities)
+#                                    for a gateway: a network's entities)
 #   styling::is_me body           -> 1 iff the body is a XEP-0245 /me action
 #   styling::me_text body name    -> the action as one line for a preview:
 #                                    "* <name> <rest>"
@@ -343,7 +343,7 @@ proc styling::marked_blocks {text rawXml unstyled marks} {
 }
 
 # A body as a gateway sends it to a network that styles by entities
-# (content-spec.md §7.3, Telegram's MessageEntity): the text with every
+# (content-spec.md §7.3): the text with every
 # directive character, every pre block's fences and every quote's ">" taken
 # out, and ENTITY = {type T offset O length L ?language G?} over that text,
 # offsets and lengths in code points (the gateway counts them again in

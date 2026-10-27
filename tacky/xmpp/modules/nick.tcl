@@ -26,8 +26,8 @@
 #
 # A nick a stanza carries (XEP-0172 §4.2, §4.3): a person who is not our
 # contact yet, or whom the roster leaves unnamed, may say who they are on a
-# presence subscribe or on the messages they send (a gateway such as
-# tackygram puts its user's name on every message it relays). Such a nick
+# presence subscribe or on the messages they send (a gateway may
+# put its user's name on every message it relays). Such a nick
 # is kept beside the published one, as an item of its own (item id
 # `carried`, its `at` the stanza's time) under the same node in the same
 # SQLite table, and names the person only when nothing better does:

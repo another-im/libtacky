@@ -1698,7 +1698,7 @@ snit::type tacky_message {
         }
         if {![$self ChatStatesEnabled]} return
         if {$opts(-chat) eq ""} return
-        # A Telegram secret chat types through its gateway (mtproto.tcl);
+        # An MTProto secret chat types through its gateway (mtproto.tcl);
         # an OTR one sends no chat state at all.
         if {[$self PrivateChat $opts(-chat)] eq "mtproto"} {
             return [$client mtproto ChatState $opts(-chat) $opts(-state)]
@@ -3982,7 +3982,7 @@ snit::type tacky_message {
         } else {
             set at ""
         }
-        # A Telegram secret chat carries files, encrypted its own way.
+        # An MTProto secret chat carries files, encrypted its own way.
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto SendFile {*}[array get opts]]
         }
@@ -6744,8 +6744,8 @@ snit::type tacky_message {
         set date [expr {$us eq "" ? 0 : $us / 1000000}]
         set innerFrom [xsearch $inner -get @from]
         set name ""
-        # Since 1.1.5: an author known by a name alone (a hidden Telegram
-        # author, a channel's signature) is a XEP-0172 <nick/> on an inner
+        # Since 1.1.5: an author known by a name alone (a gateway network's
+        # hidden author, a channel's signature) is a XEP-0172 <nick/> on an inner
         # message with no from; a nick beside a from names it too.
         set nick [string range [string trim [xsearch $inner nick -ns http://jabber.org/protocol/nick -get body]] 0 255]
         if {$innerFrom eq "" || ![jid valid $innerFrom]} {
@@ -8886,7 +8886,7 @@ snit::type tacky_message {
     # body in the archive is a secret chat's, never stored here (Classify).
 
     #
-    # A Telegram secret chat (mtproto.tcl, since 1.1.3) is a private chat
+    # An MTProto secret chat (mtproto.tcl, since 1.1.3) is a private chat
     # too, keyed <peer>@D/e2e-<id>: `send`, a retry, `send_file` (its own
     # encrypted files), `retract`, `mark_displayed` (the read to the peer,
     # the self-destruct timers) and `chat_state` (typing) go to it, and

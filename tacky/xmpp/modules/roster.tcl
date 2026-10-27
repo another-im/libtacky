@@ -860,8 +860,8 @@ snit::type tacky_roster {
     #
     # last_activity -jid JID -command CMD ?-onerror ECMD?: ask JID how long
     # ago it was last online (jabber:iq:last): a contact's bare JID (its
-    # server answers, or a gateway for its users -- tackygram from Telegram's
-    # was_online), a full JID (that client's idle time) or a server (its
+    # server answers, or a gateway for its users, from its network's
+    # last seen), a full JID (that client's idle time) or a server (its
     # uptime). CMD hears {seconds S status T}; a refusal, or an answer with
     # no seconds, reaches ECMD in words. Nothing here answers the question
     # for us (jabber:iq:last is not advertised): our idle time is in our

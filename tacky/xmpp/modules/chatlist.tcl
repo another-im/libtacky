@@ -473,7 +473,7 @@ snit::type tacky_chatlist {
     # stranger costs the tail's lookup and no more.
     method EntryFor {chatJid} {
         if {[$self Secret $chatJid]} {
-            # A Telegram secret chat another device owns has no row here.
+            # An MTProto secret chat another device owns has no row here.
             if {[$client privateChat $chatJid] eq "mtproto" && ![$client mtproto isChat $chatJid]} {
                 return ""
             }
@@ -554,7 +554,7 @@ snit::type tacky_chatlist {
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
         dict set entry callable [expr {$direct ? [$client caps callable $chatJid] : 0}]
         if {$direct} { set Callable($chatJid) [dict get $entry callable] }
-        # A gateway's user whose caps or gateway carry Telegram secret chats
+        # A gateway's user whose caps or gateway carry MTProto secret chats
         # (mtproto.tcl Capable): a front end offers to start one.
         dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
             && ![catch {$client mtproto Capable $chatJid} c] && $c}]
@@ -655,7 +655,7 @@ snit::type tacky_chatlist {
         return $jids
     }
 
-    # A Telegram secret chat (mtproto.tcl) is a row of the same shape: kind
+    # An MTProto secret chat (mtproto.tcl) is a row of the same shape: kind
     # `mtproto`, source `mtproto`, `peer` the contact (a gateway's user, its
     # name, avatar and presence), `mtproto_state`, `mtproto_owner` (this
     # device's resource; the chats other devices own have no row) and

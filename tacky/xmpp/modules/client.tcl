@@ -444,7 +444,7 @@ snit::type tacky_client {
                 set mod
             }]
         }
-        # Telegram secret chats keep their key and counters in the store
+        # MTProto secret chats keep their key and counters in the store
         # for weeks: the browser worker (-transfer memory), whose store a
         # reload loses, gets no module (modules/mtproto.tcl).
         if {![catch {$options(-owner) cget -transfer} transfer] && $transfer eq "memory"} {
@@ -456,8 +456,8 @@ snit::type tacky_client {
     }
 
     # Which module keeps the chat JID as a private chat of its own -- `otr`
-    # (an OTR v3 secret chat, keyed by the peer's full JID) or `mtproto` (a
-    # Telegram secret chat, <peer>@D/e2e-<id>) -- or "" for an ordinary
+    # (an OTR v3 secret chat, keyed by the peer's full JID) or `mtproto` (an
+    # MTProto secret chat, <peer>@D/e2e-<id>) -- or "" for an ordinary
     # chat. Every place that would read a JID with a resource as a room's
     # PM, or would sync, back up, index or preview a chat, asks this.
     method privateChat {jid} {
@@ -563,16 +563,16 @@ snit::type tacky_client {
         # message this store does not (the audit of 2026-10-23). The caller
         # hears the error; nothing more is acked on this stream (AckHeld).
         set content [CarriesContent $stanza]
-        # The last line of a Telegram secret chat's rule 1: nothing goes to
+        # The last line of an MTProto secret chat's rule 1: nothing goes to
         # its JID as a <message> (the module speaks iqs to the gateway only),
         # whatever path built it (AUDIT 2026-10-25 #5). One with content is
         # refused; a receipt, marker or chat state is dropped.
         if {[dict get $stanza tag] eq "message" && [$self ToMtprotoChat $stanza]} {
             if {$content} {
                 return -code error -errorcode {MTPROTO REFUSED clear} \
-                    "nothing is sent in clear to a Telegram secret chat"
+                    "nothing is sent in clear to an MTProto secret chat"
             }
-            jlog debug "write: a <message> to a Telegram secret chat dropped"
+            jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
         if {$content} { $self Settle write }
@@ -603,7 +603,7 @@ snit::type tacky_client {
 
     # A burst's commit failed and its writes were rolled back: nothing more
     # is acked on this stream (AckHeld), and a module that keeps in memory
-    # what it wrote in the burst (OMEMO's ratchet sessions, a Telegram
+    # what it wrote in the burst (OMEMO's ratchet sessions, an MTProto
     # secret chat's counters) reads the store again on <RolledBack>, else
     # the redelivery meets a ratchet already past it (the audit of
     # 2026-10-26 #6).
@@ -1016,7 +1016,7 @@ snit::type tacky_client {
         #   schedule: a scheduler's <changed/> headline → re-list the chat
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   otr:     an OTR body (secret chats, otr.tcl) → its session
-        #   mtproto: a Telegram secret chat's nudge (mtproto.tcl) → <Nudge>
+        #   mtproto: an MTProto secret chat's nudge (mtproto.tcl) → <Nudge>
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -1068,7 +1068,7 @@ snit::type tacky_client {
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).
         if {[$otr OnMessage $stanza]} return
-        # A Telegram secret chat's offline nudge (mtproto.tcl): an event,
+        # An MTProto secret chat's offline nudge (mtproto.tcl): an event,
         # never a text row.
         if {$mtproto ne "" && [$mtproto OnMessage $stanza]} return
         if {[$omemo OnMessage $stanza]} return

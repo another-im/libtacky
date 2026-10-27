@@ -13,7 +13,7 @@
 #
 # tacky schedule supported -acc $acc -chat $chat     (async: -command)
 #                                  -> {supported B max_at US reason R}
-#     Whether the chat can be scheduled: R `secret` (an OTR or Telegram
+#     Whether the chat can be scheduled: R `secret` (an OTR or MTProto
 #     secret chat), `pm` (a room's private message), `not_subscribed` (a
 #     room we are not a MUC/Sub subscriber of: the server releases a room's
 #     message from our bare JID, which the room takes only from one),
@@ -50,7 +50,7 @@ snit::type tacky_schedule {
     typevariable NS_FWD urn:xmpp:forward:0
     typevariable NS_INFO http://jabber.org/protocol/disco#info
     typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
-    # max-horizon when a scheduler does not tell it (Telegram's), seconds.
+    # max-horizon when a scheduler does not tell it, seconds: a year.
     typevariable DefaultHorizon 31536000
     # A minute of grace on the horizon, for clocks a little apart.
     typevariable HorizonSlackUs 60000000
