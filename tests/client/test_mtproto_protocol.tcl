@@ -727,12 +727,65 @@ test mtproto-protocol-delete-and-flush-arrive-as-service-items \
     list [::t::actions $r b] [dict get [lindex $r 0 1] msg action random_ids] [lmap pr $r {dict get [lindex $pr 1] internal}]
 } -result {{DeleteMessages FlushHistory ScreenshotMessages Typing} {5 -6 -1} {0 0 0 0}}
 
-test mtproto-protocol-a-peer-below-layer-73-is-refused \
-    {a NotifyLayer of 46 aborts with layer} -body {
+test mtproto-protocol-a-peer-announcing-a-lower-layer-is-kept \
+    {a NotifyLayer below the layer the peer already reached (46, then 8) is a service item and nothing more: the chat stays ready, the peer's layer only ever rises (TDLib, Telegram for Android), the layer written stays 144} -body {
     ::t::ready
-    set r [::t::pump b a [list [::t::service b {_ decryptedMessageActionNotifyLayer layer 46}]]]
-    list [::t::kinds $r a] [::t::d a reason]
-} -result {{service:NotifyLayer abort:layer} layer}
+    set r1 [::t::pump b a [list [::t::service b {_ decryptedMessageActionNotifyLayer layer 46}]]]
+    set l1 [dict get [::t::env a [::t::text a one]] layer]
+    set r0 [::t::pump b a [list [::t::service b {_ decryptedMessageActionNotifyLayer layer 8}]]]
+    set l0 [dict get [::t::env a [::t::text a two]] layer]
+    list [::t::kinds $r1 a] [::t::kinds $r0 a] [::t::d a state] [::t::d a reason] [::t::d a peer_layer] $l1 $l0
+} -result {service:NotifyLayer service:NotifyLayer ready {} 144 144 144}
+
+# The sequence Telegram for iOS and macOS (TelegramCore) run as the recipient,
+# written with their formulas rather than a second engine: in_seq_no =
+# (topReceived + 1) * 2 + 1, out_seq_no = index * 2, 15 random bytes, the
+# envelope at layer 73 (their activeLayer after the handshake), the first
+# message NotifyLayer 46 (ManagedSecretChatOutgoingOperations.swift's
+# reportLayerSupport(layerSupport: 46) on the accept), NotifyLayer 144 once
+# ours was read, then a text. On 2026-10-27 every secret chat started from
+# our side died at that first message: the engine aborted it (`layer`). The
+# layer written after their first message is 73, their envelope's (a packet
+# of an upper layer raises the peer's, /api/end-to-end), then 144.
+test mtproto-protocol-telegramcore-recipient-sequence-is-read \
+    {a creator engine against a scripted TelegramCore recipient: the NotifyLayer 46, the NotifyLayer 144 and a text are three items, the chat ready throughout, the layer written 46 then 144, and our own NotifyLayer opens under the recipient's rules (x 0, in_seq_no 0, out_seq_no 1)} -body {
+    set a [::tacky::xmpp::mtproto::create -role creator -p $::t::P -g $::t::G -random [::tacky::crypto::random 256]]
+    lassign [::tacky::crypto::mtproto::dh_keypair $::t::P $::t::G [::tacky::crypto::random 256]] b gb
+    set key [::tacky::crypto::mtproto::dh_agree $::t::P $b [dict get $a g_a]]
+    set fp [::tacky::crypto::mtproto::key_fingerprint $key]
+    lassign [::tacky::xmpp::mtproto::established $a $gb $fp $::t::NOW] a ours
+    set peer [list $key $fp]
+    set recipient {{peer topReceived index msg {layer 73}} {
+        lassign $peer key fp
+        set tl [::tacky::xmpp::mtproto::tl::encode [dict create _ decryptedMessageLayer \
+            random_bytes [::tacky::crypto::random 15] layer $layer \
+            in_seq_no [expr {($topReceived + 1) * 2 + 1}] out_seq_no [expr {$index * 2}] message $msg]]
+        return [binary format w $fp][::tacky::crypto::mtproto::seal $key 8 $tl]
+    }}
+    set kinds {}
+    set layers {}
+    foreach {top index msg layer} [list \
+            -1 0 {_ decryptedMessageService random_id 1001 action {_ decryptedMessageActionNotifyLayer layer 46}} 73 \
+            0 1 {_ decryptedMessageService random_id 1002 action {_ decryptedMessageActionNotifyLayer layer 144}} 73 \
+            0 2 {_ decryptedMessage flags 0 random_id 1003 ttl 0 message hi} 144] {
+        lassign [::tacky::xmpp::mtproto::receive $a [apply $recipient $peer $top $index $msg $layer] $::t::NOW] a items
+        foreach it $items {
+            set k [dict get $it kind]
+            if {$k in {dropped abort}} { append k :[dict get $it reason] }
+            lappend kinds $k
+        }
+        lassign [::tacky::xmpp::mtproto::send $a {_ decryptedMessage message ours}] a data
+        binary scan $data w fp2
+        lappend layers [dict get [::tacky::xmpp::mtproto::tl::decodeLayer [::tacky::crypto::mtproto::open $key 0 \
+            [string range $data 8 23] [string range $data 24 end]]] layer]
+    }
+    set first [dict get [lindex $ours 0] data]
+    set first_env [::tacky::xmpp::mtproto::tl::decodeLayer [::tacky::crypto::mtproto::open $key 0 \
+        [string range $first 8 23] [string range $first 24 end]]]
+    list $kinds [dict get $a state] [dict get $a reason] $layers \
+        [dict get $first_env in_seq_no] [dict get $first_env out_seq_no] [dict get $first_env message action layer] \
+        [dict get [lindex $items 0] msg message]
+} -result {{service service message} ready {} {73 144 144} 0 1 144 hi}
 
 test mtproto-protocol-our-layer-rising-is-announced \
     {a state stored by an older engine (layer 120): tick announces 144, the peer records the rise} -body {
