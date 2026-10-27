@@ -116,4 +116,94 @@ test offline-backend-connect-dials-nothing {the backend's connect, what an unloc
         expr {[$a get_connects] - $before}
     } -result 0
 
+# -- push: unregistered on the way offline, enabled again on the way back --
+
+# The <disable/> and <enable/> IQs the account's conn wrote, in order, as
+# {verb node id}.
+proc push_iqs {acc} {
+    set out {}
+    foreach iq [[conn_of $acc] get_written] {
+        foreach verb {enable disable} {
+            if {[xsearch $iq $verb -ns urn:xmpp:push:0] ne ""} {
+                lappend out [list $verb [xsearch $iq $verb -get @node] [xsearch $iq -get @id]]
+            }
+        }
+    }
+    return $out
+}
+
+proc push_result {acc id} {
+    [conn_of $acc] feed [j iq -type result -id $id -from $acc]
+    update idletasks
+}
+
+# a is up with one declared target, its enable answered.
+proc ready {acc} {
+    [conn_of $acc] configure -bound-jid $acc/res
+    [conn_of $acc] fire_ready 0
+}
+
+proc push_up {} {
+    ready a@example.com
+    [tacky client a@example.com] push set_target -serviceJid push.example.org -node tok-1
+    foreach x [push_iqs a@example.com] { push_result a@example.com [lindex $x 2] }
+}
+
+test offline-push-disabled-before-the-stream-closes {offline 1 disables every declared push target and closes only once the server answered} \
+    {*}$common -body {
+        push_up
+        set before [llength [push_iqs a@example.com]]
+        tacky setting set -key offline -value 1
+        set sent [lrange [push_iqs a@example.com] $before end]
+        set closedBefore [[conn_of a@example.com] get_closed]
+        push_result a@example.com [lindex $sent 0 2]
+        list [lmap x $sent {lrange $x 0 1}] $closedBefore [[conn_of a@example.com] get_closed] \
+            [llength [tacky push targets -acc a@example.com]]
+    } -result {{{disable tok-1}} 0 1 1}
+
+test offline-push-unanswered-does-not-hold-the-stream {a server that never answers the disable does not keep the stream open} \
+    {*}$common -body {
+        push_up
+        tacky setting set -key offline -value 1
+        set open [expr {![[conn_of a@example.com] get_closed]}]
+        after 2300 {set ::offline_waited 1}
+        vwait ::offline_waited
+        unset ::offline_waited
+        list $open [[conn_of a@example.com] get_closed]
+    } -result {1 1}
+
+test offline-push-no-target-closes-at-once {an account without push targets closes at once} \
+    {*}$common -body {
+        ready a@example.com
+        tacky setting set -key offline -value 1
+        list [[conn_of a@example.com] get_closed] [llength [push_iqs a@example.com]]
+    } -result {1 0}
+
+test offline-push-lifted-meanwhile-keeps-the-stream {offline 0 before the disable is answered keeps the stream and enables the target again} \
+    {*}$common -body {
+        push_up
+        set before [llength [push_iqs a@example.com]]
+        tacky setting set -key offline -value 1
+        tacky setting set -key offline -value 0
+        set sent [lrange [push_iqs a@example.com] $before end]
+        push_result a@example.com [lindex $sent 0 2]
+        list [[conn_of a@example.com] get_closed] \
+            [lmap x [lrange [push_iqs a@example.com] $before end] {lrange $x 0 1}]
+    } -result {0 {{disable tok-1} {enable tok-1}}}
+
+test offline-push-enabled-again-at-the-next-session {back online, the first fresh session enables every declared target again; one down when offline began too} \
+    {*}$common -body {
+        [tacky client b@example.com] push set_target -serviceJid push.example.org -node tok-b
+        push_up
+        tacky setting set -key offline -value 1
+        foreach x [push_iqs a@example.com] { push_result a@example.com [lindex $x 2] }
+        set a [llength [push_iqs a@example.com]]
+        set b [llength [push_iqs b@example.com]]
+        tacky setting set -key offline -value 0
+        ready a@example.com
+        ready b@example.com
+        list [lmap x [lrange [push_iqs a@example.com] $a end] {lrange $x 0 1}] \
+            [lmap x [lrange [push_iqs b@example.com] $b end] {lrange $x 0 1}]
+    } -result {{{enable tok-1}} {{enable tok-b}}}
+
 cleanupTests

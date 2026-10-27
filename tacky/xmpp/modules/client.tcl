@@ -282,7 +282,38 @@ snit::type tacky_client {
     # with R -- but the client stays enabled and keeps its outbox, so what
     # is written while offline goes at the next connect, and nothing redials
     # until the backend lets go.
+    #
+    # Before any of that, while the stream is up, every push target the
+    # account declared is disabled on the server (tacky_push Unregister),
+    # so the server stops waking the device through its push service for
+    # as long as nothing here answers; the targets stay declared, and the
+    # first fresh session after going online enables them again with the
+    # rest (push FlushAllTargets at <Ready>). The wait is bounded
+    # (HOLD_PUSH_MS): a server that does not answer does not keep the
+    # stream open. Offline lifted meanwhile, the stream stays and the
+    # targets are enabled again at once.
+    typevariable HOLD_PUSH_MS 2000
+    variable Holding 0
+
     method hold {reason} {
+        if {$Holding} return
+        set Holding 1
+        if {[$self has push] && ![catch {
+            $self push Unregister $HOLD_PUSH_MS [mymethod HoldClose $reason]
+        }]} {
+            return
+        }
+        $self HoldClose $reason
+    }
+
+    method HoldClose {reason} {
+        set Holding 0
+        # The owner says offline is off again (and not merely: an owner
+        # without the word is taken at the hold's own word).
+        if {![catch {$options(-owner) offline} v] && $v eq "0"} {
+            catch {$self push FlushAllTargets}
+            return
+        }
         $self PublishStanza <Closing> -reason $reason
         $self disconnect
         $iq failAll $reason

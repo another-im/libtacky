@@ -193,6 +193,7 @@ snit::type tacky_push {
         catch {$client bus unsubscribe $self}
         catch {after cancel $MuteTimer}
         catch {after cancel $UntilTimer}
+        dict for {tok u} $Unregistering { catch {after cancel [dict get $u timer]} }
     }
 
     method OnDisconnect {args} {
@@ -376,6 +377,49 @@ snit::type tacky_push {
             -command $command
     }
 
+    # The host is going offline (tacky_client hold): every declared target
+    # is disabled on the server while the stream is still up, and DONE runs
+    # once the server has answered them all or after TIMEOUT_MS, whichever
+    # comes first -- at once when there is no session, no target, or no
+    # push support. The targets stay declared (and persisted): the next
+    # fresh <Ready> enables them again, as it always does. Only the
+    # server's registration goes; the device's token is the host's and is
+    # not touched.
+    variable Unregistering {}
+
+    method Unregister {timeout_ms done} {
+        if {!$Ready || $Support eq "unsupported" || [dict size $Targets] == 0} {
+            {*}$done
+            return
+        }
+        set tok [incr UnregisterSeq]
+        set timer [after $timeout_ms [mymethod UnregisterDone $tok]]
+        dict set Unregistering $tok [dict create left [dict size $Targets] done $done timer $timer]
+        dict for {key target} $Targets {
+            $self SendDisable [dict get $target serviceJid] [dict get $target node] \
+                [mymethod UnregisterAnswered $tok]
+        }
+    }
+    variable UnregisterSeq 0
+
+    method UnregisterAnswered {tok args} {
+        if {![dict exists $Unregistering $tok]} return
+        set left [expr {[dict get $Unregistering $tok left] - 1}]
+        dict set Unregistering $tok left $left
+        if {$left <= 0} { $self UnregisterDone $tok }
+    }
+
+    method UnregisterDone {tok} {
+        if {![dict exists $Unregistering $tok]} return
+        set u [dict get $Unregistering $tok]
+        dict unset Unregistering $tok
+        after cancel [dict get $u timer]
+        # What the mute lists last went with is no longer on the server.
+        set Sent [dict create]
+        set Pending [dict create]
+        {*}[dict get $u done]
+    }
+
     # ---- declarative multi-target registration (ROADMAP #13) --------------
 
     method TargetKey {serviceJid node} {
@@ -543,7 +587,8 @@ snit::type tacky_push {
     method MuteFire {} {
         set MuteTimer ""
         set lists [$self MuteLists]
-        if {!$Ready || $Support eq "unsupported"} return
+        # Going offline (Unregister): nothing is enabled again meanwhile.
+        if {!$Ready || $Support eq "unsupported" || [dict size $Unregistering]} return
         set sent 0
         dict for {key target} $Targets {
             if {![WantsLists $target]} continue
