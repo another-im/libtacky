@@ -357,14 +357,14 @@ snit::type tacky_message {
         # their room-wide #channel group; its #associations is not claimed,
         # since of its roles and affiliations only the roles are read),
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
-        # since 1.1.5 captions (XEP-0367), contact cards and dice
-        # (urn:tacky:contact:0, urn:tacky:dice:0; polls.tcl says its own).
+        # since 1.1.5 captions (XEP-0367) and contact cards
+        # (urn:tacky:contact:0; polls.tcl says its own).
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:tacky:silent:0 urn:xmpp:message-attaching:1
-                         urn:tacky:contact:0 urn:tacky:dice:0} {
+                         urn:tacky:contact:0} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -3581,7 +3581,7 @@ snit::type tacky_message {
             lappend extra [GeolocNode $location] \
                 [content::fallback_node http://jabber.org/protocol/geoloc]
         }
-        # A card, a die, a poll (internal -content, since 1.1.5): its nodes
+        # A card, a poll (internal -content, since 1.1.5): its nodes
         # (the element and its XEP-0428 fallback) are content, inside an
         # OMEMO envelope with the body; its columns go on the row.
         set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
@@ -3793,22 +3793,6 @@ snit::type tacky_message {
             -silent [dict getdef $args -silent 0] \
             -content [dict create nodes [list [content::contact_node $card] \
                 [content::fallback_node urn:tacky:contact:0]] columns [dict create contact $card]]
-    }
-
-    # A die (urn:tacky:dice:0, docs/protocol/dice-0.md, since 1.1.5): rolled
-    # here with the secure generator in its range, sent with "🎲 4" as the
-    # fallback body; content type `dice` {emoji value}.
-    tackymethod send_dice {args} {
-        set emoji [dict getdef $args -emoji ""]
-        if {[content::dice_range $emoji] == 0} {
-            error "message send_dice: not a die: $emoji (one of 🎲 🎯 🏀 ⚽ 🎳 🎰)"
-        }
-        set value [content::roll $emoji]
-        set dice [dict create emoji $emoji value $value]
-        $self send -chat [dict get $args -jid] -body [content::dice_body $emoji $value] \
-            -silent [dict getdef $args -silent 0] \
-            -content [dict create nodes [list [content::dice_node $emoji $value] \
-                [content::fallback_node urn:tacky:dice:0]] columns [dict create dice $dice]]
     }
 
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
@@ -5460,7 +5444,7 @@ snit::type tacky_message {
                 lappend extra [GeolocNode [dict get $dbRow location]] \
                     [content::fallback_node http://jabber.org/protocol/geoloc]
             }
-            # A card, a die, a poll (since 1.1.5): the element and its
+            # A card, a poll (since 1.1.5): the element and its
             # fallback, again.
             lappend extra {*}[ContentNodes $dbRow]
             # A sticker's <sticker/> and share (stickers send), and the
@@ -8179,8 +8163,7 @@ snit::type tacky_message {
             set body [ReplyBody $plainNode $body]
         }
         # What the correction carries besides words (since 1.1.5): a
-        # place (a live location's move), a card, a die (a gateway's roll),
-        # a poll (its close, a gateway's results), spans; each replaces the
+        # place (a live location's move), a card, a poll (its close, a gateway's results), spans; each replaces the
         # row's. A live move or a poll's new tally keeps no revision.
         # ... and only where the words are the content's own rendering (a
         # geo: URI for a place, the poll's fallback, marked whole or under
@@ -8201,8 +8184,6 @@ snit::type tacky_message {
         }
         set card [content::parse_contact $plainNode]
         if {$card ne ""} { dict set columns contact $card }
-        set die [content::parse_dice $plainNode]
-        if {$die ne ""} { dict set columns dice $die }
         if {[$client has polls]} {
             set poll [$client polls ParsePoll $plainNode]
             if {$poll ne ""} {
@@ -8867,15 +8848,11 @@ snit::type tacky_message {
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
         # libtacky's own content (since 1.1.5, content.tcl, polls.tcl): a
-        # contact card, a die, a poll, hidden links and spoilers, and a
+        # contact card, a poll, hidden links and spoilers, and a
         # service message, which only the chat itself may send. One that
         # came bodyless shows its fallback text.
         set contact [content::parse_contact $msgNode]
         if {$contact ne "" && $body eq ""} { set body [content::contact_body $contact] }
-        set dice [content::parse_dice $msgNode]
-        if {$dice ne "" && $body eq ""} {
-            set body [content::dice_body [dict get $dice emoji] [dict get $dice value]]
-        }
         set poll [expr {[$client has polls] ? [$client polls ParsePoll $msgNode] : ""}]
         if {$poll ne "" && $body eq ""} { set body [$client polls FallbackBody $poll] }
         # Hidden links and spoilers, and XEP-0394 markup (the desktop's
@@ -9026,7 +9003,6 @@ snit::type tacky_message {
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}] \
             attach_to  $attachTo \
             contact    $contact \
-            dice       $dice \
             poll       $poll \
             spans      $spans \
             notice     $notice \
@@ -10113,18 +10089,13 @@ proc GeolocNode {loc} {
 }
 
 # The content elements a stored row of ours carries again on a retry, each
-# with its XEP-0428 fallback: its card, its die, its poll as it stands
+# with its XEP-0428 fallback: its card, its poll as it stands
 # (results are a gateway's, never ours).
 proc ContentNodes {row} {
     set out {}
     set card [dict getdef $row contact ""]
     if {$card ne ""} {
         lappend out [content::contact_node $card] [content::fallback_node urn:tacky:contact:0]
-    }
-    set dice [dict getdef $row dice ""]
-    if {$dice ne ""} {
-        lappend out [content::dice_node [dict get $dice emoji] [dict get $dice value]] \
-            [content::fallback_node urn:tacky:dice:0]
     }
     set poll [dict getdef $row poll ""]
     if {$poll ne "" && [llength [info commands ::tacky_polls::PollNode]]} {

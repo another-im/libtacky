@@ -1137,14 +1137,16 @@ test backup-format-every-facet-of-a-stored-row-survives \
         {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
 test backup-format-content-and-votes-travel \
-    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, a die, spans, a notice, a place, the silent mark -- and the poll votes are in the document and back after a restore} \
+    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, spans, a notice, a place, the silent mark -- and the poll votes are in the document and back after a restore; a 1.1.5-rc1 store's die stays behind and its row comes back as its body} \
     -setup {
         lassign [bf_dirs] root cfg data
         set files [bf_small_installation $root pw0]
         bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            # 1.1.5-rc1's `dice` column (urn:tacky:dice:0, gone since).
+            $db eval {ALTER TABLE chat_message ADD COLUMN dice TEXT NOT NULL DEFAULT ''}
             $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
                     attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent)
-                VALUES (1, 'romeo@montague.lit', 1000, 'romeo@montague.lit', 'x', 'c-1',
+                VALUES (1, 'romeo@montague.lit', 1000, 'romeo@montague.lit', '🎲 4', 'c-1',
                     'a-1', 900, 'question Q options {a b} multiple 0', 'jid r@x name R tel {}',
                     'emoji 🎲 value 4', '{kind spoiler begin 0 end 1}',
                     'type service kind pin actor r@x attrs {} text {}', 'lat 1 lon 2 accuracy {} text {}', 1)}
@@ -1161,12 +1163,13 @@ test backup-format-content-and-votes-travel \
         tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
-            list [$db eval {SELECT attach_to, attached_ts, poll, contact, dice, spans, notice, location, silent
+            list [$db eval {SELECT body, attach_to, attached_ts, poll, contact, spans, notice, location, silent
                     FROM chat_message WHERE server_id = 'c-1'}] \
+                [$db eval {SELECT count(*) FROM pragma_table_info('chat_message') WHERE name = 'dice'}] \
                 [$db eval {SELECT voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote ORDER BY voter}]
         }
-    } -result [list {a-1 900 {question Q options {a b} multiple 0} {jid r@x name R tel {}} {emoji 🎲 value 4} {{kind spoiler begin 0 end 1}} {type service kind pin actor r@x attrs {} text {}} {lat 1 lon 2 accuracy {} text {}} 1} \
-        {juliet@capulet.lit {0 1} 78 1 {} {} romeo@montague.lit 1 77 0 omemo ab}]
+    } -result [list {{🎲 4} a-1 900 {question Q options {a b} multiple 0} {jid r@x name R tel {}} {{kind spoiler begin 0 end 1}} {type service kind pin actor r@x attrs {} text {}} {lat 1 lon 2 accuracy {} text {}} 1} \
+        0 {juliet@capulet.lit {0 1} 78 1 {} {} romeo@montague.lit 1 77 0 omemo ab}]
 
 test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them, and whether the server took each and the pack it replaces} \
     -setup {

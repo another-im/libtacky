@@ -332,14 +332,15 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- into the media row it names, that row's stamp (the caption row is
         -- then hidden from pages, unread counts and the chat list); our own
         -- media row's caption and album sources still to send (`attach`, a
-        -- Tcl dict); a poll, a contact card, a die and spans
-        -- (urn:tacky:poll:0, contact:0, dice:0, spans:0) as Tcl dicts.
+        -- Tcl dict); a poll, a contact card and spans (urn:tacky:poll:0,
+        -- contact:0, spans:0) as Tcl dicts. A store of 1.1.5-rc1 also has
+        -- a `dice` column (urn:tacky:dice:0, gone since 1.1.5): nothing
+        -- reads or writes it, and its rows show their body, "🎲 4".
         attach_to      TEXT   NOT NULL DEFAULT '',
         attached_ts    INTEGER NOT NULL DEFAULT 0,
         attach         TEXT   NOT NULL DEFAULT '',
         poll           TEXT   NOT NULL DEFAULT '',
         contact        TEXT   NOT NULL DEFAULT '',
-        dice           TEXT   NOT NULL DEFAULT '',
         spans          TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
@@ -574,7 +575,6 @@ set ::tacky::core::storage::CONTENT_COLUMNS {
     attach      {TEXT NOT NULL DEFAULT ''}
     poll        {TEXT NOT NULL DEFAULT ''}
     contact     {TEXT NOT NULL DEFAULT ''}
-    dice        {TEXT NOT NULL DEFAULT ''}
     spans       {TEXT NOT NULL DEFAULT ''}
 }
 # Their indexes, and the votes of polls (modules/polls.tcl,

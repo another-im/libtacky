@@ -54,7 +54,6 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
 | `urn:tacky:contact:0` | A contact card in a message: a JID, a name and phones, with a readable fallback body | Implemented | v1.1.5 | [contact-0.md](contact-0.md) |
 | `urn:tacky:poll:0` | Polls: the poll, votes folded in like reactions, the author's corrections closing it or bringing a gateway's results | Implemented | v1.1.5 | [poll-0.md](poll-0.md) |
-| `urn:tacky:dice:0` | A die and its value (Telegram's dice) | Implemented | v1.1.5 | [dice-0.md](dice-0.md) |
 | `urn:tacky:live-location:0` | A location that moves for a while: corrections of one XEP-0080 message, then stopped | Implemented (read only) | v1.1.5 | [live-location-0.md](live-location-0.md) |
 | `urn:tacky:service:0` | A network's service action in a chat (a pin, a timer, a screenshot, ...), shown as a notice | Implemented (read only) | v1.1.5 | [service-0.md](service-0.md) |
 | `urn:tacky:spans:0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
