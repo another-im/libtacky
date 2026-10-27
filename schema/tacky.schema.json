@@ -8117,6 +8117,17 @@
           },
           "reply": "string"
         },
+        "apply_trust_uri": {
+          "kind": "request",
+          "doc": "Apply a scanned XEP-0434 Trust Message URI, once the user confirmed it (XEP-0434 §8.1.1: a trust decision from a URI is the user's): each key it trusts becomes verified, each it distrusts untrusted, for the JID it names; with auto_trust on, the decisions then go out as XEP-0450 trust messages. Answers the device ids whose trust changed.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "uri": {"type": "string", "required": true, "doc": "The xmpp:JID?trust-message;... URI."}
+          },
+          "reply": "list<int>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: omemo apply_trust_uri (XEP-0434; reserved in the API at 1.1.6)\" and sends nothing."
+        },
         "auto_trust": {
           "kind": "request",
           "doc": "Whether automatic trust management is on for the account: XEP-0450 Automatic Trust Management over XEP-0434 Trust Messages, where a device the user authenticates by hand has the decision sent (OMEMO-encrypted, urn:xmpp:tm:1 with urn:xmpp:atm:1) to the user's other devices and to the device's owner, and trust messages from authenticated senders are applied to the trust store.",
@@ -8351,6 +8362,17 @@
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
           },
           "reply": "list<OmemoTrust>"
+        },
+        "trust_uri": {
+          "kind": "request",
+          "doc": "A XEP-0434 Trust Message URI (xmpp:JID?trust-message;encryption=urn:xmpp:omemo:2;trust=HEX;...;distrust=HEX;...) naming the OMEMO 2 keys of jid the account trusts and distrusts, for the host to show as a QR code: XEP-0450's initial authentication, scanned by the user's other device or by the contact.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "Whose keys; the account's own when left out."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: omemo trust_uri (XEP-0434; reserved in the API at 1.1.6)\" and sends nothing."
         },
         "wipe_own_device": {
           "kind": "request",
@@ -9111,6 +9133,18 @@
             "url": {"type": "string", "required": false, "doc": "A WebSocket endpoint to dial instead."}
           }
         },
+        "create_account": {
+          "kind": "request",
+          "doc": "Ask the account's server to set an account aside for someone (XEP-0401, its urn:xmpp:invite#create-account ad-hoc command) and answer the xmpp: URI it hands back (xmpp:user@server?register;preauth=...), with which they register exactly that account.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "roster": {"type": "bool", "required": false, "doc": "Whether the invitee and the inviter are added to each other's roster once the account is made (the form's roster-subscription); the server's default when left out."},
+            "username": {"type": "string", "required": false, "doc": "The user name of the account set aside; the server picks one when left out, or lets the invitee choose."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: register create_account (XEP-0401; reserved in the API at 1.1.6)\" and sends nothing."
+        },
         "form": {
           "kind": "request",
           "doc": "The server's registration form for a session, with the fields of the XEP-0158 challenge not answered left out (a proof of work's field is always hidden: libtacky solves it).",
@@ -9122,13 +9156,13 @@
         },
         "invite": {
           "kind": "request",
-          "doc": "Ask the account's server for an account invitation (XEP-0401, its urn:xmpp:invite#invite ad-hoc command) and answer the xmpp: URI it hands back (xmpp:server?register;preauth=...), with which someone registers an account on that server and is added to the inviter's roster.",
+          "doc": "Ask the account's server for an account invitation (XEP-0401, its urn:xmpp:invite#invite ad-hoc command) and answer the xmpp: URI it hands back (a XEP-0445 xmpp:inviter@server?roster;preauth=...;ibr=y), with which someone registers an account on that server and is added to the inviter's roster.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: register invite (XEP-0401; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: register invite (XEP-0401; reserved in the API at 0.9.9-alpha6)\" and sends nothing. A skeleton since 1.1.6 (tacky/xmpp/invite.tcl): the command, its request and the reading of the answer exist, unused."
         },
         "media": {
           "kind": "request",

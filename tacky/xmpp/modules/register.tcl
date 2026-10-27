@@ -426,12 +426,19 @@ snit::type tacky_register {
     # "not implemented: register invite (XEP-0401; ...)", sends nothing and
     # advertises nothing. What it will do: run the server's
     # urn:xmpp:invite#invite ad-hoc command for -acc and answer the
-    # xmpp:<server>?register;preauth=<token> URI it hands back, with which
-    # someone without an account registers one on that server
+    # xmpp:<inviter>?roster;preauth=<token>;ibr=y URI it hands back, with
+    # which someone without an account registers one on that server
     # (connect/submit above carry the token) and is added to the inviter's
-    # roster.
+    # roster. `create_account` (since 1.1.6) is the same over the
+    # urn:xmpp:invite#create-account command, its form filled with
+    # -username and -roster, answering xmpp:<user>@<server>?register;preauth=..
+    # The requests and the reading of the answers are tacky/xmpp/invite.tcl's
+    # (a skeleton since 1.1.6), unused until then.
     tackymethod invite {args} {
         tacky_not_implemented "register invite" XEP-0401
+    }
+    tackymethod create_account {args} {
+        tacky_not_implemented "register create_account" XEP-0401 1.1.6
     }
 }
 

@@ -528,6 +528,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/account_jid       string
         omemo/blind_trust       bool
         omemo/auto_trust        bool
+        omemo/apply_trust_uri   {list int}
         omemo/is_enabled        bool
         omemo/set_blind_trust   bool
         omemo/set_enabled       bool

@@ -158,12 +158,12 @@ namespace eval ::tacky::core::wire {
             get set
         }
         omemo {
-            accept_identity account_jid auto_trust blind_trust chat_state
-            device_id device_label device_list find_key forget_inactive
-            is_enabled mode own_devices own_fingerprint prepare_chat pull
-            reset_sessions room_status set_auto_trust set_blind_trust
-            set_device_label set_enabled set_mode trust trust_list
-            wipe_own_device wipe_own_devices
+            accept_identity account_jid apply_trust_uri auto_trust blind_trust
+            chat_state device_id device_label device_list find_key
+            forget_inactive is_enabled mode own_devices own_fingerprint
+            prepare_chat pull reset_sessions room_status set_auto_trust
+            set_blind_trust set_device_label set_enabled set_mode trust
+            trust_list trust_uri wipe_own_device wipe_own_devices
         }
         otr {
             accept decline end fingerprint forget pull resources smp_abort
@@ -182,7 +182,8 @@ namespace eval ::tacky::core::wire {
             decrypt_envelope disable enable remove_target set_target supported
         }
         register {
-            cancel connect form invite media set_challenge submit
+            cancel connect create_account form invite media set_challenge
+            submit
         }
         roster {
             accept_invite add approve deny get invite invites item
@@ -554,6 +555,7 @@ namespace eval ::tacky::core::wire {
         notify/set {acc chat muted}
         omemo/accept_identity {acc device jid}
         omemo/account_jid {acc}
+        omemo/apply_trust_uri {acc uri}
         omemo/auto_trust {acc}
         omemo/blind_trust {acc}
         omemo/chat_state {acc jid}
@@ -577,6 +579,7 @@ namespace eval ::tacky::core::wire {
         omemo/set_mode {acc jid mode}
         omemo/trust {acc device jid state}
         omemo/trust_list {acc jid}
+        omemo/trust_uri {acc}
         omemo/wipe_own_device {acc device}
         omemo/wipe_own_devices {acc}
         otr/accept {acc jid}
@@ -612,6 +615,7 @@ namespace eval ::tacky::core::wire {
         push/remove_target {acc node}
         push/set_target {acc node}
         push/supported {acc}
+        register/create_account {acc}
         register/invite {acc}
         register/media {var}
         register/set_challenge {challenge}
@@ -821,6 +825,7 @@ namespace eval ::tacky::core::wire {
         push/enable {options dict}
         push/set_target {muteLists bool options dict}
         register/connect {i2p bool port int tor bool}
+        register/create_account {roster bool}
         register/submit {values dict}
         roster/add {groups list}
         roster/invite {reusable bool ttl int}

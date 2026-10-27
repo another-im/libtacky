@@ -12,6 +12,15 @@
 #   fail.tcl    `::tacky::xmpp::fail`: the failure rule of an iq handler,
 #               which the client's and the component's routers both answer
 #               as that stanza error, and `::tacky::xmpp::stanza_error`
+#   caps2.tcl   `::tacky::caps2::*`: XEP-0390 Entity Capabilities 2.0, the hash
+#               input, hash sets, <c/> and hash nodes (a skeleton since 1.1.6;
+#               nothing calls it)
+#   tm.tcl      `::tacky::tm::*`: XEP-0434 trust messages and their URI (a
+#               skeleton since 1.1.6; nothing calls it)
+#   atm.tcl     `::tacky::atm::*`: XEP-0450 automatic trust management over
+#               them (a skeleton since 1.1.6; nothing calls it)
+#   invite.tcl  `::tacky::invite::*`: XEP-0401 account invitation commands (a
+#               skeleton since 1.1.6; nothing calls it)
 #
 # Until 2026-10-07 jid.tcl and node.tcl were the packages `jid` and
 # `xmppnode`; the commands are the same. xsearch.tcl and forms.tcl (named
@@ -26,3 +35,7 @@ source [file join [file dirname [info script]] xsearch.tcl]
 source [file join [file dirname [info script]] forms.tcl]
 source [file join [file dirname [info script]] bob.tcl]
 source [file join [file dirname [info script]] fail.tcl]
+source [file join [file dirname [info script]] caps2.tcl]
+source [file join [file dirname [info script]] tm.tcl]
+source [file join [file dirname [info script]] atm.tcl]
+source [file join [file dirname [info script]] invite.tcl]

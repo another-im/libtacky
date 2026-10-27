@@ -7039,12 +7039,22 @@ snit::type tacky_omemo {
 
     # Automatic trust management (XEP-0450 over XEP-0434 trust messages) is
     # reserved: nothing is sent and no feature advertised yet, and omemo
-    # <TrustSynced> is reserved with it.
+    # <TrustSynced> is reserved with it. So are a XEP-0434 Trust Message
+    # URI of a JID's keys (trust_uri, for a QR code) and applying a scanned
+    # one (apply_trust_uri), XEP-0450's initial authentication (since
+    # 1.1.6). The elements, the URI and the hooks are tacky/xmpp/tm.tcl's
+    # and atm.tcl's (skeletons since 1.1.6), unused until then.
     tackymethod set_auto_trust {args} {
         tacky_not_implemented "omemo set_auto_trust" XEP-0450
     }
     tackymethod auto_trust {args} {
         tacky_not_implemented "omemo auto_trust" XEP-0450
+    }
+    tackymethod trust_uri {args} {
+        tacky_not_implemented "omemo trust_uri" XEP-0434 1.1.6
+    }
+    tackymethod apply_trust_uri {args} {
+        tacky_not_implemented "omemo apply_trust_uri" XEP-0434 1.1.6
     }
 }
 namespace eval ::tacky_omemo { namespace path ::xmpp::client::omemo }
