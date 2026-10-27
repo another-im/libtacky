@@ -384,9 +384,6 @@ snit::type tacky_http {
     # subscription, which only the account's client can tell, so without a
     # client built or a sender named it is refused.
     method AutofetchRefusal {acc url from} {
-        # A host on the user's auto-download list is fetched whatever the
-        # policy says (attachment_host_listed); the size cap still holds.
-        if {[attachment_host_listed $options(-owner) $url]} { return "" }
         set policy contacts
         catch {
             set v [$options(-owner) setting get -key attachment_autofetch]
@@ -410,7 +407,6 @@ snit::type tacky_http {
     }
 
     method AutofetchHostAllowed {acc url} {
-        if {[attachment_host_listed $options(-owner) $url]} { return 1 }
         if {![catch {$options(-owner) setting get -key attachment_autofetch_foreign} v]
                 && [string is boolean -strict $v] && $v} {
             return 1

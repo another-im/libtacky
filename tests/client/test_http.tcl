@@ -407,21 +407,6 @@ test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreig
         list $m [lindex $r 0] [dict get [lindex $r 1] status]
     } -result {{autofetch refused: 127.0.0.1 is outside the account's domain} ok 200}
 
-test http-download-auto-listed-host {a host on the user's auto-download list is fetched automatically with foreign hosts off and no sender named; taken off the list, it is refused again} \
-    {*}$plainEnv -body {
-        tacky account add -acc user@example.com
-        until {[[the_backend] account exists -acc user@example.com]}
-        set srv [srv_start]
-        set cb {apply {{r} {}}}
-        [the_backend] autofetch add -host 127.0.0.1
-        call download -id l1 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1
-        set r [answer]
-        [the_backend] autofetch remove -host 127.0.0.1
-        catch {http download -id l2 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 -command $cb} m
-        srv_stop $srv
-        list [lindex $r 0] [dict get [lindex $r 1] status] $m
-    } -result {ok 200 {autofetch refused: 127.0.0.1 is outside the account's domain}}
-
 # The web page routes its fetches through `http download -auto`, which judged
 # only the host: `attachment_autofetch` never, and contacts, were ignored
 # (the files audit). It keeps file download -auto's gate now.

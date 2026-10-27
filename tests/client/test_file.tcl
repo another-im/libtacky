@@ -1123,23 +1123,26 @@ test file-autofetch-refusal-own-server-from-anyone {a url on our own server or a
             https://upload.test.example.com/x.png friend@test.example.com]
     } -result {gateway= upload= foreignStranger=autofetch-blocked foreignContact=autofetch-foreign openedStranger=autofetch-blocked openedContact= never=autofetch-blocked}
 
-test file-autofetch-listed-host-wins {a host on the user's auto-download list is fetched under never, from a stranger, with foreign hosts off; a subdomain of it is not listed; a redirect to it is allowed} \
+# The auto-download hosts list (urn:tacky:autofetch:0) is gone since 1.1.5:
+# a store that kept one in its settings opens a host no more.
+test file-autofetch-old-host-list-ignored {an autofetch_hosts setting left by an older version lets no host through the gate} \
     {*}$file_env -body {
         af_policy never
-        tacky autofetch add -host cdn.elsewhere.example
+        tacky setting set -key autofetch_hosts \
+            -value "<hosts xmlns='urn:tacky:autofetch:0'><host name='cdn.elsewhere.example'/></hosts>"
+        tacky setting set -key autofetch_hosts_ts -value [clock microseconds]
         set out {}
-        lappend out listed=[$::_client file AutofetchRefusal \
+        lappend out never=[$::_client file AutofetchRefusal \
             https://cdn.elsewhere.example/x.png stranger@elsewhere.example]
-        lappend out aesgcm=[$::_client file AutofetchRefusal \
-            aesgcm://CDN.elsewhere.example/x.png#key stranger@elsewhere.example]
-        lappend out sub=[$::_client file AutofetchRefusal \
-            https://a.cdn.elsewhere.example/x.png stranger@elsewhere.example]
+        af_policy contacts
+        lappend out contacts=[$::_client file AutofetchRefusal \
+            https://cdn.elsewhere.example/x.png stranger@elsewhere.example]
         lappend out redirect=[$::_client file AutofetchHostAllowed https://cdn.elsewhere.example/y]
-        lappend out other=[$::_client file AutofetchHostAllowed https://elsewhere.example/y]
-        tacky autofetch remove -host cdn.elsewhere.example
-        lappend out removed=[$::_client file AutofetchRefusal \
-            https://cdn.elsewhere.example/x.png stranger@elsewhere.example]
-    } -result {listed= aesgcm= sub=autofetch-blocked redirect=1 other=0 removed=autofetch-blocked}
+        lappend out verb=[catch {tacky autofetch hosts}]
+        tacky setting set -key autofetch_hosts -value ""
+        tacky setting set -key autofetch_hosts_ts -value ""
+        set out
+    } -result {never=autofetch-blocked contacts=autofetch-blocked redirect=0 verb=1}
 
 test file-autofetch-never {never policy refuses even a contact} {*}$file_env -body {
     af_policy never

@@ -145,9 +145,6 @@
 #   urn:tacky:chatpins:0      the chat list's pinned chats (chatlist.tcl)
 #   urn:tacky:tags:0          the installation's custom tags (tags.tcl, on
 #                             every account's node; chatlist.tcl declares it)
-#   urn:tacky:autofetch:0     the hosts whose files are fetched without asking
-#                             (autofetch.tcl, on every account's node;
-#                             file.tcl declares it)
 #   urn:tacky:omemo-chats:0   the per-chat OMEMO switch and mode (omemo.tcl)
 #   urn:tacky:omemo-trust:0   the user's OMEMO trust decisions (omemo.tcl),
 #                             merged per device rather than replaced
@@ -155,8 +152,8 @@
 # Each is read under -signer verified: an item counts only when this device
 # or another of ours the user verified signed it, never one blind trust
 # alone takes (a device the server added to our list would be one). The
-# auto-fetch hosts most of all: a host planted there is one every device
-# fetches from without asking.
+# auto-download hosts list (urn:tacky:autofetch:0) was one of these until
+# 1.1.5; its node is no longer read or written.
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text -> PTE node or ""
