@@ -1367,7 +1367,7 @@
         "legacy_jids": {"type": "list<jid>", "required": true, "doc": "Since 1.0.0-beta2. The recipients (the peer, or members of a room) with a usable device that speaks OMEMO 0.3 alone (on a 0.3 device list and not on their OMEMO 2 one), sorted; whatever the mode, so under `modern` these are the ones not reached. Empty when there are none."},
         "peer_supports": {"type": "string", "required": true, "doc": "`yes`: the peer announces an OMEMO device, or has had one on record here (once seen with OMEMO a peer keeps the default on, so a withheld list cannot turn the chat to plaintext); `no`: every device list we speak is known and empty (no node, a server without PEP, a gateway's transport JID); `unknown`: a list is still to come (prepare_chat fetches them). For a room: `yes` when it is eligible (members-only, non-anonymous), `unknown` while it has not said, `no` otherwise."},
         "profiles": {"type": "list<string>", "required": true, "doc": "Since 1.0.0-beta2. The OMEMO versions a message to the chat would be written in now, best first: `v2` (OMEMO 2), `legacy` (OMEMO 0.3), both (a chat whose recipients' devices are mixed gets the double envelope), or none while no device of theirs can be written to (lists still to come, none trusted, a chat without OMEMO). From the recipients' devices alone -- the peer's, or every member's of a room; our own other devices are not counted -- each usable for a send (trusted, or undecided under blind trust) under the best version its lists name that the chat's `mode` allows. Whether the chat is encrypted at all is `enabled`."},
-        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible`, `unavailable` (this build has no OMEMO)."}
+        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves), `unavailable` (this build has no OMEMO)."}
       }
     },
     "OmemoMemberKeys": {
@@ -1415,7 +1415,7 @@
         "members": {"type": "list<OmemoMemberKeys>", "required": true, "doc": "Each member a message is encrypted to besides our own devices -- every owner, admin and member -- with their keys counted: those needing attention first, then by JID. Only the room's word makes someone a member; an occupant with no affiliation is never one. Until 1.0.0-beta2 this was the members' bare JIDs (list<jid>); each JID is now the entry's `jid`."},
         "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off."},
         "profile": {"type": "string", "required": true, "doc": "The OMEMO version the last message went out under, `v2` or `legacy`; empty before one has."},
-        "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
+        "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs), `gateway` (a gateway serves it, its service's disco naming a gateway identity: the gateway could not read an encrypted message, so OMEMO is impossible there and cannot be switched on). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
         "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members who stopped the last send that failed closed (as <MembersUnreachable> told), empty once a message has gone out."}
       }
     },
@@ -8093,13 +8093,13 @@
           }
         },
         "Destroyed": {
-          "doc": "The room was destroyed.",
+          "doc": "The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "altRoom": {"type": "jid"},
-            "jid": {"type": "jid"},
-            "reason": {"type": "string"}
+            "altRoom": {"type": "jid", "doc": "The room that replaces it (the destroy's jid), empty when none was named."},
+            "jid": {"type": "jid", "doc": "The destroyed room."},
+            "reason": {"type": "string", "doc": "The destroy's reason, empty when none was given."}
           }
         },
         "Error": {

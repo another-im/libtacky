@@ -910,7 +910,7 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   header lists what MongooseIM lacks and the faults the suites hit
   (`notMongoose` marks each skip with its reason). The
   ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
-  messages, roster presence) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
+  messages, roster presence, pubsub iqs) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
   the grant arrives as a `<message>` on every connect. Server logs drop lines
   under load; trace from the client instead (`conn console_backlog 400`,
   then `conn console 1`). Prosody's community `mod_sasl2_bind2` advertises

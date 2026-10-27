@@ -458,6 +458,54 @@ test mentions-explicit-our-own-echo-is-no-mention \
         lmap r [mn_room_rows room@muc.example.com] { dict get $r mentions_me }
     } -result {0}
 
+# A reply to a message of ours is an alert as a mention is, in every room:
+# by the room's stanza-id of our send or of our occupant's message from
+# another device; a reply to someone else's, or one naming our message by
+# any other id, is not.
+test mentions-a-reply-to-our-message-mentions-us \
+    {a room reply whose id is the stanza-id of our send, or of our other device's message, names us; one to another's message or by our message's own id does not} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me -features {http://jabber.org/protocol/muc
+            urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        mn_occupant room@muc.example.com bob occ-bob
+        $::_client conn clear
+        $::_client message send -chat room@muc.example.com?join -body "from here"
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "message" && [xsearch $st -get @type] eq "groupchat"} { set sent $st }
+        }
+        set oid [xsearch $sent -get @id]
+        $::_client conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "from here"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-here
+        }]
+        $::_client conn feed [j message -type groupchat -id other -from room@muc.example.com/me {
+            j body -body "from my phone"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-phone
+        }]
+        mn_occupant room@muc.example.com alice occ-alice
+        $::_client conn feed [j message -type groupchat -id a1 -from room@muc.example.com/alice {
+            j body -body "alice speaking"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-alice
+        }]
+        set n 0
+        foreach id [list s-here s-phone s-alice $oid] {
+            incr n
+            $::_client conn feed [j message -type groupchat -id r$n -from room@muc.example.com/bob {
+                j body -body "right $n"
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+                j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id s-r$n
+                j reply -ns urn:xmpp:reply:0 -to room@muc.example.com/me -id $id
+            }]
+        }
+        lmap r [mn_room_rows room@muc.example.com] {
+            if {![string match "right*" [dict get $r body]]} continue
+            dict get $r mentions_me
+        }
+    } -result {1 1 0 0}
+
 test mentions-explicit-too-many-are-none \
     {a message with more than 64 <mention/>s is read as mentioning no one} \
     {*}$common -body {
@@ -594,6 +642,29 @@ test mentions-explicit-offsets-after-a-character-beyond-the-bmp \
         set rm [lindex [dict get $row mentions] 0]
         list $sent [string range [dict get $row content body] [dict get $rm begin] [expr {[dict get $rm end] - 1}]]
     } -result {Bob Dan}
+
+test mentions-in-a-room-offsets-after-a-character-beyond-the-bmp \
+    {in a room the sent <reference/> and <mention/> count code points after an emoji outside the BMP (a gateway turns them into its network's own units), and a received reference does too} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com Alice occ-alice
+        set body "\U1F600\U1F44D hi Alice"
+        tacky message send -acc $acc -chat room@muc.example.com?join -body $body \
+            -mentions [list [dict create begin 6 end 11 uri xmpp:room@muc.example.com/Alice]]
+        lassign [mn_wire room@muc.example.com] refs ms
+        lassign [lindex $refs 0] b e
+        set sent [string range $body $b [expr {$e - 1}]]
+        $::_client conn feed [j message -type groupchat -id g1 -from room@muc.example.com/Alice {
+            j body -body "\U1F600 yo me"
+            j reference -ns urn:xmpp:reference:0 -type mention -begin 5 -end 7 \
+                -uri xmpp:room@muc.example.com/me
+        }]
+        set row [lindex [mn_room_rows room@muc.example.com] end]
+        set rm [lindex [dict get $row mentions] 0]
+        list $refs $ms $sent \
+            [string range [dict get $row body] [dict get $rm begin] [expr {[dict get $rm end] - 1}]] \
+            [dict get $row mentions_me]
+    } -result {{{6 11 xmpp:room@muc.example.com/Alice}} {{begin 6 end 11 occupantid occ-alice}} Alice me 1}
 
 test mentions-explicit-noping-on-everyone-leaves-our-nick-in-the-text \
     {a #channel marked <noping/> does not alert by itself, but our nick in the text still does} \

@@ -9228,7 +9228,7 @@ snit::type tacky_message {
         # And so does someone else's call invite there.
         set mentionsMe [expr {$invite ne "" && $ownId eq "" && [IsRoomChatJid $chatJid]
             && ($relayed || ([dict get $invite kind] eq "call" && !$callOwn)) ? 1
-            : [$self MentionsMe $chatJid $body $ownId [jid resource $rawFrom] $mentions]}]
+            : [$self MentionsMe $chatJid $body $ownId [jid resource $rawFrom] $mentions $replyId]}]
         dict create \
             timestamp  [dict get $args -timestamp] \
             chat_jid   $chatJid \
@@ -9502,7 +9502,7 @@ snit::type tacky_message {
     # counts as any mention; what active means is the host's to judge.
     # Rooms only -- a 1:1 message has nothing to mention -- and nothing we
     # said counts, whether it echoed back with our id or under our nick.
-    method MentionsMe {chatJid body ownId senderNick {mentions {}}} {
+    method MentionsMe {chatJid body ownId senderNick {mentions {}} {replyId ""}} {
         if {$ownId ne "" || $body eq ""} { return 0 }
         if {![string match {*\?join} $chatJid]} { return 0 }
         set room [regsub {\?join$} $chatJid {}]
@@ -9553,7 +9553,25 @@ snit::type tacky_message {
             if {$named} { return 1 }
         }
         if {$quiet} { return 0 }
+        if {[$self RepliesToOurs $chatJid $room $replyId]} { return 1 }
         return [nick_named_in $nick $body]
+    }
+
+    # Whether a room message's XEP-0461 reply id is the room's stanza-id of
+    # a message of ours (our send, or our occupant's from another device):
+    # a reply to the user is an alert as a mention is, in every room (the
+    # user's ruling of 2026-10-26; Telegram does the same, and mod_apush
+    # pushes it alike). Only the stanza-id counts, the id a groupchat reply
+    # names (XEP-0461 §3); a row matched otherwise is no proof.
+    method RepliesToOurs {chatJid room replyId} {
+        if {$replyId eq ""} { return 0 }
+        set ts [$messagestore resolveReply $chatJid $replyId]
+        if {$ts eq ""} { return 0 }
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row server_id] ne $replyId} { return 0 }
+        if {[dict get $row own_id] ne ""} { return 1 }
+        if {[catch {$self MyOccupantIdFor $room} myOcc]} { return 0 }
+        expr {$myOcc ne "" && [dict get $row occupant_id] eq $myOcc}
     }
 
     # Whether $senderNick may alert the whole room or a role in it with a

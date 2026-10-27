@@ -132,13 +132,18 @@ chmod 644 "${TEST_DIR}/certs/${DOMAIN}.pem"
 # ─── ejabberd config ─────────────────────────────────────────────────────────
 
 # XEP-0356 for the component (XMPP_COMPONENT_PRIVILEGE=1): the roster,
-# outgoing messages and the roster's presence, what a gateway's deployment
-# grants it (anotherim-server's ejabberd.yml). Off by default: with it on
+# outgoing messages, the roster's presence and pubsub iqs on a user's
+# behalf (a gateway's bookmarks and read points in the user's PEP), what a
+# gateway's deployment grants it (anotherim-server's ejabberd.yml). Off by
+# default: with it on
 # the server sends the component a <message> with its grants on every
 # connect, which the component suite does not expect.
 PRIVILEGE_YAML=""
 if [ "${XMPP_COMPONENT_PRIVILEGE:-0}" = "1" ]; then
   PRIVILEGE_YAML="  mod_privilege:
+    iq:
+      http://jabber.org/protocol/pubsub:
+        both: component_privilege
     roster:
       both: component_privilege
     message:

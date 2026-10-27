@@ -1051,6 +1051,37 @@ test muc-find-service-none {a server with no MUC service answers ""} \
         set ::svc
     } -result {}
 
+# A gateway that serves its network's groups as rooms says conference/text
+# beside its gateway identity (tackygram: gateway/telegram); our own rooms
+# never go there.
+test muc-find-service-skips-a-gateway {a text conference service that is also a gateway is passed over} \
+    {*}$muc_common \
+    -body {
+        set ::svc unset
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $items -get @id] {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid telegram.test.example.com
+                j item -jid conference.test.example.com
+            }
+        }]
+        set i1 [muc_iq_to telegram.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type result -from telegram.test.example.com -id [xsearch $i1 -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram
+                j identity -category conference -type text
+            }
+        }]
+        set i2 [muc_iq_to conference.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type result -from conference.test.example.com -id [xsearch $i2 -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+            }
+        }]
+        set ::svc
+    } -result conference.test.example.com
+
 # An error reply to the probe (offline, the account disabled, the server
 # refusing disco) is not "no MUC service": the waiters hear "" now and the
 # next caller asks again (upstream tacky 987b643).
@@ -2412,6 +2443,65 @@ test muc-resumed-stream-keeps-rooms \
             [muc_occupant_nicks room@muc.example.com]
     } -result {1 {a b me}}
 
+# A gateway's room that ended (a Telegram group left, or moved to a
+# supergroup) answers a join with <gone/> while its bookmark may still say
+# autojoin until the gateway's retraction lands: the client tries once,
+# reads the room as gone and does not try again by itself.
+proc muc_gone_error {room nick} {
+    j presence -from $room/$nick -type error {
+        j x -ns http://jabber.org/protocol/muc
+        j error -type cancel {
+            j gone -ns urn:ietf:params:xml:ns:xmpp-stanzas \
+                -body xmpp:-1001234@telegram.example.com?join
+        }
+    }
+}
+
+test muc-gone-autojoin-room-is-tried-once \
+    {an autojoin room answering the rejoin with gone is tried once, reads as an error, and is not joined again by a resumed stream or a while of waiting} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        c.conn clear
+        muc_stream_up 0
+        set first [muc_join_presences room@muc.example.com me]
+        c.conn feed [muc_gone_error room@muc.example.com me]
+        set state [lindex [c bookmarks get] 0]
+        c.conn clear
+        muc_stream_up 1
+        after 50 {set ::waited 1}
+        vwait ::waited
+        list $first [dict get $state room_state] [dict get $state room_error] \
+            [c muc is_joined -jid room@muc.example.com] \
+            [muc_join_presences room@muc.example.com me]
+    } -result {1 error gone 0 0}
+
+test muc-destroyed-with-an-alternate-is-not-rejoined \
+    {an autojoin room destroyed with an alternate venue is told as <Destroyed> with -altRoom and is not joined again} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Destroyed> {apply {{ev} { set ::got $ev }}}
+        c bookmarks item -jid -1234@telegram.example.com -autojoin 1 -nick me
+        muc_join -1234@telegram.example.com me
+        c.conn clear
+        c.conn feed [j presence -from -1234@telegram.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j destroy -jid -1001234@telegram.example.com {
+                    j reason -body "This group became a supergroup"
+                }
+                j status -code 110
+            }
+        }]
+        after 50 {set ::waited 1}
+        vwait ::waited
+        list [dict get $::got -altRoom] [dict get $::got -reason] \
+            [c muc is_joined -jid -1234@telegram.example.com] \
+            [muc_join_presences -1234@telegram.example.com me]
+    } -result {-1001234@telegram.example.com {This group became a supergroup} 0 0}
+
 # -- tacky listen filtering ---------------------------------------------------
 
 test muc-listen-filters-by-jid {tacky listen filters message <New> by -jid} \
@@ -3525,6 +3615,34 @@ test muc-error-without-removal-notice-stays {an error with no 110 leaves us join
         list [c muc is_joined -jid room@muc.example.com] \
              [c message messagestore count]
     } -result {1 0}
+
+# A room refusing a message of ours (a gateway's room: slow mode, a member
+# barred from writing) answers with the message's id: the row fails with
+# the condition and the room's text, and nothing else changes.
+test muc-error-fails-the-refused-send {a room's error with the id of our message fails that row with its condition and text} \
+    {*}$muc_common \
+    -body {
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict get $ev -server_status] [dict get $ev -fail_reason] [dict getdef $ev -error ""] }}}
+        muc_join room@muc.example.com me
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "too fast"
+        set sent ""
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @type] eq "groupchat"} { set sent $w }
+        }
+        c.conn feed [j message -type error -from room@muc.example.com -id [xsearch $sent -get @id] {
+            j body -body "too fast"
+            j error -type wait {
+                j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Slow mode: wait 25 s"
+            }
+        }]
+        set row [lindex [c message messagestore rows room@muc.example.com?join] end]
+        list [dict get $row server_status] [dict get $row fail_reason] [dict get $row fail_text] \
+            [lrange $::st end-2 end] [c muc is_joined -jid room@muc.example.com] \
+            [c message messagestore count room@muc.example.com]
+    } -result {failed resource-constraint {Slow mode: wait 25 s} {failed resource-constraint {Slow mode: wait 25 s}} 1 0}
 
 test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
     {*}$muc_common \
