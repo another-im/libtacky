@@ -1171,6 +1171,66 @@ test backup-format-content-and-votes-travel \
     } -result [list {{🎲 4} a-1 900 {question Q options {a b} multiple 0} {jid r@x name R tel {}} {{kind spoiler begin 0 end 1}} {type service kind pin actor r@x attrs {} text {}} {lat 1 lon 2 accuracy {} text {}} 1} \
         0 {juliet@capulet.lit {0 1} 78 1 {} {} romeo@montague.lit 1 77 0 omemo ab}]
 
+test backup-format-ephemeral-quick-and-previews-travel \
+    {1.1.9's facets of a row -- quick responses, link previews, a XEP-0466 timer and its end -- are in the document and back after a restore; an ephemeral row whose end has passed is neither exported nor restored, nor one from a foreign document whose timer ran out (the final audit of 2026-10-27, M2 and L12)} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw0]
+        set future [expr {[clock microseconds] + 3600 * 1000000}]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
+                    quick, link_metadata, eph_ttl, eph_expires)
+                VALUES (1, 'romeo@montague.lit', 1000, 'romeo@montague.lit', 'live', 'e-1',
+                    'actions {{id a label A}} responses {} ts 0 clock 0', '{about https://x.example/}', 3600, $future),
+                    (1, 'romeo@montague.lit', 2000, 'romeo@montague.lit', 'unread', 'e-2', '', '', 60, 0),
+                    (1, 'romeo@montague.lit', 3000, 'romeo@montague.lit', 'gone', 'e-3', '', '', 1, 5000)}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set doc [bf_read $out]
+        set exported [list [string match *e-1* $doc] [string match *e-2* $doc] [string match *e-3* $doc]]
+        # The same row as another program's document would carry it: no
+        # <row/> of ours, the timer on the message, long past.
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            list $exported [$db eval {SELECT server_id, quick, link_metadata, eph_ttl, eph_expires = $future
+                    FROM chat_message WHERE server_id != '' ORDER BY timestamp}]
+        }
+    } -result [list {1 1 0} {e-1 {actions {{id a label A}} responses {} ts 0 clock 0} {{about https://x.example/}} 3600 1 e-2 {} {} 60 0}]
+
+test backup-format-a-foreign-ephemeral-message-past-its-end-is-not-restored \
+    {a message in another program's document carrying a XEP-0466 timer counts its end from its stamp: one long past is not restored, a live one keeps its timer and end (M2)} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set now [clock seconds]
+        set old [clock format [expr {$now - 7200}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set new [clock format [expr {$now - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set doc "<?xml version='1.0' encoding='UTF-8'?>
+<server-data xmlns='urn:xmpp:pie:0'><host jid='capulet.lit'><user name='juliet'>
+<archive xmlns='urn:xmpp:pie:0#mam'>
+<result xmlns='urn:xmpp:mam:2' id='f-1'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$old'/>
+<message xmlns='jabber:client' from='romeo@montague.lit/a' to='juliet@capulet.lit' type='chat' id='x1'><body>old</body><ephemeral xmlns='urn:xmpp:ephemeral:0' timer='3600'/></message></forwarded></result>
+<result xmlns='urn:xmpp:mam:2' id='f-2'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$new'/>
+<message xmlns='jabber:client' from='romeo@montague.lit/a' to='juliet@capulet.lit' type='chat' id='x2'><body>new</body><ephemeral xmlns='urn:xmpp:ephemeral:0' timer='3600'/></message></forwarded></result>
+</archive></user></host></server-data>"
+        set in [file join $root foreign.xml]
+        bf_write_text $in $doc
+        set t [bf_fresh $root restored]
+        tacky_backup import $in "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            $db eval {SELECT body, eph_ttl, eph_expires > 0 FROM chat_message WHERE body != '' ORDER BY timestamp}
+        }
+    } -result {new 3600 1}
+
 test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them, and whether the server took each and the pack it replaces} \
     -setup {
         lassign [bf_dirs] root cfg data

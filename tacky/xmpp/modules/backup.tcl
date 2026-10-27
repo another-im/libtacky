@@ -189,6 +189,7 @@ namespace eval ::tacky_backup {
         forward thread thread_parent media mentions invite invite_room invite_id
         invite_state sticker sticker_pack sticker_pack_uri
         attach_to attached_ts poll contact spans notice location silent
+        quick link_metadata eph_ttl eph_expires
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -514,6 +515,19 @@ proc ::tacky_backup::RowExtension {row} {
             lappend children [Node $col $NS_AIM {} [dict get $row $col]]
         }
     }
+    # Since 1.1.9 (audit M2/L12, 2026-10-27): the quick responses and link
+    # previews the sender attached, Tcl values as the store keeps them, and
+    # a XEP-0466 row's timer and end, so a restore deletes it on time.
+    foreach {col el} {quick quick link_metadata link-metadata} {
+        if {[dict get $row $col] ne ""} {
+            lappend children [Node $el $NS_AIM {} [dict get $row $col]]
+        }
+    }
+    foreach {col attr} {eph_ttl eph-ttl eph_expires eph-expires} {
+        if {[dict get $row $col] ne "" && [dict get $row $col] != 0} {
+            dict set attrs $attr [dict get $row $col]
+        }
+    }
     return [Node row $NS_AIM $attrs "" $children]
 }
 
@@ -688,6 +702,7 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     # a new device, does not have -- except a gateway's service message
     # (since 1.1.5), which is the chat's own history.
     set opened 0
+    set now [clock microseconds]
     $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
               AND unreadable != 'run' AND (notice = '' OR notice LIKE 'type service %')
               AND encryption NOT IN ('otr', 'mtproto') ORDER BY timestamp, chat_jid" r {
@@ -698,6 +713,9 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         }
         set row [dict create]
         foreach c $RowColumns { dict set row $c $r($c) }
+        # An ephemeral row whose end has passed and the sweep has not taken
+        # yet is gone already (audit M2).
+        if {$r(eph_expires) != 0 && $r(eph_expires) <= $now} continue
         if {$r(kind) eq "hole"} {
             set el [Node hole $NS_AIM [dict create chat $r(chat_jid) ts $r(timestamp)]]
         } elseif {$r(call) ne ""} {
@@ -1993,6 +2011,8 @@ proc ::tacky_backup::EmptyRow {} {
     dict set row sticker 0
     dict set row attached_ts 0
     dict set row silent 0
+    dict set row eph_ttl 0
+    dict set row eph_expires 0
     return $row
 }
 
@@ -2039,6 +2059,13 @@ proc ::tacky_backup::InsertRow {row} {
     variable RowColumns
     set acc $st(acc)
     set db $st(db)
+    # An ephemeral row whose end has passed is not restored (audit M2):
+    # ephemeral wins over everything that keeps history.
+    set expires [dict getdef $row eph_expires 0]
+    if {[string is entier -strict $expires] && $expires != 0 && $expires <= [clock microseconds]} return
+    foreach c {eph_ttl eph_expires} {
+        if {![string is entier -strict [dict getdef $row $c 0]]} { dict set row $c 0 }
+    }
     dict with row {
         # A taken (chat, timestamp) moves the row to the next free
         # microsecond. The walk starts past the last row moved off the same
@@ -2058,13 +2085,15 @@ proc ::tacky_backup::InsertRow {row} {
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
             forward, thread, thread_parent, media, mentions, invite, invite_room,
             invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
-            attach_to, attached_ts, poll, contact, spans, notice, location, silent)
+            attach_to, attached_ts, poll, contact, spans, notice, location, silent,
+            quick, link_metadata, eph_ttl, eph_expires)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
             $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
-            $attach_to, $attached_ts, $poll, $contact, $spans, $notice, $location, $silent)}
+            $attach_to, $attached_ts, $poll, $contact, $spans, $notice, $location, $silent,
+            $quick, $link_metadata, $eph_ttl, $eph_expires)}
     }
 }
 
@@ -2139,6 +2168,12 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row attached_ts [IntAttr $ext attached-ts 0]
         dict set row thread [expr {[HasAttr $ext thread] ? [Attr $ext thread] : $stanzaThread}]
         dict set row thread_parent [expr {[HasAttr $ext thread-parent] ? [Attr $ext thread-parent] : $stanzaParent}]
+        foreach {col el} {quick quick link_metadata link-metadata} {
+            set c [Child $ext $NS_AIM $el]
+            dict set row $col [expr {$c eq "" ? "" : [Text $c]}]
+        }
+        dict set row eph_ttl [expr {max(0, [IntAttr $ext eph-ttl 0])}]
+        dict set row eph_expires [expr {max(0, [IntAttr $ext eph-expires 0])}]
         return $row
     }
 
@@ -2183,5 +2218,16 @@ proc ::tacky_backup::RowFromResult {result me} {
     dict set row occupant_id [expr {$occupant eq "" ? "" : [Attr $occupant id]}]
     dict set row thread $stanzaThread
     dict set row thread_parent $stanzaParent
+    # A XEP-0466 timer on a foreign export's message: its end counted from
+    # the stamp (the sooner of the two countdowns), so one long gone is not
+    # restored (InsertRow) and a live one is deleted on time (audit M2).
+    set eph [Child $message urn:xmpp:ephemeral:0 ephemeral]
+    if {$eph ne ""} {
+        set t [Attr $eph timer]
+        if {[regexp {^[0-9]{1,10}$} $t] && $t > 0 && $t <= 4294967295} {
+            dict set row eph_ttl [expr {$t}]
+            dict set row eph_expires [expr {$delayUs + $t * 1000000}]
+        }
+    }
     return $row
 }
