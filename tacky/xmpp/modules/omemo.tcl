@@ -797,6 +797,20 @@ namespace eval ::xmpp::client::omemo {
         http://jabber.org/protocol/address    addresses
         urn:xmpp:carbons:2                    private
     }
+    # XEP-0466's <ephemeral/> (the message's timer) is read from either
+    # side. Section 5: "When using with encryption mechanisms that include
+    # an encrypted wrapper such as OpenPGP for XMPP (XEP-0373) or Stanza
+    # Content Encryption (XEP-0420), this element SHOULD be placed in the
+    # wrapper", so one inside a :2 envelope is the sender's word and wins.
+    # 0.3 has no wrapper, and libtacky puts it beside the ciphertext for
+    # both profiles (a double envelope must serve a 0.3 reader too;
+    # ephemeral.tcl), so the outer one is read when the envelope has none.
+    # Outside, the server could add or strip it: it can delete the message
+    # sooner or keep it, which it could do by withholding or keeping the
+    # stanza anyway; it never reaches the words.
+    variable EITHER_SIDE {
+        urn:xmpp:ephemeral:0                  ephemeral
+    }
     variable PEER_SIGNALS {
         urn:xmpp:receipts                     {request received}
         urn:xmpp:chat-markers:0               {markable received displayed acknowledged}
@@ -887,8 +901,9 @@ namespace eval ::xmpp::client::omemo {
     }
     # Whether an outer child of a message decrypted under $p is kept.
     proc outsideOk {node p} {
-        variable SERVER_SIDE; variable PEER_SIGNALS; variable LEGACY_OUTSIDE
-        if {[inTable $SERVER_SIDE $node] || [inTable $PEER_SIGNALS $node]} { return 1 }
+        variable SERVER_SIDE; variable PEER_SIGNALS; variable LEGACY_OUTSIDE; variable EITHER_SIDE
+        if {[inTable $SERVER_SIDE $node] || [inTable $PEER_SIGNALS $node]
+                || [inTable $EITHER_SIDE $node]} { return 1 }
         if {$p ne "legacy" || ![inTable $LEGACY_OUTSIDE $node]} { return 0 }
         # A reply's fallback is taken only as a quote: without it 0.3 has
         # nowhere to mark one, and the quote stayed in the text under the
@@ -4064,7 +4079,8 @@ snit::type tacky_omemo {
             body "\[$name\] This message is encrypted with $name, which this client cannot read."]]
         foreach c [dict get $origStanza children] {
             if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
-                    || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]} {
+                    || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]
+                    || [inTable $::xmpp::client::omemo::EITHER_SIDE $c]} {
                 lappend children $c
             }
         }
@@ -4516,7 +4532,11 @@ snit::type tacky_omemo {
             ns $::xmpp::client::omemo::NS_EME attrs [dict create namespace $emeNs name OMEMO]]
         set children [list $bodyChild $emeChild]
         set droppedIn {}
+        set inside {}
         foreach c $content {
+            if {[inTable $::xmpp::client::omemo::EITHER_SIDE $c]} {
+                lappend inside [list [dict get $c ns] [dict get $c tag]]
+            }
             if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
                     || [dict get $c tag] in {body encrypted encryption envelope}} {
                 lappend droppedIn [dict get $c tag]
@@ -4530,6 +4550,11 @@ snit::type tacky_omemo {
         set droppedOut {}
         foreach c [dict get $origStanza children] {
             if {[dict get $c tag] in {encrypted body encryption}} continue
+            # The envelope's own <ephemeral/> wins over one beside it.
+            if {[list [dict get $c ns] [dict get $c tag]] in $inside} {
+                lappend droppedOut [dict get $c tag]
+                continue
+            }
             if {[outsideOk $c $p]} {
                 if {$p eq "legacy" && [dict get $c tag] in {file-sharing reference}} {
                     set c [legacyShare $c]

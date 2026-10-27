@@ -1717,3 +1717,63 @@ test omemo-client-a-sealed-message-decrypts-once-after-the-promotion \
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
             [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
     } -result {{} 0 {} {{kept while closed}} {{kept while closed}} 0}
+
+# ---- XEP-0466's timer under OMEMO (the final audit of 2026-10-27, H1) --------
+#
+# The timer stands beside the ciphertext as libtacky sends it, or inside a :2
+# envelope where XEP-0466 section 5 says it SHOULD be; the decrypted message
+# keeps it from either side (omemo.tcl EITHER_SIDE), the envelope's winning,
+# so a peer's disappearing message disappears here too.
+proc ::test::omemoclient::eph {seconds} {
+    j ephemeral -ns urn:xmpp:ephemeral:0 -timer $seconds
+}
+proc ::test::omemoclient::ttlOfLast {} {
+    set m [lindex [said $::test::omemoclient::ROMEO] end]
+    list [dict get $m content body] [dict getdef $m ttl 0] \
+        [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    test omemo-client-ephemeral-beside-the-ciphertext-$::p \
+        "a peer's live message under $::p with the timer beside the ciphertext keeps it: its row has the ttl and the chat the timer" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoOffers $::p
+            ::test::omemoclient::romeoLearnsJuliet $::p
+            c conn feed [::test::omemoclient::romeoSends "gone soon" $::p \
+                [list [::test::omemoclient::eph 600]]]
+            ::test::omemoclient::settleClient
+            ::test::omemoclient::ttlOfLast
+        } -result {{gone soon} 600 600}
+
+    test omemo-client-ephemeral-received-carbon-$::p \
+        "a received carbon of a peer's message under $::p keeps the timer beside its ciphertext" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoOffers $::p
+            ::test::omemoclient::romeoLearnsJuliet $::p
+            set inner [::test::omemoclient::romeoSends "to your phone too" $::p \
+                [list [::test::omemoclient::eph 300]]]
+            dict set inner attrs to $::test::omemoclient::JBARE/phone
+            c conn feed [::test::omemoclient::carbon received $inner]
+            ::test::omemoclient::settleClient
+            ::test::omemoclient::ttlOfLast
+        } -result {{to your phone too} 300 300}
+}
+unset ::p
+
+test omemo-client-ephemeral-inside-the-envelope-wins \
+    {under :2 a timer inside the envelope (XEP-0466 section 5) is read, and wins over one beside the ciphertext} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        c conn feed [::test::omemoclient::romeoSends "inside" v2 {} \
+            [list [::test::omemoclient::eph 120]]]
+        ::test::omemoclient::settleClient
+        set a [::test::omemoclient::ttlOfLast]
+        c conn feed [::test::omemoclient::romeoSends "both" v2 \
+            [list [::test::omemoclient::eph 0]] [list [::test::omemoclient::eph 240]]]
+        ::test::omemoclient::settleClient
+        list $a [::test::omemoclient::ttlOfLast]
+    } -result {{inside 120 120} {both 240 240}}

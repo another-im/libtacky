@@ -14,7 +14,10 @@ if 0 {
         child of <message/>, outside any OMEMO <encrypted/>: OMEMO 0.3 has
         no envelope to put it in, so both versions carry it in the clear,
         where the server and a gateway read it too (the XEP's SHOULD for the
-        wrapper is not followed; the timer is not secret, the words are);
+        wrapper, section 5, is not followed on send; the timer is not
+        secret, the words are). Read, it is taken from either side: from
+        inside an OMEMO 2 envelope first, as section 5 has it, else from
+        beside the ciphertext (omemo.tcl EITHER_SIDE, audit H1 2026-10-27);
       * `set_timer` sends the implicit negotiation of section 3.2: a
         message with that element, an origin-id, XEP-0334's <store/> and no
         body, to the contact (type chat) or the room (groupchat); timer='0'
@@ -198,8 +201,9 @@ snit::type tacky_ephemeral {
     variable TimerAt 0
     # chat -> 1 once this session asked whether its domain is a gateway.
     variable AskedGateway {}
-    # Our negotiations still answerable by a bounce: id -> {chat entry},
-    # entry the chat's timer before it (Bounced). The newest 32.
+    # Our negotiations still answerable by a bounce: id -> {chat entry to
+    # sent}, entry the chat's timer before it, to the bare JID it went to,
+    # sent its time in microseconds (Bounced). The newest 32.
     variable Pending {}
 
     constructor args {
@@ -264,7 +268,7 @@ snit::type tacky_ephemeral {
         }]
         set prev [expr {[dict exists $Chats $chat] ? [dict get $Chats $chat]
             : [dict create seconds 0 stamp 0 by "" own 0]}]
-        dict set Pending $id [list $chat $prev]
+        dict set Pending $id [list $chat $prev [jid norm [jid bare $to]] [clock microseconds]]
         if {[dict size $Pending] > 32} { set Pending [dict remove $Pending [lindex [dict keys $Pending] 0]] }
         $client write $stanza
         $self Apply $chat $seconds [clock microseconds] [jid bare [$client cget -jid]] 1
@@ -371,10 +375,25 @@ snit::type tacky_ephemeral {
     # A bounce of a negotiation of ours (message.tcl OnMessage: a type
     # error message naming its id, a gateway refusing a value): the chat's
     # timer goes back to what it was before, told as <TimerChanged> by the
-    # chat, unless a newer message named one meanwhile.
-    method Bounced {chatJid id} {
+    # chat and as a notice, unless a newer message named one meanwhile.
+    # Our id is known to every occupant of a room and to both servers, so
+    # only an error from the address the negotiation went to (the contact's
+    # or the room's bare JID; a room's error comes from the room itself)
+    # and within BOUNCE_WINDOW of the send counts (audit M1 2026-10-27);
+    # any other leaves the entry for the real one.
+    typevariable BOUNCE_WINDOW_US [expr {10 * 60 * 1000000}]
+    method Bounced {chatJid id {from ""}} {
         if {![dict exists $Pending $id]} return
-        lassign [dict get $Pending $id] chat prev
+        lassign [dict get $Pending $id] chat prev to sent
+        # A room's error is the room's own (its bare JID): an occupant's
+        # full JID has the room as its bare one.
+        if {$to eq "" || [catch {list [jid norm [jid bare $from]] [jid resource $from]} f]
+                || [lindex $f 0] ne $to
+                || ([string match {*\?join} $chat] && [lindex $f 1] ne "")} return
+        if {[clock microseconds] - $sent > $BOUNCE_WINDOW_US} {
+            dict unset Pending $id
+            return
+        }
         dict unset Pending $id
         if {![dict exists $Chats $chat] || ![dict get $Chats $chat own]} return
         set from [dict getdef [dict get $Chats $chat] from read]
@@ -384,6 +403,7 @@ snit::type tacky_ephemeral {
         $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             ephemeral chat:$chat $prev]]
         if {$cur != [dict get $prev seconds]} {
+            $self Notice $chat [dict get $prev seconds] [clock microseconds] $to 0
             $client emit ephemeral <TimerChanged> -jid $chat -seconds [dict get $prev seconds] -by $chat
         }
     }

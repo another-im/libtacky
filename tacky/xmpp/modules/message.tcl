@@ -1496,7 +1496,7 @@ snit::type tacky_message {
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
-                if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id} }
+                if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }

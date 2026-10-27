@@ -540,3 +540,53 @@ test ephemeral-a-refused-negotiation-puts-the-timer-back \
         update
         list $mid [tacky ephemeral get_timer -acc $acc -jid 42@tg.example.com] [lindex $::eph_events end]
     } -result {1000 86400 {timer 42@tg.example.com 86400 42@tg.example.com}}
+
+# The final audit of 2026-10-27, M1: our negotiation's id is known to every
+# occupant and both servers, so a bounce counts only from where it went and
+# only for a while; a revert is a notice too.
+proc eph_bounce {id from} {
+    $::_client conn feed [j message -type error -id $id -from $from {
+        j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+}
+
+test ephemeral-a-bounce-from-another-address-changes-nothing \
+    {an error naming our negotiation's id from anyone but the address it went to leaves the timer as set; the real bounce after it still puts it back} \
+    {*}$eph_common -body {
+        eph_from_tg t0 "" 86400
+        set id [tacky ephemeral set_timer -acc $acc -jid 42@tg.example.com -seconds 1000]
+        eph_bounce $id x@evil.example
+        eph_bounce $id 43@tg.example.com/res
+        set mid [tacky ephemeral get_timer -acc $acc -jid 42@tg.example.com]
+        eph_bounce $id 42@tg.example.com/bot
+        list $mid [tacky ephemeral get_timer -acc $acc -jid 42@tg.example.com]
+    } -result {1000 86400}
+
+test ephemeral-a-late-bounce-changes-nothing \
+    {a bounce of our negotiation past the bounce window leaves the timer as set} \
+    {*}$eph_common -body {
+        eph_from_tg t0 "" 86400
+        set id [tacky ephemeral set_timer -acc $acc -jid 42@tg.example.com -seconds 1000]
+        set saved $::tacky_ephemeral::BOUNCE_WINDOW_US
+        set ::tacky_ephemeral::BOUNCE_WINDOW_US -1
+        try {
+            eph_bounce $id 42@tg.example.com
+        } finally {
+            set ::tacky_ephemeral::BOUNCE_WINDOW_US $saved
+        }
+        set a [tacky ephemeral get_timer -acc $acc -jid 42@tg.example.com]
+        eph_bounce $id 42@tg.example.com
+        list $a [tacky ephemeral get_timer -acc $acc -jid 42@tg.example.com]
+    } -result {1000 1000}
+
+test ephemeral-a-rooms-bounce-comes-from-the-room \
+    {a room's negotiation is put back by the room's own error, not by an occupant's, and the revert is a notice} \
+    {*}$eph_common -body {
+        set chat room@muc.example.com?join
+        set id [tacky ephemeral set_timer -acc $acc -jid $chat -seconds 600]
+        eph_bounce $id room@muc.example.com/mallory
+        set a [tacky ephemeral get_timer -acc $acc -jid $chat]
+        eph_bounce $id room@muc.example.com
+        list $a [tacky ephemeral get_timer -acc $acc -jid $chat] [lrange [lindex [eph_notices $chat] end] 0 2]
+    } -result {600 0 {0 room@muc.example.com 0}}
