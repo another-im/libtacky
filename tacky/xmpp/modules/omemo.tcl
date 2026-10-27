@@ -271,6 +271,10 @@ namespace eval ::xmpp::client::omemo {
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
+    # The device ids one list may name; the rest are ignored. A real list
+    # holds a handful (XEP-0384 names no limit); each id is a bundle fetch
+    # and a stored row (the audit of 2026-10-27, M1).
+    variable MAX_LIST_DEVICES 128
     # A device of ours just listed is asked for its bundle again this soon,
     # this many times, doubling: a new device publishes its list before its
     # bundle.
@@ -1133,7 +1137,8 @@ snit::type tacky_omemo {
         $self LoadAccount
         foreach p $::xmpp::client::omemo::PROFILES {
             set node [devicesNode $p]
-            $client pubsub handler $node [mymethod OnDevicelistEvent $p]
+            $client pubsub handler $node -allowed [mymethod DevicelistFrom] \
+                [mymethod OnDevicelistEvent $p]
             $client caps addFeature ${node}+notify
         }
         $client bus subscribe $self <Ready>        [mymethod OnReady]
@@ -1718,6 +1723,24 @@ snit::type tacky_omemo {
         $self ApplyDevicelist $jid $p $devices
     }
 
+    # Whether a device list +notify from $jid (a bare JID, not our own:
+    # pubsub takes those) is taken (the audit of 2026-10-27, M1): from a
+    # roster contact with a subscription or a transport's user (the stranger
+    # rule's own, message.tcl StrangerBlocked), a member of a room of ours,
+    # or a JID whose list we asked for this connection. From anyone else
+    # it is dropped before anything is fetched: a stranger's list would have
+    # us ask its server for a bundle per id from our full JID, and keep a
+    # row per bundle for a JID the user never talked to.
+    method DevicelistFrom {jid} {
+        if {![catch {$client roster subscription -jid $jid} sub] && $sub in {to from both}} { return 1 }
+        if {![catch {$client roster transportUser $jid} tu] && $tu eq "1"} { return 1 }
+        if {[$self RoomPeer $jid]} { return 1 }
+        foreach p $::xmpp::client::omemo::PROFILES {
+            if {[dict exists $Lists [list $jid $p]]} { return 1 }
+        }
+        return 0
+    }
+
     # The device ids of a fetched or pushed list stanza, empty when there is
     # none or it does not parse; $foundVar says whether it held a list at all.
     # A :2 list's labels are kept for the JID, unverified (DeviceLabel checks
@@ -1737,6 +1760,13 @@ snit::type tacky_omemo {
         if {[llength $skipped]} {
             jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
                 ignoring unusable device id(s) ([join $skipped {, }])"
+        }
+        set max $::xmpp::client::omemo::MAX_LIST_DEVICES
+        if {[llength $devices] > $max} {
+            jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
+                [llength $devices] device ids, the first $max taken"
+            set devices [lrange $devices 0 $max-1]
+            set labels [dict filter $labels script {id _} { expr {$id in $devices} }]
         }
         if {[prof $p labels]} {
             dict set Labels [$self SenderOf [xsearch $stanza -get @from]] $labels

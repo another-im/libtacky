@@ -815,6 +815,34 @@ test omemo-muc-no-heal-on-a-rooms-word {an unreadable room message a room says a
         list [lindex [::t::bodies] end] [::t::messagesTo $::t::ROMEO]
     } -result {{[OMEMO] Could not decrypt message} 0}
 
+# A device-list +notify from $jid naming $devs under $p.
+proc ::t::listPush {jid p devs} {
+    j message -from $jid -to $::t::JFULL -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node [::xmpp::client::omemo::devicesNode $p] {
+                j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode $p $devs] }
+            }
+        }
+    }
+}
+
+test omemo-muc-device-list-events-of-members-only {a room member's device-list +notify is taken though the member is no contact; a non-member occupant's is ignored, with nothing fetched from it (the audit of 2026-10-27, M1)} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::device $::t::ROMEO 14
+        ::t::publish $::t::ROMEO $::t::P {11 12 14}
+        ::t::device $::t::MAL 31
+        ::t::publish $::t::MAL $::t::P {31}
+        c conn feed [::t::presence mallory $::t::MAL/x none occ-mal]
+        ::t::settle
+        c conn clear
+        c conn feed [::t::listPush $::t::ROMEO $::t::P {11 12 14}]
+        c conn feed [::t::listPush $::t::MAL $::t::P {31}]
+        ::t::settle
+        list [lsort -integer [c omemo device_list -jid $::t::ROMEO]] [::t::rowOf $::t::ROMEO 14 $::t::H($::t::ROMEO,14)] \
+            [c omemo Row $::t::MAL 31] [::t::fetchedFrom $::t::MAL]
+    } -result {{11 12 14} {real undecided {}} {} 0}
+
 # -- The room's archive -------------------------------------------------------
 
 proc ::t::mamPage {msgs} {

@@ -471,7 +471,11 @@ JID is a member of a room of ours; the device's next key exchange, which it
 repeats until answered, is read under the bundle's key. No heal goes out
 on a room's word to a device we hold no session with. Keys come from the
 JID's own PEP (device list, bundles) and from 1:1 traffic its own server
-delivered.
+delivered. Device-list +notify events are taken only from our account, a
+roster contact (subscription to/from/both, or a transport's user), a member
+of a room of ours or a JID whose list we asked for this connection
+(pubsub `handler -allowed`), and a list names at most MAX_LIST_DEVICES
+(128) ids (M1).
 
 **What OMEMO cannot read here (2026-10-10).** A message not encrypted for
 this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is

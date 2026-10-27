@@ -481,6 +481,9 @@ test omemo-client-device_list-event-reaches-the-module \
     {a PEP device_list notification is routed by the real pubsub module} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
+        # A contact's: a stranger's list is not taken (the audit of
+        # 2026-10-27, M1; test_omemo_strangers.tcl).
+        c roster StoreItem [j item -jid $::test::omemoclient::ROMEO -subscription both]
         set node [::xmpp::client::omemo::devicesNode legacy]
         c conn feed [j message -from $::test::omemoclient::ROMEO \
                            -to $::test::omemoclient::JFULL -type headline {
