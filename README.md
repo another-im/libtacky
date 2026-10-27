@@ -176,6 +176,7 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 | `make test` | every suite that needs no server |
 | `make test-tacky-prosody`, `-ejabberd`, `-mongooseim` | integration suites against a server in a container |
 | `make coverage-all` | the coverage run behind the table above |
+| `make audit` | every `Cargo.lock` against the RustSec advisory database (`audit.toml` is the allow-list); in `make gate` |
 | `make docs` | handbook, README numbers, DOAP file, Rust API docs |
 | `make help` | every target |
 

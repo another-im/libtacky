@@ -4,9 +4,15 @@
 # tree of its own, then the integration suites on Prosody and ejabberd,
 # several rigs of each (tests/servers/sharded.sh).
 #
-#   docker/gate.sh                     the lanes, then the rigs
-#   GATE_RIGS=0 docker/gate.sh         the lanes only
-#   GATE_LANES=0 docker/gate.sh        the rigs only (on the tree as built)
+#   docker/gate.sh                     the audit, the lanes, then the rigs
+#   GATE_RIGS=0 docker/gate.sh         the audit and the lanes only
+#   GATE_LANES=0 docker/gate.sh        the audit and the rigs only (on the tree as built)
+#   GATE_AUDIT=0 docker/gate.sh        without the audit
+#
+# The audit (2026-10-27): `make audit`, every Cargo.lock against the RustSec
+# advisory database, fetched at run time (tools/cargo-audit.sh); a
+# vulnerability advisory, or a database that cannot be fetched, fails the
+# gate. Its log is _build/gate/audit.log.
 #
 # The lanes (until 2026-10-26 one after the other in one tree, each
 # switching the media backend's binding, the archive and dist/ back and
@@ -49,6 +55,19 @@ lane_report() {
   grep -E '^test result: ' "$log" | awk '{p += $4; f += $6} END {printf "rust    %d passed, %d failed\n", p, f}'
   grep -E '^(FAIL|make(\[[0-9]+\])?: \*\*\*)' "$log" | head -n 20
 }
+
+if [ "${GATE_AUDIT:-1}" != 0 ]; then
+  echo ">>> audit: every Cargo.lock against RustSec -> $logs/audit.log"
+  docker/run.sh docker/in-image.sh audit ${vars[@]+"${vars[@]}"} > "$logs/audit.log" 2>&1 < /dev/null
+  audit_rc=$?
+  echo "=== audit: exit $audit_rc"
+  # One line per finding (crate version id, "warning" for the kinds that
+  # only warn), each once, then the script's verdict.
+  awk '/^Crate:/ { c = $2; w = "" } /^Version:/ { v = $2 } /^Warning:/ { w = " (" $2 ", warns)" }
+       /^ID:/ { print "  " c " " v " " $2 w }' "$logs/audit.log" | sort -u
+  grep -E '^audit:' "$logs/audit.log"
+  [ $audit_rc = 0 ] || status=1
+fi
 
 if [ "${GATE_LANES:-1}" != 0 ]; then
   if [ ! -d _build-dc ]; then

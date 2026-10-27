@@ -1,0 +1,11 @@
+# The allow-list of `make audit` (tools/cargo-audit.sh): RustSec advisories
+# the audit lets through. Empty by default. Every entry names the advisory,
+# says why it does not reach libtacky or why it waits, and the day it was
+# let through, so a stale one is easy to find:
+#
+#   ignore = [
+#     { id = "RUSTSEC-2099-0001", reason = "the affected API is never called: ...", date = "2026-10-27" },
+#   ]
+#
+# An entry without an id, a reason or a date fails the audit.
+ignore = []

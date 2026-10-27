@@ -973,8 +973,19 @@ them. Line numbers drift.
   tests behind the RTCMV_TESTING seams (`test_camera_v4l2`,
   `test_receiver_queue`, `test_enc_errors`) run in the coverage build only,
   not in `make test`.
-- **Build.** No `cargo audit` or `cargo deny` in the gate (both need the
-  network). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
+- **Build.** `make audit` (tools/cargo-audit.sh, 2026-10-27) checks every
+  `tacky-*/Cargo.lock` and `tacky-*/fuzz/Cargo.lock` against the RustSec
+  database, fetched into `_build/advisory-db` at each run (`AUDIT_OFFLINE=1`
+  uses that copy); cargo-audit 0.22.2 is pinned in docker/linux.Dockerfile.
+  A vulnerability fails, unmaintained/unsound/yanked warn (yanked needs the
+  cargo home's index cache). docker/gate.sh runs it before the lanes
+  (`GATE_AUDIT=0` leaves it out). An `audit.toml` entry needs id, reason and
+  date. On 2026-10-27 it fails: tacky-core (and its fuzz lock) on rustls
+  0.23.45 (RUSTSEC-2026-0346..0349, fixed 0.23.46), rustls-webpki 0.103.15
+  (-0382, 0.103.16), webpki-roots 1.0.9 (-0381, 1.0.10), time 0.3.45 (-0009,
+  0.3.47), hickory-proto 0.24.4 (-0119, 0.26.1); tacky-crypto and
+  tacky-omemo (and fuzz) on crypto-bigint 0.6.1 (-0387, 0.7.6); tokio 1.53.1
+  unsound (-0386) warns. Bumps wait for the coordinator. libtacky's own C is built with `_FORTIFY_SOURCE=2` and
   `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds
   and the wasm and MinGW targets are not.
 

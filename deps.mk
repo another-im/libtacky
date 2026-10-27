@@ -1511,6 +1511,18 @@ check-api:
 gen-api:
 	@python3 $(TACKY_DIR)/tools/api/api.py gen
 
+## audit: every Cargo.lock of the crates (tacky-*/ and their fuzz/
+##   workspaces) against the RustSec advisory database, fetched afresh into
+##   _build/advisory-db (tools/cargo-audit.sh; cargo-audit pinned in the
+##   build image). A vulnerability fails, unmaintained, unsound and yanked
+##   warn; audit.toml is the allow-list, each entry with a reason and a date.
+##   A database that cannot be fetched fails; AUDIT_OFFLINE=1 uses the cached
+##   one. In the gate (docker/gate.sh), before the lanes
+.PHONY: audit
+audit:
+	@cd $(TACKY_DIR) && tools/cargo-audit.sh \
+	    $$(find tacky-* -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' | sort)
+
 ## stats: README.md's generated sections (tools/stats.py --readme): the
 ##   lines of code by part and the test cases the tree defines, always; the
 ##   coverage section only from a finished run named by STATS_COV (e.g.
