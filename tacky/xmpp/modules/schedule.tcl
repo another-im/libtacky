@@ -72,6 +72,9 @@ snit::type tacky_schedule {
     variable Asking {}
     # "chat oid" -> 1 while its submit is out.
     variable Inflight {}
+    # {chat oid} -> 1 while a <replace/> of this device's (PutChange) is
+    # unanswered: a list read meanwhile shows the item as it was.
+    variable PutPending {}
 
     constructor args {
         $self configurelist $args
@@ -494,7 +497,7 @@ snit::type tacky_schedule {
             -payload [j schedule -ns $NS -at [FormatTimestampISO [expr {max($at, 0)}]] {
                 j forwarded -ns $::tacky_schedule::NS_FWD { j #as-is $msg }
             }] \
-            -command [mymethod OnSubmitted $chatJid $oid $to]
+            -command [mymethod OnSubmitted $chatJid $oid $to [WireKey $msg] $at]
     }
 
     method Resolved2 {chatJid oid s} {
@@ -505,7 +508,13 @@ snit::type tacky_schedule {
         $self Submit $chatJid $oid $s
     }
 
-    method OnSubmitted {chatJid oid to stanza} {
+    # $sentKey and $sentAt: what the iq carried (WireKey of its message, its
+    # time). An edit made while the iq was in flight (Resubmit keeps the
+    # row `submitting`) changed the row under it: the item the scheduler
+    # made holds the old text or time, so the row's is put to it at once
+    # (PutChange), as ListedBy does for a submit whose answer was lost
+    # (the audit of 2026-10-27 N4, after 2026-10-26 #4).
+    method OnSubmitted {chatJid oid to sentKey sentAt stanza} {
         dict unset Inflight [list $chatJid $oid]
         set r [$self Get $chatJid $oid]
         if {$r eq "" || [dict get $r state] ne "submitting"} return
@@ -519,9 +528,14 @@ snit::type tacky_schedule {
             }
             set at [ParseTimestamp [xsearch $el -get @at]]
             if {$at eq ""} { set at [dict get $r at_us] }
+            set wantAt [dict get $r at_us]
+            set edited [expr {$sentKey ne [WireKey [$self StoredStanza $chatJid $oid]]
+                || $sentAt / 1000000 != $wantAt / 1000000}]
+            if {$edited} { set at $wantAt }
             $db eval {UPDATE scheduled_message SET state = 'scheduled', schedule_id = $id,
                       scheduler = $to, at_us = $at, error = '', changed = $now
                       WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
+            if {$edited} { $self PutChange $chatJid $oid }
             $self Changed $chatJid
             return
         }
@@ -739,6 +753,13 @@ snit::type tacky_schedule {
             }
             if {$local ne ""} {
                 lassign $local lchat loid
+                if {[dict exists $PutPending [list $lchat $loid]]} {
+                    # This device's <replace/> of the item is unanswered:
+                    # the list shows the item as it was, not what another
+                    # device made of it.
+                    dict set touched $lchat 1
+                    continue
+                }
                 set lr [$self Get $lchat $loid]
                 set row [dict get $lr msg]
                 if {[dict get $lr state] eq "submitting"} {
@@ -1098,6 +1119,7 @@ snit::type tacky_schedule {
         if {$r eq "" || $m eq ""} return
         set m [dict replace $m ns jabber:client]
         dict set m attrs [dict remove [dict get $m attrs] from]
+        dict set PutPending [list $chat $oid] 1
         $client iq request -type set -to [dict get $r scheduler] \
             -payload [j replace -ns $NS -id [dict get $r schedule_id] \
                 -at [FormatTimestampISO [dict get $r at_us]] {
@@ -1106,7 +1128,19 @@ snit::type tacky_schedule {
     }
 
     method OnPutChange {chat oid answer} {
-        if {[xsearch $answer -get @type] eq "result"} return
+        dict unset PutPending [list $chat $oid]
+        if {[xsearch $answer -get @type] eq "result"} {
+            # The item now holds the row's stanza: a later list's copy of it
+            # is this device's own, not another's change (ListedBy).
+            set r [$self Get $chat $oid]
+            if {$r eq ""} return
+            set db [$self Db]; set acc [$self Acc]
+            set row [dict get $r msg]
+            dict set row _wirekey [WireKey [$self StoredStanza $chat $oid]]
+            $db eval {UPDATE scheduled_message SET msg = $row WHERE account_id = $acc
+                      AND chat_jid = $chat AND origin_id = $oid}
+            return
+        }
         $self Fail $chat $oid [dict get [stanza_error $answer] condition] \
             [ErrorText $answer [stanza_error $answer]]
     }

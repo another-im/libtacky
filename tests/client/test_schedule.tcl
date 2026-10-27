@@ -756,6 +756,20 @@ test schedule-edit-of-a-submit-whose-answer-was-lost-replaces-the-item {an edit 
             [sch_submits] [lmap {k it} $::fs::Items { xsearch [dict get $it msg] body -get body }]
     } -result {{ok {}} {new text} scheduled S1 1 {{new text}}}
 
+test schedule-an-edit-while-the-submit-is-in-flight-reaches-the-scheduler {an edit made while the first submit's answer is still out is put to the item once the answer names it (the item held the old text), and the list read meanwhile does not take the old text back; one submit, one replace (the audit of 2026-10-27 N4, after #4)} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::Hold 1
+        set ts [tacky message send -acc $acc -chat alice@example.com -body "meet at 5" \
+            -at [expr {[clock microseconds] + $hour}]]
+        set a [sch_call edit -chat alice@example.com -timestamp $ts -body "meet at 6"]
+        set ::fs::Hold 0
+        ::fs::serve
+        set row [lindex [sch_list] 0]
+        list $a [dict get $row content body] [dict get $row server_status] [dict get $row schedule_id] \
+            [sch_submits] [dict size $::fs::Items] [lmap {k it} $::fs::Items { xsearch [dict get $it msg] body -get body }]
+    } -result {{ok {}} {meet at 6} scheduled S1 1 1 {{meet at 6}}}
+
 test schedule-a-submit-whose-answer-was-lost-is-not-sent-twice {a submit the scheduler took but whose answer was lost (a transient error) is not submitted again at the next sign-in: the chat's list answers first and its item is the row's by origin-id (#4)} \
     {*}$sch_env -body {
         sch_ready
