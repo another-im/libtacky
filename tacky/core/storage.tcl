@@ -935,6 +935,30 @@ proc ::tacky::core::storage::ProbeKey {db} {
     }
 }
 
+# FTS5's own secure-delete for chat_fts, once per file (the option is kept
+# in chat_fts_config, so its row is the flag). Without it FTS5 records a
+# delete, and the delete half of an update, as a tombstone in a new segment
+# and leaves the old segment with the row's terms, positions and rowid in
+# chat_fts_data until an automerge happens to rewrite it: `secure_delete`
+# zeroes freed pages only, so after a chat was cleared or a message purged
+# its words, lower-cased but in order, stayed readable from the file with
+# the key (audit 2026-10-27 core M1). With it a delete removes the entries
+# from the segments themselves. A file written before it gets one
+# `optimize`, which merges every segment into one and drops what the
+# tombstones cover; the old pages are freed and zeroed (secure_delete is on
+# before Migrate runs). That costs one read and rewrite of the whole index,
+# about the size of the text of every indexed message, once; on a phone with
+# a few hundred thousand messages a few seconds at the first open. Not
+# `rebuild`: that would read every chat_message row back into the index,
+# the OTR and Telegram rows the triggers keep out of it included. Needs
+# SQLite 3.43 (the build image's SQLCipher 4.14 is 3.51.3); an older one
+# refuses the option, which is left as it was rather than failing the open.
+proc ::tacky::core::storage::FtsSecureDelete {db} {
+    if {[$db exists {SELECT 1 FROM chat_fts_config WHERE k = 'secure-delete' AND v = 1}]} return
+    if {[catch {$db eval {INSERT INTO chat_fts (chat_fts, rank) VALUES ('secure-delete', 1)}}]} return
+    $db eval {INSERT INTO chat_fts (chat_fts) VALUES ('optimize')}
+}
+
 # Create the schema in a fresh file, or refuse a file that is not at this
 # schema. The version is written inside the transaction so it lands with the
 # schema it describes. A file at any other version is a store from before
@@ -949,6 +973,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         $db transaction {
             $db eval $SCHEMA_SQL
             $db eval $HISTORY_SQL
+            FtsSecureDelete $db
             $db eval "PRAGMA user_version = $SCHEMA_VERSION"
         }
         return
@@ -1057,6 +1082,7 @@ proc ::tacky::core::storage::Migrate {db path} {
                           DROP TRIGGER IF EXISTS chat_fts_update}
                 $db eval $FTS_TRIGGERS
             }
+            FtsSecureDelete $db
         }
         return
     }
@@ -1126,6 +1152,11 @@ snit::type tacky_store {
             # hash), a retracted message or a forgotten key cannot be read
             # back from a copy of the file.
             $db eval {PRAGMA secure_delete = ON}
+            # And the write-ahead log is cut back to 4 MiB whenever a
+            # checkpoint resets it, so a large purge's frames, which hold
+            # the pages as they were, do not stay in a grown -wal file;
+            # a purge also checkpoints at once (`scrub`).
+            $db eval {PRAGMA journal_size_limit = 4194304}
             ::tacky::core::storage::Migrate $db $path
             # And the write-ahead log starts empty: its frames can hold the
             # earlier contents of pages since rewritten. Another connection
@@ -1164,6 +1195,19 @@ snit::type tacky_store {
     # Whether this store's package carries the codec. What the vault asks
     # before promising an encrypted file.
     method has_codec {} { ::tacky::core::storage::HasCodec [$self db] }
+
+    # Checkpoint the write-ahead log into the file and truncate it, after
+    # something was purged: the frames before a delete hold the pages as
+    # they were, and until now stayed in the -wal for as long as the store
+    # was open, the truncate at open being the only one (audit 2026-10-27
+    # core L1). Best effort, as at open: inside a transaction or a burst
+    # (hold) it cannot run and nothing is done, another connection still
+    # reading keeps the log from truncating. 1 when the log was truncated.
+    method scrub {} {
+        if {$db eq "" || $Burst ne ""} { return 0 }
+        if {[catch {$db eval {PRAGMA wal_checkpoint(TRUNCATE)}} r]} { return 0 }
+        expr {[lindex $r 0] == 0}
+    }
 
     # Stage a copy of this store at `path`: encrypted with a raw key
     # (-rawkey BYTES), with a passphrase (-passphrase TEXT), or plaintext when
