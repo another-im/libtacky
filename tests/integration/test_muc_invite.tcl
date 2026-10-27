@@ -155,7 +155,7 @@ namespace eval ::test::muc_invite_int {
             set rows [dict get [[tacky client $ROMEO] message messagestore get \
                 latest $JULIET] messages]
             set invites [lmap m $rows {
-                set c [dict get $m content]
+                set c [dict getdef $m content {}]
                 if {[dict getdef $c type ""] ne "invite"
                         || [dict getdef $c reason ""] ne $reason} continue
                 dict get $c room

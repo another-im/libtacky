@@ -122,7 +122,7 @@ namespace eval ::test::mtd_int {
     }
 
     # The archive the server hands JULIET with WITH since this case began:
-    # every archived message's body, and how many there were.
+    # every archived message of this query: {body carries-our-namespace}.
     proc archived {acc with} {
         variable START
         set ::test::mtd_int::arch {}
@@ -130,8 +130,13 @@ namespace eval ::test::mtd_int {
         set client [tacky client $acc]
         $client bus subscribe mtdarch <Message> [list apply {{args} {
             set stanza [lindex $args end]
+            # Only this query's results: the client's own archive catch-up
+            # runs beside it and, on a server earlier suites wrote to, hands
+            # over their messages too.
+            if {[xsearch $stanza result -ns urn:xmpp:mam:2 -get @queryid] ne "mtdcheck"} return
             foreach m [xsearch $stanza result -ns urn:xmpp:mam:2 forwarded -ns urn:xmpp:forward:0 message] {
-                lappend ::test::mtd_int::arch [xsearch $m body -get body]
+                lappend ::test::mtd_int::arch [list [xsearch $m body -get body] \
+                    [expr {[xsearch $m * -ns $::test::mtd_int::NS -get tag] ne ""}]]
             }
         }}]
         $client iq request -type set -payload [j query -ns urn:xmpp:mam:2 -queryid mtdcheck {
@@ -211,7 +216,17 @@ namespace eval ::test::mtd_int {
                     incr leaked
                 }
             }
-            list [llength [archived $JULIET $ROMEO]] [llength [archived $ROMEO $JULIET]] $leaked
+            # Counted by what was said here: on a server earlier suites
+            # used, the two accounts' archives hold their talk too. A
+            # message of it is one with its text or its namespace.
+            set ours {{not for the archive} {nor this}}
+            set of {{items ours} {llength [lmap x $items {
+                lassign $x b ns
+                if {$b ni $ours && !$ns} continue
+                set x
+            }]}}
+            list [apply $of [archived $JULIET $ROMEO] $ours] \
+                [apply $of [archived $ROMEO $JULIET] $ours] $leaked
         } -result {0 0 0}
 
     test mtdirect-int-a-message-waits-for-the-device \
