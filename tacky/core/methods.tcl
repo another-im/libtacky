@@ -132,14 +132,16 @@ namespace eval ::tacky::core::wire {
             set_ttl start state
         }
         muc {
-            accept_invite affiliation answer_voice_request cancel_config
-            create_instant create_invite_link decline decline_invite
-            destroy_room direct_invite discover_rooms get_config get_list
-            get_registration get_subject has_voice invite is_joined join
+            accept_invite affiliation answer_voice_request assign_hat
+            assigned_hats cancel_config create_hat create_instant
+            create_invite_link decline decline_invite destroy_hat destroy_room
+            direct_invite discover_rooms get_config get_list get_registration
+            get_subject has_voice hats invite invite_links is_joined join
             join_by_link kick leave members my_affiliation my_nick
             my_occupant_id my_role nick occupant occupants people person pm
             request_voice reserved_nick revoke_invite_link role room_info
             rooms say set_avatar set_config set_registration status subject
+            unassign_hat
         }
         mucsub {
             subscribe subscribe_user subscribed subscribers subscriptions
@@ -194,7 +196,7 @@ namespace eval ::tacky::core::wire {
             trust_certificate untrust_certificate
         }
         spaces {
-            create join leave list
+            add_room create delete join leave list remove_room
         }
         stickers {
             add add_files catalogue create_pack fetch_pack import_pack packs
@@ -467,11 +469,15 @@ namespace eval ::tacky::core::wire {
         muc/accept_invite {acc chat timestamp}
         muc/affiliation {acc affiliation jid target}
         muc/answer_voice_request {acc allow jid nick}
+        muc/assign_hat {acc jid uri user}
+        muc/assigned_hats {acc jid}
         muc/cancel_config {acc jid}
+        muc/create_hat {acc jid title uri}
         muc/create_instant {acc jid}
         muc/create_invite_link {acc jid}
         muc/decline {acc jid to}
         muc/decline_invite {acc chat timestamp}
+        muc/destroy_hat {acc jid uri}
         muc/destroy_room {acc jid}
         muc/direct_invite {acc jid to}
         muc/discover_rooms {acc jid}
@@ -480,7 +486,9 @@ namespace eval ::tacky::core::wire {
         muc/get_registration {acc jid}
         muc/get_subject {acc jid}
         muc/has_voice {acc jid}
+        muc/hats {acc jid}
         muc/invite {acc jid to}
+        muc/invite_links {acc jid}
         muc/is_joined {acc jid}
         muc/join {acc jid nick}
         muc/join_by_link {acc uri}
@@ -509,6 +517,7 @@ namespace eval ::tacky::core::wire {
         muc/set_registration {acc form jid}
         muc/status {acc jid}
         muc/subject {acc body jid}
+        muc/unassign_hat {acc jid uri user}
         mucsub/subscribe {acc jid nick}
         mucsub/subscribe_user {acc jid nick user_jid}
         mucsub/subscribed {acc jid}
@@ -619,10 +628,13 @@ namespace eval ::tacky::core::wire {
         setting/set {key value}
         setting/trust_certificate {host sha256}
         setting/untrust_certificate {host}
+        spaces/add_room {acc jid room}
         spaces/create {acc name}
+        spaces/delete {acc jid}
         spaces/join {acc jid}
         spaces/leave {acc jid}
         spaces/list {acc}
+        spaces/remove_room {acc jid room}
         stickers/add {acc}
         stickers/add_files {acc paths}
         stickers/catalogue {acc}
@@ -760,6 +772,7 @@ namespace eval ::tacky::core::wire {
         mtproto/set_ttl {seconds int}
         muc/accept_invite {timestamp int}
         muc/answer_voice_request {allow bool}
+        muc/create_hat {hue double}
         muc/create_invite_link {expires int reusable bool}
         muc/decline_invite {timestamp int}
         muc/direct_invite {continue bool}
@@ -793,6 +806,7 @@ namespace eval ::tacky::core::wire {
         schedule/send_now {timestamp int}
         search/services {refresh bool}
         search/submit {form dict values dict}
+        spaces/create {private bool}
         stickers/add_files {paths list}
         stickers/catalogue {refresh bool}
         stickers/create_pack {files list_dict}

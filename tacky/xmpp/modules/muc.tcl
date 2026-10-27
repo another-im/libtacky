@@ -3261,11 +3261,14 @@ snit::type tacky_muc {
     # Reserved in the wire API, not implemented (reserved.tcl): each answers
     # "not implemented: muc <method> (XEP-0488; ...)", sends nothing and
     # advertises nothing. What they will do: create_invite_link asks the
-    # room (XEP-0488, urn:xmpp:muc:token-invite:0) for a token that admits
-    # whoever presents it, ?-expires seconds? and ?-reusable 0|1?, and
-    # answers the xmpp: URI carrying it; revoke_invite_link withdraws a
-    # token; join_by_link joins the room such a URI names, presenting the
-    # token, and answers the room's JID.
+    # room (XEP-0488 0.1.0, urn:xmpp:muc-token-invite:0) for a token that
+    # admits whoever presents it, ?-expires seconds? (its `delay`) and
+    # ?-reusable 0|1? (no `counter`, or 1), and answers the xmpp: URI
+    # carrying it (xmpp:room?join;password=TOKEN); revoke_invite_link
+    # withdraws a token; invite_links (since 1.1.6) lists the tokens we may
+    # revoke; join_by_link joins the room such a URI names, presenting the
+    # token as the join's password, and answers the room's JID. The wire
+    # shapes are muctoken.tcl's skeleton (since 1.1.6).
     tackymethod create_invite_link {args} {
         tacky_not_implemented "muc create_invite_link" XEP-0488
     }
@@ -3276,5 +3279,43 @@ snit::type tacky_muc {
 
     tackymethod join_by_link {args} {
         tacky_not_implemented "muc join_by_link" XEP-0488
+    }
+
+    tackymethod invite_links {args} {
+        tacky_not_implemented "muc invite_links" XEP-0488
+    }
+
+    # -- reserved: XEP-0317 Hats (1.1.6) -----------------------------------
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): each answers
+    # "not implemented: muc <method> (XEP-0317; ...)", sends nothing and
+    # advertises nothing. What they will do, each through the room's
+    # XEP-0050 command urn:xmpp:hats:commands:<name> (hats.tcl's skeleton):
+    # hats lists the hats the room has (`list`), assigned_hats who wears
+    # which (`list-assigned`), create_hat makes or updates one (`create`),
+    # destroy_hat removes one from the room and everyone (`destroy`),
+    # assign_hat and unassign_hat put one on a JID or take it off.
+    tackymethod hats {args} {
+        tacky_not_implemented "muc hats" XEP-0317
+    }
+
+    tackymethod assigned_hats {args} {
+        tacky_not_implemented "muc assigned_hats" XEP-0317
+    }
+
+    tackymethod create_hat {args} {
+        tacky_not_implemented "muc create_hat" XEP-0317
+    }
+
+    tackymethod destroy_hat {args} {
+        tacky_not_implemented "muc destroy_hat" XEP-0317
+    }
+
+    tackymethod assign_hat {args} {
+        tacky_not_implemented "muc assign_hat" XEP-0317
+    }
+
+    tackymethod unassign_hat {args} {
+        tacky_not_implemented "muc unassign_hat" XEP-0317
     }
 }

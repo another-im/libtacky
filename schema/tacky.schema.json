@@ -642,6 +642,16 @@
         "mode": {"type": "string", "required": true, "doc": "How the media flows: `mesh` (one session per pair of participants), the only mode."}
       }
     },
+    "Hat": {
+      "doc": "A XEP-0317 hat: a named role beyond MUC's own (a meeting's host, a class's teacher) that a room puts on occupants, shown as a badge. Since 1.1.6, reserved: nothing returns it yet.",
+      "kind": "object",
+      "fields": {
+        "hue": {"type": "double", "doc": "Its colour as a XEP-0392 hue angle, 0 to 360; absent when the room gives none."},
+        "jid": {"type": "jid", "doc": "Who wears it, in muc assigned_hats only."},
+        "title": {"type": "string", "required": true, "doc": "What it is called."},
+        "uri": {"type": "string", "required": true, "doc": "What names the hat in its room."}
+      }
+    },
     "HttpDownloadReply": {
       "doc": "The answer to `http download`.",
       "kind": "object",
@@ -1042,6 +1052,17 @@
         "since": {"type": "string", "doc": "Only the messages since this XEP-0082 date and time, e.g. 2026-09-30T12:00:00Z."}
       }
     },
+    "MucInviteLink": {
+      "doc": "One XEP-0488 token invite to a room (muc invite_links). Since 1.1.6, reserved: nothing returns it yet.",
+      "kind": "object",
+      "fields": {
+        "creator": {"type": "string", "doc": "Who made it, as the room says; absent when it does not."},
+        "expires_in": {"type": "int", "doc": "Seconds it is still accepted for (its `delay`); absent when it has no time limit."},
+        "token": {"type": "string", "required": true, "doc": "The token, what revoke_invite_link takes."},
+        "uri": {"type": "string", "required": true, "doc": "The xmpp: URI carrying it (xmpp:room@service?join;password=TOKEN)."},
+        "uses_left": {"type": "int", "doc": "How many more people it admits (its `counter`); absent when it has no count."}
+      }
+    },
     "MucJoined": {
       "doc": "A room we are now in.",
       "kind": "object",
@@ -1180,6 +1201,7 @@
       "fields": {
         "affiliation": {"type": "string"},
         "caps": {"type": "OccupantCaps", "required": true},
+        "hats": {"type": "list<Hat>", "doc": "The XEP-0317 hats the occupant wears, as their presence says. Since 1.1.6, reserved: never set yet."},
         "jid": {"type": "jid"},
         "nick": {"type": "string", "required": true},
         "occupant_id": {"type": "string", "doc": "Their XEP-0421 occupant id, stable across nick changes; \"\" unless the room vouches for occupant ids (MucRoomInfo.occupant_id)."},
@@ -6741,6 +6763,30 @@
             "requester": {"type": "jid", "required": false, "doc": "The requester's JID, from <VoiceRequest>, when the room named it."}
           }
         },
+        "assign_hat": {
+          "kind": "request",
+          "doc": "Put a XEP-0317 hat on someone in a room (its `assign` command), one hat at a time.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."},
+            "user": {"type": "jid", "required": true, "doc": "The bare JID of the person who wears it."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc assign_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+        },
+        "assigned_hats": {
+          "kind": "request",
+          "doc": "Who wears which XEP-0317 hat in a room (its `list-assigned` command): one Hat per JID and hat, `jid` set.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "list<Hat>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc assigned_hats (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+        },
         "cancel_config": {
           "kind": "request",
           "doc": "Cancel a room configuration in progress. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
@@ -6750,6 +6796,20 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string"
+        },
+        "create_hat": {
+          "kind": "request",
+          "doc": "Make a XEP-0317 hat in a room, or change the title or hue of the one with that URI (its `create` command); the room's admins and owners may.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hue": {"type": "double", "required": false, "doc": "Its colour as a XEP-0392 hue angle, 0 to 360; the room's choice when left out."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "title": {"type": "string", "required": true, "doc": "What the hat is called, shown beside its wearers."},
+            "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc create_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
         },
         "create_instant": {
           "kind": "request",
@@ -6763,7 +6823,7 @@
         },
         "create_invite_link": {
           "kind": "request",
-          "doc": "Make a XEP-0488 token invite to a room: the room hands out a token that admits whoever presents it, and the answer is the xmpp: URI carrying it (xmpp:room@service?join;token=...).",
+          "doc": "Make a XEP-0488 token invite to a room: the room (urn:xmpp:muc-token-invite:0) hands out a token that admits whoever presents it as the join's password, making them a member, and the answer is the xmpp: URI carrying it (xmpp:room@service?join;password=TOKEN), which any client can join by.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6796,6 +6856,18 @@
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The invite message's timestamp."}
           },
           "reply": "string"
+        },
+        "destroy_hat": {
+          "kind": "request",
+          "doc": "Remove a XEP-0317 hat from a room, and so from everyone who wore it (its `destroy` command).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc destroy_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
         },
         "destroy_room": {
           "kind": "request",
@@ -6885,6 +6957,17 @@
           },
           "reply": "bool"
         },
+        "hats": {
+          "kind": "request",
+          "doc": "The XEP-0317 hats a room has (its `list` command): the named roles beyond MUC's own it can put on an occupant.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "list<Hat>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc hats (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+        },
         "invite": {
           "kind": "notify",
           "doc": "Invite a contact to a room (XEP-0045 7.8.2, mediated: a message to the room, which relays it). A refusal is <InviteFailed> (since 1.1.3). Into a members-only room the room itself adds the invitee as a member when an owner or admin invites (ejabberd, Prosody); a host that wants the grant regardless sets `affiliation` member first.",
@@ -6895,6 +6978,17 @@
             "reason": {"type": "string", "required": false, "doc": "A line to go with it."},
             "to": {"type": "jid", "required": true, "doc": "Who to invite."}
           }
+        },
+        "invite_links": {
+          "kind": "request",
+          "doc": "The XEP-0488 token invites to a room that the account may revoke (its own; a moderator's may be everyone's), each with what is left of its limits.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "list<MucInviteLink>",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc invite_links (XEP-0488; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
         },
         "is_joined": {
           "kind": "request",
@@ -6921,7 +7015,7 @@
         },
         "join_by_link": {
           "kind": "request",
-          "doc": "Join the room a XEP-0488 token invite URI names, presenting its token. Answers the room's bare JID once the room has taken us in, as join does.",
+          "doc": "Join the room a XEP-0488 token invite URI names (xmpp:room@service?join;password=TOKEN), presenting its token as the join's password. Answers the room's bare JID once the room has taken us in, as join does.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7193,6 +7287,19 @@
             "body": {"type": "string", "required": true, "doc": "The new subject."},
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."}
           }
+        },
+        "unassign_hat": {
+          "kind": "request",
+          "doc": "Take a XEP-0317 hat off someone in a room (its `unassign` command).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."},
+            "user": {"type": "jid", "required": true, "doc": "The bare JID of the person who wears it."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc unassign_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
         }
       },
       "events": {
@@ -9322,16 +9429,41 @@
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/spaces.tcl"],
       "methods": {
+        "add_room": {
+          "kind": "request",
+          "doc": "Put a room in a space the account may publish to (a XEP-0402 conference item on the space's node).",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The space's JID."},
+            "name": {"type": "string", "required": false, "doc": "The room's name in the space; the room's own when left out."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: spaces add_room (XEP-0503; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+        },
         "create": {
           "kind": "request",
           "doc": "Create a space on the account's server, the account its owner. Answers the space's JID.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "name": {"type": "string", "required": true, "doc": "The space's name."}
+            "name": {"type": "string", "required": true, "doc": "The space's name."},
+            "private": {"type": "bool", "required": false, "doc": "Since 1.1.6: a private space (pubsub access model authorize: its owner lets each member in) rather than a public one anyone may join (open), the default."}
           },
           "reply": "string",
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces create (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "delete": {
+          "kind": "request",
+          "doc": "Delete a space the account owns: its node goes, its rooms are left as they are.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The space's JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: spaces delete (XEP-0503; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
         },
         "join": {
           "kind": "request",
@@ -9364,6 +9496,18 @@
           },
           "reply": "list<Space>",
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces list (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "remove_room": {
+          "kind": "request",
+          "doc": "Take a room out of a space (its item retracted); the room itself is untouched.",
+          "since": "1.1.6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The space's JID."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: spaces remove_room (XEP-0503; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
         }
       },
       "events": {

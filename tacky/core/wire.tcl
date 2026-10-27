@@ -240,7 +240,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         poll        {options list multiple bool closed bool votes {map {list int}} anonymous bool quiz bool close_date int counts {list int} total int results bool my_choices {list int} correct {list int}}
         webxdc_update {serial int}
         styled_block {runs {list styled_run} blocks {list styled_block} depth int fence bool}
-        occupant    {caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}}}
+        occupant    {caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}} hats {list hat}}
+        hat         {hue double}
+        muc_invite_link {expires_in int uses_left int}
         room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool occupants int contacts list form form}
         roster_item {approved bool groups list last_seen int}
         bookmark    {autojoin bool pinned bool}
@@ -330,6 +332,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc/get_registration        form
         muc/room_info           room_info
         muc/members             {list {dict {}}}
+        muc/invite_links        {list muc_invite_link}
+        muc/hats                {list hat}
+        muc/assigned_hats       {list hat}
         roster/get              {list roster_item}
         roster/subscription     string
         roster/preapprove       string
