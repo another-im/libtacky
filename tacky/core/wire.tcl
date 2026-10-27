@@ -611,6 +611,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}
         blocking/<Changed>      {dict {list list}}
+        blocking/<GatewayError> {dict {jids list}}
         ephemeral/<TimerChanged> {dict {seconds int}}
         polls/<Updated>         {dict {poll poll timestamp int}}
         webxdc/<Update>         {dict {serial int}}

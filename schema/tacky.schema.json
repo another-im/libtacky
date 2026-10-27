@@ -2962,7 +2962,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "list<jid>", "required": true, "doc": "The JIDs to block (at least one), each as given: a full JID blocks that resource only, a bare JID the account, a domain the whole domain (XEP-0191 3.1). It used to be stripped to the bare JID."}
           },
-          "reply": "string"
+          "reply": "string",
+          "notes": "Since 1.1.9 the same request also goes to the domain of each JID named when that domain's disco#info has an identity of category gateway and lists urn:xmpp:blocking (a gateway is never told of a block by the account's server): taken from `search services` when the search module found it on the account's domain, else from this session's answer, else asked once (the iq's own timeout), the copy following the answer. Not for the account's own domain or a bare domain. The answer is the account's server's alone; a gateway's refusal is logged and said as blocking <GatewayError>."
         },
         "list": {
           "kind": "request",
@@ -2987,7 +2988,7 @@
             "third_party": {"type": "bool", "required": false, "doc": "Since 1.1.6 (XEP-0377 0.4): the user lets the server forward the report to third parties such as block-list services (<third-party/>). Default 0."}
           },
           "reply": "string",
-          "notes": "Answers `reported` when the <report/> went with the block (the server's disco#info names urn:xmpp:reporting:1, XEP-0377 §2), `blocked` when the server does not read reports and the JID was blocked alone; both once the server took the block (blocking <Changed> follows with the list). A refused block is the error (-onerror), as for `block`. Nothing is advertised: XEP-0377 is a server feature."
+          "notes": "Answers `reported` when the <report/> went with the block (the server's disco#info names urn:xmpp:reporting:1, XEP-0377 §2), `blocked` when the server does not read reports and the JID was blocked alone; both once the server took the block (blocking <Changed> follows with the list). A refused block is the error (-onerror), as for `block`. Nothing is advertised: XEP-0377 is a server feature. Since 1.1.9 the same <block/>, its <report/> in the item, ids passed through as given, also goes to the domain of each JID named when that domain's disco#info has an identity of category gateway and lists urn:xmpp:reporting:1 (a gateway is never told of a block by the account's server): taken from `search services` when the search module found it on the account's domain, else from this session's answer, else asked once (the iq's own timeout), the copy following the answer. Not for the account's own domain or a bare domain. The answer is the account's server's alone; a gateway's refusal is logged and said as blocking <GatewayError>."
         },
         "supported": {
           "kind": "request",
@@ -3007,7 +3008,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "list<jid>", "required": false, "doc": "The JIDs to unblock; none unblocks everyone."}
           },
-          "reply": "string"
+          "reply": "string",
+          "notes": "Since 1.1.9 the same request also goes to the domain of each JID named when that domain's disco#info has an identity of category gateway and lists urn:xmpp:blocking (a gateway is never told of a block by the account's server): taken from `search services` when the search module found it on the account's domain, else from this session's answer, else asked once (the iq's own timeout), the copy following the answer. Not for the account's own domain or a bare domain. The answer is the account's server's alone; a gateway's refusal is logged and said as blocking <GatewayError>. unblock_all sends no copy."
         },
         "unblock_all": {
           "kind": "request",
@@ -3026,6 +3028,17 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "list": {"type": "list<string>"}
+          }
+        },
+        "GatewayError": {
+          "doc": "Since 1.1.9: a gateway refused the copy of a block, unblock or report sent to it (see blocking block). The account's server's answer is unaffected; the refusal is logged too.",
+          "since": "1.1.9",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "error": {"type": "string", "required": true, "doc": "The gateway's text, or the condition."},
+            "gateway": {"type": "jid", "required": true, "doc": "The gateway's domain."},
+            "jids": {"type": "list<string>", "required": true, "doc": "The JIDs the refused request named."},
+            "op": {"type": "string", "required": true, "doc": "`block`, `unblock` or `report`."}
           }
         }
       }

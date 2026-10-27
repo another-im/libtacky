@@ -49,9 +49,28 @@ if 0 {
             -> {reason spam|abuse|URI text T lang L ids {{by B id I} ..}
                 report_origin 0|1 third_party 0|1}, "" when node is no report
 
+    A gateway's copy (since 1.1.9). The account's server keeps the block
+    list and tells nobody else of it, so a gateway (XEP-0100) bridging the
+    blocked JID never learns of a block made here. block, unblock and report
+    therefore also send the same XEP-0191 <block/> or <unblock/> (a report's
+    <report/> in its item, ids passed through as given) to the domain of
+    each JID named, when that domain's disco#info has an identity of
+    category gateway and lists urn:xmpp:blocking (block, unblock) or
+    urn:xmpp:reporting:1 (report). Its disco#info is taken from what the
+    search module found on the account's domain, else from this module's
+    own answers of this session (kept until the stream goes, a refusal or
+    a timeout kept as "no"), else asked once, with the iq's own timeout; the
+    copy goes when it answers. Never for the account's own domain, a bare
+    domain entry (blocking the gateway itself) or unblock_all. The reply to
+    the caller is the account's server's alone; a gateway's refusal is
+    logged and said as blocking <GatewayError>.
+
     Events:
         tacky listen blocking <Changed> -acc $acc $cmd
             Payload: -list $blockedJids (the full, current list)
+        tacky listen blocking <GatewayError> -acc $acc $cmd   (since 1.1.9)
+            Payload: -gateway $domain -op block|unblock|report
+                     -jids {j ...} -error $text
 
     A message the server refuses because we block its addressee
     (urn:xmpp:blocking:errors, 3.5) fails with fail_reason blocked
@@ -149,6 +168,11 @@ snit::type tacky_blocking {
     variable client
     variable BlockedList {}
     variable Supported 0
+    # A gateway's copy: domain -> {gateway 0|1 features {...}} as its
+    # disco#info answered this session; domain -> list of copies waiting
+    # for that answer.
+    variable GwInfo {}
+    variable GwWaiting {}
 
     option -client -readonly yes
 
@@ -168,6 +192,8 @@ snit::type tacky_blocking {
     method OnDisconnect {args} {
         set BlockedList {}
         set Supported 0
+        set GwInfo {}
+        set GwWaiting {}
     }
 
     # Re-checked every connect rather than cached across sessions: this is a
@@ -262,6 +288,7 @@ snit::type tacky_blocking {
                 foreach j_ $jids { j item -jid $j_ }
             }] \
             -command [mymethod OnOperationResult $opts(-command) $opts(-onerror)]
+        $self GatewayCopies block $NS [lmap j_ $jids { j item -ns $NS -jid $j_ }]
     }
 
     # Empty -jid unblocks everyone (XEP-0191 §3.4).
@@ -275,6 +302,7 @@ snit::type tacky_blocking {
                 foreach j_ $jids { j item -jid $j_ }
             }] \
             -command [mymethod OnOperationResult $opts(-command) $opts(-onerror)]
+        $self GatewayCopies unblock $NS [lmap j_ $jids { j item -ns $NS -jid $j_ }]
     }
 
     method unblock_all {args} {
@@ -311,11 +339,12 @@ snit::type tacky_blocking {
         set ids [lrange $ids 0 63]
         set text [string range [string trim $opts(-text)] 0 1999]
         set reported [$client caps serverHas urn:xmpp:reporting:1]
+        set reportItem [reporting::item $target [reporting::node $opts(-reason) \
+            -text $text -ids $ids -by [jid bare $target] \
+            -report_origin [string is true -strict $opts(-report_origin)] \
+            -third_party [string is true -strict $opts(-third_party)]]]
         if {$reported} {
-            set item [reporting::item $target [reporting::node $opts(-reason) \
-                -text $text -ids $ids -by [jid bare $target] \
-                -report_origin [string is true -strict $opts(-report_origin)] \
-                -third_party [string is true -strict $opts(-third_party)]]]
+            set item $reportItem
         } else {
             set item [j item -ns $NS -jid $target]
         }
@@ -327,6 +356,84 @@ snit::type tacky_blocking {
         }} $opts(-command) $answer]}]
         $client iq request -type set -payload $block \
             -command [mymethod OnOperationResult $command $opts(-onerror)]
+        $self GatewayCopies report urn:xmpp:reporting:1 [list $reportItem]
+    }
+
+    # -- a gateway's copy (since 1.1.9) ---------------------------------------
+
+    # The items of a block, unblock or report ($op) sent again to each
+    # gateway they name whose disco#info lists $feature, grouped by domain.
+    method GatewayCopies {op feature items} {
+        set own [$client cget -jid]
+        set ownDomain [expr {$own eq "" ? "" : [jid compared [jid domain $own]]}]
+        set byDomain {}
+        foreach item $items {
+            set j_ [dict get $item attrs jid]
+            if {[catch {jid domain $j_} dom] || [jid username $j_] eq ""} continue
+            set dom [jid compared $dom]
+            if {$dom eq $ownDomain} continue
+            dict lappend byDomain $dom $item
+        }
+        dict for {dom its} $byDomain {
+            $self WithGateway $dom [mymethod SendCopy $op $feature $dom $its]
+        }
+    }
+
+    # Run $then with {gateway 0|1 features {...}} for $dom: what the search
+    # module found on our domain, else this session's answer, else asked.
+    method WithGateway {dom then} {
+        if {[dict exists $GwInfo $dom]} {
+            {*}$then [dict get $GwInfo $dom]
+            return
+        }
+        if {[$client has search]
+                && ![catch {$client search Service $dom} svc] && $svc ne ""} {
+            set gw 0
+            foreach id [dict get $svc identities] {
+                if {[dict get $id category] eq "gateway"} { set gw 1 }
+            }
+            {*}$then [dict create gateway $gw features [dict get $svc features]]
+            return
+        }
+        set first [expr {![dict exists $GwWaiting $dom]}]
+        dict lappend GwWaiting $dom $then
+        if {!$first} return
+        $client iq request -type get -to $dom \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnGatewayInfo $dom]
+    }
+
+    method OnGatewayInfo {dom stanza} {
+        set info [dict create gateway 0 features {}]
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set gw 0
+            foreach c [xsearch $stanza query identity -gather @category] {
+                if {$c eq "gateway"} { set gw 1 }
+            }
+            set info [dict create gateway $gw \
+                features [lsort -unique [xsearch $stanza query feature -gather @var]]]
+        }
+        dict set GwInfo $dom $info
+        set waiting [dict getdef $GwWaiting $dom {}]
+        dict unset GwWaiting $dom
+        foreach then $waiting { {*}$then $info }
+    }
+
+    method SendCopy {op feature dom items info} {
+        if {![dict get $info gateway] || $feature ni [dict get $info features]} return
+        set tag [expr {$op eq "unblock" ? "unblock" : "block"}]
+        set payload [j $tag -ns $NS]
+        dict set payload children $items
+        set jids [lmap it $items { dict get $it attrs jid }]
+        $client iq request -type set -to $dom -payload $payload \
+            -command [mymethod OnCopyResult $op $dom $jids]
+    }
+
+    method OnCopyResult {op dom jids stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set text [$self ErrorText $stanza "the gateway refused it"]
+        jlog warn "blocking: $dom refused the $op of $jids: $text"
+        $client emit blocking <GatewayError> -gateway $dom -op $op -jids $jids -error $text
     }
 
     method OnOperationResult {command onerror stanza} {

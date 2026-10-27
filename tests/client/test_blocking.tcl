@@ -30,6 +30,21 @@ proc last_blocking_disco_iq {} {
     return $found
 }
 
+# The last stanza written to the account's server, leaving out what goes to
+# another domain since 1.1.9 (the disco#info a gateway's copy asks of a
+# blocked JID's domain, and the copy itself).
+proc blk_last {} {
+    foreach st [lreverse [c.conn get_written]] {
+        set to [xsearch $st -get @to]
+        set type [xsearch $st -get @type]
+        if {$to ne "" && $to ne "test.example.com"
+                && (($type eq "get" && [llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]])
+                    || ($type eq "set" && [llength [concat [xsearch $st block] [xsearch $st unblock]]]))} continue
+        return $st
+    }
+    return ""
+}
+
 proc discoinfo_result {id jid features} {
     j iq -type result -id $id -from $jid {
         j query -ns http://jabber.org/protocol/disco#info {
@@ -74,7 +89,7 @@ test blocking-refresh-after-support-confirmed \
         c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
             test.example.com {urn:xmpp:blocking}]
         update idletasks
-        set fetchIq [lindex [c.conn get_written] end]
+        set fetchIq [blk_last]
         c.conn feed [blocklist_result [xsearch $fetchIq -get @id] \
             {alice@example.com bob@example.com}]
         update idletasks
@@ -99,7 +114,7 @@ test blocking-block-sends-item-jids \
     -body {
         c.conn clear
         c blocking block -jid {Alice@Example.com/phone bob@example.com spam.example}
-        set iq [lindex [c.conn get_written] end]
+        set iq [blk_last]
         list [xsearch $iq -get @type] \
             [xsearch $iq block -ns urn:xmpp:blocking item -gather @jid]
     } -result {set {alice@example.com/phone bob@example.com spam.example}}
@@ -124,7 +139,7 @@ test blocking-unblock-empty-means-all \
     -body {
         c.conn clear
         c blocking unblock_all
-        set iq [lindex [c.conn get_written] end]
+        set iq [blk_last]
         list [xsearch $iq -get @type] \
             [llength [xsearch $iq unblock -ns urn:xmpp:blocking item]]
     } -result {set 0}
@@ -138,9 +153,9 @@ test blocking-operation-result-refreshes-list \
         c.conn clear
         c blocking block -jid alice@example.com
         c.conn feed [j iq -type result \
-            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+            -id [xsearch [blk_last] -get @id]]
         update idletasks
-        set fetchIq [lindex [c.conn get_written] end]
+        set fetchIq [blk_last]
         c.conn feed [blocklist_result [xsearch $fetchIq -get @id] \
             {alice@example.com}]
         update idletasks
@@ -157,7 +172,7 @@ test blocking-operation-error-calls-onerror \
             -command {apply {{_} { set ::ok 1 }}} \
             -onerror {apply {{msg} { set ::err $msg }}}
         c.conn feed [j iq -type error \
-            -id [xsearch [lindex [c.conn get_written] end] -get @id] {
+            -id [xsearch [blk_last] -get @id] {
             j error -type auth {
                 j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas
             }
@@ -174,7 +189,7 @@ test blocking-operation-result-answers-a-request \
         c blocking block -jid alice@example.com \
             -command {apply {{args} { set ::got [list called [llength $args]] }}}
         c.conn feed [j iq -type result \
-            -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+            -id [xsearch [blk_last] -get @id]]
         update idletasks
         set ::got
     } -result {called 1}
@@ -193,7 +208,7 @@ test blocking-push-block-acks-and-updates-list \
             }
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] [xsearch $ack -get @id] \
             [c blocking list] [dict get $changed -list]
     } -result {result push1 alice@example.com alice@example.com}
@@ -249,7 +264,7 @@ test blocking-push-from-stranger-rejected \
             }
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] \
             [xsearch $ack error * -get tag] \
             [c blocking list]
@@ -266,7 +281,7 @@ test blocking-push-from-an-idn-own-domain-is-applied \
             }
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] [c blocking list]
     } -result {result alice@example.com}
 
@@ -281,7 +296,7 @@ test blocking-push-invalid-item-rejected \
             }
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] \
             [xsearch $ack error * -get tag] \
             [c blocking list]
@@ -296,7 +311,7 @@ test blocking-list-keeps-full-and-domain-entries \
         c.conn feed [discoinfo_result [xsearch [last_blocking_disco_iq] -get @id] \
             test.example.com {urn:xmpp:blocking}]
         update idletasks
-        set fetchIq [lindex [c.conn get_written] end]
+        set fetchIq [blk_last]
         c.conn feed [blocklist_result [xsearch $fetchIq -get @id] \
             {Spammer@Evil.example/bot a@b@c spamhost}]
         update idletasks
@@ -309,7 +324,7 @@ test blocking-unblock-keeps-a-full-jid \
     -body {
         c.conn clear
         c blocking unblock -jid spammer@evil.example/bot
-        xsearch [lindex [c.conn get_written] end] unblock -ns urn:xmpp:blocking item -gather @jid
+        xsearch [blk_last] unblock -ns urn:xmpp:blocking item -gather @jid
     } -result {spammer@evil.example/bot}
 
 test blocking-push-from-own-other-resource-rejected \
@@ -321,7 +336,7 @@ test blocking-push-from-own-other-resource-rejected \
             j block -ns urn:xmpp:blocking { j item -jid alice@example.com }
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack error * -get tag] [c blocking list]
     } -result {service-unavailable {}}
 
@@ -334,7 +349,7 @@ test blocking-push-unparsable-item-rejected \
             j block -ns urn:xmpp:blocking { j item -jid a@b@c }
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] [xsearch $ack error * -get tag] [c blocking list]
     } -result {error bad-request {}}
 
@@ -353,7 +368,7 @@ test blocking-push-of-another-element-is-bad-request \
             j blocklist -ns urn:xmpp:blocking
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] [xsearch $ack error * -get tag] [c blocking list]
     } -result {error bad-request alice@example.com}
 
@@ -366,7 +381,7 @@ test blocking-push-empty-block-is-bad-request \
             j block -ns urn:xmpp:blocking
         }]
         update idletasks
-        set ack [lindex [c.conn get_written] end]
+        set ack [blk_last]
         list [xsearch $ack -get @type] [xsearch $ack error * -get tag]
     } -result {error bad-request}
 
@@ -426,7 +441,7 @@ proc report_server {features} {
 # The <report/> of the last block written, read back (reporting::parse),
 # with the item's jid; "" for none.
 proc report_last {} {
-    set iq [lindex [c.conn get_written] end]
+    set iq [blk_last]
     set item [lindex [xsearch $iq block -ns urn:xmpp:blocking item] 0]
     set rep [lindex [xsearch $item report -ns urn:xmpp:reporting:1] 0]
     list [xsearch $iq -get @type] [xsearch $item -get @jid] \
@@ -443,7 +458,7 @@ test blocking-report-blocks-with-the-report \
         c blocking report -jid Spam@Example.com -reason spam -text "  buy now  " \
             -ids {s1 s2 s1 ""} -command {apply {{a} { set ::rep_answer $a }}}
         set out [report_last]
-        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        set id [xsearch [blk_last] -get @id]
         c.conn feed [j iq -type result -id $id]
         update idletasks
         lappend out $::rep_answer
@@ -470,7 +485,7 @@ test blocking-report-without-server-support-blocks-alone \
         c blocking report -jid spam@example.com -reason spam -text hi -ids {a} \
             -command {apply {{a} { set ::rep_answer $a }}}
         set out [report_last]
-        c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        c.conn feed [j iq -type result -id [xsearch [blk_last] -get @id]]
         update idletasks
         lappend out $::rep_answer
     } -result {set spam@example.com {} blocked}
@@ -496,7 +511,7 @@ test blocking-report-refused-reaches-onerror \
         c blocking report -jid spam@example.com -reason spam \
             -command {apply {{a} { lappend ::rep_got ok $a }}} \
             -onerror {apply {{m} { lappend ::rep_got err $m }}}
-        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        set id [xsearch [blk_last] -get @id]
         c.conn feed [j iq -type error -id $id {
             j error -type cancel {
                 j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
@@ -521,3 +536,103 @@ test blocking-report-caps-ids-and-text \
         list [llength [dict get $r ids]] [string length [dict get $r text]]
     } -result {64 2000}
 
+
+# --- a gateway's copy (since 1.1.9) ----------------------------------------
+
+# The last stanza written to $to.
+proc gw_to {to} {
+    foreach st [lreverse [c.conn get_written]] {
+        if {[xsearch $st -get @to] eq $to} { return $st }
+    }
+    return ""
+}
+# Answer the disco#info asked of $dom: a gateway identity when $gw, and
+# $features.
+proc gw_disco {dom gw features} {
+    set q [gw_to $dom]
+    c.conn feed [j iq -type result -id [xsearch $q -get @id] -from $dom {
+        j query -ns http://jabber.org/protocol/disco#info {
+            if {$gw} {
+                j identity -category gateway -type telegram -name GW
+            } else {
+                j identity -category server -type im
+            }
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    update idletasks
+}
+
+test blocking-gateway-copy-of-a-block \
+    {blocking a JID of a gateway that lists urn:xmpp:blocking also sends the same <block/> to the gateway's domain once its disco#info says so; the caller's answer follows the account's server alone} \
+    {*}$blocking_ready_common \
+    -body {
+        set ::gw_ok 0
+        c.conn clear
+        c blocking block -jid 123@gw.example.net -command {apply {{_} { set ::gw_ok 1 }}}
+        set ask [gw_to gw.example.net]
+        set out [list [xsearch $ask -get @type] [llength [xsearch $ask query -ns http://jabber.org/protocol/disco#info]]]
+        c.conn feed [j iq -type result -id [xsearch [blk_last] -get @id]]
+        update idletasks
+        lappend out $::gw_ok
+        gw_disco gw.example.net 1 {urn:xmpp:blocking}
+        set copy [gw_to gw.example.net]
+        lappend out [xsearch $copy -get @type] [xsearch $copy block -ns urn:xmpp:blocking item -gather @jid]
+    } -result {get 1 1 set 123@gw.example.net}
+
+test blocking-gateway-copy-of-an-unblock-uses-the-cached-answer \
+    {an unblock after a block sends the gateway its <unblock/> at once, from this session's disco#info answer, with no second ask} \
+    {*}$blocking_ready_common \
+    -body {
+        c blocking block -jid 123@gw.example.net
+        gw_disco gw.example.net 1 {urn:xmpp:blocking}
+        c.conn clear
+        c blocking unblock -jid 123@gw.example.net
+        set copy [gw_to gw.example.net]
+        list [llength [c.conn get_written]] [xsearch $copy unblock -ns urn:xmpp:blocking item -gather @jid]
+    } -result {2 123@gw.example.net}
+
+test blocking-gateway-copy-of-a-report-carries-the-report \
+    {a report to a gateway that lists urn:xmpp:reporting:1 carries the same <report/>, ids passed through as given, by the reported JID} \
+    {*}$blocking_ready_common \
+    -body {
+        c.conn clear
+        c blocking report -jid 123@gw.example.net -reason spam -ids {tg-123-77 m1} -text hi
+        gw_disco gw.example.net 1 {urn:xmpp:blocking urn:xmpp:reporting:1}
+        set copy [gw_to gw.example.net]
+        set item [lindex [xsearch $copy block -ns urn:xmpp:blocking item] 0]
+        reporting::parse [lindex [xsearch $item report -ns urn:xmpp:reporting:1] 0]
+    } -result {reason spam text hi lang {} ids {{by 123@gw.example.net id tg-123-77} {by 123@gw.example.net id m1}} report_origin 0 third_party 0}
+
+test blocking-gateway-copy-needs-the-gateway-and-its-feature \
+    {no copy goes to a domain that is no gateway, nor a report to a gateway that does not list urn:xmpp:reporting:1, nor anything for the account's own domain or a bare domain} \
+    {*}$blocking_ready_common \
+    -body {
+        c.conn clear
+        c blocking block -jid alice@other.example
+        gw_disco other.example 0 {urn:xmpp:blocking}
+        c blocking report -jid 5@gw2.example.net -reason spam
+        gw_disco gw2.example.net 1 {urn:xmpp:blocking}
+        c blocking block -jid {bob@test.example.com gw3.example.net}
+        list [llength [xsearch [gw_to other.example] block]] [llength [xsearch [gw_to gw2.example.net] block]] \
+            [gw_to gw3.example.net] [llength [lsearch -all -glob [lmap s [c.conn get_written] {xsearch $s -get @to}] test.example.com]]
+    } -result {0 0 {} 0}
+
+test blocking-gateway-refusal-is-logged-and-said \
+    {a gateway that refuses its copy is said as blocking <GatewayError> with the gateway, the operation, the JIDs and its text} \
+    {*}$blocking_ready_common \
+    -body {
+        set ::gw_err {}
+        tacky listen blocking <GatewayError> {apply {{ev} { set ::gw_err $ev }}}
+        c blocking block -jid 123@gw.example.net
+        gw_disco gw.example.net 1 {urn:xmpp:blocking}
+        set copy [gw_to gw.example.net]
+        c.conn feed [j iq -type error -id [xsearch $copy -get @id] -from gw.example.net {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "no such chat"
+            }
+        }]
+        update idletasks
+        list [dict get $::gw_err -gateway] [dict get $::gw_err -op] [dict get $::gw_err -jids] [dict get $::gw_err -error]
+    } -result {gw.example.net block 123@gw.example.net {no such chat}}
