@@ -470,11 +470,17 @@ pub(crate) fn dial_remote(
 /// Whether `ip` is an address of the public internet: none of this
 /// device's own ([`is_this_device`]), the private networks (10/8,
 /// 172.16/12, 192.168/16), the shared address space (100.64/10), link-local
-/// (169.254/16, fe80::/10), unique-local (fc00::/7), multicast, the
-/// broadcast address and the reserved 240/4, nor any of those IPv4 ones
-/// IPv4-mapped (::ffff:a.b.c.d) or behind the NAT64 prefix (64:ff9b::/96).
-/// A fetch nobody asked for (a sticker a stranger sent) must not reach the
-/// user's own network.
+/// (169.254/16, fe80::/10), unique-local (fc00::/7) and the old site-local
+/// (fec0::/10), multicast, the broadcast address and the reserved 240/4,
+/// the IETF protocol assignments (192.0.0/24), the benchmarking range
+/// (198.18/15), the 6to4 relay anycast (192.88.99/24), the documentation
+/// ranges (192.0.2/24, 198.51.100/24, 203.0.113/24, 2001:db8::/32), the
+/// discard prefix (100::/64), Teredo (2001::/32) and local-use NAT64
+/// (64:ff9b:1::/48), nor any of those IPv4 ones IPv4-mapped
+/// (::ffff:a.b.c.d), behind the well-known NAT64 prefix (64:ff9b::/96) or
+/// inside a 6to4 address (2002:aabb:ccdd::/48). A fetch nobody asked for
+/// (a sticker a stranger sent) must not reach the user's own network
+/// (audit L2, 2026-10-27, the IANA special-purpose blocks).
 pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
     let v4 = |a: std::net::Ipv4Addr| {
         let o = a.octets();
@@ -485,8 +491,14 @@ pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
             || a.is_multicast()
             || a.is_broadcast()
             || o[0] >= 240
-            || (o[0] == 100 && (o[1] & 0xc0) == 64))
+            || (o[0] == 100 && (o[1] & 0xc0) == 64)
+            || (o[0] == 192 && o[1] == 0 && (o[2] == 0 || o[2] == 2))
+            || (o[0] == 192 && o[1] == 88 && o[2] == 99)
+            || (o[0] == 198 && (o[1] & 0xfe) == 18)
+            || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+            || (o[0] == 203 && o[1] == 0 && o[2] == 113))
     };
+    let pair = |hi: u16, lo: u16| std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
     match ip {
         std::net::IpAddr::V4(a) => v4(a),
         std::net::IpAddr::V6(a) => {
@@ -495,12 +507,20 @@ pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
                 return v4(m);
             }
             if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
-                return v4(std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
+                return v4(pair(s[6], s[7]));
+            }
+            if s[0] == 0x2002 {
+                return v4(pair(s[1], s[2]));
             }
             !(is_this_device(ip)
                 || a.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00
                 || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0
+                || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1)
+                || (s[0] == 0x2001 && s[1] == 0)
+                || (s[0] == 0x2001 && s[1] == 0xdb8)
+                || (s[0] == 0x100 && s[1..4] == [0, 0, 0])
                 || a.to_ipv4().is_some())
         }
     }
