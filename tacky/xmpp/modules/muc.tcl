@@ -3282,7 +3282,7 @@ snit::type tacky_muc {
     }
 
     tackymethod invite_links {args} {
-        tacky_not_implemented "muc invite_links" XEP-0488
+        tacky_not_implemented "muc invite_links" XEP-0488 1.1.6
     }
 
     # -- reserved: XEP-0317 Hats (1.1.6) -----------------------------------
@@ -3296,26 +3296,26 @@ snit::type tacky_muc {
     # destroy_hat removes one from the room and everyone (`destroy`),
     # assign_hat and unassign_hat put one on a JID or take it off.
     tackymethod hats {args} {
-        tacky_not_implemented "muc hats" XEP-0317
+        tacky_not_implemented "muc hats" XEP-0317 1.1.6
     }
 
     tackymethod assigned_hats {args} {
-        tacky_not_implemented "muc assigned_hats" XEP-0317
+        tacky_not_implemented "muc assigned_hats" XEP-0317 1.1.6
     }
 
     tackymethod create_hat {args} {
-        tacky_not_implemented "muc create_hat" XEP-0317
+        tacky_not_implemented "muc create_hat" XEP-0317 1.1.6
     }
 
     tackymethod destroy_hat {args} {
-        tacky_not_implemented "muc destroy_hat" XEP-0317
+        tacky_not_implemented "muc destroy_hat" XEP-0317 1.1.6
     }
 
     tackymethod assign_hat {args} {
-        tacky_not_implemented "muc assign_hat" XEP-0317
+        tacky_not_implemented "muc assign_hat" XEP-0317 1.1.6
     }
 
     tackymethod unassign_hat {args} {
-        tacky_not_implemented "muc unassign_hat" XEP-0317
+        tacky_not_implemented "muc unassign_hat" XEP-0317 1.1.6
     }
 }

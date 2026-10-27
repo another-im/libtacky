@@ -29,8 +29,11 @@ set stubs {
     spaces create         {name Friends private 1}                           XEP-0503
 }
 
+# The release that reserved it: 1.1.6 for every method new there, and
+# 0.9.9-alpha6 for spaces create, reserved then.
 proc reserved_error {module method ref} {
-    return "not implemented: $module $method ($ref; reserved in the API at 0.9.9-alpha6)"
+    set at [expr {"$module $method" eq "spaces create" ? "0.9.9-alpha6" : "1.1.6"}]
+    return "not implemented: $module $method ($ref; reserved in the API at $at)"
 }
 
 proc stub_frame {module method acc wargs token} {

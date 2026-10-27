@@ -269,14 +269,14 @@ snit::type tacky_spaces {
 
     # Since 1.1.6, reserved as the four above.
     tackymethod delete {args} {
-        tacky_not_implemented "spaces delete" XEP-0503
+        tacky_not_implemented "spaces delete" XEP-0503 1.1.6
     }
 
     tackymethod add_room {args} {
-        tacky_not_implemented "spaces add_room" XEP-0503
+        tacky_not_implemented "spaces add_room" XEP-0503 1.1.6
     }
 
     tackymethod remove_room {args} {
-        tacky_not_implemented "spaces remove_room" XEP-0503
+        tacky_not_implemented "spaces remove_room" XEP-0503 1.1.6
     }
 }
