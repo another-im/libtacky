@@ -280,6 +280,21 @@ test pte-unreadable-mutes-go-up-once-the-signer-is-gone {once the device that se
             [llength [pte_logged "chatsync: the mute list on the server was sealed by a device of ours no longer listed (777)*"]]
     } -result {0 1 1 1}
 
+test pte-cleartext-mutes-not-taken-while-the-identity-is-being-made {a fresh install whose OMEMO identity is still being made (its own device lists not answered yet) takes no cleartext mute list either: its first change would seal and sign it for every device (the audit of 2026-10-27 N5, after 2026-10-26 #7)} \
+    {*}$pte_env -body {
+        # The own list fetches go unanswered: no identity yet, one awaited.
+        if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
+        ::drafts_srv mute [::xmpp::client::omemo::devicesNode legacy]
+        ::drafts_srv mute [::xmpp::client::omemo::devicesNode v2]
+        ::drafts_h::up $::_client $acc laptop
+        set pending [$::_client omemo identity_pending]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [j chats -ns $NS_MUTE {
+            j chat -jid bob@example.com -muted 1 -mentions 1
+        }]
+        list $pending [expr {[$::_client omemo handle] eq ""}] [pte_muted bob@example.com] \
+            [llength [pte_logged "chatsync: the mute list on the server was ignored: not sealed, and this device seals"]]
+    } -result {1 1 0 1}
+
 # -- the replay rule (mute list, pins) -------------------------------------
 
 proc pte_pins_xml {jid ids} {

@@ -6044,9 +6044,17 @@ snit::type tacky_message {
             } else {
                 continue
             }
+            # What the node holds for the chat now, resolved or not: a later
+            # publish of ours compares with it (PublishDisplayedAt), so a
+            # point another client set is not left standing for the same
+            # point we published before (the audit of 2026-10-27 N11).
+            dict set MdsPublished $chatJid $sid
             set ts [$self MdsTs $chatJid $sid]
             if {$ts ne ""} {
-                dict unset MdsPending $chatJid
+                # A pending item of another id stays: it may be the newer
+                # one, landing later, and AdvanceOwnRead moves forward only
+                # (the audit of 2026-10-27 N10).
+                if {[dict getdef $MdsPending $chatJid ""] eq $sid} { dict unset MdsPending $chatJid }
                 $self AdvanceOwnRead $chatJid $ts
             } else {
                 dict set MdsPending $chatJid $sid
@@ -8163,13 +8171,21 @@ snit::type tacky_message {
         # place (a live location's move), a card, a die (a gateway's roll),
         # a poll (its close, a gateway's results), spans; each replaces the
         # row's. A live move or a poll's new tally keeps no revision.
+        # ... and only where the words are the content's own rendering (a
+        # geo: URI for a place, the poll's fallback, marked whole or under
+        # its mark): a correction that rewrites the text beside the same
+        # poll or place is a revision of what was said (the audit of
+        # 2026-10-27 N6, after 2026-10-26 #13).
         set columns {}
         set norevision 0
         if {[llength [xsearch $plainNode geoloc -ns http://jabber.org/protocol/geoloc]]} {
             set loc [ParseLocation $plainNode $body]
             if {$loc ne ""} {
                 dict set columns location $loc
-                if {[dict exists $loc live_until]} { set norevision 1 }
+                if {[dict exists $loc live_until] && ($body eq [LocationBody $loc]
+                        || [regexp {^geo:[-+0-9.]+,[-+0-9.]+(;[^\s]*)?$} [string trim $body]])} {
+                    set norevision 1
+                }
             }
         }
         set card [content::parse_contact $plainNode]
@@ -8180,7 +8196,9 @@ snit::type tacky_message {
             set poll [$client polls ParsePoll $plainNode]
             if {$poll ne ""} {
                 dict set columns poll $poll
-                set norevision 1
+                if {[WholeFallbackFor $plainNode urn:tacky:poll:0] || [string match "📊 *" $body]} {
+                    set norevision 1
+                }
             }
         }
         if {[llength [xsearch $plainNode spans -ns urn:tacky:spans:0]]
@@ -10110,6 +10128,20 @@ proc ServiceCall {service} {
 
 # The body of a location share: its geo: URI, after "Name, Address" on a
 # line of its own when the place has a name (content-spec.md §1.1).
+# Whether $node marks its whole body as the fallback for $ns (XEP-0428: a
+# <fallback for=$ns/> with no <body start end/> range under it).
+proc WholeFallbackFor {node ns} {
+    foreach fb [xsearch $node fallback -ns urn:xmpp:fallback:0] {
+        if {[xsearch $fb -get @for] ne $ns} continue
+        set ranged 0
+        foreach b [xsearch $fb body] {
+            if {[xsearch $b -get @start] ne "" || [xsearch $b -get @end] ne ""} { set ranged 1 }
+        }
+        if {!$ranged} { return 1 }
+    }
+    return 0
+}
+
 proc LocationBody {loc} {
     set words [lsearch -all -inline -not -exact \
         [list [dict getdef $loc description ""] [dict getdef $loc text ""]] ""]

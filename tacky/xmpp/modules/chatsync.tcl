@@ -705,9 +705,14 @@ snit::type tacky_chatsync {
     }
 
     # Whether this device has an OMEMO identity to seal and check with.
+    # ... or will seal: a fresh install whose OMEMO identity is still being
+    # made (its own lists not answered yet) takes no cleartext list either,
+    # since its first change would seal and sign it for every device (the
+    # audit of 2026-10-27 N5, after 2026-10-26 #7).
     method Sealing {} {
         if {[catch {$client omemo handle} h]} { return 0 }
-        expr {$h ne ""}
+        if {$h ne ""} { return 1 }
+        expr {![catch {$client omemo identity_pending} p] && $p}
     }
 
     # The stamp of $node's list here, 0 for none; and setting it, kept in

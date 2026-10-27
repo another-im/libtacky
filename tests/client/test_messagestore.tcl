@@ -1596,6 +1596,35 @@ test messagestore-orphan-reactions-are-capped {orphan reactions past the per-sen
         }
     } -result {sid1 o4 o5 e2 e3 e4}
 
+test messagestore-room-votes-naming-an-origin-id-are-orphans {in a room a poll is named by its server_id alone, so votes naming a stored message's origin-id or own_id there are orphans and capped like any other; in a 1:1 chat they are not (the audit of 2026-10-27 N7)} \
+    {*}$ms_common \
+    -body {
+        set saved [list $::tacky_messagestore::MaxOrphanVotesPerVoter $::tacky_messagestore::MaxOrphanVotes]
+        set ::tacky_messagestore::MaxOrphanVotesPerVoter 3
+        set ::tacky_messagestore::MaxOrphanVotes 50
+        try {
+            set room room@muc.example.com?join
+            ms_batch [list [ms_msg timestamp 5000 chat_jid $room from_jid $room/alice origin_id oid1 server_id sid1] \
+                           [ms_msg timestamp 6000 chat_jid $room from_jid $room/alice origin_id oid2 server_id sid2] \
+                           [ms_msg timestamp 5000 origin_id oid1 server_id sid1]]
+            # mallory's votes in the room name two stored messages' origin-ids
+            # and three made-up ids: all five are orphans there, capped at 3
+            # a voter, oldest first (the two real ids).
+            store applyVote $room oid1 mallory@x 0 0 200 "" ""
+            store applyVote $room oid2 mallory@x 0 0 201 "" ""
+            foreach id {f3 f4 f5} { store applyVote $room $id mallory@x 0 0 [incr t 300] "" "" }
+            set roomVotes [[ms_store db] eval {SELECT poll_id FROM poll_vote WHERE chat_jid=$room AND voter='mallory@x' ORDER BY ts}]
+            # In a 1:1 chat a vote naming the origin-id is the poll's.
+            for {set i 1} {$i <= 5} {incr i} {
+                store applyVote alice@example.com oid1 mallory@x 0 0 [expr {300 + $i}] "" ""
+            }
+            set chatVotes [[ms_store db] eval {SELECT count(*) FROM poll_vote WHERE chat_jid='alice@example.com' AND voter='mallory@x'}]
+            list $roomVotes $chatVotes
+        } finally {
+            lassign $saved ::tacky_messagestore::MaxOrphanVotesPerVoter ::tacky_messagestore::MaxOrphanVotes
+        }
+    } -result {{f3 f4 f5} 1}
+
 test messagestore-reaction-mine-flag {our own reaction marks the emoji as mine} \
     {*}$ms_common \
     -body {

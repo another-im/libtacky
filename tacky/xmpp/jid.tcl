@@ -107,10 +107,22 @@ proc ::jid::Parse {jid} {
     Memo Parsed $jid $v
 }
 
+# Whether $s is longer than any JID can be: MEMO_KEY_MAX bytes of UTF-8
+# (RFC 7622 bounds bytes, not characters: a string of 4-byte characters
+# under the character count would still hold four times the bytes; the
+# audit of 2026-10-27 N9). Characters first, the cheap bound, and the
+# bytes only for a string that could still be over.
+proc ::jid::TooLong {s} {
+    variable MEMO_KEY_MAX
+    set n [string length $s]
+    if {$n > $MEMO_KEY_MAX} { return 1 }
+    if {$n * 4 <= $MEMO_KEY_MAX} { return 0 }
+    expr {[string length [encoding convertto utf-8 $s]] > $MEMO_KEY_MAX}
+}
+
 # Remember $value under $key in the memo array $arr; returns $value.
 proc ::jid::Memo {arr key value} {
-    variable MEMO_KEY_MAX
-    if {[string length $key] > $MEMO_KEY_MAX} { return $value }
+    if {[TooLong $key]} { return $value }
     variable MemoN
     variable MEMO_MAX
     if {[incr MemoN] > $MEMO_MAX} {
@@ -369,7 +381,7 @@ proc jid {cmd args} {
         valid {lassign $args jid
             if {[info exists ::jid::Valid($jid)]} { return $::jid::Valid($jid) }
             # Longer than any JID: no parse, nothing kept.
-            if {[string length $jid] > $::jid::MEMO_KEY_MAX} { return 0 }
+            if {[::jid::TooLong $jid]} { return 0 }
             set p [::jid::Parse $jid]
             if {$p eq ""} {
                 return [::jid::Memo Valid $jid 0]

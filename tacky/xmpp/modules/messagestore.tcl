@@ -1245,17 +1245,22 @@ snit::type tacky_messagestore {
 
     # The rowids of the votes in a chat (one voter's, when $voter is given)
     # whose poll id names no stored message, the newest first.
+    # In a room a poll is named by its server_id alone (RefTargetTs: an
+    # origin-id is its sender's to choose), so a vote naming a message's
+    # origin-id or own_id there is an orphan here too, else it escapes the
+    # cap (the audit of 2026-10-27 N7).
     proc OrphanVotes {db account chatJid {voter ""}} {
         set byVoter [expr {$voter ne ""}]
+        set room [string match {*\?join} $chatJid]
         $db eval {SELECT rowid FROM poll_vote v
             WHERE account_id=$account AND chat_jid=$chatJid
               AND (NOT $byVoter OR voter=$voter)
               AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
                     AND m.chat_jid=$chatJid AND m.server_id=v.poll_id)
-              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.origin_id=v.poll_id)
-              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.own_id=v.poll_id)
+              AND ($room OR NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.origin_id=v.poll_id))
+              AND ($room OR NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.own_id=v.poll_id))
             ORDER BY ts DESC}
     }
     proc CapOrphanVotes {db account chatJid voter perVoter perChat} {

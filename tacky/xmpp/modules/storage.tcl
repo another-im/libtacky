@@ -860,16 +860,25 @@ snit::type tacky_storage {
     # the archives for good. It is skipped with a warning: the unlock itself
     # opened the main tier with another secret and stands.
     method HealMainSlots {verified passphrase pin device mainKey mainDeviceKey} {
-        set slots [dict get [$self MainKeyringInfo] slots]
+        set mi [$self MainKeyringInfo]
+        set slots [dict get $mi slots]
+        # A main PIN slot an older version wrote unbound (set_pin or split
+        # -pin without -mainDeviceKey, before the audit of 2026-10-26 #11
+        # refused them) opens data.keys by six digits alone: an unlock that
+        # carries the PIN and K2 rewrites it bound (the audit of 2026-10-27 N8).
+        set unboundPin [expr {"pin" in $slots && "pin" ni [dict get $mi hardware]}]
         set add {}
         if {$passphrase ne "" && "passphrase" ni $slots
                 && [$self AcceptedByCallKeyring $verified passphrase $passphrase ""]} {
             lappend add [SecretDict passphrase $passphrase]
         }
-        if {$pin ne "" && $mainDeviceKey ne "" && "pin" ni $slots} {
+        if {$pin ne "" && $mainDeviceKey ne "" && ("pin" ni $slots || $unboundPin)} {
             if {[$self IsCallKey $mainDeviceKey $device]} {
                 catch {jlog warn "storage: not binding the main keyring's pin slot to the key that opens the call tier"}
             } elseif {[$self AcceptedByCallKeyring $verified pin $pin $device]} {
+                if {$unboundPin} {
+                    catch {jlog warn "storage: the main keyring's pin slot was not bound to the main device key; bound now"}
+                }
                 lappend add [SecretDict pin $pin $mainDeviceKey]
             }
         }

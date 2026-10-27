@@ -948,6 +948,9 @@ snit::type tacky_omemo {
     # This module once there is an identity, "" before: what chatsync signs
     # and checks with as this device.
     method handle {} { expr {$Keys eq "" ? "" : $self} }
+    # Whether this device's identity is still being made (its own lists
+    # awaited, AwaitOwnListsForNewDevice): no handle yet, one soon.
+    method identity_pending {} { expr {$Keys eq "" && $HaveExtension && $AwaitingNewDevice} }
 
     # {jid profile} -> devices, as last applied. A key present is a list
     # known, an empty one included (no node, or a settled refusal).

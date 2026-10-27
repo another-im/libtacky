@@ -9627,6 +9627,35 @@ test message-mds-item-without-by-is-the-room-s-or-the-account-s \
             [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
     } -result {5300000 5400000}
 
+test message-mds-older-item-leaves-a-newer-pending-one {an item naming a message here does not drop a pending item for a message not here yet: the pending one may be the newer, and moves the read point when its message lands (the audit of 2026-10-27 N10)} \
+    {*}$msg_emit_common \
+    -body {
+        $::_client conn feed [j message -type chat -id l5 -from alice@example.com/phone {
+            j body -body five
+            j stanza-id -ns urn:xmpp:sid:0 -id live5 -by $acc
+        }]
+        msg_mds_event alice@example.com $acc live9
+        msg_mds_event alice@example.com $acc live5
+        set atFive [expr {[dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] == [dict get [msg_row {server_id live5}] timestamp]}]
+        $::_client conn feed [j message -type chat -id l9 -from alice@example.com/phone {
+            j body -body nine
+            j stanza-id -ns urn:xmpp:sid:0 -id live9 -by $acc
+        }]
+        list $atFive [expr {[dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] == [dict get [msg_row {server_id live9}] timestamp]}] \
+            [$::_client message messagestore unreadCount alice@example.com]
+    } -result {1 1 0}
+
+test message-mds-point-another-client-set-is-published-over {a read point we published is published again after another client of ours set an older one on the node, so the node does not keep the older point (the audit of 2026-10-27 N11)} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        set first [llength [mds_publishes]]
+        msg_mds_event alice@example.com $acc sid0
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        list $first [llength [mds_publishes]]
+    } -result {1 2}
+
 test message-mds-same-item-not-published-twice \
     {a read point already published is not published again; a refused one is, at the next read} \
     {*}$msg_common \

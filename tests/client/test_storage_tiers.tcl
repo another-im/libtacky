@@ -346,6 +346,30 @@ test storage-tiers-set-pin-without-the-main-device-key-is-refused-on-a-split-sto
                 [dict create kind pin_device secret 1234 device $tierstest_k2]] dek] ne ""}]
     } -result {1 {a split store needs -mainDeviceKey for its main PIN slot} 1 1 1 1}
 
+test storage-tiers-an-unbound-main-pin-slot-is-rebound-at-unlock \
+    {a main PIN slot an older version wrote without the main device key (set_pin or split -pin before 2026-10-26 #11) opens data.keys by six digits alone; an unlock carrying the PIN and K2 rewrites it bound, logged (the audit of 2026-10-27 N8)} \
+    -setup {
+        tierstest_stub_tacky
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_create $cfg $data $cache
+        t storage encrypt -pin 1234
+        tierstest_populate ::t $data
+        t storage set_pin -pin 1234 -deviceKey $tierstest_k1
+        t storage split -pin 1234 -deviceKey $tierstest_k1 -mainKey $tierstest_k2 \
+            -mainDeviceKey $tierstest_k2
+    } {*}$tierstest_common -body {
+        set mainKeys [file join $cfg data.keys]
+        # As 1.0.4..1.1.3 wrote it: the PIN slot unbound, replacing the bound one.
+        ::tacky::core::keyring::set_slot $mainKeys [dict create kind pin secret 1234] [t storage rawkey]
+        set unbound [expr {![catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin secret 1234]}]}]
+        t storage lock
+        t storage unlock -pin 1234 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k2
+        list $unbound [t storage state] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin secret 1234]}] \
+            [expr {[dict get [::tacky::core::keyring::unwrap $mainKeys \
+                [dict create kind pin_device secret 1234 device $tierstest_k2]] dek] ne ""}]
+    } -result {1 unlocked 1 1}
+
 test storage-tiers-a-wrong-main-secret-leaves-the-store-in-call \
     {a wrong main-tier secret fails the unlock in the usual words with the call tier open; from call, a request without one is refused} \
     -setup {

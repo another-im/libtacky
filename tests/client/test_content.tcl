@@ -419,8 +419,30 @@ test content-correction-to-a-poll-or-live-place-keeps-a-revision \
             j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y }
         }]
         set c [dict getdef [ct_last bob@example.com] has_history 0]
-        list $a $b $c
-    } -result {1 1 1}
+        # The same poll with a new tally and the fallback marked whole keeps
+        # none; the same poll beside words that are not its fallback is a
+        # rewrite of what was said and keeps one (the audit of 2026-10-27 N6).
+        $::_client conn feed [j message -type chat -id P3 -from bob@example.com/pc {
+            j body -body "📊 Q2"
+            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y }
+        }]
+        $::_client conn feed [j message -type chat -id P5 -from bob@example.com/pc {
+            j body -body "Q2 tally: 1"
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:poll:0
+            j replace -ns urn:xmpp:message-correct:0 -id P3
+            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y
+                j results -total 1 { j option -id 0 -voters 1 } }
+        }]
+        set d [dict getdef [ct_last bob@example.com] has_history 0]
+        $::_client conn feed [j message -type chat -id P4 -from bob@example.com/pc {
+            j body -body "I owe you nothing"
+            j replace -ns urn:xmpp:message-correct:0 -id P3
+            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y
+                j results -total 2 { j option -id 0 -voters 2 } }
+        }]
+        set e [dict getdef [ct_last bob@example.com] has_history 0]
+        list $a $b $c $d $e
+    } -result {1 1 1 0 1}
 
 test content-geoloc-venue-fields \
     {geoloc_parse keeps a venue's description, address parts and an http(s) page} \
