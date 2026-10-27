@@ -7454,7 +7454,7 @@
             "key_hash": {"type": "base64", "required": true, "doc": "The original key's 36-byte hash; empty before the key."},
             "layer": {"type": "int", "required": true, "doc": "The layer written to the peer; 0 before the key."},
             "owner": {"type": "string", "required": true, "doc": "The resource of the device that owns the chat."},
-            "reason": {"type": "string", "required": true, "doc": "On `ended`: `peer` (the peer's app discarded it), `owner` (we did), `gateway` (the gateway no longer has it), `queue` (the gateway's limit for a device away too long), `key` (the key exchange failed), `lost` (a direct chat's peer device no longer has it, since 1.1.5), or an abort's `seq`, `layer`, `gap`, `resend`, `dh`, `fingerprint`; empty otherwise."},
+            "reason": {"type": "string", "required": true, "doc": "On `ended`: `peer` (the peer's app discarded it), `owner` (we did), `gateway` (the gateway no longer has it), `queue` (the gateway's limit for a device away too long), `key` (the key exchange failed), `lost` (a direct chat's peer device no longer has it, since 1.1.5), or an abort's `seq`, `gap`, `resend`, `dh`, `fingerprint`; empty otherwise."},
             "state": {"type": "MtprotoChatState", "required": true, "doc": "Where the chat stands."},
             "ttl": {"type": "int", "required": true, "doc": "The self-destruct timer in seconds, 0 for none."},
             "verified": {"type": "bool", "required": true, "doc": "Since 1.1.5. The user marked the key compared (`mtproto verify`)."}

@@ -49,7 +49,7 @@
 #                      random_bytes (a message that did not parse, or an
 #                      envelope with fewer than 15 random bytes, still
 #                      uses its seq number: parse, random_bytes)
-#                      ended; abort: seq layer gap resend dh fingerprint
+#                      ended; abort: seq gap resend dh fingerprint
 #          An abort leaves the state `ended`; the caller discards the chat.
 #   ::tacky::xmpp::mtproto::tick STATE NOW
 #       -> {state items}: the gap timer (120 s, then abort), our layer's
@@ -107,7 +107,12 @@
 #     rises); the peer's is 46 until it says; the layer written is
 #     min(ours, max(46, peer's)) and below 73 the layer-46 shapes are sent
 #     (decryptedMessage46, a document's int size, the old video attribute).
-#     A peer announcing below 73 aborts (`layer`).
+#     A NotifyLayer only ever raises the peer's layer (as TDLib's and
+#     Telegram for Android's do), never aborts: Telegram for iOS and macOS
+#     (TelegramCore, ManagedSecretChatOutgoingOperations.swift) announce 46
+#     as their first message after accepting and 144 only once they have
+#     read ours, so refusing a low announcement killed every chat with them
+#     at its first message (2026-10-27). Below 46 the floor holds.
 #   - Sequence numbers: the creator sends out_seq_no 1, 3, 5 and in_seq_no
 #     0, 2, 4; the other 0, 2, 4 and 1, 3, 5. A wrong parity, an in_seq_no
 #     that falls or passes what we sent, aborts (`seq`). A message past the
@@ -145,7 +150,6 @@ package provide tacky::xmpp::mtproto 0.1
 
 namespace eval ::tacky::xmpp::mtproto {
     variable LAYER 144
-    variable LAYER_MIN 73
     variable LAYER_START 46
     variable OUTBOX_MAX 128
     variable HELD_MAX 64
@@ -1300,7 +1304,6 @@ proc ::tacky::xmpp::mtproto::RandomIdOf {env} {
 # One envelope in its turn: the counters, then what it says. Appends items.
 proc ::tacky::xmpp::mtproto::Process {st env done now itemsVar} {
     variable SEEN_MAX
-    variable LAYER_MIN
     upvar 1 $itemsVar items
     set out [dict get $env out_seq_no]
     set in [dict get $env in_seq_no]
@@ -1335,12 +1338,7 @@ proc ::tacky::xmpp::mtproto::Process {st env done now itemsVar} {
         decryptedMessageActionNotifyLayer {
             dict set item internal 1
             set layer [dict get $a layer]
-            if {$layer < $LAYER_MIN} {
-                lappend items $item
-                Abort st items layer
-                return $st
-            }
-            if {$layer > [dict get $st layer_peer]} {
+            if {[string is entier -strict $layer] && $layer > [dict get $st layer_peer]} {
                 dict set st layer_peer $layer
             }
             # Ours answers the peer's once, when it was never told (the
