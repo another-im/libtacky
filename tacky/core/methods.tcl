@@ -153,8 +153,8 @@ namespace eval ::tacky::core::wire {
             join_by_link kick leave members my_affiliation my_nick
             my_occupant_id my_role nick occupant occupants people person pm
             request_voice reserved_nick revoke_invite_link role room_info
-            rooms say set_avatar set_config set_registration status subject
-            unassign_hat
+            rooms say search set_avatar set_config set_registration status
+            subject unassign_hat
         }
         mucsub {
             subscribe subscribe_user subscribed subscribers subscriptions
@@ -561,6 +561,7 @@ namespace eval ::tacky::core::wire {
         muc/room_info {acc jid}
         muc/rooms {acc}
         muc/say {acc body jid}
+        muc/search {acc jid text}
         muc/set_avatar {acc jid}
         muc/set_config {acc form jid}
         muc/set_registration {acc form jid}

@@ -4027,6 +4027,100 @@ test muc-members-all-refused-is-an-error {when the room refuses all three lists,
         set ::got
     } -result {error {You do not have permission to do that}}
 
+# -- XEP-0055 search at a room: members without presence (a gateway's group) --
+
+# Answers the last search iq written to $room: a get with the form script
+# FORM, a set with the rows script ROWS (each `j item` already made).
+proc muc_search_answer {room script} {
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room
+                && [xsearch $st query -ns jabber:iq:search] ne ""} { set q $st }
+    }
+    c.conn clear
+    c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns jabber:iq:search $script
+    }]
+    return $q
+}
+
+test muc-search-finds-members-by-the-rooms-form \
+    {search asks the room's search form, puts the text in its search field and answers the rows as {nick jid affiliation}, the jid made bare, a row naming nobody left out} \
+    {*}$muc_common \
+    -body {
+        set ::got unset
+        c.conn clear
+        c muc search -jid Room@Muc.Example.com -text " ali " -command [list apply {{r} { set ::got $r }}]
+        set get [muc_search_answer room@muc.example.com {
+            j x -ns jabber:x:data -type form {
+                j field -var FORM_TYPE -type hidden { j value -body jabber:iq:search }
+                j field -var search -type text-single -label "Name or username"
+            }
+        }]
+        set set_ [muc_search_answer room@muc.example.com {
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body jabber:iq:search }
+                j reported {
+                    j field -var nick -type text-single
+                    j field -var jid -type jid-single
+                    j field -var affiliation -type text-single
+                }
+                j item {
+                    j field -var nick { j value -body "Alice A" }
+                    j field -var jid { j value -body 111@Telegram.Example.com/x }
+                    j field -var affiliation { j value -body admin }
+                }
+                j item {
+                    j field -var nick { j value -body Alina }
+                    j field -var affiliation { j value -body member }
+                }
+                j item { j field -var affiliation { j value -body member } }
+            }
+        }]
+        list [xsearch $get -get @type] [xsearch $set_ -get @type] \
+            [xsearch $set_ query x field @var search value -get body] $::got
+    } -result {get set ali {{nick {Alice A} jid 111@telegram.example.com affiliation admin} {nick Alina jid {} affiliation member}}}
+
+test muc-search-a-legacy-form-takes-the-nick \
+    {a room answering the legacy XEP-0055 fields gets the text as <nick/>} \
+    {*}$muc_common \
+    -body {
+        set ::got unset
+        c.conn clear
+        c muc search -jid room@muc.example.com -text bob -command [list apply {{r} { set ::got $r }}]
+        muc_search_answer room@muc.example.com { j first; j nick }
+        set set_ [muc_search_answer room@muc.example.com {
+            j item -jid bob@example.com { j nick -body Bob }
+        }]
+        list [xsearch $set_ query nick -get body] [xsearch $set_ query first -get body] $::got
+    } -result {bob {} {{nick Bob jid bob@example.com affiliation {}}}}
+
+test muc-search-a-room-without-search-is-an-error \
+    {a room that refuses the form, or offers no text field, fails the search; an empty text is refused at once} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c.conn clear
+        c muc search -jid room@muc.example.com -text bob \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got $e }}]
+        set q [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $q -get @id] {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn clear
+        c muc search -jid room@muc.example.com -text bob \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got $e }}]
+        muc_search_answer room@muc.example.com {
+            j x -ns jabber:x:data -type form {
+                j field -var FORM_TYPE -type hidden { j value -body jabber:iq:search }
+                j field -var adult -type boolean
+            }
+        }
+        lappend ::got [catch {c muc search -jid room@muc.example.com -text "  "} e] $e
+    } -result {{The directory did not answer (service-unavailable)} {The room offers no search by name} 1 {search: -text is empty}}
+
 # -- XEP-0425 moderation: who and why, the legacy form, the room's feature -----
 
 # A message from room/other with stanza-id srv1, as the room stamps it.
