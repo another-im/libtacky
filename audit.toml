@@ -8,4 +8,11 @@
 #   ]
 #
 # An entry without an id, a reason or a date fails the audit.
-ignore = []
+ignore = [
+  # time 0.3.45 (fixed in 0.3.47, which needs rustc 1.88; the build image's Debian rustc and the crates' rust-version are 1.85).
+  { id = "RUSTSEC-2026-0009", reason = "tacky-core dev-dependency only (rcgen 0.14 and yasna, building test certificates), never in libtacky.a; the stack exhaustion is in time's RFC 2822 parsing, which neither calls (yasna parses UTCTime/GeneralizedTime itself, rcgen only formats). Follow-up: take 0.3.47 when the Rust floor reaches 1.88", date = "2026-10-27" },
+  # hickory-proto 0.24.4 via hickory-resolver 0.24.1 (fixed in 0.26.1, which needs rustc 1.88 and the async-only resolver API).
+  { id = "RUSTSEC-2026-0119", reason = "tacky-core's SRV lookup (src/stream/srv.rs) via hickory-resolver 0.24; the O(n^2) name compression is in BinEncoder, i.e. encoding a message, and the resolver encodes only its own outgoing query (one question); answers from the network are decoded, never re-encoded (DnsResponse::from_message is test-only in hickory-resolver 0.24.1), and Android parses with Message::from_vec only. Not reachable from a remote answer. Follow-up: hickory 0.26 (TokioResolver under a current-thread runtime) when the Rust floor reaches 1.88", date = "2026-10-27" },
+  # crypto-bigint 0.6.1 via tacky-crypto and crypto-primes 0.6 (fixed in 0.7.6; 0.7.6-0.7.8 yanked, 0.7.9 needs rustc 1.87; crypto-primes 0.6 pins ^0.6).
+  { id = "RUSTSEC-2026-0387", reason = "tacky-crypto's OTR (D-H, SMP, DSA x and k) and MTProto D-H use MontyForm mul/pow and Uint::rem on secrets, so the class of issue matters; but the leaks fixed in 0.7.6 are in 0.7-line code: borrowing_sub's branch came with #1029 (Dec 2025, after 0.6.1, whose sbb is the older WideWord form), UintRef and BoxedMontyForm::invert are not used (fixed-size MontyForm only), and 0.7's almost-Montgomery multiply with a bool carry is not 0.6.1's mul_wide + HAC 14.32 reduction on WideWord adc/mac; division is by the public q/p only. No BINSEC check of 0.6.1 exists, so the residual risk is compiler-dependent and unverified. Follow-up: port to crypto-bigint 0.7.9+/crypto-primes 0.7 when the Rust floor reaches 1.87", date = "2026-10-27" },
+]

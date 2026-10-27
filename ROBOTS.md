@@ -980,12 +980,13 @@ them. Line numbers drift.
   A vulnerability fails, unmaintained/unsound/yanked warn (online, cargo-audit
   refreshes the index entries the yanked check reads). docker/gate.sh runs it before the lanes
   (`GATE_AUDIT=0` leaves it out). An `audit.toml` entry needs id, reason and
-  date. On 2026-10-27 it fails: tacky-core (and its fuzz lock) on rustls
-  0.23.45 (RUSTSEC-2026-0346..0349, fixed 0.23.46), rustls-webpki 0.103.15
-  (-0382, 0.103.16), webpki-roots 1.0.9 (-0381, 1.0.10), time 0.3.45 (-0009,
-  0.3.47), hickory-proto 0.24.4 (-0119, 0.26.1); tacky-crypto and
-  tacky-omemo (and fuzz) on crypto-bigint 0.6.1 (-0387, 0.7.6); tokio 1.53.1
-  unsound (-0386) warns. Bumps wait for the coordinator. libtacky's own C is built with `_FORTIFY_SOURCE=2` and
+  date. Since 2026-10-27 it passes: rustls 0.23.46, rustls-webpki 0.103.16,
+  webpki-roots 1.0.10 and tokio 1.53.3 taken; three advisories allowed in
+  audit.toml because their fixes need a newer Rust than the 1.85 floor
+  (Debian's rustc in the image): time -0009 (0.3.47 needs 1.88; dev-only via
+  rcgen), hickory-proto -0119 (0.26 needs 1.88; encoder-side, our resolver
+  only encodes its own query) and crypto-bigint -0387 (0.7.9 needs 1.87; the
+  fixed leaks are 0.7-line code). Raising the floor retires all three. libtacky's own C is built with `_FORTIFY_SOURCE=2` and
   `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds
   and the wasm and MinGW targets are not.
 
