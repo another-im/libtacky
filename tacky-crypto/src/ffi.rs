@@ -557,12 +557,18 @@ pub unsafe extern "C" fn tacky_mtproto_dh_check(p: *const u8, g: i32, peer: *con
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_mtproto_dh_keypair(p: *const u8, g: i32, server_random: *const u8, a_out: *mut u8, g_a_out: *mut u8) -> c_int {
     run(|| {
-        // SAFETY: the header asks for 256 readable bytes at `p` and `server_random`, 256 writable ones at each output.
-        let (p, server_random, a_out, g_a_out) =
-            unsafe { (array(p)?, array(server_random)?, bytes_mut(a_out, TACKY_MTPROTO_KEY_LEN)?, bytes_mut(g_a_out, TACKY_MTPROTO_KEY_LEN)?) };
-        let (a, g_a) = mtproto::dh_keypair(p, g, server_random).map_err(code)?;
-        a_out.copy_from_slice(a.as_ref());
-        g_a_out.copy_from_slice(&g_a);
+        if a_out.is_null() || g_a_out.is_null() {
+            return Err(TACKY_CRYPTO_E_NULL);
+        }
+        // The outputs become slices only after the inputs' last use and one
+        // at a time, so either may be an input buffer itself (the header's
+        // promise) or the other output.
+        // SAFETY: the header asks for 256 readable bytes at `p` and `server_random`.
+        let (a, g_a) = mtproto::dh_keypair(unsafe { array(p)? }, g, unsafe { array(server_random)? }).map_err(code)?;
+        // SAFETY: the header asks for 256 writable bytes at each output; no other reference to them is live.
+        unsafe { bytes_mut(a_out, TACKY_MTPROTO_KEY_LEN) }?.copy_from_slice(a.as_ref());
+        // SAFETY: as above, `a_out`'s slice is gone.
+        unsafe { bytes_mut(g_a_out, TACKY_MTPROTO_KEY_LEN) }?.copy_from_slice(&g_a);
         Ok(())
     })
 }
@@ -574,9 +580,14 @@ pub unsafe extern "C" fn tacky_mtproto_dh_keypair(p: *const u8, g: i32, server_r
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_mtproto_dh_agree(p: *const u8, a: *const u8, peer: *const u8, peer_len: usize, key_out: *mut u8) -> c_int {
     run(|| {
-        // SAFETY: the header asks for 256 readable bytes at `p` and `a`, `peer_len` at `peer` and 256 writable ones at `key_out`.
-        let (p, a, peer, key_out) = unsafe { (array(p)?, array(a)?, bytes(peer, peer_len)?, bytes_mut(key_out, TACKY_MTPROTO_KEY_LEN)?) };
-        key_out.copy_from_slice(mtproto::dh_agree(p, a, peer).map_err(code)?.as_ref());
+        if key_out.is_null() {
+            return Err(TACKY_CRYPTO_E_NULL);
+        }
+        // SAFETY: the header asks for 256 readable bytes at `p` and `a`, `peer_len` at `peer`.
+        let key = unsafe { mtproto::dh_agree(array(p)?, array(a)?, bytes(peer, peer_len)?) }.map_err(code)?;
+        // `key_out` becomes a slice after the inputs' last use, so it may be one of them.
+        // SAFETY: the header asks for 256 writable bytes at `key_out`.
+        unsafe { bytes_mut(key_out, TACKY_MTPROTO_KEY_LEN) }?.copy_from_slice(key.as_ref());
         Ok(())
     })
 }
