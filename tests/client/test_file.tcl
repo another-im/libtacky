@@ -1097,18 +1097,23 @@ test file-autofetch-room-contact-by-real-jid {contacts policy admits a roster co
              room=[$::_client file AutofetchAllowed $room]
     } -result {friend=1 anonymous=0 stranger=0 gone=0 room=0}
 
-# Our own server's files are fetched whoever sent them (a gateway's peers on
-# tg.<domain>, a stranger's share on our upload service): the request goes
-# nowhere the sender chose. Elsewhere both halves of the gate still apply.
-test file-autofetch-refusal-own-server-from-anyone {a url on our own server or a subdomain is autofetched from any sender; a foreign one still needs a contact and foreign hosts} \
+# Strangers never auto-download, wherever the file is (the user, 2026-10-27;
+# until then our own server's files came from anyone): the sender is judged
+# first, then the host -- our own server's, or any with foreign hosts on.
+# Our own account counts as a contact (another device of ours).
+test file-autofetch-refusal-strangers-never {a stranger's file is refused on our own server too; a contact's or our own on our server is fetched, elsewhere with foreign hosts on} \
     {*}$file_env -body {
         af_policy contacts
         af_contact friend@test.example.com both
         set out {}
-        lappend out gateway=[$::_client file AutofetchRefusal \
+        lappend out gatewayStranger=[$::_client file AutofetchRefusal \
             https://tg.test.example.com/media/a.jpg 777@tg.test.example.com]
-        lappend out upload=[$::_client file AutofetchRefusal \
+        lappend out uploadStranger=[$::_client file AutofetchRefusal \
             https://upload.test.example.com/x.png stranger@elsewhere.example]
+        lappend out uploadContact=[$::_client file AutofetchRefusal \
+            https://upload.test.example.com/x.png friend@test.example.com]
+        lappend out uploadSelf=[$::_client file AutofetchRefusal \
+            https://upload.test.example.com/x.png user@test.example.com/phone]
         lappend out foreignStranger=[$::_client file AutofetchRefusal \
             https://cdn.elsewhere.example/x.png stranger@elsewhere.example]
         lappend out foreignContact=[$::_client file AutofetchRefusal \
@@ -1118,13 +1123,12 @@ test file-autofetch-refusal-own-server-from-anyone {a url on our own server or a
             https://cdn.elsewhere.example/x.png stranger@elsewhere.example]
         lappend out openedContact=[$::_client file AutofetchRefusal \
             https://cdn.elsewhere.example/x.png friend@test.example.com]
+        tacky setting set -key attachment_autofetch_foreign -value 0
         af_policy never
         lappend out never=[$::_client file AutofetchRefusal \
             https://upload.test.example.com/x.png friend@test.example.com]
-    } -result {gateway= upload= foreignStranger=autofetch-blocked foreignContact=autofetch-foreign openedStranger=autofetch-blocked openedContact= never=autofetch-blocked}
+    } -result {gatewayStranger=autofetch-blocked uploadStranger=autofetch-blocked uploadContact= uploadSelf= foreignStranger=autofetch-blocked foreignContact=autofetch-foreign openedStranger=autofetch-blocked openedContact= never=autofetch-blocked}
 
-# The auto-download hosts list (urn:tacky:autofetch:0) is gone since 1.1.5:
-# a store that kept one in its settings opens a host no more.
 test file-autofetch-old-host-list-ignored {an autofetch_hosts setting left by an older version lets no host through the gate} \
     {*}$file_env -body {
         af_policy never
@@ -3054,17 +3058,23 @@ test file-manual-download-follows-a-foreign-redirect \
         list $last [expr {[lindex [array get ::_rd_accepts "HTTP/1.1 200*"] 1] >= 1}]
     } -result {{done {}} 1}
 
-test file-autofetch-own-server-file-from-a-stranger-lands \
-    {under contacts, a stranger's file on our own server is fetched by itself} \
+# Strangers never auto-download (the user, 2026-10-27), not even from our
+# own server; a contact's file there lands.
+test file-autofetch-own-server-file-from-a-stranger-waits \
+    {under contacts, a stranger's file on our own server waits for a tap; a contact's is fetched by itself} \
     {*}$rd_env -body {
         af_policy contacts
         lassign [rd_server "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"] s1 p1
         set url http://127.0.0.1:$p1/gw.png
         $::_client file download -url $url -auto 1 -from stranger@elsewhere.example
-        set last [rd_wait $url]
+        set stranger [rd_wait $url]
+        set url2 http://127.0.0.1:$p1/gw2.png
+        af_contact friend@elsewhere.example both
+        $::_client file download -url $url2 -auto 1 -from friend@elsewhere.example
+        set friend [rd_wait $url2]
         close $s1
-        list $last [expr {[lindex [array get ::_rd_accepts "HTTP/1.1 200*"] 1] >= 1}]
-    } -result {{done {}} 1}
+        list $stranger $friend
+    } -result {{idle {}} {done {}}}
 
 # --- What a download is checked against before it is kept -----------------
 #

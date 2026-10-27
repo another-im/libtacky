@@ -49,7 +49,9 @@
 # - An upload follows a redirect only within its origin (the slot's bytes
 #   and headers belong to the host that issued the slot); a download or a
 #   request follows any, ten deep. `-auto 1` marks an automatic fetch: the
-#   URL and every redirect must be the account's domain or below it unless
+#   sender (-from) must be one `attachment_autofetch` admits (under
+#   contacts a contact or ourselves, wherever the URL is), and the URL and
+#   every redirect must be the account's domain or below it unless
 #   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
 #   file.tcl applies to its own downloads), and a refused hop is never
 #   dialed.
@@ -415,12 +417,12 @@ snit::type tacky_http {
     # allowed it, else the account's domain or a subdomain of it.
     # Why an automatic fetch of $url for $acc, sent by $from, is not made,
     # "" when it is: the gate file.tcl's AutofetchRefusal keeps for `file
-    # download -auto`. `attachment_autofetch` never refuses all; a url on the
-    # account's own server (its domain or below) is fetched whoever sent it;
-    # anywhere else needs `attachment_autofetch_foreign` and a sender the
-    # policy admits -- under `contacts` (the default) one with a
-    # subscription, which only the account's client can tell, so without a
-    # client built or a sender named it is refused.
+    # download -auto`. `attachment_autofetch` never refuses all; otherwise
+    # the sender must be one the policy admits -- under `contacts` (the
+    # default) a contact or ourselves, which only the account's client can
+    # tell, so without a client built or a sender named it is refused --
+    # wherever the url is, and the url on the account's own server (its
+    # domain or below) unless `attachment_autofetch_foreign` allows any.
     method AutofetchRefusal {acc url from} {
         set policy contacts
         catch {
@@ -428,10 +430,6 @@ snit::type tacky_http {
             if {$v ne ""} { set policy $v }
         }
         if {$policy eq "never"} { return "attachment_autofetch is never" }
-        if {[host_within [attachment_url_host $url] [jid domain $acc]]} { return "" }
-        if {![$self AutofetchHostAllowed $acc $url]} {
-            return "[attachment_url_host $url] is outside the account's domain"
-        }
         if {$policy eq "contacts"} {
             set client ""
             catch {set client [$options(-owner) account live_client -acc $acc]}
@@ -440,6 +438,9 @@ snit::type tacky_http {
                 return "[expr {$from eq "" ? "no sender named" : "$from is not a contact"}]\
                     (attachment_autofetch is contacts)"
             }
+        }
+        if {![$self AutofetchHostAllowed $acc $url]} {
+            return "[attachment_url_host $url] is outside the account's domain"
         }
         return ""
     }

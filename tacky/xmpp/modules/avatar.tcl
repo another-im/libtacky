@@ -791,9 +791,10 @@ snit::type tacky_avatar {
     }
 
     # A rendition published by url (XEP-0084 §4.2.1), fetched as every
-    # automatic download is (http.tcl -auto: https, and the account's
-    # domain unless attachment_autofetch_foreign says any host), at most
-    # MaxBytes, and kept only when its SHA-1 is the announced id.
+    # automatic download is, its owner the sender (http.tcl -auto: https, a
+    # contact's under the default policy, and the account's domain unless
+    # attachment_autofetch_foreign says any host), at most MaxBytes, and
+    # kept only when its SHA-1 is the announced id.
     variable UrlSeq 0
     method FetchUrl {jid hash url} {
         # A peer's url: never in the clear, not even to "this machine".
@@ -804,7 +805,7 @@ snit::type tacky_avatar {
         set acc [jid norm [jid bare [$client cget -jid]]]
         if {[catch {
             [$client cget -owner] http download -id avatar-[incr UrlSeq]-$hash \
-                -url $url -acc $acc -auto 1 -max_bytes $MaxBytes \
+                -url $url -acc $acc -auto 1 -from [jid bare $jid] -max_bytes $MaxBytes \
                 -command [mymethod OnUrlResult $jid $hash $url] \
                 -onerror [mymethod OnUrlError $jid $url]
         } err]} {

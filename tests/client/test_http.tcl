@@ -375,6 +375,7 @@ test http-request-answers-status-body-and-url {http request answers {status body
 
 test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only within the account's domain, judges every redirect before dialing it, and needs -acc} \
     {*}$accEnv -body {
+        [the_backend] setting set -key attachment_autofetch -value everyone
         set srv [srv_start]
         set cb {apply {{r} {}}}
         catch {http download -id a0 -url http://127.0.0.1:$::_port/ok -auto 1 -command $cb} m0
@@ -384,6 +385,7 @@ test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only withi
             -command $cb} m2
         call download -id a3 -url http://127.0.0.1:$::_port/local -acc user@127.0.0.1 -auto 1
         set redirected [answer]
+        [the_backend] setting set -key attachment_autofetch -value ""
         srv_stop $srv
         list $m0 [lindex $ok 0] [dict get [lindex $ok 1] size] $m2 [lindex $redirected 0] \
             [string match "redirect refused: http://localhost:*/ok" [lindex $redirected 1]] \
@@ -396,9 +398,9 @@ test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreig
         until {[[the_backend] account exists -acc user@example.com]}
         set srv [srv_start]
         set cb {apply {{r} {}}}
+        [the_backend] setting set -key attachment_autofetch -value everyone
         catch {http download -id f1 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 -command $cb} m
         [the_backend] setting set -key attachment_autofetch_foreign -value 1
-        [the_backend] setting set -key attachment_autofetch -value everyone
         call download -id f2 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1
         set r [answer]
         [the_backend] setting set -key attachment_autofetch_foreign -value 0

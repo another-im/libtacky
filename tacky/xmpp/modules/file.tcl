@@ -105,9 +105,10 @@ catch {package require tacky::crypto}
 #
 # A download the client starts by itself (rendering an inline image) passes
 # -auto 1 -from SENDER and is subject to the autofetch policy and size cap
-# (AutofetchRefusal: a url on our own server is fetched whoever sent it,
-# anywhere else needs a sender the policy admits and foreign hosts allowed);
-# one the user asked for is never gated. Either gate ends the transfer `idle`.
+# (AutofetchRefusal: a sender the policy admits, wherever the url is -- a
+# stranger's file never comes by itself, not even from our own server --
+# and a host that is our own server's or allowed by
+# attachment_autofetch_foreign); one the user asked for is never gated. Either gate ends the transfer `idle`.
 #
 # Public API:
 #   $client file download [-url U] [-path P] [-command {cb $localPath}] \
@@ -612,8 +613,7 @@ snit::type tacky_file {
     # Defaults to "contacts": a fetch is an outbound request to a host the
     # sender chose, so under "everyone" a stranger's message reports our IP on
     # arrival. Callers exempt the user's own sends by omitting -auto. This is
-    # the sender half of the gate; `download` lets a url on our own server
-    # through without it (AutofetchRefusal).
+    # the sender half of the gate (AutofetchRefusal), wherever the url is.
     method AutofetchAllowed {from} {
         switch -- [tacky_setting_get $client attachment_autofetch \
                 $AUTOFETCH_DEFAULT] {
@@ -628,11 +628,14 @@ snit::type tacky_file {
     # when the room told us that (a non-anonymous room, or one we moderate)
     # and the nick is present now. An anonymous room's occupant is nobody
     # we know -- a bookmarked room vouches for no one in it -- so it is a
-    # stranger.
+    # stranger. Our own account counts as one (a file another device of ours
+    # sent, a carbon; ourselves in a room).
     method SenderIsContact {from} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         set subscribed {to from both}
         set bare [jid bare $from]
+        set self [jid norm [jid bare [$client cget -jid]]]
+        if {[jid norm $bare] eq $self} { return 1 }
         if {[$client roster subscription -jid $bare] in $subscribed} { return 1 }
         set nick [jid resource $from]
         if {$nick eq ""
@@ -641,20 +644,23 @@ snit::type tacky_file {
                 || ![jid valid [dict get $occ jid]]} {
             return 0
         }
-        return [expr {[$client roster subscription -jid [jid bare [dict get $occ jid]]] in $subscribed}]
+        set real [jid bare [dict get $occ jid]]
+        if {[jid norm $real] eq $self} { return 1 }
+        return [expr {[$client roster subscription -jid $real] in $subscribed}]
     }
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
-    # is. "never" refuses all. A url on our own server (the account's domain
-    # or a subdomain: the upload service, a gateway such as tg.example.org)
-    # is fetched whoever sent it: the request goes where our client already
-    # talks, and tells the sender nothing it chose. Anywhere else needs both
-    # `attachment_autofetch_foreign` and a sender the policy admits.
+    # is. "never" refuses all. Otherwise the sender must be one the policy
+    # admits -- under `contacts` a contact, or ourselves -- wherever the url
+    # is (the user, 2026-10-27: "strangers never auto-download"; until then
+    # a url on our own server came from anyone), and the url's host our own
+    # server's (the account's domain or a subdomain: the upload service, a
+    # gateway such as tg.example.org) unless `attachment_autofetch_foreign`
+    # allows any.
     method AutofetchRefusal {url from} {
         if {[tacky_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT] eq "never"} {
             return autofetch-blocked
         }
-        if {[$self OwnHost $url]} { return "" }
         if {![$self AutofetchAllowed $from]} { return autofetch-blocked }
         if {![$self AutofetchHostAllowed $url]} { return autofetch-foreign }
         return ""

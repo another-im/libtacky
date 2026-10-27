@@ -385,6 +385,7 @@ test file-download-user-join-lifts-the-autofetch-cap \
     {a user download joining an automatic one restarts it with no size cap under the same id} \
     {*}$upf_env -body {
         set url https://up.test.example.com/get/abc/big.png
+        $::_client roster StoreItem [j item -jid friend@test.example.com -subscription both]
         $::_client file download -url $url -auto 1 -from friend@test.example.com
         set first [lindex [upf_events <Transfer>] 0]
         $::_client file download -url $url \
