@@ -1,0 +1,335 @@
+# XEP-0511 Link Metadata (tacky/xmpp/modules/linkmeta.tcl, since 1.1.6):
+# the setting `link_previews` (never, sender, always), a preview made by
+# the sender over the public-only path and attached to what it sends
+# (inside an OMEMO 2 envelope, never beside a ciphertext), a send that
+# waits SEND_WAIT_MS at most, and a received preview shown as the sender
+# attached it, nothing fetched. The page fetches go through the module's
+# -fetchcmd here (lm_fake), except where the transfer object's own refusals
+# are the point. The wire form over the spec's example is
+# test_skeletons_messaging.tcl's.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set common [tacky_env -mock conn -account $acc]
+
+proc until {script {timeout 5000}} {
+    set end [expr {[clock milliseconds] + $timeout}]
+    while {![uplevel 1 [list expr $script]]} {
+        if {[clock milliseconds] > $end} { return 0 }
+        set ::_tick_[incr ::_tickn] 0
+        after 20 [list set ::_tick_$::_tickn 1]
+        vwait ::_tick_$::_tickn
+    }
+    return 1
+}
+
+# A PNG's signature and some bytes: what sniff takes for image/png.
+set ::lm_png "\x89PNG\r\n\x1a\n[string repeat \x00\x01\x02\x03 16]"
+set ::lm_png_uri "data:image/png;base64,[binary encode base64 $::lm_png]"
+
+# The pages lm_fake serves: url -> {code BYTES ?delay MS?}; a url not here
+# fails as no route would, and a delay of -1 never answers. Every fetch is
+# recorded in ::lm_fetched.
+set ::lm_pages {}
+set ::lm_fetched {}
+proc lm_fake {url max ms path command} {
+    lappend ::lm_fetched $url
+    if {![dict exists $::lm_pages $url]} {
+        after 0 [list {*}$command [dict create status error code 0 error "no route" message "no route"]]
+        return
+    }
+    lassign [dict get $::lm_pages $url] code bytes delay
+    set ch [open $path wb]
+    puts -nonewline $ch [string range $bytes 0 [expr {$max - 1}]]
+    close $ch
+    set result [dict create status ok code $code url $url]
+    if {[string length $bytes] > $max} {
+        set result [dict create status error code 0 error "too large" message "too large"]
+    }
+    if {$delay eq ""} { set delay 0 }
+    if {$delay >= 0} { after $delay [list {*}$command $result] }
+}
+
+proc lm_page {title {image ""}} {
+    set img [expr {$image eq "" ? "" : "<meta property=\"og:image\" content=\"$image\">"}]
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><title>Fallback</title>
+<meta property=\"og:title\" content=\"$title\">
+<meta property=\"og:description\" content=\"A page &amp; its words\">
+<meta property=\"og:site_name\" content=\"Example\">$img
+</head><body>[string repeat x 100]</body></html>"
+}
+
+proc lm_setup {{mode always}} {
+    set ::lm_pages {}
+    set ::lm_fetched {}
+    tacky setting set -key link_previews -value $mode
+    $::_client linkmeta configure -fetchcmd lm_fake
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+}
+
+proc lm_rows {chat} { dict get [$::_client message messagestore get latest $chat] messages }
+proc lm_last {chat} { lindex [lm_rows $chat] end }
+proc lm_written {} {
+    lmap s [$::_client conn get_written] {
+        if {[dict get $s tag] ne "message"} continue
+        set s
+    }
+}
+proc lm_desc {stanza} {
+    xsearch $stanza Description -ns http://www.w3.org/1999/02/22-rdf-syntax-ns#
+}
+
+# A received message with one description of $url, its image $image.
+proc lm_feed {id body url {image ""} {title "The Best Webpage"}} {
+    set d [linkmeta::description [dict create about $url title $title \
+        description "Words" site_name "Example Website" \
+        images [expr {$image eq "" ? {} : [list $image]}]]]
+    $::_client conn feed [j message -type chat -id $id -from bob@example.com/pc {
+        j body -body $body
+        j #as-is $d
+    }]
+}
+
+# --- the pure procs --------------------------------------------------------
+
+test linkmeta-page-meta-is-read-opengraph-first \
+    {a page's og: properties win over twitter: and <title>, entities are decoded, and a root-relative or scheme-relative og:image is made absolute https} \
+    -body {
+        set a [linkmeta::parse_html {<html><head><title>T &amp; t</title>
+<meta name="twitter:title" content="Tw"><meta property='og:title' content='O &#x41;&#66;'>
+<meta name=description content="plain"><meta property="og:image" content="/i.png">
+</head>} https://ex.example/page]
+        set b [linkmeta::parse_html {<head><title>Only &lt;title&gt;</title><meta property="og:image" content="//cdn.example/i.png"></head>} https://ex.example/]
+        set c [linkmeta::parse_html {<head><meta property="og:image" content="http://cdn.example/i.png"></head>} https://ex.example/]
+        list [dict get $a title] [dict get $a description] [dict get $a image] \
+            [dict get $b title] [dict get $b image] [dict get $c image]
+    } -result {{O AB} plain https://ex.example/i.png {Only <title>} https://cdn.example/i.png {}}
+
+test linkmeta-first-url-leaves-the-sentence-its-punctuation \
+    {the first https link of a body, without a trailing period or an unbalanced parenthesis; http and none give nothing} \
+    -body {
+        list [linkmeta::first_url "see https://ex.example/a?b=1."] \
+            [linkmeta::first_url "(https://ex.example/wiki/X_(y))"] \
+            [linkmeta::first_url "http://ex.example/ and nothing"] \
+            [linkmeta::first_url "no link"]
+    } -result {https://ex.example/a?b=1 https://ex.example/wiki/X_(y) {} {}}
+
+test linkmeta-sanitize-keeps-what-may-be-shown \
+    {a received preview counts only about a link in the body; texts lose control and bidi characters and are cut; the image only as a data: URI its bytes confirm} \
+    -body {
+        set body "look https://ex.example/p"
+        set ok [linkmeta::sanitize [dict create url https://ex.example/p \
+            title "A‮B\x07 C" description [string repeat d 1200] site S image $::lm_png_uri] $body]
+        set svg "data:image/png;base64,[binary encode base64 {<svg xmlns="http://www.w3.org/2000/svg"/>}]"
+        set big "data:image/png;base64,[binary encode base64 $::lm_png[string repeat x 70000]]"
+        list [dict get $ok title] [string length [dict get $ok description]] \
+            [expr {[dict get $ok image] eq $::lm_png_uri}] \
+            [linkmeta::sanitize [dict create url https://other.example/ title T] $body] \
+            [dict get [linkmeta::sanitize [dict create url https://ex.example/p title T image https://ex.example/i.png] $body] image] \
+            [dict get [linkmeta::sanitize [dict create url https://ex.example/p title T image $svg] $body] image] \
+            [dict get [linkmeta::sanitize [dict create url https://ex.example/p title T image $big] $body] image] \
+            [linkmeta::sanitize [dict create url https://ex.example/p] $body]
+    } -result {{A B C} 1000 1 {} {} {} {} {}}
+
+# --- receiving ---------------------------------------------------------------
+
+test linkmeta-received-preview-is-shown-as-attached \
+    {under the default setting (sender) a received description of a link in the body is Message.link_metadata, its data: image kept} \
+    {*}$common -body {
+        lm_setup sender
+        tacky setting set -key link_previews -value ""
+        lm_feed r1 "I wanted to mention https://the.link.example.com/what" \
+            https://the.link.example.com/what $::lm_png_uri
+        set lm [lindex [dict get [lm_last bob@example.com] link_metadata] 0]
+        list [dict get $lm url] [dict get $lm title] [dict get $lm description] [dict get $lm site] \
+            [expr {[dict get $lm image] eq $::lm_png_uri}]
+    } -result {https://the.link.example.com/what {The Best Webpage} Words {Example Website} 1}
+
+test linkmeta-a-receiver-never-fetches \
+    {a received preview naming its image by URL is shown without one, and nothing is fetched for it, even under always} \
+    {*}$common -body {
+        lm_setup always
+        lm_feed r2 "see https://ex.example/p" https://ex.example/p https://ex.example/tracker.png
+        set lm [lindex [dict get [lm_last bob@example.com] link_metadata] 0]
+        list [dict get $lm title] [dict get $lm image] $::lm_fetched
+    } -result {{The Best Webpage} {} {}}
+
+test linkmeta-received-preview-of-a-link-not-in-the-body-is-dropped \
+    {a description about a link the body does not have is not shown} \
+    {*}$common -body {
+        lm_setup sender
+        lm_feed r3 "see https://ex.example/p" https://bank.example/login
+        dict exists [lm_last bob@example.com] link_metadata
+    } -result 0
+
+test linkmeta-never-keeps-and-shows-nothing \
+    {under never a received preview is not kept; one kept under sender is hidden while never holds and shown again after} \
+    {*}$common -body {
+        lm_setup never
+        lm_feed r4 "see https://ex.example/p" https://ex.example/p
+        set kept [dict exists [lm_last bob@example.com] link_metadata]
+        tacky setting set -key link_previews -value sender
+        set later [dict exists [lm_last bob@example.com] link_metadata]
+        lm_feed r5 "and https://ex.example/q" https://ex.example/q
+        set shown [dict exists [lm_last bob@example.com] link_metadata]
+        tacky setting set -key link_previews -value never
+        set hidden [dict exists [lm_last bob@example.com] link_metadata]
+        tacky setting set -key link_previews -value sender
+        list $kept $later $shown $hidden [dict exists [lm_last bob@example.com] link_metadata]
+    } -result {0 0 1 0 1}
+
+# --- sending -----------------------------------------------------------------
+
+test linkmeta-send-under-always-attaches-the-preview \
+    {under always a send fetches the body's link, holds the stanza until the preview is there, then writes it with the <rdf:Description/> and its data: image; the row carries it} \
+    {*}$common -body {
+        lm_setup always
+        dict set ::lm_pages https://ex.example/p [list 200 [lm_page Hello https://ex.example/i.png] 30]
+        dict set ::lm_pages https://ex.example/i.png [list 200 $::lm_png]
+        $::_client conn clear
+        tacky message send -acc $acc -chat bob@example.com -body "look https://ex.example/p"
+        set early [llength [lm_written]]
+        until {[llength [lm_written]] > 0}
+        set st [lindex [lm_written] end]
+        set d [lindex [lm_desc $st] 0]
+        set lm [lindex [dict get [lm_last bob@example.com] link_metadata] 0]
+        list $early $::lm_fetched [dict get [lindex [linkmeta::parse $st] 0] about] \
+            [xsearch $d title -ns https://ogp.me/ns# -get body] \
+            [expr {[xsearch $d image -ns https://ogp.me/ns# -get body] eq $::lm_png_uri}] \
+            [dict get $lm title] [dict get $lm description] [dict get $lm site] \
+            [xsearch $st body -get body]
+    } -result {0 {https://ex.example/p https://ex.example/i.png} https://ex.example/p Hello 1 Hello {A page & its words} Example {look https://ex.example/p}}
+
+test linkmeta-send-under-sender-fetches-nothing \
+    {under the default setting, and with -link_preview 0 under always, a send fetches nothing and attaches nothing} \
+    {*}$common -body {
+        lm_setup sender
+        dict set ::lm_pages https://ex.example/p [list 200 [lm_page Hello]]
+        $::_client conn clear
+        tacky message send -acc $acc -chat bob@example.com -body "look https://ex.example/p"
+        tacky setting set -key link_previews -value always
+        tacky message send -acc $acc -chat bob@example.com -body "again https://ex.example/p" -link_preview 0
+        list [llength [lm_written]] [lmap s [lm_written] {llength [lm_desc $s]}] $::lm_fetched \
+            [dict exists [lm_last bob@example.com] link_metadata]
+    } -result {2 {0 0} {} 0}
+
+test linkmeta-send-waits-a-bounded-time \
+    {a page that never answers holds the send SEND_WAIT_MS at most: the message then goes without a preview} \
+    {*}$common -body {
+        set wait $::linkmeta::SEND_WAIT_MS
+        set ::linkmeta::SEND_WAIT_MS 150
+        try {
+        lm_setup always
+        dict set ::lm_pages https://slow.example/ [list 200 [lm_page Slow] -1]
+        $::_client conn clear
+        set t0 [clock milliseconds]
+        tacky message send -acc $acc -chat bob@example.com -body "slow https://slow.example/"
+        set early [llength [lm_written]]
+        set sent [until {[llength [lm_written]] > 0} 3000]
+        list $early $sent [expr {[clock milliseconds] - $t0 >= 150}] \
+            [llength [lm_desc [lindex [lm_written] end]]] \
+            [dict exists [lm_last bob@example.com] link_metadata]
+        } finally {
+            set ::linkmeta::SEND_WAIT_MS $wait
+        }
+    } -result {0 1 1 0 0}
+
+test linkmeta-preview-then-send-fetches-once \
+    {linkmeta preview answers the LinkMetadata, and a send of the link right after attaches it at once from the cache, with no second fetch} \
+    {*}$common -body {
+        lm_setup always
+        dict set ::lm_pages https://ex.example/c [list 200 [lm_page Cached]]
+        set lm [wait_call tacky linkmeta preview -acc $acc -url https://ex.example/c]
+        $::_client conn clear
+        tacky message send -acc $acc -chat bob@example.com -body "https://ex.example/c"
+        list [dict get $lm title] [dict get $lm image] [llength [lm_written]] \
+            [xsearch [lindex [lm_desc [lindex [lm_written] end]] 0] title -ns https://ogp.me/ns# -get body] \
+            $::lm_fetched
+    } -result {Cached {} 1 Cached https://ex.example/c}
+
+test linkmeta-a-large-image-is-left-out \
+    {an og:image past IMAGE_MAX (32 KiB) is not attached; the rest of the preview is} \
+    {*}$common -body {
+        lm_setup always
+        dict set ::lm_pages https://ex.example/big [list 200 [lm_page Big https://ex.example/big.png]]
+        dict set ::lm_pages https://ex.example/big.png [list 200 $::lm_png[string repeat x 40000]]
+        set lm [wait_call tacky linkmeta preview -acc $acc -url https://ex.example/big]
+        list [dict get $lm title] [dict get $lm image]
+    } -result {Big {}}
+
+test linkmeta-preview-refusals \
+    {preview is refused under sender, for an http link, offline, and for a page with nothing to show} \
+    {*}$common -body {
+        lm_setup sender
+        set a [wait_call_error tacky linkmeta preview -acc $acc -url https://ex.example/]
+        tacky setting set -key link_previews -value always
+        set b [wait_call_error tacky linkmeta preview -acc $acc -url http://ex.example/]
+        dict set ::lm_pages https://ex.example/empty [list 200 "<html><head></head></html>"]
+        set c [wait_call_error tacky linkmeta preview -acc $acc -url https://ex.example/empty]
+        set d [wait_call_error tacky linkmeta preview -acc $acc -url https://ex.example/missing]
+        list $a $b $c $d
+    } -result {{linkmeta preview: link_previews is not always} {linkmeta preview: a preview is made of an https link only} {linkmeta preview: the page has nothing to show} {linkmeta preview: no route}}
+
+test linkmeta-offline-fetches-nothing \
+    {with the installation offline a preview is refused and a send fetches nothing} \
+    {*}$common -body {
+        lm_setup always
+        tacky setting set -key offline -value 1
+        set e [wait_call_error tacky linkmeta preview -acc $acc -url https://ex.example/p]
+        catch {tacky message send -acc $acc -chat bob@example.com -body "https://ex.example/p"}
+        tacky setting set -key offline -value 0
+        list $e $::lm_fetched
+    } -result {{linkmeta preview: offline} {}}
+
+test linkmeta-the-real-path-dials-no-private-address \
+    {through the transfer object's public-only path a link to this machine is refused before anything is dialled} \
+    {*}$common -body {
+        tacky setting set -key link_previews -value always
+        set e [wait_call_error tacky linkmeta preview -acc $acc -url https://127.0.0.1:1/x]
+        string match "*no public address*" $e
+    } -result 1
+
+# --- under OMEMO -------------------------------------------------------------
+
+# A send under OMEMO with the ratchet stood in for, profile $p: the extras
+# encrypt was handed and the stanza written.
+proc lm_under_omemo {p} {
+    set ::_enc_seen {}
+    set ::_enc_profile $p
+    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        set ::_enc_seen $extra
+        if {$::_enc_profile eq "legacy"} { set extra {} }
+        return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
+    }
+    try {
+        lm_setup always
+        dict set ::lm_pages https://ex.example/s [list 200 [lm_page Secret]]
+        wait_call tacky linkmeta preview -acc $::acc -url https://ex.example/s
+        $::_client omemo set_enabled -jid alice@example.com -value 1
+        $::_client conn clear
+        tacky message send -acc $::acc -chat alice@example.com -body "https://ex.example/s"
+        return [list [lmap n $::_enc_seen {dict get $n tag}] [lindex [lm_written] end]]
+    } finally {
+        rename ::tacky_omemo::Snit_methodencrypt_message {}
+        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+    }
+}
+
+test linkmeta-under-omemo-2-the-preview-is-inside-the-envelope \
+    {an encrypted send hands the description to the envelope and writes none beside the ciphertext} \
+    {*}$common -body {
+        lassign [lm_under_omemo v2] tags st
+        list [expr {"Description" in $tags}] [llength [lm_desc $st]]
+    } -result {1 0}
+
+test linkmeta-under-legacy-omemo-no-preview-goes-beside-the-ciphertext \
+    {under the legacy profile, which carries no extras, the description is nowhere on the wire} \
+    {*}$common -body {
+        lassign [lm_under_omemo legacy] tags st
+        llength [lm_desc $st]
+    } -result 0
+
+cleanupTests

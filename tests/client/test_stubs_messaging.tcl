@@ -2,11 +2,12 @@
 # implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
 # (XEP-0466), spam reporting (XEP-0377), WebXDC (XEP-0491) and XEP-0518
 # Payment Required (module payment); since 1.1.6 XEP-0441 MAM preferences
-# (mam prefs, set_prefs), XEP-0511 link previews (linkmeta preview) and
-# XEP-0514 custom emoji (message send -custom_emoji), whose wire forms
+# (mam prefs, set_prefs) and XEP-0514 custom emoji (message send -custom_emoji), whose wire forms
 # test_skeletons_messaging.tcl reads. Each such method answers one error and
 # does nothing else. (Contact cards and polls, reserved here once, are live
-# since 1.1.5: test_content.tcl.) (jinglefile's XEP-0065 proxies and XEP-0260
+# since 1.1.5: test_content.tcl; XEP-0511 link previews, reserved here at
+# first, are live since 1.1.6: test_linkmeta.tcl, and here only a preview
+# asked for under the default setting is refused on its token.) (jinglefile's XEP-0065 proxies and XEP-0260
 # transport order, reserved here once, are live since 1.1.0:
 # test_jinglefile_s5b.tcl; OTR v3 secret chats, module otr, since 1.1.0:
 # test_otr.tcl.) (The XEP-0513 mention fields of `message
@@ -38,7 +39,6 @@ set ::sm_calls [list \
     {blocking report} {-jid spam@example.com -reason abuse -report_origin 1 -third_party 1} [sm_reserved "blocking report" XEP-0377] \
     {mam prefs} {} [sm_reserved "mam prefs" XEP-0441 1.1.6] \
     {mam set_prefs} {-default never -always {alice@example.com} -never {}} [sm_reserved "mam set_prefs" XEP-0441 1.1.6] \
-    {linkmeta preview} {-url https://example.com/page} [sm_reserved "linkmeta preview" XEP-0511 1.1.6] \
     {message send} {-chat alice@example.com -body {hi :party:} -custom_emoji {{begin 3 end 10 name party algo sha-256 hash AAAA}}} [sm_reserved "message send -custom_emoji" XEP-0514 1.1.6]]
 
 proc sm_latest {jid} {
@@ -54,7 +54,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {15 {}}
+    } -result {14 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -66,7 +66,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {15 1}
+    } -result {14 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -134,7 +134,7 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         [list error t8 [sm_reserved "payment pay" XEP-0518]] \
         [list error t9 [sm_reserved "payment invoices" XEP-0518]] \
         [list error t10 [sm_reserved "mam set_prefs" XEP-0441 1.1.6]] \
-        [list error t11 [sm_reserved "linkmeta preview" XEP-0511 1.1.6]] \
+        [list error t11 "linkmeta preview: link_previews is not always"] \
         [list error t12 [sm_reserved "message send -custom_emoji" XEP-0514 1.1.6]]]
 
 test stubs-a-send-without-custom-emoji-is-sent-as-before \

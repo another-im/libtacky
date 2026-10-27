@@ -342,6 +342,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         poll           TEXT   NOT NULL DEFAULT '',
         contact        TEXT   NOT NULL DEFAULT '',
         spans          TEXT   NOT NULL DEFAULT '',
+        -- XEP-0511 link previews the sender attached (LINKMETA_COLUMNS,
+        -- since 1.1.6): a Tcl list of LinkMetadata dicts, '' for none.
+        link_metadata  TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -576,6 +579,11 @@ set ::tacky::core::storage::CONTENT_COLUMNS {
     poll        {TEXT NOT NULL DEFAULT ''}
     contact     {TEXT NOT NULL DEFAULT ''}
     spans       {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's link_metadata (HISTORY_SQL), added in place the same way
+# (1.1.6): the XEP-0511 previews a row carries (modules/linkmeta.tcl).
+set ::tacky::core::storage::LINKMETA_COLUMNS {
+    link_metadata {TEXT NOT NULL DEFAULT ''}
 }
 # Their indexes, and the votes of polls (modules/polls.tcl,
 # urn:tacky:poll:0, since 1.1.5): one row per (poll, voter), keyed by the
@@ -1027,9 +1035,11 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
+        variable LINKMETA_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
-                                   $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS] {
+                                   $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
+                                   $LINKMETA_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

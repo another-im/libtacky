@@ -2826,6 +2826,11 @@ snit::type tacky_message {
     # sticker still pending uploads its copy again.
     variable StickerFallbacks {}
     variable StickerPrep {}
+    # own_id -> 1 while a sent row waits on its XEP-0511 preview (linkmeta
+    # WaitFor, SEND_WAIT_MS at most): RowParts builds nothing of it until
+    # LinkPreviewReady sends it. Memory-only: after a restart it goes
+    # without waiting.
+    variable LinkWaits {}
     # Whether the current stream has SM (the session's sm_enabled, read at
     # each <Ready>/<Resumed>), and whether there is a current stream.
     variable SmHolds 0
@@ -3499,8 +3504,12 @@ snit::type tacky_message {
     # Answers the stored row's timestamp (the key its <New> carries), so a
     # host can match the bubble it drew while waiting.
     tackymethod send {args} {
-        array set opts {-mentions {} -silent 0 -at "" -custom_emoji {}}
+        array set opts {-mentions {} -silent 0 -at "" -custom_emoji {} -link_preview 1}
         array set opts $args
+        # XEP-0511 (linkmeta.tcl): 0 sends no preview of a link in the body.
+        set linkPreview [expr {![string is boolean -strict $opts(-link_preview)]
+            || $opts(-link_preview)}]
+        unset opts(-link_preview)
         # XEP-0514 custom emoji, reserved since 1.1.6 (emojimarkup.tcl):
         # a send naming any is refused before anything is stored or sent.
         if {[llength $opts(-custom_emoji)]} {
@@ -3624,13 +3633,34 @@ snit::type tacky_message {
                 set stickerLater 1
             }
         }
+        # XEP-0511: a preview of the body's first https link, under
+        # `link_previews` `always` (linkmeta ForSend): content, inside an
+        # OMEMO 2 envelope with the body. One still being fetched holds the
+        # stanza (LinkPreviewReady, SEND_WAIT_MS at most) unless the send is
+        # scheduled or a reply (whose quote a rebuild would lose): those go
+        # with what is at hand.
+        set linkMeta ""
+        set linkLater ""
+        if {$linkPreview && $sticker eq "" && $location eq "" && $contentOpt eq ""
+                && $attachTs eq "" && [$client has linkmeta]} {
+            set fs {}
+            catch {set fs [$client linkmeta ForSend $opts(-body)]}
+            switch -- [lindex $fs 0] {
+                ready { set linkMeta [lindex $fs 1] }
+                wait {
+                    if {$at eq "" && $replyId eq ""} { set linkLater [lindex $fs 1] }
+                }
+            }
+        }
+        lappend extra {*}[linkmeta::nodes $linkMeta]
         set stanza ""
         set status "pending"
         set failReason ""
         set failText ""
         # An encrypted sticker is built later, by RetrySend once its
-        # fallback's upload has answered (below).
-        if {!$stickerLater} {
+        # fallback's upload has answered (below), and so is a message whose
+        # link preview is still being fetched.
+        if {!$stickerLater && $linkLater eq ""} {
             try {
                 set stanza [$self BuildMessageStanza wire \
                     $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
@@ -3686,7 +3716,8 @@ snit::type tacky_message {
             sticker_pack_uri $stickerUri \
             attach_to $attachRef \
             attached_ts [expr {$attachTs eq "" ? 0 : $attachTs}] \
-            silent $silent]
+            silent $silent \
+            link_metadata $linkMeta]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
 
         # A scheduled message goes to its scheduler, not the stream, and its
@@ -3721,8 +3752,33 @@ snit::type tacky_message {
         } elseif {$stickerLater} {
             $self RetrySend [dict create chat_jid $opts(-chat) body $opts(-body) \
                 own_id $oid encryption $encMode reply_id "" reply_to ""]
+        } elseif {$linkLater ne ""} {
+            dict set LinkWaits $oid 1
+            $client linkmeta WaitFor $linkLater [mymethod LinkPreviewReady $opts(-chat) $oid]
         }
         return $newTs
+    }
+
+    # A sent row's XEP-0511 preview is there ($lms, {} for none: failed, or
+    # the wait was over): kept on the row and drawn, then the row goes as
+    # any held row does (RetrySend), if it is still pending and not on the
+    # wire (a flush may have sent it without the preview meanwhile).
+    method LinkPreviewReady {chatJid oid lms} {
+        dict unset LinkWaits $oid
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]} return
+        if {[llength $lms]} {
+            $messagestore setLinkMetadata $chatJid [dict get $row timestamp] $lms
+            $self EmitMessagePatch $chatJid [dict get $row timestamp]
+        }
+        $self RetrySend $row
+    }
+
+    # A received message's XEP-0511 previews as shown (linkmeta Received):
+    # "" for none, or without the module (a call-tier client).
+    method ReceivedLinks {msgNode body} {
+        if {![$client has linkmeta]} { return "" }
+        $client linkmeta Received $msgNode $body
     }
 
     # Look up the replied-to row and resolve its reply id (reply::pick_id).
@@ -5467,8 +5523,16 @@ snit::type tacky_message {
         # them at the send), which index the stored body the retry sends
         # as it is.
         lassign [RowThread $dbRow] thread threadParent
+        # A row waiting on its link preview goes when it is there
+        # (LinkPreviewReady).
+        if {[dict exists $LinkWaits $oid] && !$nofallback} { return "" }
         if {$dbRow ne ""} {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
+            # Its XEP-0511 previews (linkmeta.tcl), as first attached.
+            set lms [dict getdef $dbRow link_metadata ""]
+            if {![catch {llength $lms}] && [llength $lms]} {
+                catch {lappend extra {*}[linkmeta::nodes $lms]}
+            }
             # A location share's <geoloc/> (send_location).
             if {[dict getdef $dbRow location ""] ne ""} {
                 lappend extra [GeolocNode [dict get $dbRow location]] \
@@ -9035,6 +9099,7 @@ snit::type tacky_message {
             contact    $contact \
             poll       $poll \
             spans      $spans \
+            link_metadata [$self ReceivedLinks $msgNode $body] \
             notice     $notice \
             call       $serviceCall \
             {*}[ParsedJinglepub $msgNode]

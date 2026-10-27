@@ -127,7 +127,7 @@ snit::type tacky_messagestore {
                 invite invite_room invite_id invite_state omemo_profiles
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
-                poll contact spans}
+                poll contact spans link_metadata}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -342,7 +342,7 @@ snit::type tacky_messagestore {
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
                             unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
-                            attached_ts, attach, poll, contact, spans)
+                            attached_ts, attach, poll, contact, spans, link_metadata)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -352,7 +352,7 @@ snit::type tacky_messagestore {
                             $omemo_profiles, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
-                            $contact, $spans)}
+                            $contact, $spans, $link_metadata)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -380,7 +380,7 @@ snit::type tacky_messagestore {
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
-                   contact spans} {
+                   contact spans link_metadata} {
             dict set row $k [dict getdef $m $k ""]
         }
         # A caption folded into the row it names (message.tcl FoldCaption):
@@ -1679,7 +1679,7 @@ snit::type tacky_messagestore {
             # `retracted` is what the row shows,
             # with the header a view redraws it by.
             $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
-                    attachments='', media='', forward='', mentions=''
+                    attachments='', media='', forward='', mentions='', link_metadata=''
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                   AND kind='message'}
             if {[$db changes]} { set out $targetTs }
@@ -2060,7 +2060,7 @@ snit::type tacky_messagestore {
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
-                   attach poll contact spans} { dict unset d $k }
+                   attach poll contact spans link_metadata} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2644,6 +2644,15 @@ snit::type tacky_messagestore {
             ORDER BY timestamp}
     }
 
+    # The XEP-0511 previews of our own row at $ts (message.tcl
+    # LinkPreviewReady: fetched after the row was stored).
+    method setLinkMetadata {chatJid ts value} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET link_metadata=$value
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
     method setRawXml {chatJid ownId rawXml} {
         $db eval {UPDATE chat_message SET raw_xml=$rawXml
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId}
@@ -2971,6 +2980,14 @@ snit::type tacky_messagestore {
             dict unset d spans
         } else {
             dict set d spans $sp
+        }
+        # XEP-0511 link previews (linkmeta.tcl): absent when none, on a
+        # tombstone, and while the setting `link_previews` is `never`.
+        set lm [dict getdef $d link_metadata ""]
+        if {[catch {llength $lm}] || ![llength $lm] || [dict get $d retracted]
+                || ($options(-client) ne ""
+                    && ![catch {$options(-client) linkmeta Showing} showing] && !$showing)} {
+            dict unset d link_metadata
         }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location

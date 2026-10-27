@@ -802,7 +802,7 @@ namespace eval ::tacky::core::wire {
         message/retry_upload {timestamp int}
         message/revisions {timestamp int}
         message/search {before int limit int}
-        message/send {at int custom_emoji list_dict mentions list_dict reply_to_ts int silent bool}
+        message/send {at int custom_emoji list_dict link_preview bool mentions list_dict reply_to_ts int silent bool}
         message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
         message/send_contact {silent bool tel list}
         message/send_file {at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
