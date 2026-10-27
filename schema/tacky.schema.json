@@ -2970,19 +2970,19 @@
         },
         "report": {
           "kind": "request",
-          "doc": "Report a JID to the server as spam or abuse, and block it (XEP-0377 Spam Reporting: a <report/> in the XEP-0191 block item, urn:xmpp:reporting:1).",
+          "doc": "Report a JID to the server as spam or abuse, and block it (XEP-0377 Spam Reporting 0.4.1: a <report xmlns='urn:xmpp:reporting:1'/> in the XEP-0191 block item). Implemented since 1.1.9 (reserved at 1.0.0-beta2).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "ids": {"type": "list<string>", "required": false, "doc": "The reported messages' stanza ids (XEP-0359), for the admins to find."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID reported, a contact's or a stranger's."},
+            "ids": {"type": "list<string>", "required": false, "doc": "The reported messages' stanza ids (XEP-0359; Message.server_id), for the admins to find: one <stanza-id by=…/> each, `by` the reported JID's bare JID (the XEP's example; in a room the room). At most 64 are sent."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID reported and blocked, a contact's or a stranger's (as `block` takes it: a full JID blocks that resource only, a room occupant's room/nick included)."},
             "reason": {"type": "ReportReason", "required": true, "doc": "`spam` or `abuse`."},
             "report_origin": {"type": "bool", "required": false, "doc": "Since 1.1.6 (XEP-0377 0.4): the user lets the server forward the report to the reported JID's server (<report-origin/>). Default 0."},
-            "text": {"type": "string", "required": false, "doc": "The user's words to the server's admins."},
+            "text": {"type": "string", "required": false, "doc": "The user's words to the server's admins (<text/>), cut to 2000 characters. Default none."},
             "third_party": {"type": "bool", "required": false, "doc": "Since 1.1.6 (XEP-0377 0.4): the user lets the server forward the report to third parties such as block-list services (<third-party/>). Default 0."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: blocking report (XEP-0377; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. Without XEP-0377 at the server it will block without the report."
+          "notes": "Answers `reported` when the <report/> went with the block (the server's disco#info names urn:xmpp:reporting:1, XEP-0377 §2), `blocked` when the server does not read reports and the JID was blocked alone; both once the server took the block (blocking <Changed> follows with the list). A refused block is the error (-onerror), as for `block`. Nothing is advertised: XEP-0377 is a server feature."
         },
         "supported": {
           "kind": "request",

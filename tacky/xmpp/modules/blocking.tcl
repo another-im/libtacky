@@ -18,17 +18,26 @@ if 0 {
         tacky blocking unblock -acc $acc -jid {j1 j2 ...} ?-command $cb? ?-onerror $ecb?
         tacky blocking unblock_all -acc $acc ?-command $cb? ?-onerror $ecb?
             Callback: {*}$cb | {*}$ecb $message
-        tacky blocking report -acc $acc -jid $jid -reason spam|abuse ?-text $t? ?-ids {id ...}?
-            RESERVED (0.9.9-alpha6), not implemented: answers "not
-            implemented: blocking report (XEP-0377; reserved in the API at
-            0.9.9-alpha6)" and sends nothing. It will block the JID with a
-            XEP-0377 <report/> inside the <item/> (urn:xmpp:reporting:1),
-            naming the reason, the user's text and the reported messages'
-            stanza ids; -report_origin 1 and -third_party 1 (XEP-0377 0.4's
-            processing opt-ins, since 1.1.6) let the server forward it.
+        tacky blocking report -acc $acc -jid $jid -reason spam|abuse ?-text $t?
+                ?-ids {id ...}? ?-report_origin 0|1? ?-third_party 0|1?
+                ?-command $cb? ?-onerror $ecb?
+            Since 1.1.9 (XEP-0377 Spam Reporting 0.4.1): blocks $jid as
+            `block` does, with a <report xmlns='urn:xmpp:reporting:1'/> in
+            its <item/> naming the reason (urn:xmpp:reporting:spam or
+            :abuse), the user's text, a <stanza-id/> per id (XEP-0359, the
+            reported messages' server ids, Message.server_id; `by` the
+            reported JID's bare JID, as the XEP's example and Conversations
+            write it: in a room the room) and the processing opt-ins
+            <report-origin/> and <third-party/> when asked (both off by
+            default). The report rides along only when the server's
+            disco#info names urn:xmpp:reporting:1 (XEP-0377 §2); otherwise
+            the JID is blocked alone. Answers `reported` or `blocked`
+            (which of the two went), after the server took the block; a
+            refusal is the error, as for block. At most 64 ids are named;
+            -text is cut to 2000 characters.
 
-    The XEP-0377 skeleton (since 1.1.6), version 0.4.1 (2026-02-25): the
-    <report/> as pure procs over nodes, called by nothing yet.
+    XEP-0377, version 0.4.1 (2026-02-25): the <report/> as pure procs over
+    nodes (since 1.1.6; sent by `report` since 1.1.9).
         reporting::node reason ?-text T? ?-lang L? ?-ids {id ..}? ?-by JID?
                 ?-report_origin 0|1? ?-third_party 0|1?
             -> <report xmlns='urn:xmpp:reporting:1' reason='urn:xmpp:reporting:REASON'>
@@ -274,12 +283,50 @@ snit::type tacky_blocking {
         $self unblock -command $opts(-command) -onerror $opts(-onerror)
     }
 
-    # XEP-0377 Spam Reporting, reserved at 0.9.9-alpha6 (reserved.tcl):
-    # nothing is sent and urn:xmpp:reporting:1 is not advertised.
-    # The skeleton's procs (reporting::node, ::item, ::parse) build and read
-    # the <report/> it will send; nothing calls them yet.
-    tackymethod report {args} {
-        tacky_not_implemented "blocking report" XEP-0377
+    # XEP-0377 Spam Reporting (since 1.1.9; reserved at 0.9.9-alpha6): the
+    # block, with the <report/> in its item when the server reads reports.
+    # Plain method for the reason block is one.
+    method report {args} {
+        array set opts {-jid "" -reason "" -text "" -ids {} -report_origin 0
+                        -third_party 0 -command "" -onerror ""}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} {
+            error "blocking report: \"$opts(-jid)\" is not a JID"
+        }
+        if {$opts(-reason) ni {spam abuse}} {
+            error "blocking report: -reason must be spam or abuse: $opts(-reason)"
+        }
+        foreach opt {-report_origin -third_party} {
+            if {$opts($opt) eq ""} { set opts($opt) 0 }
+            if {![string is boolean -strict $opts($opt)]} {
+                error "blocking report: $opt must be a boolean"
+            }
+        }
+        set target [Entry $opts(-jid)]
+        set ids {}
+        foreach id $opts(-ids) {
+            set id [string trim $id]
+            if {$id ne "" && $id ni $ids} { lappend ids $id }
+        }
+        set ids [lrange $ids 0 63]
+        set text [string range [string trim $opts(-text)] 0 1999]
+        set reported [$client caps serverHas urn:xmpp:reporting:1]
+        if {$reported} {
+            set item [reporting::item $target [reporting::node $opts(-reason) \
+                -text $text -ids $ids -by [jid bare $target] \
+                -report_origin [string is true -strict $opts(-report_origin)] \
+                -third_party [string is true -strict $opts(-third_party)]]]
+        } else {
+            set item [j item -ns $NS -jid $target]
+        }
+        set block [j block -ns $NS]
+        dict lappend block children $item
+        set answer [expr {$reported ? "reported" : "blocked"}]
+        set command [expr {$opts(-command) eq "" ? "" : [list apply {{cmd answer args} {
+            {*}$cmd $answer
+        }} $opts(-command) $answer]}]
+        $client iq request -type set -payload $block \
+            -command [mymethod OnOperationResult $command $opts(-onerror)]
     }
 
     method OnOperationResult {command onerror stanza} {

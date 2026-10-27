@@ -413,3 +413,111 @@ test blocking-bounce-because-blocked-fails-the-message-as-blocked \
         update idletasks
         lrange $::st end-1 end
     } -result {failed blocked}
+
+# --- XEP-0377 Spam Reporting (blocking report, since 1.1.9) -----------------
+
+# The server's disco#info answered with $features (caps' own query).
+proc report_server {features} {
+    set discoIq [last_blocking_disco_iq]
+    c.conn feed [discoinfo_result [xsearch $discoIq -get @id] test.example.com $features]
+    update idletasks
+}
+
+# The <report/> of the last block written, read back (reporting::parse),
+# with the item's jid; "" for none.
+proc report_last {} {
+    set iq [lindex [c.conn get_written] end]
+    set item [lindex [xsearch $iq block -ns urn:xmpp:blocking item] 0]
+    set rep [lindex [xsearch $item report -ns urn:xmpp:reporting:1] 0]
+    list [xsearch $iq -get @type] [xsearch $item -get @jid] \
+        [expr {$rep eq "" ? "" : [reporting::parse $rep]}]
+}
+
+test blocking-report-blocks-with-the-report \
+    {with urn:xmpp:reporting:1 at the server, report blocks the JID with a <report/> naming the reason, the stanza ids (by the reported bare JID), the text and no opt-ins, and answers reported once the server took it} \
+    {*}$blocking_ready_common \
+    -body {
+        report_server {urn:xmpp:blocking urn:xmpp:reporting:1}
+        set ::rep_answer ""
+        c.conn clear
+        c blocking report -jid Spam@Example.com -reason spam -text "  buy now  " \
+            -ids {s1 s2 s1 ""} -command {apply {{a} { set ::rep_answer $a }}}
+        set out [report_last]
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [j iq -type result -id $id]
+        update idletasks
+        lappend out $::rep_answer
+    } -result {set spam@example.com {reason spam text {buy now} lang {} ids {{by spam@example.com id s1} {by spam@example.com id s2}} report_origin 0 third_party 0} reported}
+
+test blocking-report-abuse-with-opt-ins \
+    {abuse with -report_origin 1 and -third_party 1 carries both opt-ins; a room occupant is blocked as room/nick and its ids are the room's} \
+    {*}$blocking_ready_common \
+    -body {
+        report_server {urn:xmpp:blocking urn:xmpp:reporting:1}
+        c.conn clear
+        c blocking report -jid room@muc.example.com/troll -reason abuse -ids {r1} \
+            -report_origin 1 -third_party 1
+        report_last
+    } -result {set room@muc.example.com/troll {reason abuse text {} lang {} ids {{by room@muc.example.com id r1}} report_origin 1 third_party 1}}
+
+test blocking-report-without-server-support-blocks-alone \
+    {a server whose disco#info does not name urn:xmpp:reporting:1 gets the plain block, and the answer says blocked} \
+    {*}$blocking_ready_common \
+    -body {
+        report_server {urn:xmpp:blocking}
+        set ::rep_answer ""
+        c.conn clear
+        c blocking report -jid spam@example.com -reason spam -text hi -ids {a} \
+            -command {apply {{a} { set ::rep_answer $a }}}
+        set out [report_last]
+        c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
+        update idletasks
+        lappend out $::rep_answer
+    } -result {set spam@example.com {} blocked}
+
+test blocking-report-refuses-bad-arguments \
+    {a reason other than spam or abuse, a non-JID or a non-boolean opt-in is a caller error, and nothing is sent} \
+    {*}$blocking_common \
+    -body {
+        c.conn clear
+        list [catch {c blocking report -jid spam@example.com -reason rude} e1] $e1 \
+            [catch {c blocking report -jid a@b@c -reason spam} e2] $e2 \
+            [catch {c blocking report -jid spam@example.com -reason spam -third_party maybe} e3] $e3 \
+            [llength [c.conn get_written]]
+    } -result {1 {blocking report: -reason must be spam or abuse: rude} 1 {blocking report: "a@b@c" is not a JID} 1 {blocking report: -third_party must be a boolean} 0}
+
+test blocking-report-refused-reaches-onerror \
+    {a block the server refuses reaches -onerror with its text, and -command never runs} \
+    {*}$blocking_ready_common \
+    -body {
+        report_server {urn:xmpp:blocking urn:xmpp:reporting:1}
+        set ::rep_got {}
+        c.conn clear
+        c blocking report -jid spam@example.com -reason spam \
+            -command {apply {{a} { lappend ::rep_got ok $a }}} \
+            -onerror {apply {{m} { lappend ::rep_got err $m }}}
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        c.conn feed [j iq -type error -id $id {
+            j error -type cancel {
+                j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "no reports today"
+            }
+        }]
+        update idletasks
+        set ::rep_got
+    } -result {err {no reports today}}
+
+test blocking-report-caps-ids-and-text \
+    {at most 64 ids are named and the text is cut to 2000 characters} \
+    {*}$blocking_ready_common \
+    -body {
+        report_server {urn:xmpp:blocking urn:xmpp:reporting:1}
+        c.conn clear
+        set ids {}
+        for {set i 0} {$i < 70} {incr i} { lappend ids id$i }
+        c blocking report -jid spam@example.com -reason spam -ids $ids \
+            -text [string repeat x 2500]
+        lassign [report_last] _ _ r
+        list [llength [dict get $r ids]] [string length [dict get $r text]]
+    } -result {64 2000}
+
