@@ -12,6 +12,12 @@ podman or docker.
 `make help` lists every goal. `docker/run.sh bash` opens a shell in the
 toolchain.
 
+Rust: the image pins Rust 1.99.1 (rustup, `docker/linux.Dockerfile` and
+`docker/windows.Dockerfile`). The crates are edition 2024 and claim
+`rust-version = "1.88"`, the oldest Rust a host's own build (an app's
+Android, Apple or Flatpak toolchain) may use; their lock files hold
+versions that build on 1.88. Both moved in 1.2.0, from Debian's 1.85.
+
 What `make` builds:
 
 - the Rust crates, the Tcl extensions and one media backend

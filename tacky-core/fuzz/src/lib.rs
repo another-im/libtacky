@@ -149,8 +149,11 @@ fn roundtrip(el: &Element) {
         return;
     }
     if strict {
-        let text = xml::Writer::new(Framing::Open).stanza(el);
-        if xml::check_written(text.len()).is_ok() {
+        // A stanza the writer refuses (Err, where it once panicked) is no
+        // finding; one it writes must read back the same.
+        if let Ok(text) = xml::Writer::new(Framing::Open).stanza(el)
+            && xml::check_written(text.len()).is_ok()
+        {
             let again = xml::parse_element(&text).unwrap_or_else(|e| panic!("a written stanza does not read: {e:?}\n{text}"));
             assert_eq!(&again, el, "the writer and the reader disagree:\n{text}");
         }
@@ -162,7 +165,7 @@ fn roundtrip(el: &Element) {
         Err(e) => panic!("an element's own view is refused: {e}\n{el:?}"),
     };
     assert_eq!(&back, el, "the view does not carry the element");
-    let text = xml::Writer::new(Framing::Open).stanza(&back);
+    let Ok(text) = xml::Writer::new(Framing::Open).stanza(&back) else { return };
     if xml::check_written(text.len()).is_err() {
         return;
     }

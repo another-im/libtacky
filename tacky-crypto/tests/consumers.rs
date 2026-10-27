@@ -310,10 +310,14 @@ fn libomemo_streams_equal_their_vectors() {
     // vectors. `finish` consumes here where libomemo-c reuses the context,
     // so the C side starts a fresh `Digest` after each final.
     let mut mac = Hmac::new(Hash::Sha256, b"Jefe");
-    ["what do ya", "", " want for nothing?"].map(|piece| mac.update(piece.as_bytes()));
+    for piece in ["what do ya", "", " want for nothing?"] {
+        mac.update(piece.as_bytes());
+    }
     assert_eq!(mac.finish(), hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
     let mut digest = Digest::new(Hash::Sha512);
-    ["a", "bc"].map(|piece| digest.update(piece.as_bytes()));
+    for piece in ["a", "bc"] {
+        digest.update(piece.as_bytes());
+    }
     assert_eq!(digest.finish(), hex(concat!(
         "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a",
         "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",

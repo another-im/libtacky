@@ -99,8 +99,6 @@ fn connect_refuses_a_config_that_cannot_work() {
     // SAFETY: as above.
     assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
     assert!(last_error().contains("proxy without a port"), "{}", last_error());
-    raw.domain = tacky_core::view::tacky_str_t::EMPTY;
-    raw.proxy_host = tacky_core::view::tacky_str_t::EMPTY;
     // The Rust config is checked the same way.
     let mut s = Stream::default();
     let mut rc = Config::new("", Endpoint::Srv, TlsPolicy::Required);
@@ -322,7 +320,15 @@ fn a_walk_with_one_refusal_among_timeouts_is_not_closed_refused() {
         s.connect(cfg).unwrap();
         let (code, reason) = closed(&mut s);
         assert_ne!(code, not, "{reason}");
-        assert_eq!(code, ClosedCode::Io, "{reason}");
+        // The unresolvable name goes to the machine's resolver within the
+        // same 300 ms step: on a loaded machine its answer can miss the
+        // step, which ends the walk timed out rather than in error. Either
+        // is "not every target refused / did not resolve", the point here.
+        if not == ClosedCode::Resolve {
+            assert!(matches!(code, ClosedCode::Io | ClosedCode::Timeout), "{code:?}: {reason}");
+        } else {
+            assert_eq!(code, ClosedCode::Io, "{reason}");
+        }
     }
 }
 
