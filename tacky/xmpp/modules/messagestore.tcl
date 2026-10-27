@@ -408,7 +408,15 @@ snit::type tacky_messagestore {
         dict set m eph_ttl $ttl
         set expires 0
         if {$own} {
-            set expires [expr {$ts + $ttl * 1000000}]
+            # Our own words count down at least MIN_TIMER when the chat's
+            # timer is another party's (ephemeral ownCountdown, audit
+            # delta D3); the row keeps the timer it went with.
+            set run $ttl
+            if {$options(-client) ne ""
+                    && ![catch {$options(-client) ephemeral ownCountdown $jid $ttl} r]} {
+                set run $r
+            }
+            set expires [expr {$ts + $run * 1000000}]
         } else {
             set readTs [One $db {SELECT read_ts FROM chat_own_read
                 WHERE account_id=$account AND chat_jid=$jid}]
@@ -418,7 +426,11 @@ snit::type tacky_messagestore {
                 set expires [expr {$ts + $ttl * 1000000}]
             }
         }
-        if {$expires > 0 && $expires <= [clock microseconds]} { return "" }
+        # One whose end passed before it was stored is not stored, unless
+        # `preserve_history` is on (the default): then nothing is lost to
+        # a timer, and the sweep retracts it at once, what it said kept as
+        # its history (the user's ruling of 2026-10-27).
+        if {$expires > 0 && $expires <= [clock microseconds] && ![$self preserving]} { return "" }
         dict set m eph_expires $expires
         return $m
     }
@@ -1097,9 +1109,13 @@ snit::type tacky_messagestore {
     }
 
     # The soonest end of a running countdown in microseconds, "" for none.
+    # With `preserve_history` on an ended row is retracted, not deleted
+    # (expireRow), so a retracted row's end is no longer waited for.
     method ephemeralNext {} {
+        set keep [$self preserving]
         One $db {SELECT MIN(eph_expires) FROM chat_message
-            WHERE account_id=$account AND eph_expires != 0}
+            WHERE account_id=$account AND eph_expires != 0
+              AND ($keep = 0 OR retracted = 0)}
     }
 
     # The rows whose countdown ended by $now, as {chat_jid timestamp id}
@@ -1107,9 +1123,11 @@ snit::type tacky_messagestore {
     # server's, else the origin-id, else ours).
     method ephemeralDue {now} {
         set now [Int $now]
+        set keep [$self preserving]
         set out {}
         $db eval {SELECT chat_jid, timestamp, server_id, origin_id, own_id FROM chat_message
             WHERE account_id=$account AND eph_expires != 0 AND eph_expires <= $now
+              AND ($keep = 0 OR retracted = 0)
             ORDER BY eph_expires} r {
             set id [expr {$r(server_id) ne "" ? $r(server_id)
                 : ($r(origin_id) ne "" ? $r(origin_id) : $r(own_id))}]
@@ -1118,16 +1136,29 @@ snit::type tacky_messagestore {
         return $out
     }
 
-    # Delete the row at $ts for good, whatever `preserve_history` says
-    # (XEP-0466: an expired message is gone): the row, its revisions, the
-    # reactions, votes, patches and aliases that name it, an archived copy
-    # of it. Answers {row R urls U}: the row as it was, and the urls of its
-    # files that no live row still shows, for message.tcl UncacheUrls; ""
-    # when there was no such row.
+    # The end of the row at $ts (XEP-0466). It obeys `preserve_history`
+    # (the user's ruling of 2026-10-27): on (the default) no message is
+    # deleted by a timer, the row is retracted as a retraction is (what it
+    # said kept as its history, the retraction last, stamped with its end)
+    # and keeps its ttl and expires_at, by which a host words it as
+    # disappeared rather than retracted;
+    # answers {row R urls {} kept 1}. Off, it is deleted for good as
+    # XEP-0466 has it ("after which a message MUST be discarded"): the row,
+    # its revisions, the reactions, votes, patches and aliases that name
+    # it, an archived copy of it; answers {row R urls U}, the row as it
+    # was and the urls of its files that no live row still shows, for
+    # message.tcl UncacheUrls. "" when there was no such row.
     method expireRow {chatJid ts} {
         set ts [Int $ts]
         set row [$self rowAt $chatJid $ts]
         if {$row eq ""} { return "" }
+        if {[$self preserving]} {
+            if {[dict get $row retracted] != 0} { return "" }
+            set at [dict get $row eph_expires]
+            if {![string is entier -strict $at] || $at <= 0} { set at [clock microseconds] }
+            if {[$self applyRetractAt $chatJid $ts $at] eq ""} { return "" }
+            return [dict create row $row urls {} kept 1]
+        }
         set ids {}
         foreach k {server_id origin_id own_id} {
             if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
@@ -2524,9 +2555,10 @@ snit::type tacky_messagestore {
             # Each row copied as it is read, never the chat's rows at once.
             $db eval {SELECT * FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND kind='message'} r {
-                # An ephemeral message (XEP-0466) is not kept past its
-                # time, so not in the archive either: it goes.
-                if {$r(eph_ttl) != 0} continue
+                # An ephemeral message (XEP-0466) is archived like any
+                # other: `preserve_history` on keeps every message (the
+                # user's ruling of 2026-10-27, which reversed "ephemeral
+                # wins").
                 set row {}
                 foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
                 set rowTs $r(timestamp)

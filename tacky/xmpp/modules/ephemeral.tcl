@@ -4,9 +4,11 @@ if 0 {
 
     A chat (a contact, or a room as room@service?join) has a timer, 0 for
     off. While it runs every message we send there carries it, and every
-    message stored under a timer -- ours, the peer's, the room's -- is
-    deleted from this device once its time is up, on each of our devices
-    alike (each computes the same end; nothing is sent at expiry).
+    message stored under a timer -- ours, the peer's, the room's -- ends
+    once its time is up, on each of our devices alike (each computes the
+    same end; nothing is sent at expiry): retracted with what it said kept
+    as its history while `preserve_history` is on (the default), deleted
+    from this device while it is off (below).
 
     The wire (no namespace of ours):
       * a content message sent while the chat's timer is N > 0 carries
@@ -41,9 +43,22 @@ if 0 {
         occupant ids). Anyone else's timer is ignored for the room; it still
         counts down that sender's own message, which names it (AUDIT
         final-js #2 High, final-libtacky M4);
-      * a timer under MIN_TIMER (60 s) that is not ours is taken as
-        MIN_TIMER: a peer cannot make our own words vanish a second after
-        we write them;
+      * a timer another party names is the chat's as named, however short,
+        and our sends carry it (section 3.3: a receiving client "MUST honor
+        the timer for the received messages, and SHOULD include it in turn
+        in following messages"; section 7: "A minimal timer value was
+        originally negociable, but was removed"), so we never answer a
+        peer's short timer with another one. MIN_TIMER (60 s) is ours
+        alone: under a timer another party set below it our own rows count
+        down MIN_TIMER here (ownCountdown), so a peer cannot make our own
+        words vanish a second after we write them; their copies are theirs
+        (audit delta D3, 2026-10-27; until then the chat's timer was
+        raised to 60 and our next send renegotiated it);
+      * a stranger's negotiation (a bodiless one from a 1:1 peer we have no
+        subscription with, no gateway vouching for, and no chat with yet)
+        is ignored: it would make a chat of nothing but our notice (final
+        audit L13). A stranger's message with a body still names its
+        timer, its chat made by the message;
       * a message whose body is only the change's XEP-0428 fallback (a
         <fallback for='urn:xmpp:ephemeral:0'/> over the whole body, as
         a gateway words its network's auto-delete changes) is a negotiation
@@ -70,10 +85,18 @@ if 0 {
     A message whose end passed before it was stored (the archive's copy of
     one long gone) is not stored at all.
 
-    Ephemeral wins over `preserve_history` (2026-10-27): the master switch
-    keeps every other message's earlier forms and a cleared chat's rows,
-    but an ephemeral row is deleted outright at its end, its revisions with
-    it, and a cleared chat's ephemeral rows are deleted rather than kept.
+    The end obeys `preserve_history` (the user's ruling of 2026-10-27,
+    which reversed "ephemeral wins" of the same day): on (the default) no
+    timer deletes a message. At its end the row is retracted as a
+    retraction does it, what it said kept as its history (`message
+    revisions`, the retraction last, stamped with the end), its ttl and
+    expires_at kept so a host words it as disappeared, told as `message
+    <Retracted>`; an archived copy whose end passed before it came is
+    stored and retracted so too, and a cleared chat's ephemeral rows are
+    archived with the rest. Off, the row is deleted outright at its end
+    with its revisions, reactions, votes and downloaded files, told as
+    `message <Expired>`, a copy whose end passed is not stored, and a
+    turn of the switch to off takes the kept rows at the next sweep.
 
     A change of the timer, ours or the peer's, is a notice in the chat
     (content type `ephemeral_timer`: seconds, by, own) and the event
@@ -286,6 +309,16 @@ snit::type tacky_ephemeral {
         dict get $Chats $chat seconds
     }
 
+    # The countdown in seconds of a row of ours sent under $ttl in the
+    # chat (messagestore EphemeralRow): $ttl, or MIN_TIMER when $ttl is
+    # under it and the chat's timer is another party's (audit delta D3).
+    method ownCountdown {jid ttl} {
+        if {$ttl <= 0 || $ttl >= $::ephemeral::MIN_TIMER} { return $ttl }
+        set chat [Chat $jid]
+        if {[dict exists $Chats $chat] && [dict get $Chats $chat own]} { return $ttl }
+        return $::ephemeral::MIN_TIMER
+    }
+
     # Whether a received message of the chat counts down from its stamp
     # rather than from its display: a contact of a gateway (XEP-0100, a
     # disco identity of category gateway on its domain), whose network
@@ -309,9 +342,7 @@ snit::type tacky_ephemeral {
         set own [dict get $sender is_own]
         set from [xsearch $msgNode -get @from]
         if {!$own && ![$self MayTime $chat $msgNode $from]} return
-        if {!$own && $seconds > 0 && $seconds < $::ephemeral::MIN_TIMER} {
-            set seconds $::ephemeral::MIN_TIMER
-        }
+        if {!$own && [$self StrangersNegotiation $chat $msgNode $from]} return
         if {[string match {*\?join} $chat]} {
             set by [expr {$own ? [jid bare [$client cget -jid]] : $from}]
         } else {
@@ -343,6 +374,22 @@ snit::type tacky_ephemeral {
             return [expr {$nick ne "" && "$bare/$nick" eq $chat}]
         }
         expr {$bare eq $chat}
+    }
+
+    # Whether $msgNode is a stranger's negotiation that would open a chat
+    # of its own (Observe; final audit L13): a bodiless timer in a 1:1 chat
+    # we have no row of yet, from a bare JID with no subscription either
+    # way and no registered gateway vouching for it (message.tcl
+    # StrangerBlocked's allow rules).
+    method StrangersNegotiation {chat msgNode from} {
+        if {[string match {*\?join} $chat] || [jid resource $chat] ne ""} { return 0 }
+        if {![ephemeral::negotiation $msgNode]} { return 0 }
+        if {![catch {$client message messagestore hasChat $chat} has] && $has} { return 0 }
+        set bare [jid norm [jid bare $from]]
+        if {[string first @ $bare] < 0} { return 0 }
+        if {![catch {$client roster subscription -jid $bare} sub] && $sub in {to from both}} { return 0 }
+        if {![catch {$client roster transportUser $bare} tu] && $tu} { return 0 }
+        return 1
     }
 
     # Is the chat's domain a gateway? Asked once a session (roster
@@ -459,13 +506,22 @@ snit::type tacky_ephemeral {
         set Timer [after $ms [mymethod Sweep]]
     }
 
-    # Delete every row whose time is up, tell the host, arm for the next.
+    # End every row whose time is up (messagestore expireRow: retracted
+    # and kept while `preserve_history` is on, deleted while it is off),
+    # tell the host, arm for the next.
     method Sweep {} {
+        # Called unarmed too (a test, the constructor): a pending arm is
+        # cancelled, never left to fire after the module is gone.
+        if {$Timer ne ""} { after cancel $Timer }
         set Timer ""
         set TimerAt 0
         foreach due [$client message messagestore ephemeralDue [clock microseconds]] {
             lassign $due chat ts id
             if {[catch {$client message messagestore expireRow $chat $ts} gone] || $gone eq ""} continue
+            if {[dict getdef $gone kept 0]} {
+                catch {$client message EmitRetracted $chat $ts}
+                continue
+            }
             catch {$client message UncacheUrls [dict get $gone urls]}
             $client emit message <Expired> -jid $chat -id $id -timestamp $ts
         }

@@ -1172,7 +1172,7 @@ test backup-format-content-and-votes-travel \
         0 {juliet@capulet.lit {0 1} 78 1 {} {} romeo@montague.lit 1 77 0 omemo ab}]
 
 test backup-format-ephemeral-quick-and-previews-travel \
-    {1.1.9's facets of a row -- quick responses, link previews, a XEP-0466 timer and its end -- are in the document and back after a restore; an ephemeral row whose end has passed is neither exported nor restored, nor one from a foreign document whose timer ran out (the final audit of 2026-10-27, M2 and L12)} \
+    {1.1.9's facets of a row -- quick responses, link previews, a XEP-0466 timer and its end -- are in the document and back after a restore; an ephemeral row whose end has passed is neither exported nor restored, nor one from a foreign document whose timer ran out (the final audit of 2026-10-27, M2 and L12); the tombstone its end left with preserve_history on is (the user's ruling of 2026-10-27)} \
     -setup {
         lassign [bf_dirs] root cfg data
         set files [bf_small_installation $root pw0]
@@ -1184,6 +1184,9 @@ test backup-format-ephemeral-quick-and-previews-travel \
                     'actions {{id a label A}} responses {} ts 0 clock 0', '{about https://x.example/}', 3600, $future),
                     (1, 'romeo@montague.lit', 2000, 'romeo@montague.lit', 'unread', 'e-2', '', '', 60, 0),
                     (1, 'romeo@montague.lit', 3000, 'romeo@montague.lit', 'gone', 'e-3', '', '', 1, 5000)}
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id,
+                    retracted, eph_ttl, eph_expires)
+                VALUES (1, 'romeo@montague.lit', 4000, 'romeo@montague.lit', '', 'e-4', 1, 1, 5000)}
         }
     } -cleanup {
         file delete -force $root
@@ -1191,7 +1194,8 @@ test backup-format-ephemeral-quick-and-previews-travel \
         set out [file join $root me.xml]
         tacky_backup export $out "" $files -format plain
         set doc [bf_read $out]
-        set exported [list [string match *e-1* $doc] [string match *e-2* $doc] [string match *e-3* $doc]]
+        set exported [list [string match *e-1* $doc] [string match *e-2* $doc] [string match *e-3* $doc] \
+            [string match *e-4* $doc]]
         # The same row as another program's document would carry it: no
         # <row/> of ours, the timer on the message, long past.
         set t [bf_fresh $root restored]
@@ -1199,9 +1203,10 @@ test backup-format-ephemeral-quick-and-previews-travel \
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
             list $exported [$db eval {SELECT server_id, quick, link_metadata, eph_ttl, eph_expires = $future
-                    FROM chat_message WHERE server_id != '' ORDER BY timestamp}]
+                    FROM chat_message WHERE server_id != '' AND retracted = 0 ORDER BY timestamp}] \
+                [$db eval {SELECT server_id, eph_ttl FROM chat_message WHERE retracted = 1}]
         }
-    } -result [list {1 1 0} {e-1 {actions {{id a label A}} responses {} ts 0 clock 0} {{about https://x.example/}} 3600 1 e-2 {} {} 60 0}]
+    } -result [list {1 1 0 1} {e-1 {actions {{id a label A}} responses {} ts 0 clock 0} {{about https://x.example/}} 3600 1 e-2 {} {} 60 0} {e-4 1}]
 
 test backup-format-a-foreign-ephemeral-message-past-its-end-is-not-restored \
     {a message in another program's document carrying a XEP-0466 timer counts its end from its stamp: one long past is not restored, a live one keeps its timer and end (M2)} \

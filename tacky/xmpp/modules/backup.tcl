@@ -714,8 +714,11 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         set row [dict create]
         foreach c $RowColumns { dict set row $c $r($c) }
         # An ephemeral row whose end has passed and the sweep has not taken
-        # yet is gone already (audit M2).
-        if {$r(eph_expires) != 0 && $r(eph_expires) <= $now} continue
+        # yet is gone already (audit M2). One the sweep retracted (with
+        # preserve_history on, the user's ruling of 2026-10-27) is history
+        # like any retraction and goes, a tombstone with nothing of what it
+        # said.
+        if {$r(eph_expires) != 0 && $r(eph_expires) <= $now && !$r(retracted)} continue
         if {$r(kind) eq "hole"} {
             set el [Node hole $NS_AIM [dict create chat $r(chat_jid) ts $r(timestamp)]]
         } elseif {$r(call) ne ""} {
@@ -2059,10 +2062,11 @@ proc ::tacky_backup::InsertRow {row} {
     variable RowColumns
     set acc $st(acc)
     set db $st(db)
-    # An ephemeral row whose end has passed is not restored (audit M2):
-    # ephemeral wins over everything that keeps history.
+    # An ephemeral row whose end has passed is not restored (audit M2),
+    # unless it is the tombstone the end left (preserve_history on).
     set expires [dict getdef $row eph_expires 0]
-    if {[string is entier -strict $expires] && $expires != 0 && $expires <= [clock microseconds]} return
+    if {[string is entier -strict $expires] && $expires != 0 && $expires <= [clock microseconds]
+            && ![string is true -strict [dict getdef $row retracted 0]]} return
     foreach c {eph_ttl eph_expires} {
         if {![string is entier -strict [dict getdef $row $c 0]]} { dict set row $c 0 }
     }

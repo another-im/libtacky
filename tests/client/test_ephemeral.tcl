@@ -2,8 +2,9 @@
 # Classify and WriteOrFail and messagestore's expiry): the timer set and
 # negotiated, the newest message naming one deciding it (the peer, a room,
 # our other devices), the element on our sends, the countdowns (ours from
-# the send, received ones from the display), the rows deleted at their end
-# whatever preserve_history says, and what is not stored at all.
+# the send, received ones from the display), the rows' end obeying
+# preserve_history (on: retracted, kept as history; off: deleted), and what
+# is not stored at all.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -24,6 +25,9 @@ set eph_common [tacky_env -mock conn -account $acc -extra-setup {
     }}}
     tacky listen -tag eph2 message <Expired> {apply {{ev} {
         lappend ::eph_events [list expired [dict get $ev -jid] [dict get $ev -id] [dict get $ev -timestamp]]
+    }}}
+    tacky listen -tag eph4 message <Retracted> {apply {{ev} {
+        lappend ::eph_events [list retracted [dict get $ev -jid] [dict get $ev -timestamp]]
     }}}
     tacky listen -tag eph3 message <Edited> {apply {{ev} {
         lappend ::eph_events [list edited [dict get $ev -jid] [dict get [dict get $ev -message] timestamp]]
@@ -225,8 +229,9 @@ test ephemeral-our-sent-carbon-counts-down-from-its-stamp \
     } -result {1 3600 3600000000}
 
 test ephemeral-an-expired-copy-is-not-stored \
-    {a copy of a message whose time ended before it is stored (ours, or one read already: the archive's copy of one long gone) is not stored} \
+    {with preserve_history off a copy of a message whose time ended before it is stored (ours, or one read already: the archive's copy of one long gone) is not stored} \
     {*}$eph_common -body {
+        tacky setting set -key preserve_history -value 0
         set old [ParseTimestamp 2024-01-01T00:00:00Z]
         set ms [list $::_client message messagestore]
         {*}$ms markOwnRead alice@example.com [expr {$old + 10}]
@@ -240,8 +245,49 @@ test ephemeral-an-expired-copy-is-not-stored \
         list [llength [dict get $r inserted]] [lmap m [eph_messages alice@example.com] { dict get $m content body }]
     } -result {1 {{unread, waits}}}
 
+test ephemeral-an-expired-copy-is-kept-retracted-with-preserve-history \
+    {with preserve_history on (the default) a copy whose time ended before it came is stored and retracted at once by the sweep, what it said kept as its history (the user's ruling of 2026-10-27)} \
+    {*}$eph_common -body {
+        set old [ParseTimestamp 2024-01-01T00:00:00Z]
+        set ms [list $::_client message messagestore]
+        set r [{*}$ms store [list \
+            [dict create timestamp $old chat_jid alice@example.com from_jid user@test.example.com/pc \
+                own_id o1 body "ours, long gone" eph_ttl 60]]]
+        set ts [lindex [dict get $r inserted] 0]
+        $::_client ephemeral Sweep
+        set m [lindex [eph_rows alice@example.com] end]
+        list [llength [dict get $r inserted]] [dict get $m retracted] [dict get $m ttl] \
+            [lmap v [{*}$ms revisions alice@example.com $ts] { list [dict get $v kind] [dict get $v body] }]
+    } -result {1 1 60 {{original {ours, long gone}} {retract {}}}}
+
+test ephemeral-the-sweep-keeps-the-row-with-preserve-history \
+    {with preserve_history on (the default) the row is retracted at its end, not deleted: its words, its edit and its reactions kept, the retraction last, its ttl and expires_at still on it, and <Retracted> names it (the user's ruling of 2026-10-27)} \
+    {*}$eph_common -body {
+        eph_from_alice m1 "edit me" 300
+        set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
+        $::_client conn feed [j message -type chat -id m1e -from alice@example.com/phone {
+            j body -body "edited"
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+        }]
+        $::_client conn feed [j message -type chat -id r1 -from alice@example.com/phone {
+            j reactions -ns urn:xmpp:reactions:0 -id m1 { j reaction -body 👍 }
+        }]
+        update
+        set db [eph_db]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
+        $db eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
+        $::_client ephemeral Sweep
+        set m [lindex [eph_rows alice@example.com] end]
+        set again [$::_client message messagestore ephemeralNext]
+        list [dict get $m retracted] [dict get $m ttl] [dict get $m expires_at] \
+            [lmap v [$::_client message messagestore revisions alice@example.com $ts] { list [dict get $v kind] [dict get $v body] }] \
+            [$db onecolumn {SELECT count(*) FROM message_reaction}] \
+            [expr {[list retracted alice@example.com $ts] in $::eph_events}] \
+            [lsearch -index 0 $::eph_events expired] $again
+    } -result {1 300 1 {{original {edit me}} {edit edited} {retract {}}} 1 1 -1 {}}
+
 test ephemeral-the-sweep-deletes-the-row-with-what-names-it \
-    {at its end the row goes with its revisions and reactions, preserve_history on as it is by default, and <Expired> names it} \
+    {with preserve_history off the row goes at its end with its revisions and reactions, and <Expired> names it} \
     {*}$eph_common -body {
         eph_from_alice m1 "edit me" 300
         set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
@@ -256,6 +302,9 @@ test ephemeral-the-sweep-deletes-the-row-with-what-names-it \
         set db [eph_db]
         set before [list [$db onecolumn {SELECT count(*) FROM message_revision}] \
             [$db onecolumn {SELECT count(*) FROM message_reaction}]]
+        # Turned off, the kept revisions go at once (purgeKept): counted
+        # first, with it on.
+        tacky setting set -key preserve_history -value 0
         tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
         $db eval {UPDATE chat_message SET eph_expires = 1 WHERE eph_ttl != 0}
         $::_client ephemeral Sweep
@@ -266,8 +315,9 @@ test ephemeral-the-sweep-deletes-the-row-with-what-names-it \
     } -result {{2 1} 0 0 0 1}
 
 test ephemeral-a-row-expires-on-its-own-when-its-time-is-up \
-    {with a one-second timer our sent row is deleted about a second later by the armed sweep, unasked} \
+    {with a one-second timer and preserve_history off our sent row is deleted about a second later by the armed sweep, unasked} \
     {*}$eph_common -body {
+        tacky setting set -key preserve_history -value 0
         tacky ephemeral set_timer -acc $acc -jid alice@example.com -seconds 1
         tacky message send -acc $acc -chat alice@example.com -body "one second"
         set n [llength [eph_messages alice@example.com]]
@@ -281,8 +331,8 @@ test ephemeral-a-row-expires-on-its-own-when-its-time-is-up \
         list $n $::eph_wait [llength [eph_messages alice@example.com]]
     } -result {1 done 0}
 
-test ephemeral-a-cleared-chat-does-not-keep-its-ephemeral-rows \
-    {clearing a chat with preserve_history on archives its other rows but deletes the ephemeral ones} \
+test ephemeral-a-cleared-chat-keeps-its-ephemeral-rows \
+    {clearing a chat with preserve_history on archives its ephemeral rows with the rest (the user's ruling of 2026-10-27)} \
     {*}$eph_common -body {
         eph_from_alice m1 "kept" ""
         eph_from_alice m2 "not kept" 3600
@@ -291,7 +341,7 @@ test ephemeral-a-cleared-chat-does-not-keep-its-ephemeral-rows \
             if {[dict get $r notice] ne ""} continue
             dict get $r body
         }
-    } -result {kept}
+    } -result {kept {not kept}}
 
 # Join room@muc.example.com as "me" (a participant), with bob there in
 # $bobRole.
@@ -404,14 +454,43 @@ test ephemeral-a-room-pm-has-its-own-timer \
             [tacky ephemeral get_timer -acc $acc -jid room@muc.example.com?join]
     } -result {3600 0 0 0}
 
-test ephemeral-a-peers-tiny-timer-is-raised-to-the-minimum \
-    {a peer's timer under 60 s sets the chat's to 60; ours may be shorter} \
+test ephemeral-a-peers-tiny-timer-is-the-chats-and-ours-count-down-the-minimum \
+    {a peer's timer under 60 s is the chat's as named and our next send carries it (XEP-0466 3.3), no renegotiation; our own row counts down 60 s here; a timer we set ourselves may be shorter (audit delta D3)} \
     {*}$eph_common -body {
-        eph_from_alice n1 "" 1
+        eph_from_alice n1 "" 5
         set a [tacky ephemeral get_timer -acc $acc -jid alice@example.com]
+        $::_client conn clear
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set m [lindex [eph_written] end]
+        set row [lindex [eph_messages alice@example.com] end]
+        set b [list [xsearch $m ephemeral -ns $::NS_EPH -get @timer] [dict get $row ttl] \
+            [expr {([dict get $row expires_at] - [dict get $row timestamp]) / 1000000}] \
+            [llength [eph_notices alice@example.com]]]
         tacky ephemeral set_timer -acc $acc -jid alice@example.com -seconds 5
-        list $a [tacky ephemeral get_timer -acc $acc -jid alice@example.com]
-    } -result {60 5}
+        tacky message send -acc $acc -chat alice@example.com -body "mine again"
+        set row [lindex [eph_messages alice@example.com] end]
+        list $a $b [expr {([dict get $row expires_at] - [dict get $row timestamp]) / 1000000}]
+    } -result {5 {5 5 60 1} 5}
+
+test ephemeral-a-strangers-negotiation-makes-no-chat \
+    {a bodiless timer from a stranger (no subscription, no chat yet) is ignored, so no notice-only chat appears; once we have a chat with them it counts (final audit L13)} \
+    {*}$eph_common -body {
+        tacky setting set -key messages_from_strangers -value 1
+        $::_client conn feed [j message -type chat -id s1 -from stranger@else.example/r {
+            j ephemeral -ns $::NS_EPH -timer 3600
+            j store -ns urn:xmpp:hints
+        }]
+        update
+        set a [list [tacky ephemeral get_timer -acc $acc -jid stranger@else.example] \
+            [$::_client message messagestore hasChat stranger@else.example]]
+        tacky message send -acc $acc -chat stranger@else.example -body "hello"
+        $::_client conn feed [j message -type chat -id s2 -from stranger@else.example/r {
+            j ephemeral -ns $::NS_EPH -timer 3600
+            j store -ns urn:xmpp:hints
+        }]
+        update
+        list $a [tacky ephemeral get_timer -acc $acc -jid stranger@else.example]
+    } -result {{0 0} 3600}
 
 test ephemeral-a-third-partys-message-filed-in-a-chat-changes-nothing \
     {a timer the peer did not send (Observe called for alice's chat with mallory's message) changes nothing} \
@@ -472,8 +551,10 @@ proc eph_answer_disco {gateways} {
     }
 }
 
-# A message from tackygram's contact 42@tg.example.com.
+# A message from tackygram's contact 42@tg.example.com, the gateway
+# registered (a bare-domain roster item at both: roster transportUser).
 proc eph_from_tg {id body timer {extra {}}} {
+    $::_client roster StoreItem [j item -jid tg.example.com -subscription both]
     $::_client conn feed [j message -type chat -id $id -from 42@tg.example.com \
             -to user@test.example.com/res {
         if {$body ne ""} { j body -body $body }
@@ -592,8 +673,9 @@ test ephemeral-a-rooms-bounce-comes-from-the-room \
     } -result {600 0 {0 room@muc.example.com 0}}
 
 test ephemeral-a-patch-after-the-end-is-dropped \
-    {a correction, a reaction or a retraction naming an ephemeral row after its end is not kept as a pending patch (the final audit of 2026-10-27, L8)} \
+    {with preserve_history off a correction, a reaction or a retraction naming an ephemeral row after its end is not kept as a pending patch (the final audit of 2026-10-27, L8)} \
     {*}$eph_common -body {
+        tacky setting set -key preserve_history -value 0
         eph_from_alice m1 "short lived" 300
         set ts [dict get [lindex [eph_messages alice@example.com] end] timestamp]
         tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp $ts
