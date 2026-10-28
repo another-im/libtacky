@@ -54,7 +54,12 @@ snit::type tacky_client {
     #             (CallInboxWalk), whose pages are sealed for the main tier
     #             as the live messages are (callinbox.tcl); it keeps no
     #             state but its queries in flight
-    typevariable CALL_MODULES {caps presence extdisco calls disco mam}
+    #   push      not for the call: the device's push targets enabled again
+    #             on every fresh session (XEP-0357; the server keeps a
+    #             registration with the session that made it), the
+    #             messages locked or not, from the copy push.tcl keeps in
+    #             accounts.db (its "The two-tier store")
+    typevariable CALL_MODULES {caps presence extdisco calls push disco mam}
     # The walk's page: smaller than message.tcl's forward pages, as each
     # is one sealed row, opened whole at the replay.
     typevariable CALL_WALK_PAGE 100

@@ -163,17 +163,43 @@ snit::type tacky_push {
 
     option -client -readonly yes
 
+    # The two-tier store (client.tcl, "the call tier"): a call-tier client
+    # has push too, so that every fresh session enables the device's
+    # targets, the messages locked or not (the user, 2026-10-28). Its own
+    # store is a throwaway, so the declared targets live in accounts.db as
+    # well, module_state push/declared of the account's row there, under K1:
+    # {1 Targets Removed}, written with every change by either tier. A full
+    # client takes that copy over its own .aps's (the call tier may have
+    # declared or removed one meanwhile) and writes it out when there is
+    # none yet. What K1 then shows is the push service's JID, the node (the
+    # device's token or subscription) and the publish-options the host gave,
+    # the envelope's public key among them: what the device's own push
+    # registration already holds. And, for a target that takes the mute
+    # lists (an opt-in, `push_server_mute_lists` in the app), the lists the
+    # full tier last worked out (push/lists), which the call tier, with no
+    # roster, bookmarks or notify of its own, sends as they were, rather than
+    # none, which would undo the server's filter for as long as the messages
+    # stay locked.
+    typevariable CALL_KEY declared
+    typevariable CALL_KEY_LISTS lists
+    # full or call: the client's tier, read once.
+    variable Tier full
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        catch {set Tier [$client tier]}
         set Targets [dict create]
-        set stored [[$client store] module_get_text [$client account_id] \
-            $STORE_MODULE $STORE_KEY]
-        if {$stored ne ""} { set Targets $stored }
         set Removed [dict create]
-        set stored [[$client store] module_get_text [$client account_id] \
-            $STORE_MODULE $STORE_KEY_REMOVED]
-        if {$stored ne ""} { set Removed $stored }
+        if {$Tier ne "call"} {
+            set stored [[$client store] module_get_text [$client account_id] \
+                $STORE_MODULE $STORE_KEY]
+            if {$stored ne ""} { set Targets $stored }
+            set stored [[$client store] module_get_text [$client account_id] \
+                $STORE_MODULE $STORE_KEY_REMOVED]
+            if {$stored ne ""} { set Removed $stored }
+        }
+        $self AdoptCallCopy
         set MutedAt [dict create]
         set Sent [dict create]
         set Pending [dict create]
@@ -427,11 +453,98 @@ snit::type tacky_push {
     }
 
     method PersistTargets {} {
-        [$client store] commit [list \
-            [::tacky::core::storage::op_module_put_text \
-                [$client account_id] $STORE_MODULE $STORE_KEY $Targets] \
-            [::tacky::core::storage::op_module_put_text \
-                [$client account_id] $STORE_MODULE $STORE_KEY_REMOVED $Removed]]
+        if {$Tier ne "call"} {
+            [$client store] commit [list \
+                [::tacky::core::storage::op_module_put_text \
+                    [$client account_id] $STORE_MODULE $STORE_KEY $Targets] \
+                [::tacky::core::storage::op_module_put_text \
+                    [$client account_id] $STORE_MODULE $STORE_KEY_REMOVED $Removed]]
+        }
+        $self WriteCallCopy
+    }
+
+    # accounts.db and the account's id in it, or {} where there is none (a
+    # one-tier host, a test's client, a component).
+    method CallStore {} {
+        set cs ""
+        catch {set cs [$client cget -call-store]}
+        if {$cs eq ""} { return {} }
+        set acc ""
+        catch {set acc [::tacky::callinbox::call_account $cs [$client cget -jid]]}
+        if {$acc eq ""} { return {} }
+        list $cs $acc
+    }
+
+    # The construction's read of accounts.db's copy (the constructor says
+    # why): taken where it is, written out from the .aps where it is not.
+    method AdoptCallCopy {} {
+        lassign [$self CallStore] cs acc
+        if {$cs eq ""} return
+        if {$Tier ne "call"} {
+            catch {set KeptLists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
+        }
+        set copy ""
+        if {[catch {$cs module_get_text $acc $STORE_MODULE $CALL_KEY} copy]} {
+            jlog warn "push: the call tier's copy of the targets was not read: $copy"
+            return
+        }
+        if {[llength $copy] == 3 && [lindex $copy 0] eq "1"
+                && ![catch {dict size [lindex $copy 1]}]
+                && ![catch {dict size [lindex $copy 2]}]} {
+            lassign $copy _ targets removed
+            if {$targets eq $Targets && $removed eq $Removed} return
+            set Targets $targets
+            set Removed $removed
+            if {$Tier ne "call"} { $self PersistTargets }
+            return
+        }
+        if {$Tier ne "call"} { $self WriteCallCopy }
+    }
+
+    method WriteCallCopy {} {
+        lassign [$self CallStore] cs acc
+        if {$cs eq ""} return
+        if {[catch {
+            $cs commit [list [::tacky::core::storage::op_module_put_text \
+                $acc $STORE_MODULE $CALL_KEY [list 1 $Targets $Removed]]]
+        } err]} {
+            jlog warn "push: the call tier's copy of the targets was not written: $err"
+        }
+    }
+
+    # The mute lists the full tier last worked out, for the call tier
+    # (the constructor says why): written when they change while a target
+    # takes them, cleared when none does.
+    variable KeptLists ""
+    method KeepLists {lists} {
+        set want ""
+        dict for {key target} $Targets {
+            if {[WantsLists $target]} { set want $lists; break }
+        }
+        if {$want eq $KeptLists} return
+        lassign [$self CallStore] cs acc
+        if {$cs eq ""} return
+        if {[catch {
+            $cs commit [list [::tacky::core::storage::op_module_put_text \
+                $acc $STORE_MODULE $CALL_KEY_LISTS $want]]
+        } err]} {
+            jlog warn "push: the mute lists were not kept for the call tier: $err"
+            return
+        }
+        set KeptLists $want
+    }
+
+    # The call tier's mute lists: those the full tier kept, else none.
+    method CallTierLists {} {
+        set lists ""
+        lassign [$self CallStore] cs acc
+        if {$cs ne ""} {
+            catch {set lists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
+        }
+        if {[catch {dict get $lists muted}] || [catch {dict get $lists mentions}]} {
+            return [dict create muted {} mentions {}]
+        }
+        return [dict create muted [dict get $lists muted] mentions [dict get $lists mentions]]
     }
 
     # Declares a target this device wants registered, persistently. Sends its
@@ -613,6 +726,7 @@ snit::type tacky_push {
     # fetches the messages. Re-arms the timer for the next
     # mute's end.
     method MuteLists {} {
+        if {$Tier eq "call"} { return [$self CallTierLists] }
         set chats {}
         catch {set chats [$client chatsync policyChats]}
         set nicks [dict create]
@@ -671,7 +785,9 @@ snit::type tacky_push {
             }
         }
         $self ArmUntil $next $now
-        return [dict create muted [Latest $muted] mentions [Latest $mentions]]
+        set lists [dict create muted [Latest $muted] mentions [Latest $mentions]]
+        $self KeepLists $lists
+        return $lists
     }
 
     # Latest mutes first (chats never muted here last, by JID: lsort is

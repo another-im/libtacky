@@ -152,7 +152,7 @@ proc tier_records {} {
 
 # -- What the client is built with --
 
-test calltier-client-carries-the-call-modules-alone {a call-tier client installs caps, presence, extdisco, calls and disco, mam for its archive walk (which keeps nothing), and nothing that reads the account's store} \
+test calltier-client-carries-the-call-modules-alone {a call-tier client installs caps, presence, extdisco, calls and disco, mam for its archive walk (which keeps nothing), push for the device's targets, and nothing that reads the account's store} \
     {*}$tier_env -body {
         set installed [lsort [lmap m {pubsub caps message mam roster presence muc
                 extdisco calls groupcall omemo file jinglefile disco notify push} {
@@ -160,7 +160,7 @@ test calltier-client-carries-the-call-modules-alone {a call-tier client installs
             set m
         }]]
         list [c tier] $installed [c has calls] [c has message] [c has omemo]
-    } -result {call {calls caps disco extdisco mam presence} 1 0 0}
+    } -result {call {calls caps disco extdisco mam presence push} 1 0 0}
 
 test calltier-full-client-has-everything {a client built without -tier is full and has every module} \
     {*}$full_env -body {
