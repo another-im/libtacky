@@ -711,10 +711,10 @@ test closemain-what-a-sealed-message-tells \
             [j message -from bob@example.com/phone -type chat { j body -body copy }] sent]
         lmap {m carbon} $cases { ::tacky::callinbox::notice $m $own $carbon }
     } -result [list \
-        {chat bob@example.com nick {} kind chat encrypted 0 silent 0} \
-        {chat room@muc.example.com nick Ann kind pm encrypted 0 silent 0} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0} \
+        {chat bob@example.com nick {} kind chat encrypted 0 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann kind pm encrypted 0 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
 test closemain-a-sealed-silent-message-says-so \

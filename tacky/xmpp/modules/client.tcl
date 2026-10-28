@@ -1125,7 +1125,7 @@ snit::type tacky_client {
         if {$n ne ""} {
             $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
                 -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
-                -silent [dict get $n silent]
+                -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id]
         }
         return ""
     }

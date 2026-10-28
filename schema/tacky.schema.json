@@ -8463,9 +8463,11 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. Since 1.1.0-beta1 a secret chat's (ChatEntry kind `secret`) is `Secret message`, never its text."},
+            "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none: with `server_id`, what a host that also shows pushes matches mod_apush's summary (`id`, `archive_id`) against, so one message is told of once."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
             "nick": {"type": "string"},
+            "server_id": {"type": "string", "doc": "Since 1.1.12. The message's archive id (the <stanza-id/> of our account's archive, or the room's), \"\" for none."},
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
             "timestamp": {"type": "int"},
             "unread": {"type": "int"}
@@ -8479,8 +8481,10 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The sender's bare JID for a 1:1; the room's bare JID for a room's message or private message."},
             "encrypted": {"type": "bool", "required": true, "doc": "Whether it came encrypted (OMEMO, OTR)."},
+            "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none, as `<Notify>`'s."},
             "kind": {"type": "string", "required": true, "doc": "`chat` (a 1:1), `pm` (a room's private message) or `groupchat` (a room's message)."},
             "nick": {"type": "string", "doc": "The occupant's nick for `pm` and `groupchat`, \"\" for `chat`."},
+            "server_id": {"type": "string", "doc": "Since 1.1.12. The <stanza-id/> of our account's archive (the room's for a room's message), \"\" for none, as `<Notify>`'s."},
             "silent": {"type": "bool", "required": true, "doc": "Since 1.1.4. The message carried the silent marker (urn:tacky:silent:0, or <no-notify xmlns='urn:xmpp:hints'/>) beside its payload: tell of it quietly."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it arrived, in microseconds since the epoch."}
           }

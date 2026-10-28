@@ -338,11 +338,26 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # never inside the encryption.
     set silent [expr {[xsearch $stanza silent -ns urn:tacky:silent:0 -get node] ne ""
         || [xsearch $stanza no-notify -ns urn:xmpp:hints -get node] ne ""}]
+    # The message's ids, as notify <Notify> names them (a host that also
+    # shows pushes tells of one message once): its origin-id or id, and the
+    # <stanza-id/> of the archive it is in, our account's or the room's.
+    set id [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+    if {$id eq ""} { set id [xsearch $stanza -get @id] }
+    set archive [expr {$type eq "groupchat" ? $bare : [jid norm [jid bare $ownJid]]}]
+    set serverId ""
+    foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
+        set by [xsearch $sid -get @by]
+        if {$by ne "" && [jid valid $by] && [jid norm [jid bare $by]] eq $archive} {
+            set serverId [xsearch $sid -get @id]
+            break
+        }
+    }
+    set ids [list id $id server_id $serverId]
     if {$type eq "groupchat"} {
-        return [dict create chat $bare nick $res kind groupchat encrypted $encrypted silent $silent]
+        return [dict create chat $bare nick $res kind groupchat encrypted $encrypted silent $silent {*}$ids]
     }
     if {$res ne "" && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user -get node] ne ""} {
-        return [dict create chat $bare nick $res kind pm encrypted $encrypted silent $silent]
+        return [dict create chat $bare nick $res kind pm encrypted $encrypted silent $silent {*}$ids]
     }
-    dict create chat $bare nick "" kind chat encrypted $encrypted silent $silent
+    dict create chat $bare nick "" kind chat encrypted $encrypted silent $silent {*}$ids
 }
