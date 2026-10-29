@@ -112,6 +112,9 @@ snit::type tacky_message {
     # chat -> timestamp -> remote_status, and chat -> our read point.
     variable SyncStatus {}
     variable SyncOwnRead {}
+    # Room readers moved while a sync runs, {chat {reader row}}, told as
+    # <Readers> when it settles (FlushSyncMarkers).
+    variable SyncReaders {}
 
     # The account catch-up (LIVENESS.md §4-§5). With a message in the store
     # it walks the archive *forward* from the newest 1:1 server id, page
@@ -269,6 +272,9 @@ snit::type tacky_message {
     # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
     # refusal forgets it, and so does a fresh stream.
     variable MdsPublished {}
+    # The stanza-id of the message each room was last told we displayed
+    # (RoomDisplayed), so one is never marked twice.
+    variable RoomMarked {}
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -546,8 +552,15 @@ snit::type tacky_message {
     method FlushSyncMarkers {} {
         set status $SyncStatus
         set own $SyncOwnRead
+        set readers $SyncReaders
         set SyncStatus {}
         set SyncOwnRead {}
+        set SyncReaders {}
+        dict for {chatJid rows} $readers {
+            dict for {reader row} $rows {
+                $self EmitReader $chatJid $row
+            }
+        }
         dict for {chatJid rows} $status {
             dict for {ts remote} $rows {
                 $client emit message <Status> -jid $chatJid \
@@ -1852,12 +1865,11 @@ snit::type tacky_message {
     }
 
     # The XEP-0184 receipt or XEP-0333 marker a bodyless stanza carries, as a
-    # `marker` verdict {tier read|delivered target_id own}, or "". A 1:1
-    # chat's or a PM's only: a room's markers name the room's stanza-ids and
-    # speak for every occupant, which one remote_status cannot hold.
+    # `marker` verdict {tier read|delivered target_id own}, or "". In a room
+    # (since 1.1.14) only a `displayed` counts, one occupant's (RoomMarker).
     method ParseMarker {chatJid msgNode ts} {
-        if {[IsRoomChatJid $chatJid]} { return "" }
         if {[xsearch $msgNode body -get body] ne ""} { return "" }
+        if {[IsRoomChatJid $chatJid]} { return [$self RoomMarker $chatJid $msgNode $ts] }
         set targetId [xsearch $msgNode displayed -ns urn:xmpp:chat-markers:0 -get @id]
         set tier read
         if {$targetId eq ""} {
@@ -1874,6 +1886,91 @@ snit::type tacky_message {
         dict create verdict marker timestamp $ts tier $tier target_id $targetId own $own
     }
 
+    # An occupant's XEP-0333 `displayed` marker in a room, as a `marker`
+    # verdict with `room 1`: the room's stanza-id it names (XEP-0333 §5:
+    # in a groupchat the id is the one the room gave, XEP-0359) and who
+    # sent it, as the reader key chat_reader keeps (messagestore
+    # noteReader): the XEP-0421 occupant id where the room vouches for it,
+    # else the real JID the room shows for the nick, else -- live only, as
+    # a nick in history may have been someone else's -- the nick. A
+    # receipt (a groupchat has none, XEP-0184 §5.3), the room's own
+    # message (no nick) and one that names no one are "".
+    method RoomMarker {chatJid msgNode ts} {
+        set targetId [xsearch $msgNode displayed -ns urn:xmpp:chat-markers:0 -get @id]
+        if {$targetId eq ""} { return "" }
+        set from [xsearch $msgNode -get @from]
+        if {![jid valid $from]} { return "" }
+        set nick [jid resource $from]
+        if {$nick eq ""} { return "" }
+        set sender [$self resolveSender $chatJid $msgNode]
+        set own [dict get $sender is_own]
+        set realJid ""
+        set reader ""
+        if {!$own} {
+            set roomJid [jid norm [jid bare $from]]
+            set live [expr {![dict getdef $msgNode archived 0]
+                && ![llength [xsearch $msgNode delay -ns urn:xmpp:delay]]}]
+            set occ [$self OccupantIdOf $msgNode]
+            if {$live && ![catch {$client muc occupant -jid $roomJid -nick $nick} o] && $o ne ""} {
+                set real [dict getdef $o jid ""]
+                if {$real ne "" && [jid valid $real]
+                        && ($occ eq "" || [dict getdef $o occupant_id ""] eq $occ)} {
+                    set realJid [jid norm [jid bare $real]]
+                }
+            }
+            if {$occ ne ""} {
+                set reader occ:$occ
+            } elseif {$realJid ne ""} {
+                set reader jid:$realJid
+            } elseif {$live} {
+                set reader nick:$nick
+            } else {
+                return ""
+            }
+        }
+        dict create verdict marker timestamp $ts tier read target_id $targetId own $own \
+            room 1 reader $reader nick $nick real_jid $realJid
+    }
+
+    # A room marker verdict (RoomMarker) applied: the reader's read point
+    # moved forward (`<Readers>`), and every send of ours up to the message
+    # it names read (`<Status>`), the first reader enough. Ours -- another
+    # device of ours in the room -- moves nothing here: our read point in a
+    # room is XEP-0490's. A target we do not hold is a message before our
+    # history: nothing.
+    method ApplyRoomMarker {chatJid r hold} {
+        if {[dict get $r own]} return
+        set targetId [dict get $r target_id]
+        set ts [$messagestore serverIdTs $chatJid $targetId]
+        if {$ts eq ""} {
+            set row [$messagestore rowByOwnId $chatJid $targetId]
+            if {$row ne ""} { set ts [dict get $row timestamp] }
+        }
+        if {$ts eq ""} return
+        set moved [$messagestore noteReader $chatJid [dict get $r reader] \
+            [dict get $r nick] [dict get $r real_jid] $ts]
+        if {$moved eq ""} return
+        if {$hold} {
+            dict set SyncReaders $chatJid [dict get $moved reader] $moved
+        } else {
+            $self EmitReader $chatJid $moved
+        }
+        foreach row [$messagestore markReadUpTo $chatJid $ts] {
+            if {$hold} {
+                dict set SyncStatus $chatJid [dict get $row timestamp] read
+                continue
+            }
+            $client emit message <Status> -jid $chatJid \
+                -timestamp [dict get $row timestamp] -remote_status read
+        }
+    }
+
+    method EmitReader {chatJid row} {
+        $client emit message <Readers> -jid $chatJid -reader [dict get $row reader] \
+            -nick [dict get $row nick] -real_jid [dict get $row real_jid] \
+            -timestamp [dict get $row timestamp]
+    }
+
     # A marker verdict applied as its live copy would have been: the peer's
     # moves our rows' remote_status (HandleMarker), ours -- another device's
     # displayed -- our read point (HandleOwnMarker). Our own receipt says
@@ -1883,6 +1980,7 @@ snit::type tacky_message {
     # once and the events wait for the sync to settle (FlushSyncMarkers).
     method ApplyMarkerVerdict {chatJid r {archive 0}} {
         set hold [expr {$archive && [$self Syncing $chatJid]}]
+        if {[dict getdef $r room 0]} { return [$self ApplyRoomMarker $chatJid $r $hold] }
         set targetId [dict get $r target_id]
         if {[dict get $r own]} {
             if {[dict get $r tier] ne "read"} return
@@ -3208,9 +3306,13 @@ snit::type tacky_message {
             if {[$self WantsActive $chatJid]} {
                 j active -ns http://jabber.org/protocol/chatstates
             }
-            # Ask 1:1 peers for delivery/read markers (XEP-0184/0333).
+            # Ask 1:1 peers for delivery/read markers (XEP-0184/0333); a
+            # room's occupants for read markers only (since 1.1.14: a
+            # groupchat has no receipts, XEP-0184 §5.3).
             if {$msgType eq "chat"} {
                 j request -ns urn:xmpp:receipts
+                j markable -ns urn:xmpp:chat-markers:0
+            } elseif {$msgType eq "groupchat"} {
                 j markable -ns urn:xmpp:chat-markers:0
             }
         }]
@@ -5938,6 +6040,7 @@ snit::type tacky_message {
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
         if {[IsRoomChatJid $opts(-chat)]} {
+            $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
         }
@@ -5961,6 +6064,29 @@ snit::type tacky_message {
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
         $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+    }
+
+    # Since 1.1.14, a room read up to $ts tells the room so: a groupchat
+    # `displayed` marker (XEP-0333 §5) naming, by the stanza-id the room
+    # gave it, the newest message at or before $ts that is not ours and
+    # asked for markers (<markable/>), so its sender and everyone else
+    # there who counts readers sees us among them. Under the same setting
+    # as a 1:1 marker (send_chat_markers), once per message (RoomMarked).
+    method RoomDisplayed {chatJid ts} {
+        if {![$self MarkersEnabled]} return
+        set serverId [$messagestore newestInboundServerId $chatJid $ts]
+        if {$serverId eq ""} return
+        if {[dict getdef $RoomMarked $chatJid ""] eq $serverId} return
+        set at [$messagestore serverIdTs $chatJid $serverId]
+        if {$at eq ""} return
+        set row [$messagestore rowAt $chatJid $at]
+        if {$row eq "" || ![RowMarkable $row]} return
+        dict set RoomMarked $chatJid $serverId
+        regsub {\?join$} $chatJid {} roomJid
+        $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
+            j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
+            j store -ns urn:xmpp:hints
+        }]
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
@@ -6246,6 +6372,17 @@ snit::type tacky_message {
         return [dict create \
             timestamp [dict get [$messagestore ownRead $opts(-chat)] read_ts] \
             unread [$messagestore unreadCount $opts(-chat)]]
+    }
+
+    # readers -chat $chatJid ?-timestamp $ts?
+    # Since 1.1.14, who read a room (chat_reader, from the occupants'
+    # XEP-0333 displayed markers): every reader, or with -timestamp those
+    # who read the message there. Newest read first. A 1:1 chat has none.
+    tackymethod readers {args} {
+        array set opts {-timestamp 0}
+        array set opts $args
+        if {![IsRoomChatJid $opts(-chat)]} { return {} }
+        $messagestore readers $opts(-chat) $opts(-timestamp)
     }
 
     # react -chat $chatJid -timestamp $targetTs -emoji $emoji

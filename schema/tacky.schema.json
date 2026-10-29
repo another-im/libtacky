@@ -1027,6 +1027,16 @@
         "unread": {"type": "int"}
       }
     },
+    "MessageReader": {
+      "doc": "Since 1.1.14. One reader of a room (`message readers`, `message <Readers>`).",
+      "kind": "object",
+      "fields": {
+        "nick": {"type": "string", "required": true, "doc": "The nick they marked under, for display."},
+        "reader": {"type": "string", "required": true, "doc": "Who it is, stable across nick changes: `occ:<id>` (the room's XEP-0421 occupant id), `jid:<bare>` (the real JID the room showed) or `nick:<nick>` (neither known)."},
+        "real_jid": {"type": "string", "required": true, "doc": "Their real bare JID where the room shows it, else empty."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stamp of the newest message they read; every message at or before it is read by them."}
+      }
+    },
     "MessageRevision": {
       "doc": "Since 1.0.0-rc1. One kept form of a message (`message revisions`): what it said before a correction, each correction, and its retraction.",
       "kind": "object",
@@ -6324,6 +6334,17 @@
           },
           "reply": "string"
         },
+        "readers": {
+          "kind": "request",
+          "doc": "Who read a room: each occupant whose XEP-0333 displayed marker we hold, with how far it reads (a marker covers every message up to the one it names, so a reader of a later message read this one too). With `timestamp`, only those who read the message there: its count of readers. Newest read first. A reader is one person however many devices or nicks: the room's XEP-0421 occupant id where the room vouches for ids, else the real JID it shows, else the nick held live. Our own markers are not readers. A 1:1 chat or a room PM answers an empty list: its one reader is the row's `remote_status` `read`. Rooms get markers only from clients that send them (another.im since 1.1.14, to messages that asked with <markable/>, which our room messages do; Conversations in members-only rooms); `send_chat_markers` \"0\" stops ours, not the counting of others'.",
+          "since": "1.1.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The room's chat JID (room@service?join)."},
+            "timestamp": {"type": "timestamp_us", "doc": "A message's stamp: only the readers who read it. 0 or absent: every reader of the room."}
+          },
+          "reply": "list<MessageReader>"
+        },
         "resend": {
           "kind": "notify",
           "doc": "Send a failed message again.",
@@ -6681,6 +6702,18 @@
             "jid": {"type": "jid"},
             "reactions": {"type": "map<Reaction>"},
             "timestamp": {"type": "int"}
+          }
+        },
+        "Readers": {
+          "doc": "Since 1.1.14. One reader of a room read further (a newer XEP-0333 displayed marker from them): their read point is now the message at `timestamp`. During a catch-up told once when it settles. The rows of ours it covered get `<Status>` with `remote_status` `read`.",
+          "since": "1.1.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join)."},
+            "nick": {"type": "string", "doc": "Their nick when they marked it."},
+            "reader": {"type": "string", "doc": "The reader's key, as `MessageReader.reader`."},
+            "real_jid": {"type": "string", "doc": "Their real bare JID where the room shows it, else empty."},
+            "timestamp": {"type": "timestamp_us", "doc": "The stamp of the message they read up to."}
           }
         },
         "Removed": {

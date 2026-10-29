@@ -1048,6 +1048,61 @@ snit::type tacky_messagestore {
         switch -- $status { read { return 2 } delivered { return 1 } default { return 0 } }
     }
 
+    # --- Room readers (XEP-0333 displayed markers in a room) ---------
+
+    # A room's reader $reader read up to the message at $ts: kept when it
+    # moves the reader forward (a marker only moves forward, XEP-0333 §3),
+    # the nick and real JID refreshed with it. Answers the reader's row
+    # {reader nick real_jid timestamp} when it moved, else "".
+    method noteReader {chatJid reader nick realJid ts} {
+        if {$reader eq "" || ![string is entier -strict $ts] || $ts <= 0} { return "" }
+        set ts [Int $ts]
+        set prev [One $db {SELECT read_ts FROM chat_reader
+            WHERE account_id=$account AND chat_jid=$chatJid AND reader=$reader}]
+        if {$prev ne "" && $ts <= $prev} { return "" }
+        $db eval {INSERT OR REPLACE INTO chat_reader
+            (account_id, chat_jid, reader, nick, real_jid, read_ts)
+            VALUES ($account, $chatJid, $reader, $nick, $realJid, $ts)}
+        dict create reader $reader nick $nick real_jid $realJid timestamp $ts
+    }
+
+    # The readers of a room, newest read first, as {reader nick real_jid
+    # timestamp}: every one with $sinceTs 0, else those whose read point is
+    # at or past it (who read the message at $sinceTs).
+    method readers {chatJid {sinceTs 0}} {
+        if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
+        set out {}
+        $db eval {SELECT reader, nick, real_jid, read_ts FROM chat_reader
+            WHERE account_id=$account AND chat_jid=$chatJid AND read_ts >= $sinceTs
+            ORDER BY read_ts DESC, nick} {
+            lappend out [dict create reader $reader nick $nick real_jid $real_jid timestamp $read_ts]
+        }
+        return $out
+    }
+
+    # Every send of ours in $chatJid up to the message at $ts read: a
+    # room's `displayed` marker names the room's stanza-id of any message,
+    # ours or not, and covers each of ours before it (markRemoteStatus
+    # finds the target by our own ids, which a room's marker does not use).
+    # Returns the rows that moved, as markRemoteStatus does.
+    method markReadUpTo {chatJid ts} {
+        if {![string is entier -strict $ts] || $ts <= 0} { return {} }
+        set ts [Int $ts]
+        set rows {}
+        $db transaction {
+            set moved [$db eval {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+                  AND remote_status != 'read' AND timestamp BETWEEN 0 AND $ts
+                ORDER BY timestamp}]
+            foreach t $moved {
+                $db eval {UPDATE chat_message SET remote_status='read'
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$t}
+                lappend rows [dict create chat_jid $chatJid timestamp $t remote_status read]
+            }
+        }
+        return $rows
+    }
+
     # --- Own read watermark ----------------------------------------
 
     method ownRead {chatJid} {
@@ -2543,7 +2598,7 @@ snit::type tacky_messagestore {
                 incr n [$self clearChat $c]
             }
             $db transaction {
-                foreach t {chat_archive_mark chat_unreadable_msg chat_own_read} {
+                foreach t {chat_archive_mark chat_unreadable_msg chat_own_read chat_reader} {
                     $db eval "DELETE FROM $t WHERE account_id=\$account"
                 }
                 set Marks {}
@@ -2576,6 +2631,8 @@ snit::type tacky_messagestore {
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM chat_reader WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
         }
         return $n
     }
@@ -2593,7 +2650,7 @@ snit::type tacky_messagestore {
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             set n [$db changes]
             foreach table {message_reaction message_patch message_alias chat_archive_mark
-                    chat_unreadable_msg message_revision message_archive chat_own_read
+                    chat_unreadable_msg message_revision message_archive chat_own_read chat_reader
                     webxdc_update webxdc_instance poll_vote} {
                 $db eval "DELETE FROM $table WHERE account_id=\$account
                     AND (\$chatJid = '' OR chat_jid=\$chatJid)"

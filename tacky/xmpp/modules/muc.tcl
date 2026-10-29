@@ -2448,8 +2448,12 @@ snit::type tacky_muc {
                 || [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] > 0
                 || [llength [xsearch $stanza vote -ns urn:tacky:poll:0]] > 0
                 || [llength [xsearch $stanza ephemeral -ns urn:xmpp:ephemeral:0]] > 0)}]
+            # Since 1.1.14, an occupant's XEP-0333 `displayed` marker: how
+            # far they read (message.tcl RoomMarker, chat_reader).
+            set hasMarker [expr {$nick ne "" && [llength \
+                [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
-                    || $hasContent} {
+                    || $hasContent || $hasMarker} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }

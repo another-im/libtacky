@@ -423,6 +423,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @STICKER_SQL@
     @SCHEDULE_SQL@
     @MTPROTO_SQL@
+    @READER_SQL@
 
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
@@ -852,6 +853,24 @@ set ::tacky::core::storage::MTPROTO_SQL {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS mtproto_file_chat ON mtproto_file (account_id, chat_jid);
 }
+# How far each occupant of a room has read it (since 1.1.14): the newest
+# XEP-0333 `displayed` marker each reader sent there, as the stamp of the
+# message it names, which covers every message up to it. A reader is keyed
+# by the room's XEP-0421 occupant id where the room vouches for it
+# (`occ:<id>`), else by the real JID the room shows (`jid:<bare>`), else by
+# the nick it held live (`nick:<nick>`); nick and real_jid are what the host
+# shows. A 1:1 chat has none: its one reader is the row's remote_status.
+set ::tacky::core::storage::READER_SQL {
+    CREATE TABLE IF NOT EXISTS chat_reader (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        reader     TEXT    NOT NULL,
+        nick       TEXT    NOT NULL DEFAULT '',
+        real_jid   TEXT    NOT NULL DEFAULT '',
+        read_ts    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, chat_jid, reader)
+    ) STRICT;
+}
 set ::tacky::core::storage::FTS_TRIGGERS {
     CREATE TRIGGER IF NOT EXISTS chat_fts_insert
     AFTER INSERT ON chat_message WHEN new.kind = 'message' AND new.encryption NOT IN ('otr', 'mtproto') BEGIN
@@ -885,6 +904,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
     @SCHEDULE_SQL@ $::tacky::core::storage::SCHEDULE_SQL \
     @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
+    @READER_SQL@ $::tacky::core::storage::READER_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
@@ -1064,7 +1084,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
-        variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
+        variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL; variable READER_SQL
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
@@ -1109,6 +1129,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
             $db eval $MTPROTO_SQL
             $db eval $ARCHIVE_SQL
+            $db eval $READER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
                 if {$col ni $packHas} {
