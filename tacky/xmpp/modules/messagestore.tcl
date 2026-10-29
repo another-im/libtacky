@@ -557,8 +557,19 @@ snit::type tacky_messagestore {
         if {$newTs != $dupTs} {
             $db eval {UPDATE message_revision SET target_ts=$newTs
                 WHERE account_id=$account AND chat_jid=$jid AND target_ts=$dupTs}
+            MoveCaptions $db $account $jid $dupTs $newTs
         }
         return $newTs
+    }
+
+    # The captions folded into the row that moved from $ts to $newTs
+    # (foldCaption's attached_ts) follow it: a caption names its row by
+    # stamp, and one left naming a stamp no row has is hidden from every
+    # page and shown under nothing -- the file without its words on this
+    # device alone, with them on every other (2026-10-29).
+    proc MoveCaptions {db account jid ts newTs} {
+        $db eval {UPDATE chat_message SET attached_ts=$newTs WHERE account_id=$account
+            AND chat_jid=$jid AND attached_ts=$ts}
     }
 
     # Move the row at $ts to $newTs -- the server's stamp for a row stored
@@ -580,6 +591,7 @@ snit::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}
             $db eval {UPDATE message_revision SET target_ts=$newTs
                 WHERE account_id=$account AND chat_jid=$jid AND target_ts=$ts}
+            MoveCaptions $db $account $jid $ts $newTs
         }
         return $newTs
     }

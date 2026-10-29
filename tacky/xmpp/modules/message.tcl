@@ -8029,9 +8029,17 @@ snit::type tacky_message {
             # nothing above names it ours, and it would be filed as a second
             # row beside the pending one, which the retry then sent again.
             # Its origin-id (or id) naming that pending row confirms it, as
-            # the room's echo does live.
+            # the room's echo does live. And one from our own occupant --
+            # another device of ours, or this one before a reinstall --
+            # is ours by the occupant id the room vouches for, as the live
+            # copy is (muc.tcl OnGroupchatMessage) and as the MUC/Sub
+            # archive's is (SubscribedOwnId): the same row the live copy
+            # makes, outgoing, its id its own, so a caption of ours that
+            # came one way folds into a file of ours that came the other
+            # (AttachAuthorOk).
             if {[IsRoomChatJid $chatJid]} {
                 set ownId [$self PendingOwnIdOf $chatJid $msgNode]
+                if {$ownId eq ""} { set ownId [$self ArchivedOwnIdOf $chatJid $msgNode] }
                 if {$ownId ne ""} { lappend idArgs -own_id $ownId }
             }
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
@@ -8044,6 +8052,23 @@ snit::type tacky_message {
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # The own id a room's archived groupchat message from our own occupant
+    # gets: its @id (what the live copy's row has, ingestLive), else its
+    # origin-id; "" when the room vouches for no occupant ids, ours is not
+    # known yet, or the message is someone else's. Only the room's word
+    # counts (OccupantIdOf): by nick alone, history may be whoever held it
+    # before us (NickIsOurs).
+    method ArchivedOwnIdOf {chatJid msgNode} {
+        if {[xsearch $msgNode -get @type] ne "groupchat"} { return "" }
+        set occ [$self OccupantIdOf $msgNode]
+        if {$occ eq ""} { return "" }
+        set myOcc [$self MyOccupantIdFor [regsub {\?join$} $chatJid {}]]
+        if {$myOcc eq "" || $occ ne $myOcc} { return "" }
+        set id [xsearch $msgNode -get @id]
+        if {$id eq ""} { set id [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
+        return $id
     }
 
     # The own_id of the send of ours still pending in $chatJid that the
@@ -8888,9 +8913,15 @@ snit::type tacky_message {
     method AttachAuthorOk {chatJid cap target} {
         set capOwn [expr {[dict get $cap own_id] ne ""}]
         set tOwn [expr {[dict get $target own_id] ne ""}]
-        if {$capOwn || $tOwn} {
-            if {!($capOwn && $tOwn)} { return 0 }
+        if {$capOwn && $tOwn} {
+            # Ours to ours.
+        } elseif {($capOwn || $tOwn) && ![IsRoomChatJid $chatJid]} {
+            return 0
         } elseif {[IsRoomChatJid $chatJid]} {
+            # Both the room's word, or one ours and one the room's word
+            # for our occupant (its archive, before ArchivedOwnIdOf; a
+            # room without occupant ids): the same occupant, else the
+            # same nick, as between two of the room's.
             set a [dict get $cap occupant_id]
             set b [dict get $target occupant_id]
             if {$a ne "" || $b ne ""} {
