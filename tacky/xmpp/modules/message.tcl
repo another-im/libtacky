@@ -10859,6 +10859,14 @@ proc MergeFileMetadata {att fileNode} {
         if {[dict getdef $att width 0] == 0} { dict set att width [scan $w %d] }
         if {[dict getdef $att height 0] == 0} { dict set att height [scan $h %d] }
     }
+    # urn:tacky:animation:0 (docs/protocol/animation-0.md): a GIF, or a
+    # clip to be drawn as one -- playing at once, muted, looping -- such as
+    # Telegram's (a silent MP4) through a gateway. Only a video or a GIF
+    # picture is one; on anything else the hint is ignored.
+    if {[llength [xsearch $fileNode animation -ns urn:tacky:animation:0]]} {
+        set mime [string tolower [dict getdef $att mime ""]]
+        if {[string match video/* $mime] || $mime eq "image/gif"} { dict set att kind animation }
+    }
     return $att
 }
 

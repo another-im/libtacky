@@ -3031,6 +3031,71 @@ test file-sims-audio-with-length-is-a-note {a SIMS share has no disposition: aud
          [dict get [MergeMediaKind [dict create kind video_note mime video/mp4 duration 0] 7 attachment] kind]
 } -result {{kind voice mime audio/ogg duration 1500} {} {} video_note}
 
+# --- an animation (urn:tacky:animation:0 in the <file/>) ------------------------
+#
+# A GIF that is a silent MP4 (Telegram's, through tackygram) is shared as a
+# video attachment; the hint in its XEP-0446 <file/> makes it `animation`,
+# drawn playing, muted and looping. Only a video or a GIF picture takes it.
+
+proc anim_share {disposition mime name {hint 1}} {
+    return [list $disposition $mime $name $hint]
+}
+
+proc anim_stanza {shares} {
+    j message -from bob@example.com -type chat {
+        foreach s $shares {
+            lassign $s disposition mime name hint
+            j file-sharing -ns urn:xmpp:sfs:0 -disposition $disposition {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body $mime
+                    j name -body $name
+                    j width -body 480
+                    j height -body 854
+                    j length -body 2400
+                    if {$hint} { j animation -ns urn:tacky:animation:0 }
+                }
+                j sources -ns urn:xmpp:sfs:0 {
+                    j url-data -ns http://jabber.org/protocol/url-data -target https://dl.example/GET/$name
+                }
+            }
+        }
+    }
+}
+
+test file-sfs-animation-hint {an SFS share with urn:tacky:animation:0 is an animation (a video or a GIF), with its pixels and length; without it a clip; on audio (a voice note by its length, as without it) or a PDF the hint is ignored} -body {
+    set stanza [anim_stanza [list \
+        [anim_share attachment video/mp4 IMG_5649.MOV] \
+        [anim_share attachment image/gif a.gif] \
+        [anim_share attachment video/mp4 film.mp4 0] \
+        [anim_share attachment audio/ogg s.ogg] \
+        [anim_share attachment application/pdf d.pdf]]]
+    lmap att [ExtractSfsAttachments $stanza] {
+        list [dict get $att name] [dict get $att kind] [dict get $att width] [dict get $att height] [dict get $att duration]
+    }
+} -result {{IMG_5649.MOV animation 480 854 2400} {a.gif animation 480 854 2400} {film.mp4 {} 480 854 2400} {s.ogg voice 480 854 2400} {d.pdf {} 480 854 2400}}
+
+test file-sfs-animation-beats-inline {an inline video with the hint is an animation, not a video note} -body {
+    set att [lindex [ExtractSfsAttachments [anim_stanza [list [anim_share inline video/mp4 g.mp4]]]] 0]
+    dict get $att kind
+} -result animation
+
+test file-sims-animation-hint {a SIMS share's <file/> with the hint is an animation too} -body {
+    set m [j message -from bob@example.com -type chat {
+        j body -body https://dl.example/GET/g.mp4
+        j reference -ns urn:xmpp:reference:0 -type data {
+            j media-sharing -ns urn:xmpp:sims:1 {
+                j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
+                    j media-type -body video/mp4
+                    j name -body g.mp4
+                    j animation -ns urn:tacky:animation:0
+                }
+                j sources { j reference -ns urn:xmpp:reference:0 -type data -uri https://dl.example/GET/g.mp4 }
+            }
+        }
+    }]
+    dict get [lindex [ExtractSimsAttachments $m https://dl.example/GET/g.mp4] 0] kind
+} -result animation
+
 
 # --- The host that answered ----------------------------------------------------
 #
