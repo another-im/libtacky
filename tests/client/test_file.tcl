@@ -449,7 +449,9 @@ test file-discover-coalesces {a second probe request joins the one in flight} \
 # iq.tcl keeps a request across a drop, so the walk a drop cut off still gets
 # its answers; they must not settle the probe the drop reset (review
 # 2026-09-29 tcl M2), or every upload fails "no upload service advertised"
-# until the next drop.
+# until the next drop. The waiter of the cut-off probe asks again at once
+# (2026-10-29: it used to be dropped, its upload stuck until the stall
+# watch), and a later one joins that new probe.
 test file-discover-answer-from-before-a-drop-is-dropped \
     {the disco#items answer to a probe a disconnect cut off neither resolves nor blocks the next probe} \
     {*}$file_env -body {
@@ -458,14 +460,21 @@ test file-discover-answer-from-before-a-drop-is-dropped \
     $::_client file DiscoverService [list apply {{s} {lappend ::_svc old:$s}}]
     set id [xsearch [lindex [$::_client conn get_written] end] -get @id]
     set domain [xsearch [lindex [$::_client conn get_written] end] -get @to]
+    set before [llength [$::_client conn get_written]]
     $::_client file OnDisconnect
+    set reasked [expr {[llength [$::_client conn get_written]] - $before}]
+    set id2 [xsearch [lindex [$::_client conn get_written] end] -get @id]
     $::_client conn feed [j iq -type result -id $id -from $domain {
         j query -ns http://jabber.org/protocol/disco#items {}
     }]
     set before [llength [$::_client conn get_written]]
     $::_client file DiscoverService [list apply {{s} {lappend ::_svc new:$s}}]
-    list $::_svc [expr {[llength [$::_client conn get_written]] - $before}]
-} -result {{} 1}
+    set joined [expr {[llength [$::_client conn get_written]] - $before}]
+    $::_client conn feed [j iq -type result -id $id2 -from $domain {
+        j query -ns http://jabber.org/protocol/disco#items {}
+    }]
+    list $reasked [expr {$id2 ne $id}] $joined $::_svc
+} -result {1 1 0 {old: new:}}
 
 # --- two slot services --------------------------------------------------
 

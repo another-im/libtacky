@@ -171,9 +171,13 @@ snit::type tacky_file {
     # walk the drop cut off (iq.tcl keeps its requests across a drop) are
     # dropped instead of ending that walk with "no service" for the session.
     variable ProbeGen 0
+    # Why the last probe got no answer ("" once one resolved): the words
+    # of an upload failed for want of a service.
+    variable ProbeError ""
     variable Transfers        ;# array: id -> transfer dict
     variable DownloadByUrl    ;# array: url -> id (active downloads, for coalescing)
     variable Counter 0
+    variable Serial 0         ;# every transfer's own number (Current)
     variable ReadCache        ;# array: hash -> plaintext bytes (`read`, MEDIA.md §2)
     variable ReadOrder {}     ;# hashes, least recently read first
     variable ReadBytes 0
@@ -194,6 +198,11 @@ snit::type tacky_file {
         array set ReadCache {}
         array set ThumbMeta {}
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        # An upload still asking for its slot waits out an interruption on
+        # the IQ's own clocks, not on the stall watch (OnInterrupted).
+        $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
+        $client bus subscribe $self <Ready> [mymethod OnStreamBack]
+        $client bus subscribe $self <Resumed> [mymethod OnStreamBack]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
         # XEP-0447, whose shares message.tcl sends and reads (with XEP-0446
         # metadata, sources attached later, XEP-0448 encryption).
@@ -229,9 +238,13 @@ snit::type tacky_file {
     }
 
     # A reconnect may land on a different server, so forget the discovered
-    # service and re-probe lazily on the next upload. A waiter left over from
-    # a cut-off probe would block that re-probe from starting; its upload ends
-    # on its own timeout either way.
+    # service and re-probe lazily on the next upload. The probe the drop cut
+    # off is dropped with its generation; the uploads that were waiting on
+    # it ask again at once, the new probe held by the IQ module until there
+    # is a session to send it on (and answered by its offline deadline if
+    # none comes). They used to be dropped here, and their uploads sat
+    # `active` until the stall watch failed them (the user, 2026-10-29:
+    # "the file is stuck").
     method OnDisconnect {args} {
         set ServiceJid ""
         set MaxFileSize 0
@@ -240,8 +253,43 @@ snit::type tacky_file {
         set Candidate ""
         set CandidateMax 0
         set Discovered 0
+        set waiters $ServiceWaiters
         set ServiceWaiters {}
         incr ProbeGen
+        $self OnInterrupted
+        foreach cmd $waiters { $self DiscoverService $cmd }
+    }
+
+    # The stream is down and the session is bringing it back (or none is
+    # coming): an upload not yet at its PUT waits on an IQ, which the IQ
+    # module holds across the drop on its offline deadline and SM replays,
+    # so its stall watch stops until the stream is back (OnStreamBack). A
+    # reconnect that took longer than the watch used to fail an upload whose
+    # slot answer was on its way. A PUT is HTTP, independent of the stream,
+    # and keeps its watch: it is still moving or it is not.
+    method OnInterrupted {args} {
+        foreach id [array names Transfers] {
+            if {[dict getdef $Transfers($id) phase ""] eq "xmpp"} {
+                catch {after cancel [dict get $Transfers($id) timer]}
+                dict set Transfers($id) timer ""
+            }
+        }
+    }
+
+    method OnStreamBack {args} {
+        foreach id [array names Transfers] {
+            if {[dict getdef $Transfers($id) phase ""] eq "xmpp"
+                    && [dict get $Transfers($id) timer] eq ""} {
+                $self Watch $id
+            }
+        }
+    }
+
+    # Whether a stream is up to answer an IQ now; 1 when the IQ module
+    # cannot say (a test's stand-in).
+    method StreamLive {} {
+        if {[catch {$client iq IsLive} live]} { return 1 }
+        return $live
     }
 
     # The client is going (tacky_client shutdown): every transfer ends
@@ -288,8 +336,20 @@ snit::type tacky_file {
             mediakey "" mediaiv "" tmpfile "" maxbytes $maxbytes \
             abortstate "" abortreason "" \
             transport http peer "" message 0 sid "" cancelcb "" auto 0 \
-            verified 0 from ""]
+            verified 0 from "" serial [incr Serial] phase ""]
         return $id
+    }
+
+    # Whether a callback made for transfer $id's attempt $serial is still
+    # that attempt's: the id is the caller's (an upload's row), so a cancel
+    # and a Retry make a new transfer under the same id, and the slot answer
+    # or the PUT's end of the cancelled one must not be taken for the new
+    # one's. They were: an answer held across a reconnect reached the
+    # Retry's transfer and PUT the cancelled one's ciphertext, deleted with
+    # it, and the row failed "-file is not readable" (the user, 2026-10-29).
+    method Current {id serial} {
+        return [expr {[info exists Transfers($id)]
+            && [dict get $Transfers($id) serial] == $serial}]
     }
 
     # The transfers not over yet, uploads and downloads: what `storage
@@ -338,6 +398,10 @@ snit::type tacky_file {
     # exchange still running.
     method Watch {id} {
         catch {after cancel [dict get $Transfers($id) timer]}
+        dict set Transfers($id) timer ""
+        # Waiting on an IQ with no stream to answer it: the IQ's offline
+        # deadline bounds it, and the watch starts when the stream is back.
+        if {[dict get $Transfers($id) phase] eq "xmpp" && ![$self StreamLive]} return
         dict set Transfers($id) timer \
             [after $TIMEOUT_MS [mymethod Abort $id failed timeout]]
     }
@@ -1821,6 +1885,9 @@ snit::type tacky_file {
         # -onerror hears why a failed upload failed (Terminal's words);
         # without it -command hears "" as before.
         $self AddWaiter $id $cmd $opts(-onerror)
+        # Named on every <Update>, the failure below's included: a host
+        # tells by it which of its files is gone.
+        dict set Transfers($id) localpath $path
 
         if {![file isfile $path] || ![file readable $path]} {
             $self Terminal $id failed "file not readable"
@@ -1856,12 +1923,14 @@ snit::type tacky_file {
         }
         set size [file size $putPath]
         dict set Transfers($id) total $size
-        dict set Transfers($id) localpath $path
-        # Discovery and the slot IQ under the same watch; the PUT re-arms it.
+        dict set Transfers($id) encrypt $opts(-encrypt)
+        # Discovery and the slot IQ under the same watch (paused while the
+        # stream is down: OnInterrupted); the PUT re-arms it.
+        dict set Transfers($id) phase xmpp
         $self Watch $id
         $self EmitUpdate $id
-        $self DiscoverService \
-            [mymethod OnServiceForUpload $id $putPath $size $name $mime $opts(-personal)]
+        $self DiscoverService [mymethod OnServiceForUpload $id \
+            [dict get $Transfers($id) serial] $putPath $size $name $mime $opts(-personal)]
     }
 
     # Encrypt $path to a temp ciphertext file under the cache dir. Returns
@@ -1882,11 +1951,13 @@ snit::type tacky_file {
         return [list $tmp [dict get $enc key] [dict get $enc iv]]
     }
 
-    method OnServiceForUpload {id path size name mime personal serviceJid} {
-        if {![info exists Transfers($id)]} return
+    method OnServiceForUpload {id serial path size name mime personal serviceJid} {
+        if {![$self Current $id $serial]} return
         lassign [$self PickService $personal $serviceJid] serviceJid max
         if {$serviceJid eq ""} {
-            $self Terminal $id failed "no upload service advertised by server"
+            $self Terminal $id failed [expr {$ProbeError ne ""
+                ? "upload service discovery failed: $ProbeError"
+                : "no upload service advertised by server"}]
             return
         }
         if {$max > 0 && $size > $max} {
@@ -1894,7 +1965,7 @@ snit::type tacky_file {
             return
         }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForUpload $id $path $mime]
+            [mymethod OnSlotForUpload $id $serial $path $mime]
     }
 
     # {jid maxsize} of the service a transfer goes to: the personal storage
@@ -1919,35 +1990,72 @@ snit::type tacky_file {
             discovered $Discovered]
     }
 
-    method OnSlotForUpload {id path mime slot} {
-        if {![info exists Transfers($id)]} return
+    method OnSlotForUpload {id serial path mime slot} {
+        if {![$self Current $id $serial]} return
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
             $self Terminal $id failed [expr {$why ne "" ? $why : "server returned no slot"}]
             return
+        }
+        # The bytes to PUT are still there: a staged ciphertext lives in
+        # the cache dir, which the platform may clear while the slot was
+        # asked for. One lost is staged again from the file while that is
+        # readable (the same size: AES-GCM adds its tag whatever the key),
+        # and neither there is the plain "file not readable", never a path.
+        if {![file isfile $path] || ![file readable $path]} {
+            set path [$self Restage $id]
+            if {$path eq ""} return
         }
         # The upload's same-origin redirect rule (ROBOTS.md, as http.tcl's
         # host-made uploads have it): the PUT carries the file, and a slot
         # service redirecting it to another origin would hand a plain share
         # to a host the user never chose (the audit of 2026-10-08, S7).
         dict set Transfers($id) puturl $putUrl
+        dict set Transfers($id) phase put
         if {[catch {
             $self Watch $id
             set tok [$self Transfer request -method PUT -url $putUrl -file $path \
                 -type $mime -headers $headers -timeout $BACKSTOP_MS \
-                -progress [mymethod ProgressCb $id] \
+                -progress [mymethod PutProgress $id $serial] \
                 -redirect-allowed [list tacky_http_same_origin $putUrl] \
-                -command [mymethod OnPutDone $id $getUrl]]
+                -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
             $self Terminal $id failed "PUT: $err"
         }
     }
 
-    method OnPutDone {id getUrl token result} {
+    # The staged ciphertext of upload $id made again from its file, its new
+    # key and iv recorded: the path, or "" when the file is gone too, the
+    # transfer then failed "file not readable".
+    method Restage {id} {
+        set t $Transfers($id)
+        set src [dict get $t localpath]
+        if {![dict getdef $t encrypt 0] || ![file isfile $src] || ![file readable $src]} {
+            $self Terminal $id failed "file not readable"
+            return ""
+        }
+        if {[catch {$self EncryptToTemp $src} enc]} {
+            $self Terminal $id failed "encrypt: $enc"
+            return ""
+        }
+        lassign $enc tmp key iv
+        jlog inform "upload $id: the staged copy was gone, staged again"
+        dict set Transfers($id) tmpfile $tmp
+        dict set Transfers($id) mediakey $key
+        dict set Transfers($id) mediaiv $iv
+        return $tmp
+    }
+
+    method PutProgress {id serial token current total} {
+        if {![$self Current $id $serial]} return
+        $self ProgressCb $id $token $current $total
+    }
+
+    method OnPutDone {id serial getUrl token result} {
         set st [dict get $result status]
         set nc [dict get $result code]
-        if {![info exists Transfers($id)]} return
+        if {![$self Current $id $serial]} return
         # The host backend cannot be told the redirect rule; the URL that
         # answered is its backstop: a PUT that ended on another origin did
         # not fill the slot it was given.
@@ -2188,12 +2296,24 @@ snit::type tacky_file {
         set ServiceJid $jid
         set MaxFileSize $maxsize
         set Discovered 1
+        set ProbeError ""
         set waiters $ServiceWaiters
         set ServiceWaiters {}
         foreach cmd $waiters { {*}$cmd $ServiceJid }
     }
 
     method OnDiscoItems {stanza} {
+        # No answer (the IQ's own deadline, a refusal): nothing is known
+        # about the server, so nothing is kept for the session -- a timeout
+        # read as "no items" used to fail every upload "no upload service"
+        # until the next reconnect. The waiters hear "" and say why.
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set ProbeError [dict get [stanza_error $stanza] condition]
+            set waiters $ServiceWaiters
+            set ServiceWaiters {}
+            foreach cmd $waiters { {*}$cmd "" }
+            return
+        }
         set items {}
         xsearch $stanza query item -script it {
             set ij [xsearch $it -get @jid]

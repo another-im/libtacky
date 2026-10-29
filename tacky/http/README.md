@@ -126,6 +126,12 @@ returns; nothing in the library blocks, waits or spins:
 - The first TLS channel of a process loads the platform's root certificates
   inside `tacky::core::net::tls::import`, once.
 
+`bulk` answers how many transfers are moving a file's bytes at the moment.
+The XMPP sessions of the same process ask it before they give up a stream
+whose probe went unanswered: a probe sent while an upload fills a phone's
+uplink waits behind the upload's bytes, and the grace of an idle link
+(a second) dropped the stream again and again for as long as it ran.
+
 What a host or a caller must not do: block the event loop. The handle's
 command, a verb's callbacks, a `redirect_allowed` rule and the TLS plug all
 run inside the loop that drives every transfer of every handle; they must

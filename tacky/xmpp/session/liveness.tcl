@@ -45,6 +45,12 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable PROBE_GRACE 1000
     # The most the probe grace grows to with the link's round trip.
     variable PROBE_GRACE_MAX 10000
+    # The least a probe waits while this process moves a file over HTTP
+    # (tacky::http bulk): the probe queues behind the file's bytes on the
+    # same link, so the idle grace measures the queue, not the server.
+    variable BULK_GRACE 20000
+    # A command answering LinkBusy in place of tacky::http (a test's).
+    variable BusyCmd {}
     # Wall clock ahead of the monotonic one by more than this between two
     # ticks: the process slept.
     variable CLOCK_JUMP 10000
@@ -182,14 +188,30 @@ proc ::tacky::xmpp::session::liveness::NoteRtt {S sample} {
 # The grace a probe runs under: -probe-grace (or -ack-timeout where it is
 # zero), grown to three round trips when that is longer, up to
 # PROBE_GRACE_MAX: a link that answers in two seconds is slow, not dead.
+# While a file moves over HTTP in this process (LinkBusy) it is BULK_GRACE
+# at least, never past the -ack-timeout.
 proc ::tacky::xmpp::session::liveness::Grace {S} {
     variable PROBE_GRACE_MAX
+    variable BULK_GRACE
     set cfg [Get $S config]
     set floor [dict get $cfg -probe-grace]
     if {$floor == 0} { set floor [dict get $cfg -ack-timeout] }
+    if {[LinkBusy]} {
+        set ack [dict get $cfg -ack-timeout]
+        set floor [expr {max($floor, $ack > 0 ? min($BULK_GRACE, $ack) : $BULK_GRACE)}]
+    }
     set srtt [G $S srtt]
     if {$srtt eq ""} { return $floor }
     return [expr {max($floor, min($srtt * 3, max($PROBE_GRACE_MAX, $floor)))}]
+}
+
+# Whether an HTTP transfer of this process is moving a file now (tacky::http
+# bulk); 0 where that library is not loaded. A test sets BusyCmd.
+proc ::tacky::xmpp::session::liveness::LinkBusy {} {
+    variable BusyCmd
+    if {$BusyCmd ne ""} { return [{*}$BusyCmd] }
+    if {[info commands ::tacky::http::bulk] eq ""} { return 0 }
+    return [expr {[::tacky::http::bulk] > 0}]
 }
 
 # Ask the server for <a/>, and give the link up if no byte comes back

@@ -100,6 +100,26 @@ proc ::tacky::http::Append {t key bytes} {
     return
 }
 
+# How many transfers are moving a file's bytes now, a body going up or one
+# coming down into a file: what the XMPP sessions ask (liveness.tcl Grace)
+# so a probe sent while a large upload fills the link is not given the
+# grace of an idle one. A phone's uplink queues the probe behind the
+# upload's bytes for seconds, and a one-second grace dropped the stream,
+# again and again for as long as the upload ran (the user, 2026-10-29).
+proc ::tacky::http::bulk {} {
+    variable State
+    set n 0
+    foreach t [array names State] {
+        set st $State($t)
+        set phase [dict get $st phase]
+        if {($phase eq "send" && [dict get $st body_kind] eq "file")
+                || ($phase eq "body" && [dict get $st sink] eq "file")} {
+            incr n
+        }
+    }
+    return $n
+}
+
 # ---------------------------------------------------------------------------
 # Life
 

@@ -263,12 +263,12 @@ proc redirect_to {loc {code 302}} {
 # ===========================================================================
 # The package and the command surface (this suite's first half)
 
-test http-package-is-tcl {tacky::http 0.2 is the Tcl package, the handle API's four commands and the three verbs in ::tacky::http} -body {
+test http-package-is-tcl {tacky::http 0.2 is the Tcl package, the handle API's four commands, bulk and the three verbs in ::tacky::http} -body {
     set public [lmap c [info commands ::tacky::http::*] {
         expr {[string is lower [string index [namespace tail $c] 0]] ? $c : [continue]}
     }]
     list [package present tacky::http] [expr {[info procs ::tacky::http::start] ne ""}] \
-        [expr {[lsort $public] eq [lsort {::tacky::http::open ::tacky::http::start ::tacky::http::cancel ::tacky::http::close ::tacky::http::get ::tacky::http::post ::tacky::http::put}]}]
+        [expr {[lsort $public] eq [lsort {::tacky::http::open ::tacky::http::start ::tacky::http::cancel ::tacky::http::close ::tacky::http::bulk ::tacky::http::get ::tacky::http::post ::tacky::http::put}]}]
 } -result {0.2 1 1}
 
 test http-tackytls-is-lazy {the package loads without tacky::core and an http transfer never asks for it} -body {
