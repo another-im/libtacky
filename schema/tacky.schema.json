@@ -222,7 +222,7 @@
         "peer_held": {"type": "bool", "required": true, "doc": "The peer has us on hold (<PeerState>)."},
         "peer_ringing": {"type": "bool", "required": true},
         "peer_video_muted": {"type": "bool", "required": true, "doc": "The peer muted its video (<PeerState>)."},
-        "sas": {"type": "list<int>", "doc": "The short authentication string once both DTLS fingerprints are known (calls.tcl, \"The SAS\"): seven indices into the SAS emoji, and the emoji and names they stand for, in order."},
+        "sas": {"type": "list<int>", "doc": "The short authentication string once both DTLS fingerprints are known (calls.tcl, \"The SAS\"): seven indices into the SAS emoji, and the emoji and names they stand for, in order. On a call to a gateway's user, once the gateway sent its network's emoji (calls.tcl, \"A gateway's SAS\", since 1.1.15): no indices, those emoji (Telegram's four), and empty names."},
         "sas_emoji": {"type": "list<string>"},
         "sas_names": {"type": "list<string>"},
         "sid": {"type": "string"},

@@ -1688,4 +1688,94 @@ test media-terminate-without-a-fault-is-not-a-failure {a session-terminate namin
         lappend out [lrange [media_last_end] 0 1]
     } -result {{<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> ended}}
 
+# -- A gateway's SAS (calls.tcl, "A gateway's SAS") --
+
+set MEDIA_GW_EMOJI [list \U0001f40c \U0001f536 \U0001f30a \U0001f474]
+
+proc media_gw_sas {sid emoji} {
+    set sas [j sas -ns urn:tacky:jingle:gateway-sas:0 -network telegram {
+        foreach e $emoji { j emoji -body $e }
+    }]
+    media_action session-info $sid $::MEDIA_PEER [list j #as-is $sas]
+}
+
+# Answer the disco#info the module asked of the peer's domain, as a
+# gateway (category gateway) or a plain server; 1 when there was one.
+proc media_answer_domain_info {category} {
+    set id ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @to] eq "example.com"
+                && [xsearch $w query -ns http://jabber.org/protocol/disco#info -get node] ne ""} {
+            set id [xsearch $w -get @id]
+        }
+    }
+    if {$id eq ""} { return 0 }
+    c.conn feed [j iq -type result -from example.com -to user@test.example.com/res -id $id {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category $category -type [expr {$category eq "gateway" ? "telegram" : "im"}]
+        }
+    }]
+    return 1
+}
+
+proc media_security_sas {} {
+    lmap e [lsearch -all -inline -index 0 [calls_events] <Security>] {
+        set d [lrange $e 1 end]
+        list [dict get $d -sas] [dict get $d -sas_emoji] [dict get $d -sas_names]
+    }
+}
+
+test media-gateway-sas-replaces-the-dtls-one \
+    {a gateway's session-info SAS is acked and, its domain a gateway, becomes the call's SAS in <Security> and list; a second one changes nothing} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set dtls [lindex [media_security_sas] end]
+        c.conn feed [media_gw_sas $sid $::MEDIA_GW_EMOJI]
+        set ack [media_written]
+        set asked [media_answer_domain_info gateway]
+        set ev [lindex [media_security_sas] end]
+        set row [lindex [c.calls list] 0]
+        c.conn clear
+        c.conn feed [media_gw_sas $sid [list \U0001f600]]
+        list [llength [lindex $dtls 0]] $ack $asked \
+            [expr {$ev eq [list {} $::MEDIA_GW_EMOJI {{} {} {} {}}]}] \
+            [expr {[dict get $row sas_emoji] eq $::MEDIA_GW_EMOJI && [dict get $row sas] eq ""}] \
+            [media_written] [expr {[lindex [media_security_sas] end] eq $ev}]
+    } -result {7 {{result {}} {get {}}} 1 1 1 {{result {}}} 1}
+
+test media-gateway-sas-from-a-non-gateway-is-ignored \
+    {a SAS session-info from a peer whose domain is not a gateway is acked and leaves the DTLS SAS} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set before [media_security_sas]
+        c.conn feed [media_gw_sas $sid $::MEDIA_GW_EMOJI]
+        set asked [media_answer_domain_info server]
+        set row [lindex [c.calls list] 0]
+        list $asked [expr {[media_security_sas] eq $before}] [llength [dict get $row sas]] \
+            [expr {[dict get $row sas_emoji] ne $::MEDIA_GW_EMOJI}]
+    } -result {1 1 7 1}
+
+test media-gateway-sas-malformed-is-bad-request \
+    {a SAS session-info with no emoji, more than eight, or an empty one is bad-request} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set out {}
+        foreach emoji [list {} [lrepeat 9 x] [list a {} b]] {
+            c.conn feed [media_gw_sas $sid $emoji]
+            lappend out [media_jingle_error [calls_last_written]]
+        }
+        lappend out [media_answer_domain_info gateway]
+    } -result {{bad-request {}} {bad-request {}} {bad-request {}} 0}
+
+test media-gateway-sas-before-our-fingerprint-holds \
+    {a gateway's SAS taken before both fingerprints are known is what <Security> carries once they are} \
+    {*}$media_env -body {
+        media_callee tk-gw1
+        c.conn feed [media_gw_sas tk-gw1 $::MEDIA_GW_EMOJI]
+        media_answer_domain_info gateway
+        mockrtc::fire [media_pc tk-gw1] localDescription sdp [string map {actpass active} $::MEDIA_OFFER_SDP] sdpType answer
+        set evs [media_security_sas]
+        list [llength $evs] [lsort -unique [lmap e $evs { expr {$e eq [list {} $::MEDIA_GW_EMOJI {{} {} {} {}}]} }]]
+    } -result {2 1}
+
 mockrtc::uninstall
