@@ -58,6 +58,16 @@ ERL_DIST_PORT=$((PORT_HOST - 12))
 # side by side with their own XMPP_HTTP_PORT do not share it either.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+
+# A slow, strict server for test_sm_window.tcl (2026-10-30): the c2s
+# shaper's rate and burst in bytes (XMPP_C2S_RATE, XMPP_C2S_BURST; 16384
+# and 65536 by default, the "normal" shaper) and mod_stream_mgmt's
+# max_ack_queue (XMPP_SM_MAX_ACK_QUEUE; ejabberd's 5000 by default). The
+# suite runs its shaped case only when they are set, so they go on to it.
+C2S_RATE="${XMPP_C2S_RATE:-16384}"
+C2S_BURST="${XMPP_C2S_BURST:-65536}"
+SM_MAX_ACK_QUEUE="${XMPP_SM_MAX_ACK_QUEUE:-5000}"
+export XMPP_C2S_RATE XMPP_C2S_BURST XMPP_SM_MAX_ACK_QUEUE
 # The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
 # XMPP_PROXY65_PORT, else the client port plus 555 (5777 beside 5222,
 # ejabberd's 7777 moved off the other rigs' ports).
@@ -283,8 +293,8 @@ access_rules:
 
 shaper:
   normal:
-    rate: 16384
-    burst_size: 65536
+    rate: ${C2S_RATE}
+    burst_size: ${C2S_BURST}
   fast:
     rate: 50000
     burst_size: 200000
@@ -395,7 +405,8 @@ ${SCHEDULE_YAML}
   mod_roster:
     versioning: true
     store_current_id: true
-  mod_stream_mgmt: {}
+  mod_stream_mgmt:
+    max_ack_queue: ${SM_MAX_ACK_QUEUE}
   mod_vcard: {}
 
 api_permissions:

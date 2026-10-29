@@ -19,9 +19,20 @@
 # Outbound, a stanza is asked about by one <r/> R_DELAY after the first
 # stanza not yet asked about, or at once on the R_BATCH-th, so a burst is
 # one request and not one per stanza; a probe asks about everything before
-# it too, and a replay is asked about at once. At most MAX_UNACKED stanzas
-# are out unacknowledged; the rest waits in the pending queue and goes as
-# the server's acks free room.
+# it too, and a replay is asked about at once. At most MAX_UNACKED stanzas,
+# and no more than WINDOW_BYTES written, are out unacknowledged; the rest,
+# the host's sends and a replay alike, waits in the pending queue and goes
+# as the server's acks free room. The window is back-pressure, never an
+# end: a send past it waits, it does not end the stream (until 2026-10-30 a
+# send on a full window ended the connection with "SM queue full", and the
+# resume that followed replayed a full window, so the next send ended that
+# one too: a reconnect every few seconds, #53's bench). And it is counted
+# in bytes as well as stanzas because a server reads a client through its
+# shaper: what the client has written and the server has not read yet
+# stands in front of the client's own <a/>s, and a server that sees no
+# <a/> for long enough ends the stream for too many unacked stanzas of its
+# own (ejabberd's max_ack_queue, 5000) -- 5000 stanzas in flight at 3000 B/s
+# are minutes of them.
 #
 # Without stream management (none offered, the <enable/> refused, or the
 # host's -sm 0) a client stream keeps its sends the same way, on the same
@@ -61,6 +72,11 @@ namespace eval ::tacky::xmpp::session::sm {
     # How many stanzas may be out unacknowledged: a half-open connection
     # never acks, and without a bound the queue grows until the process does.
     variable MAX_UNACKED 5000
+    # ... nor more than this many bytes written: what stands, unread by a
+    # shaped server, in front of the client's <a/>s and <r/>s (11 s at
+    # ejabberd's 3000 B/s, a third of the ack timeout at 1000 B/s). One
+    # stanza goes out whatever its size when nothing is out.
+    variable WINDOW_BYTES 32768
     # The <r/> behind a send waits this long for more sends to cover.
     variable R_DELAY 100
     # ... or goes at once on this many sends without one.
@@ -69,8 +85,9 @@ namespace eval ::tacky::xmpp::session::sm {
 
 proc ::tacky::xmpp::session::sm::Init {S} {
     variable MAX_UNACKED
+    variable WINDOW_BYTES
     Set $S sm [dict create id "" durable_h 0 handled_h 0 base_h 0 delivered_h 0 \
-        unacked {} sent_h 0 max_unacked $MAX_UNACKED \
+        unacked {} unacked_bytes 0 sent_h 0 max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
         pinging 0 pings {} ping_seq 0 answered {}]
@@ -133,6 +150,7 @@ proc ::tacky::xmpp::session::sm::Wanted {S} {
 proc ::tacky::xmpp::session::sm::Unconfirmed {S} {
     if {[G $S pinging]} {
         P $S unacked {}
+        P $S unacked_bytes 0
         P $S pings {}
     }
 }
@@ -216,15 +234,18 @@ proc ::tacky::xmpp::session::sm::Delivered {S} {
     return $h
 }
 
-# How many more stanzas the window takes now.
+# How many more stanzas the window takes now: none while what is out
+# unacknowledged has reached the byte window, else what the count leaves.
 proc ::tacky::xmpp::session::sm::Room {S} {
     if {![G $S enabled]} { return 1000000000 }
-    return [expr {max(0, [G $S max_unacked] - [llength [G $S unacked]])}]
+    set n [llength [G $S unacked]]
+    if {$n && [G $S unacked_bytes] >= [G $S window_bytes]} { return 0 }
+    return [expr {max(0, [G $S max_unacked] - $n)}]
 }
 
-# A stanza of the host's went onto the stream: counted, kept for its ack,
-# and the <r/> behind it scheduled.
-proc ::tacky::xmpp::session::sm::Sent {S node op} {
+# A stanza of the host's went onto the stream ($bytes of it written):
+# counted, kept for its ack, and the <r/> behind it scheduled.
+proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
     set u [G $S unrequested]
     if {$u eq ""} {
         P $S unrequested [list [liveness::Now] 1]
@@ -241,12 +262,15 @@ proc ::tacky::xmpp::session::sm::Sent {S node op} {
     upvar #0 ::tacky::xmpp::session::State($S) st
     set sm [dict get $st sm]
     dict set st sm {}
-    dict lappend sm unacked [list $seq $node $op]
+    dict lappend sm unacked [list $seq $node $op $bytes]
+    dict incr sm unacked_bytes $bytes
     dict set st sm $sm
     unset sm
+    # The callers send only into Room; past it is a bug of theirs, not a
+    # reason to end the stream.
     set n [llength [G $S unacked]]
     if {$n > [G $S max_unacked]} {
-        session::End $S transport "SM queue full: $n unacknowledged stanzas"
+        session::Log $S warning "a stanza went out past the SM window: $n unacknowledged"
     }
 }
 
@@ -537,12 +561,17 @@ proc ::tacky::xmpp::session::sm::Pop {S h} {
     set unacked [G $S unacked]
     set i 0
     set acked {}
+    set freed 0
     foreach e $unacked {
         if {[Ahead $h [lindex $e 0]] >= 0x80000000} break
         lappend acked [lrange $e 1 2]
+        incr freed [lindex $e 3]
         incr i
     }
-    if {$i} { P $S unacked [lrange $unacked $i end] }
+    if {$i} {
+        P $S unacked [lrange $unacked $i end]
+        P $S unacked_bytes [expr {max(0, [G $S unacked_bytes] - $freed)}]
+    }
     # Nothing waits any more: no answer is worth remembering.
     if {$i == [llength $unacked]} { P $S answered {} }
     return $acked
@@ -592,6 +621,7 @@ proc ::tacky::xmpp::session::sm::TakeUnacked {S} {
     set out {}
     foreach e [G $S unacked] { lappend out [lrange $e 1 2] }
     P $S unacked {}
+    P $S unacked_bytes 0
     return $out
 }
 

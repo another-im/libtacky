@@ -81,6 +81,10 @@ USERS=(
   # writes to, so their archive holds only what that case sends.
   "mamholea:mamholeapass"
   "mamholeb:mamholebpass"
+  # test_sm_window.tcl: a pair that floods each other, kept off everyone
+  # else's rosters and archives.
+  "smwina:smwinapass"
+  "smwinb:smwinbpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
   # omemo-bot smoke test's three clients (one per OMEMO mode).
   "omemo2:omemo2pass"
