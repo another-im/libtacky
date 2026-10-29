@@ -1,6 +1,6 @@
 # Unit tests for a room's readers: the occupants' XEP-0333 displayed markers
-# kept per reader (chat_reader), `message readers`, `message <Readers>`, and
-# the markers we send a room (message.tcl RoomMarker, RoomDisplayed).
+# kept per reader (chat_reader), `message readers`, `message <Readers>`
+# (message.tcl RoomMarker). We send a room no markers of our own.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -201,64 +201,20 @@ test muc-readers-none-for-a-1to1-chat \
         c message readers -chat juliet@example.com
     } -result {}
 
-test muc-readers-our-room-message-is-markable \
-    {what we send a room asks for read markers and no receipt} \
+test muc-readers-we-send-no-room-markers \
+    {what we send a room asks for no markers, and reading a room sends none} \
     {*}$readers_env -body {
         rd_join
         set st [rd_send "one" s1]
-        list [llength [xsearch $st markable -ns urn:xmpp:chat-markers:0]] \
-            [llength [xsearch $st request -ns urn:xmpp:receipts]]
-    } -result {1 0}
-
-proc rd_sent_displayed {} {
-    set out {}
-    foreach st [c.conn get_written] {
-        if {[dict get $st tag] ne "message"} continue
-        set id [xsearch $st displayed -ns urn:xmpp:chat-markers:0 -get @id]
-        if {$id ne ""} { lappend out [list [xsearch $st -get @to] [xsearch $st -get @type] $id] }
-    }
-    return $out
-}
-
-test muc-readers-reading-a-room-marks-newest-markable \
-    {reading a room sends one groupchat displayed for the newest markable message of others, once} \
-    {*}$readers_env -body {
-        rd_join
-        rd_incoming alice occ-a "hi" s1
-        rd_send "mine" s2
+        rd_incoming alice occ-a "hi" s2
         c message mark_displayed -chat $::CHAT -timestamp [rd_ts s2]
-        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s2]
-        rd_sent_displayed
-    } -result {{room@muc.example.com groupchat s1}}
-
-test muc-readers-unmarkable-message-not-marked \
-    {a room message that did not ask for markers gets none} \
-    {*}$readers_env -body {
-        rd_join
-        c.conn feed [j message -type groupchat -id plain -from $::ROOM/alice {
-            j body -body "no markable"
-            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
-            j stanza-id -ns urn:xmpp:sid:0 -id s1 -by $::ROOM
-        }]
-        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
-        rd_sent_displayed
-    } -result {}
-
-test muc-readers-markers-off-sends-none \
-    {send_chat_markers=0 stops the room's displayed marker} \
-    {*}$readers_env -body {
-        rd_join
-        # The client's owner, as a backend answers it: the setting off.
-        proc [c cget -owner] {args} {
-            if {$args eq {setting get -key send_chat_markers}} { return 0 }
-            error "no $args"
+        set sent 0
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message"
+                    && [xsearch $w displayed -ns urn:xmpp:chat-markers:0 -get @id] ne ""} { incr sent }
         }
-        rd_incoming alice occ-a "hi" s1
-        c message mark_displayed -chat $::CHAT -timestamp [rd_ts s1]
-        set sent [rd_sent_displayed]
-        rename [c cget -owner] {}
-        set sent
-    } -result {}
+        list [llength [xsearch $st markable -ns urn:xmpp:chat-markers:0]] $sent
+    } -result {0 0}
 
 test muc-readers-cleared-with-the-chat \
     {clearing a room's history forgets its readers} \

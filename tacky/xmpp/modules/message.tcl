@@ -272,9 +272,6 @@ snit::type tacky_message {
     # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
     # refusal forgets it, and so does a fresh stream.
     variable MdsPublished {}
-    # The stanza-id of the message each room was last told we displayed
-    # (RoomDisplayed), so one is never marked twice.
-    variable RoomMarked {}
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -3306,13 +3303,9 @@ snit::type tacky_message {
             if {[$self WantsActive $chatJid]} {
                 j active -ns http://jabber.org/protocol/chatstates
             }
-            # Ask 1:1 peers for delivery/read markers (XEP-0184/0333); a
-            # room's occupants for read markers only (since 1.1.14: a
-            # groupchat has no receipts, XEP-0184 §5.3).
+            # Ask 1:1 peers for delivery/read markers (XEP-0184/0333).
             if {$msgType eq "chat"} {
                 j request -ns urn:xmpp:receipts
-                j markable -ns urn:xmpp:chat-markers:0
-            } elseif {$msgType eq "groupchat"} {
                 j markable -ns urn:xmpp:chat-markers:0
             }
         }]
@@ -6040,7 +6033,6 @@ snit::type tacky_message {
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
         if {[IsRoomChatJid $opts(-chat)]} {
-            $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
         }
@@ -6064,29 +6056,6 @@ snit::type tacky_message {
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
         $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
-    }
-
-    # Since 1.1.14, a room read up to $ts tells the room so: a groupchat
-    # `displayed` marker (XEP-0333 §5) naming, by the stanza-id the room
-    # gave it, the newest message at or before $ts that is not ours and
-    # asked for markers (<markable/>), so its sender and everyone else
-    # there who counts readers sees us among them. Under the same setting
-    # as a 1:1 marker (send_chat_markers), once per message (RoomMarked).
-    method RoomDisplayed {chatJid ts} {
-        if {![$self MarkersEnabled]} return
-        set serverId [$messagestore newestInboundServerId $chatJid $ts]
-        if {$serverId eq ""} return
-        if {[dict getdef $RoomMarked $chatJid ""] eq $serverId} return
-        set at [$messagestore serverIdTs $chatJid $serverId]
-        if {$at eq ""} return
-        set row [$messagestore rowAt $chatJid $at]
-        if {$row eq "" || ![RowMarkable $row]} return
-        dict set RoomMarked $chatJid $serverId
-        regsub {\?join$} $chatJid {} roomJid
-        $client write [j message -to $roomJid -type groupchat -id [clock microseconds] {
-            j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
-            j store -ns urn:xmpp:hints
-        }]
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
