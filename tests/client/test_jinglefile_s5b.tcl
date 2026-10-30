@@ -551,6 +551,25 @@ test s5b-both-report-the-others-candidate {each side reports the candidate the o
         [expr {[::s5t::reports d] eq "candidate-used/$ccid"}] [::s5t::delivered $path]
 } -result {1 1 1}
 
+test s5b-cids-that-read-as-numbers {candidate ids that expr would read as numbers (digits around an e) are reported and matched as they are: the file crosses SOCKS5} \
+    {*}$::s5t::common -body {
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    set path [::s5t::write_file pic.png 5000]
+    rename ::tacky_jinglefile::Snit_methodS5bCid ::tacky_jinglefile::Snit_methodS5bCid.real
+    proc ::tacky_jinglefile::Snit_methodS5bCid {type selfns win self} {
+        format 6055e%07d [incr ::s5t::cidSeq]
+    }
+    try {
+        c message send_file -chat $::s5t::RBARE -path $path
+        ::s5t::until {[::s5t::both_idle]}
+    } finally {
+        rename ::tacky_jinglefile::Snit_methodS5bCid {}
+        rename ::tacky_jinglefile::Snit_methodS5bCid.real ::tacky_jinglefile::Snit_methodS5bCid
+    }
+    list [::s5t::delivered $path] [::s5t::ends]
+} -result {1 {socks5/done socks5/done}}
+
 test s5b-listener-closes-with-the-session {the listener is there while a session wants it and gone after} \
     {*}$::s5t::common -body {
     ::s5t::contacts
