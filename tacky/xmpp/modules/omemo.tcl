@@ -1545,6 +1545,7 @@ snit::type tacky_omemo {
             $self AwaitOwnListsForNewDevice
             return
         }
+        $self LoadHeld
         $self Maintain
         # The bundle before the list: a list that must be republished with
         # this device on it waits for the bundle (ListHeld).
@@ -1658,7 +1659,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyTold DownDomains DownVotes} {
+                Rooms Bundles LegacyTold DownDomains DownVotes} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -1681,8 +1682,9 @@ snit::type tacky_omemo {
     }
 
     # The account walk settled (its <CatchupDone> for -jid ""): what its pages
-    # held goes now, once. A walk settled by a drop finds them already
-    # dropped (OnDisconnect). AccountWalk follows the two events only (the
+    # held goes now, once. A walk settled by a drop (offline, or at the next
+    # <Ready> before this module's) keeps them for the next walk's settle
+    # (FlushPostponed, Postpone). AccountWalk follows the two events only (the
     # message module settles every walk it starts, a drop's included), not
     # the connection: a fresh <Ready>'s order of subscribers must not end
     # the new walk's hold.
@@ -1697,8 +1699,41 @@ snit::type tacky_omemo {
         $self FlushPostponed
     }
 
+    # A heal or heartbeat held for the walk's end, kept in the store too
+    # (OWN_MODULE held): a drop or the app's end before the walk settles
+    # must not lose it (audit 2026-10-30 A1 L2), since the ratchet says a
+    # heartbeat is due once per ratchet key and would not say it again for
+    # that key. OnDisconnect keeps the held ones; the next connection's
+    # settle sends them, and a fresh start reads them back (LoadHeld).
+    method Postpone {var key} {
+        if {[dict exists [set $var] $key]} return
+        dict set $var $key 1
+        $self StoreHeld
+    }
+
+    method StoreHeld {} {
+        if {![dict size $PostponedHeals] && ![dict size $PostponedBeats]} {
+            catch {$self DeleteRows $::xmpp::client::omemo::OWN_MODULE held}
+            return
+        }
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE held \
+            [dict create heals [dict keys $PostponedHeals] beats [dict keys $PostponedBeats]]}
+    }
+
+    method LoadHeld {} {
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE held} v]
+                || $v eq "" || [catch {dict size $v}]} return
+        foreach {k var} {heals PostponedHeals beats PostponedBeats} {
+            foreach key [dict getdef $v $k {}] {
+                if {[llength $key] == 3} { dict set $var $key 1 }
+            }
+        }
+    }
+
     method FlushPostponed {} {
-        if {!$mamHadOmemo} return
+        # Offline (a walk settled by its drop): kept for the next settle.
+        if {!$Connected} return
+        if {!$mamHadOmemo && ![dict size $PostponedHeals] && ![dict size $PostponedBeats]} return
         set mamHadOmemo 0
         if {$PostponedRepublish} {
             set PostponedRepublish 0
@@ -1712,6 +1747,7 @@ snit::type tacky_omemo {
         }
         set beats $PostponedBeats
         set PostponedBeats [dict create]
+        if {[dict size $heals] || [dict size $beats]} { $self StoreHeld }
         foreach key [dict keys $beats] {
             lassign $key jid dev p
             $self Heartbeat $jid $dev $p
@@ -4548,7 +4584,7 @@ snit::type tacky_omemo {
         # since the ratchet has moved.
         if {[dict get $d heartbeat_due] || [dict get $d ack_due]} {
             if {$isMam} {
-                dict set PostponedBeats [list $peerJid $dev $p] 1
+                $self Postpone PostponedBeats [list $peerJid $dev $p]
             } else {
                 $self Heartbeat $peerJid $dev $p
             }
@@ -4597,7 +4633,7 @@ snit::type tacky_omemo {
             } elseif {$isMam == 2} {
                 jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
             } elseif {$isMam} {
-                dict set PostponedHeals [list $peerJid $dev $p] 1
+                $self Postpone PostponedHeals [list $peerJid $dev $p]
             } else {
                 $self Heal $peerJid $dev $p
             }
