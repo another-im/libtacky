@@ -3755,7 +3755,7 @@
       }
     },
     "captcha": {
-      "doc": "XEP-0158 CAPTCHA challenges that arrive in a message (a room on a join, a server holding a stanza): the host is told, draws the form and answers. A challenge is kept in memory for 15 minutes, at most 16 at once, and belongs to the stream it came on.",
+      "doc": "XEP-0158 CAPTCHA challenges that arrive in a message (a room on a join, a server holding a stanza): the host is told, draws the form and answers. A proof of work (the form's SHA-256 field) from our server or a room we know is solved and answered by the library with no <Challenge> (since 1.1.16); the host hears one only when there is something to answer or the proof could not be given. A challenge is kept in memory for 15 minutes, at most 16 at once, and belongs to the stream it came on.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/captcha.tcl"],
       "methods": {
@@ -3782,12 +3782,12 @@
       },
       "events": {
         "Challenge": {
-          "doc": "Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not.",
+          "doc": "Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not. A proof of work from our server or a room we know is not told (the library answers it) unless its label is refused, it is not found within 90 seconds or the challenger refuses the answer (since 1.1.16).",
           "since": "1.0.0-beta2",
           "args": {
             "about": {"type": "string", "required": true, "doc": "The form's from field: the entity our held stanza was addressed to (the room joined), empty when absent."},
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "form": {"type": "DataForm", "required": true, "doc": "The challenge form, hidden fields included; a field's media names its image by cid (in media) or by uri (to fetch)."},
+            "form": {"type": "DataForm", "required": true, "doc": "The challenge form, hidden fields included; a field's media names its image by cid (in media) or by uri (to fetch). A SHA-256 proof-of-work field beside a field for a person is left out (since 1.1.16), so the typed answer completes the form."},
             "from": {"type": "jid", "required": true, "doc": "Who asks: the room or server the answer goes to."},
             "id": {"type": "string", "required": true, "doc": "The challenge's id, what answer and cancel take."},
             "known": {"type": "bool", "required": true, "doc": "Whether the asker is our server or a room we are in or joining; a challenge from anyone else deserves a word of caution."},

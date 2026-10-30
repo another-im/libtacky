@@ -1273,7 +1273,18 @@ challenge (ejabberd with `captcha_pow` and `captcha_cmd`: `SHA-256` beside
 -challenge captcha` or `register set_challenge` chose the other; the
 fields of the challenge not answered are left out of the form the host
 sees and of the submit, and `<Form>` carries `-challenges` (offered) and
-`-challenge` (answered). OAuth on ejabberd: no OAUTHBEARER, so the
+`-challenge` (answered). The solver is hashcash.tcl's (`::tacky::hashcash`
+problem/solve/cancel: label caps, native slices, a deadline), shared with
+captcha.tcl: a challenge in a message whose form has `SHA-256`, from our
+server or a room we know, is solved and answered there (an IQ set with the
+hidden fields and the solution, prefix the form's `from`) with no
+`captcha <Challenge>`, the join held meanwhile; an image-only challenge, an
+unknown asker, a refused label, a solve past 90 s or a refused answer is
+the host's `<Challenge>`, without `SHA-256` when a field for a person sits
+beside it. ejabberd 26.09's own rooms never send the proof of work
+(mod_muc_room uses create_captcha, image only; captcha_pow reaches only
+create_captcha_x, registration), so integration/test_muc_captcha.tcl plays
+the room as a component. OAuth on ejabberd: no OAUTHBEARER, so the
 discovery dial reports `oauth_discovery` with no URL when X-OAUTH2 is
 offered (sasl.tcl PickFailed) and `oauth_begin` answers ejabberd's page,
 the implicit grant (account.tcl's header); the token comes back in the

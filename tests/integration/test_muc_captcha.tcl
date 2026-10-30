@@ -1,0 +1,307 @@
+# A room's XEP-0158 challenge on a join, against a real server
+# (tacky/xmpp/modules/captcha.tcl, hashcash.tcl).
+#
+# Proof of work. ejabberd 26.09's own rooms never put one in a join's
+# challenge: mod_muc_room calls ejabberd_captcha:create_captcha, which builds
+# the image's ocr field alone; captcha_pow reaches only create_captcha_x,
+# the registration form (test_register.tcl). So the room with a proof of
+# work is one in the test itself, on the rig's component listener as
+# pow@component.example.local (helpers.tcl: server_component): it answers a
+# join with the challenge message ejabberd's create_captcha_x form would
+# carry -- FORM_TYPE urn:xmpp:captcha, from (the occupant JID), challenge,
+# sid, the SHA-256 field labelled with the hex suffix, with or without the
+# ocr field and its image -- checks the IQ answer as ejabberd_captcha
+# verify_pow does (at most 256 bytes, the from field as prefix, the hex
+# SHA-256 ending with the label) and lets the joiner in. Romeo joins with
+# no host answer: no captcha <Challenge>, muc <Joined>.
+#
+# CAPTCHA. On ejabberd's own conference service, a captcha-protected room
+# (muc#roomconfig_captcha_protected, open since the rig sets captcha_cmd)
+# challenges romeo with the image alone; the host hears <Challenge> and
+# answers the key with_ejabberd.sh's captcha_cmd stand-in wrote into
+# XMPP_CAPTCHA_DIR, and romeo is in.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+package require tacky::xmpp::component
+package require sha256
+
+namespace eval ::test::muc_captcha_int {
+
+    variable HOST "example.local"
+    variable TIMEOUT 10000
+    variable ROMEO "romeo@example.local"
+    variable JULIET "juliet@example.local"
+    variable C ""
+    variable Events {}
+    variable _n 0
+    # The component room's challenges: id -> {to J nick N prefix P label L}
+    variable Asked
+    array set Asked {}
+    # What the room made of each answer: {id ok|refused solution}
+    variable Answers {}
+    # Whether the room's challenge carries the ocr field and image too.
+    variable WithImage 0
+    variable Challenges {}
+
+    set ::png [binary encode base64 "\x89PNG-not-really"]
+
+    proc onEvent {h ev} {
+        variable Events
+        lappend Events $ev
+        set [namespace current]::tick 1
+    }
+
+    proc gw {} { return [dict get [server_component] domain] }
+    proc room {} { return pow@[gw] }
+
+    proc attr {node name} {
+        if {[dict exists $node attrs $name]} { return [dict get $node attrs $name] }
+        return ""
+    }
+
+    proc child {node tag} {
+        foreach c [dict get $node children] {
+            if {[dict get $c tag] eq $tag} { return $c }
+        }
+        return ""
+    }
+
+    # A join (presence with <x muc/>) to the room: the challenge, from the
+    # room's bare JID, as create_captcha_x's form with the proof of work.
+    proc onPresence {h node} {
+        variable Asked
+        variable WithImage
+        if {[attr $node type] ne ""} return
+        if {[child $node x] eq ""} return
+        set to [attr $node from]
+        set occupant [attr $node to]
+        set id ch[clock microseconds]
+        set label [format %02x [expr {0x80 | int(rand() * 0x7f)}]]
+        set Asked($id) [dict create to $to occupant $occupant prefix $occupant label $label]
+        set img $WithImage
+        tacky::xmpp::component send $h [j message -from [room] -to $to -id $id {
+            j body -body "Your messages to [room] are blocked; solve the challenge to join"
+            j captcha -ns urn:xmpp:captcha {
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:captcha }
+                    j field -var from -type hidden { j value -body $occupant }
+                    j field -var challenge -type hidden { j value -body $id }
+                    j field -var sid -type hidden { j value -body [attr $node id] }
+                    if {$img} {
+                        j field -var captcha-fallback-text -type fixed { j value -body "Visit the web page" }
+                        j field -var ocr -type text-single -label "Enter the text you see" {
+                            j required
+                            j media -ns urn:xmpp:media-element {
+                                j uri -type image/png -body cid:sha1+c@bob.xmpp.org
+                            }
+                        }
+                    }
+                    j field -var SHA-256 -type text-single -label $label { j required }
+                }
+            }
+            if {$img} { j data -ns urn:xmpp:bob -cid sha1+c@bob.xmpp.org -type image/png -max-age 0 -body $::png }
+        }]
+    }
+
+    proc formValue {x var} {
+        foreach f [dict get $x children] {
+            if {[attr $f var] ne $var} continue
+            set v [child $f value]
+            if {$v ne ""} { return [dict get $v body] }
+        }
+        return ""
+    }
+
+    # The answer, checked as ejabberd_captcha check_captcha_pow and
+    # verify_pow do; the joiner is let in on a good one.
+    proc onAnswer {h req} {
+        variable Asked
+        variable Answers
+        set x [child [child $req captcha] x]
+        set id [formValue $x challenge]
+        set sol [formValue $x SHA-256]
+        if {![info exists Asked($id)]} {
+            lappend Answers [list $id unknown $sol]
+            tacky::xmpp::component fail item-not-found
+        }
+        set a $Asked($id)
+        unset Asked($id)
+        set prefix [dict get $a prefix]
+        set ok [expr {[string length $sol] <= 256
+            && [string equal -length [string length $prefix] $sol $prefix]
+            && [string match *[dict get $a label] [::sha2::sha256 -hex $sol]]}]
+        lappend Answers [list $id [expr {$ok ? "ok" : "refused"}] $sol [formValue $x ocr]]
+        if {!$ok} { tacky::xmpp::component fail not-allowed -text "The CAPTCHA verification has failed" }
+        tacky::xmpp::component reply $h $req
+        tacky::xmpp::component send $h [j presence -from [dict get $a occupant] -to [dict get $a to] {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation none -role participant
+                j status -code 110
+            }
+        }]
+    }
+
+    proc componentUp {} {
+        variable C
+        variable Events
+        variable TIMEOUT
+        if {$C ne "" && [dict get [tacky::xmpp::component status $C] ready]} return
+        if {$C eq ""} {
+            set c [server_component]
+            set C [tacky::xmpp::component new -domain [dict get $c domain] \
+                -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
+                -name "Rooms" -backoff {500} -command [namespace current]::onEvent]
+            tacky::xmpp::component disco $C identity conference text -name Rooms
+            tacky::xmpp::component disco $C feature http://jabber.org/protocol/muc
+            tacky::xmpp::component handle $C presence [namespace current]::onPresence
+            tacky::xmpp::component handle $C iq set urn:xmpp:captcha [namespace current]::onAnswer
+        }
+        tacky::xmpp::component connect $C
+        set end [expr {[clock milliseconds] + $TIMEOUT}]
+        while {![dict get [tacky::xmpp::component status $C] ready]} {
+            if {[clock milliseconds] > $end} { error "the room service never became ready: $Events" }
+            set tid [after 50 [list set [namespace current]::tick 0]]
+            vwait [namespace current]::tick
+            after cancel $tid
+        }
+    }
+
+    proc componentDown {} {
+        variable C
+        if {$C eq ""} return
+        catch {tacky::xmpp::component destroy $C}
+        set C ""
+    }
+
+    proc setup {accounts} {
+        variable HOST
+        variable Answers
+        variable Challenges
+        array unset [namespace current]::Asked
+        set Answers {}
+        set Challenges {}
+        server_tacky
+        set waits {}
+        foreach acc $accounts {
+            set user [lindex [split $acc @] 0]
+            tacky account add -acc $acc -password ${user}pass -domain $HOST -username $user
+            tacky account enable -acc $acc
+            lappend waits [list conn <State> -acc $acc -state connected] \
+                [list message <CatchupDone> -acc $acc]
+        }
+        wait_events $waits
+        tacky listen captcha <Challenge> [list apply {{ev} {
+            lappend ::test::muc_captcha_int::Challenges $ev
+        }}]
+    }
+
+    proc cleanup {} { catch {tacky destroy} }
+
+    # Join $room as $acc/$nick and wait for <Joined> or the join's error.
+    proc joinWait {acc room nick} {
+        variable TIMEOUT
+        set var [namespace current]::_join_[incr [namespace current]::_n]
+        set $var ""
+        set tag [tacky listen muc <Joined> -acc $acc -jid $room [list apply {{var ev} {
+            set $var joined
+        }} $var]]
+        [tacky client $acc] muc join -jid $room -nick $nick \
+            -onerror [list apply {{var e} { set $var [list error $e] }} $var]
+        try {
+            wait_var $var $TIMEOUT
+        } finally {
+            tacky unlisten $tag
+        }
+        set r [set $var]
+        unset $var
+        return $r
+    }
+
+    proc captchaKey {} {
+        if {![info exists ::env(XMPP_CAPTCHA_DIR)]} {
+            error "XMPP_CAPTCHA_DIR is not set: with_ejabberd.sh makes it, in_image.sh passes it"
+        }
+        set f [open [file join $::env(XMPP_CAPTCHA_DIR) key]]
+        try { return [string trim [read $f]] } finally { close $f }
+    }
+
+    proc vars {form} { lmap f [dict get $form fields] { dict get $f var } }
+
+    test muc-captcha-int-proof-of-work-alone-is-solved \
+        {a room answering the join with a proof of work alone is answered by the library: the room checks the solution as ejabberd's verify_pow and lets romeo in, with no <Challenge> to the host} \
+        -constraints withServer \
+        -setup { ::test::muc_captcha_int::componentUp; ::test::muc_captcha_int::setup $::test::muc_captcha_int::ROMEO } \
+        -cleanup { ::test::muc_captcha_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable WithImage 0
+            set r [joinWait $ROMEO [room] romeo]
+            set a [lindex $::test::muc_captcha_int::Answers 0]
+            list $r [llength $::test::muc_captcha_int::Answers] [lindex $a 1] \
+                [string match "[room]/romeo*" [lindex $a 2]] [llength $::test::muc_captcha_int::Challenges]
+        } -result {joined 1 ok 1 0}
+
+    test muc-captcha-int-proof-of-work-beside-an-image-is-solved \
+        {with the ocr field and its image beside the proof of work (ejabberd with captcha_cmd and captcha_pow) the proof is answered, no ocr is sent, and romeo is in with no <Challenge>} \
+        -constraints withServer \
+        -setup { ::test::muc_captcha_int::componentUp; ::test::muc_captcha_int::setup $::test::muc_captcha_int::ROMEO } \
+        -cleanup { ::test::muc_captcha_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable WithImage 1
+            set r [joinWait $ROMEO [room] romeo]
+            set a [lindex $::test::muc_captcha_int::Answers 0]
+            list $r [lindex $a 1] [lindex $a 3] [llength $::test::muc_captcha_int::Challenges]
+        } -result {joined ok {} 0}
+
+    # A fresh room per run, made captcha-protected by its owner.
+    proc captchaRoom {owner} {
+        set room "cap-[clock microseconds]@conference.example.local"
+        set c [tacky client $owner]
+        set r [joinWait $owner $room juliet]
+        if {$r ne "joined"} { error "the owner could not make $room: $r" }
+        wait_call $c muc create_instant -jid $room
+        set form [wait_call $c muc get_config -jid $room]
+        # ejabberd names the field captcha_protected (muc#roomconfig_ in
+        # front on other servers).
+        set var [lsearch -inline -glob [vars $form] *captcha_protected]
+        if {$var eq ""} { error "$room offers no CAPTCHA protection: [vars $form]" }
+        wait_call $c muc set_config -jid $room -form [::tacky::forms::apply $form [list $var 1]]
+        return $room
+    }
+
+    test muc-captcha-int-ejabberd-image-captcha-is-the-hosts \
+        {ejabberd's own captcha-protected room challenges with the image alone (no proof of work in a room's challenge on 26.09): the host hears <Challenge>, answers the key, and romeo is in} \
+        -constraints {withServer notProsody notMongoose} \
+        -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
+        -cleanup { ::test::muc_captcha_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+            set room [captchaRoom $JULIET]
+            set var [namespace current]::_cap
+            set $var ""
+            set tag [tacky listen captcha <Challenge> -acc $ROMEO [list apply {{var ev} { set $var $ev }} $var]]
+            set jvar [namespace current]::_joined
+            set $jvar ""
+            set jtag [tacky listen muc <Joined> -acc $ROMEO -jid $room [list apply {{v ev} { set $v joined }} $jvar]]
+            [tacky client $ROMEO] muc join -jid $room -nick romeo
+            wait_var $var $TIMEOUT
+            set ev [set $var]
+            set ok [wait_call [tacky client $ROMEO] captcha answer -id [dict get $ev -id] \
+                -values [list ocr [captchaKey]]]
+            wait_var $jvar $TIMEOUT
+            tacky unlisten $tag
+            tacky unlisten $jtag
+            set fv [vars [dict get $ev -form]]
+            list [expr {[dict get $ev -from] eq $room}] [dict get $ev -known] [expr {"ocr" in $fv}] \
+                [expr {"SHA-256" in $fv}] $ok [set $jvar]
+        } -result {1 1 1 0 {} joined}
+
+    componentDown
+}
