@@ -253,6 +253,16 @@ namespace eval ::xmpp::client::omemo {
     # days leaves our lists (PruneIdleOwn): a reinstalled app's old device
     # keeps its bundle on the server, and nothing else catches it.
     variable OWN_IDLE_DAYS 30
+    # Another device of ours that has left our key exchange unanswered this
+    # many days, and was not heard from since it began, gets no more keys
+    # until it is heard from (OwnKexSilent): XEP-0384 repeats the exchange
+    # "until a response by the recipient confirms" it, and a dead install
+    # never confirms, so every message we write carried its X3DH header for
+    # good (2026-10-30: a dozen dead own devices, a kex each on every
+    # message, ~5 KB a message, for weeks). It stays on our lists, and a
+    # session already answered is never affected: only an exchange that was
+    # never completed.
+    variable OWN_KEX_SILENT_DAYS 7
     # last_active moves only by this much: it is a "last used" time, and a
     # chat must not rewrite the device's row with every message.
     variable ACTIVE_STEP 3600
@@ -299,6 +309,20 @@ namespace eval ::xmpp::client::omemo {
     # LIST_RETRIES times; each send asks again too.
     variable LIST_RETRY_MS 5000
     variable LIST_RETRIES 5
+    # Peers' list fetches answered with one of these (the domain does not
+    # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
+    # "host-unknown" for a gateway domain that is gone) mark the domain
+    # unreachable for DOMAIN_DOWN_MS: no list of a JID there is asked for, and
+    # no retry runs, until then (DomainDown). remote-server-not-found marks
+    # it at once; remote-server-timeout, which is also the IQ layer's own
+    # answer to a request nobody answered (iq.tcl OnTimeout, a slow server),
+    # only from a second JID of the domain, so one peer's timeouts keep their
+    # retries (LIST_RETRIES). 2026-10-30:
+    # six contacts of a dead gateway domain, both lists each, asked for
+    # again and again (each retry, each send) while the server could only
+    # say the domain is unknown.
+    variable DOMAIN_DOWN_ERRORS {remote-server-not-found remote-server-timeout}
+    variable DOMAIN_DOWN_MS 600000
     # Our own list is asked for again the same way for as long as the
     # connection lasts, the delay doubling up to this: until it is read this
     # device is on no list under that profile.
@@ -1012,7 +1036,15 @@ snit::type tacky_omemo {
     # During an archive query the side effects of decrypts are held until
     # mam:<QueryEnd>, so a page of old pre-key messages makes one republish,
     # and one heal or heartbeat per device and profile, not one per message.
+    # During the account's catch-up walk (message <CatchupStarted> to
+    # <CatchupDone> for the account archive, -jid "") they are held until the
+    # walk settles, not each page's end: XEP-0384 postpones what a key
+    # exchange read during a catch-up does "until after the catch-up is
+    # completed", and a heartbeat per 250-result page went to the archive and
+    # back to every device's next catch-up (2026-10-30, four in five seconds
+    # to our own account). AccountWalk is 1 while that walk runs.
     variable mamHadOmemo 0
+    variable AccountWalk 0
     variable PostponedRepublish 0
     variable PostponedHeals
     variable PostponedBeats
@@ -1045,6 +1077,11 @@ snit::type tacky_omemo {
     variable NewDeviceUnread {}
     # {jid profile} -> a list asked for again after a passing failure (Retry).
     variable ListRetries {}
+    # domain -> the clock-ms until which its JIDs' lists are not asked for
+    # (DOMAIN_DOWN_ERRORS), and domain -> the JIDs there whose fetch was
+    # answered remote-server-timeout; this connection's.
+    variable DownDomains {}
+    variable DownVotes {}
     # Our other devices whose bundle was found gone (OwnBundleGone): {device
     # profile} -> the recheck's timer, "" once sent; and profile -> the
     # devices taken off that list this connection, with the `after idle` of
@@ -1091,6 +1128,10 @@ snit::type tacky_omemo {
     variable PeerGone {}
     # device -> the lists PruneIdleOwn took it off this connection.
     variable OwnIdle {}
+    # {device profile} -> when our key exchange to that device of ours was
+    # first seen unanswered (Wrap; OwnKexSilent), stored as OWN_MODULE
+    # kex_open; "-" until read.
+    variable OwnKexOpen -
     # How long this device was away before this connection (NoteWatching), -1
     # when unknown.
     variable AwayFor -1
@@ -1163,6 +1204,8 @@ snit::type tacky_omemo {
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
         $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
         $client bus subscribe $self mam:<QueryEnd> [mymethod OnMamQueryEnd]
+        $client bus subscribe $self message:<CatchupStarted> [mymethod OnCatchupStarted]
+        $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
         $client bus subscribe $self muc:<Joining>   [mymethod OnMucJoining]
         $client bus subscribe $self muc:<Joined>    [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>      [mymethod OnMucLeft]
@@ -1594,7 +1637,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyTold} {
+                PostponedHeals PostponedBeats Rooms Bundles LegacyTold DownDomains DownVotes} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -1612,7 +1655,28 @@ snit::type tacky_omemo {
         return 1
     }
 
+    method OnCatchupStarted {args} {
+        if {[dict getdef $args -jid ""] eq ""} { set AccountWalk 1 }
+    }
+
+    # The account walk settled (its <CatchupDone> for -jid ""): what its pages
+    # held goes now, once. A walk settled by a drop finds them already
+    # dropped (OnDisconnect). AccountWalk follows the two events only (the
+    # message module settles every walk it starts, a drop's included), not
+    # the connection: a fresh <Ready>'s order of subscribers must not end
+    # the new walk's hold.
+    method OnCatchupDone {args} {
+        if {[dict getdef $args -jid ""] ne "" || !$AccountWalk} return
+        set AccountWalk 0
+        $self FlushPostponed
+    }
+
     method OnMamQueryEnd {args} {
+        if {$AccountWalk} return
+        $self FlushPostponed
+    }
+
+    method FlushPostponed {} {
         if {!$mamHadOmemo} return
         set mamHadOmemo 0
         if {$PostponedRepublish} {
@@ -1652,9 +1716,25 @@ snit::type tacky_omemo {
             after cancel [dict get $ListRetries $key token]
             dict set ListRetries $key token ""
         }
+        if {[$self DomainDown $jid]} {
+            jlog debug "OMEMO $p device list of $jid: its domain did not answer lately; not asked"
+            dict unset ListRetries $key
+            notify [list $cb] $jid $p {} 0 0
+            return
+        }
         dict set ListWaiters $key [list $cb]
         $self PepGet $jid [itemsQuery [devicesNode $p]] \
             [mymethod OnFetchedDevicelist $Generation $jid $p]
+    }
+
+    # Whether $jid's domain answered a list fetch with DOMAIN_DOWN_ERRORS
+    # within DOMAIN_DOWN_MS; never for our own account.
+    method DomainDown {jid} {
+        if {$jid eq $accountJid || [catch {jid domain $jid} domain]} { return 0 }
+        if {![dict exists $DownDomains $domain]} { return 0 }
+        if {[dict get $DownDomains $domain] > [clock milliseconds]} { return 1 }
+        dict unset DownDomains $domain
+        return 0
     }
 
     # The bare JID a stanza is from: our account's when it has no `from`.
@@ -1682,12 +1762,29 @@ snit::type tacky_omemo {
             # (OnOwnListForNewDevice).
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
             set final [listErrorIsFinal $stanza]
+            set cond [errorCondition $stanza]
+            if {$jid ne $accountJid && $cond in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS
+                    && ![catch {jid domain $jid} domain]} {
+                set votes [dict getdef $DownVotes $domain {}]
+                if {$jid ni $votes} { lappend votes $jid }
+                dict set DownVotes $domain $votes
+                if {$cond eq "remote-server-not-found" || [llength $votes] > 1} {
+                    dict set DownDomains $domain \
+                        [expr {[clock milliseconds] + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
+                    dict unset DownVotes $domain
+                    jlog inform "OMEMO $domain did not answer ($cond); its JIDs' device\
+                        lists are not asked for in the next\
+                        [expr {$::xmpp::client::omemo::DOMAIN_DOWN_MS / 60000}] minutes"
+                }
+            }
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
             jlog debug "OMEMO $p device list of $jid: error\
                 ([xsearch $stanza error * -gather tag])[expr {$noNode ? ", no node" : ""}]"
             if {$known} {
                 dict unset ListRetries $key
                 $self ApplyDevicelist $jid $p {}
+            } elseif {[$self DomainDown $jid]} {
+                dict unset ListRetries $key
             } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
                 $self RetryDevicelist $jid $p
             }
@@ -2445,6 +2542,57 @@ snit::type tacky_omemo {
         }
     }
 
+    # Our other device $dev was just written a key under $p, as a key
+    # exchange ($kex 1) or in a session it has answered ($kex 0): when an
+    # exchange was first seen open is kept (OwnKexOpen) until one is answered.
+    method NoteOwnKex {dev p kex} {
+        set open [$self OwnKexOpenRead]
+        set key [list $dev $p]
+        if {$kex == [dict exists $open $key]} return
+        if {$kex} {
+            dict set open $key [clock seconds]
+        } else {
+            dict unset open $key
+        }
+        # Only devices still on our lists are kept, or the row would grow
+        # with every reinstall.
+        set OwnKexOpen [dict filter $open script {k at} {
+            expr {[lindex $k 0] in [dict getdef $Lists [list $accountJid [lindex $k 1]] {}]}
+        }]
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE kex_open $OwnKexOpen}
+    }
+
+    method OwnKexOpenRead {} {
+        if {$OwnKexOpen ne "-"} { return $OwnKexOpen }
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE kex_open} v]
+                || [catch {dict size $v}]} {
+            set v {}
+        }
+        set OwnKexOpen [dict filter $v script {k at} {
+            expr {[llength $k] == 2 && [string is wide -strict $at]}
+        }]
+        return $OwnKexOpen
+    }
+
+    # Whether our device $dev is left out of a send under $p: our key
+    # exchange to it has been open OWN_KEX_SILENT_DAYS, and nothing of it has
+    # read here since it opened (its row's last_active). It is back in once
+    # it is heard from: a message of its own, or its answer to the exchange.
+    method OwnKexSilent {dev p} {
+        set open [$self OwnKexOpenRead]
+        set key [list $dev $p]
+        if {![dict exists $open $key]} { return 0 }
+        set since [dict get $open $key]
+        if {[clock seconds] - $since < $::xmpp::client::omemo::OWN_KEX_SILENT_DAYS * 86400} {
+            return 0
+        }
+        set row [$self Row $accountJid $dev]
+        if {$row ne "" && [dict get $row last_active] >= $since} { return 0 }
+        jlog debug "OMEMO our device $dev ($p): its key exchange open since\
+            [clock format $since -format %Y-%m-%d -gmt 1], nothing heard; no key for it"
+        return 1
+    }
+
     # Our other devices on our $p list that went OWN_IDLE_DAYS without a sign
     # of life leave it: a reinstall leaves its old device listed with its
     # bundle, nothing else removes it, and every peer encrypts to it. A sign
@@ -2955,6 +3103,7 @@ snit::type tacky_omemo {
                     continue
                 }
                 if {![$self Usable $jid $dev $verified]} continue
+                if {$jid eq $accountJid && [$self OwnKexSilent $dev $p]} continue
                 set sess [$self Session $jid $dev $p]
                 set slot [list $jid $dev $p]
                 if {$sess eq ""} {
@@ -2983,12 +3132,17 @@ snit::type tacky_omemo {
             return [dict create status not_ready missing_device_lists $missingLists \
                 missing_bundles $missingBundles]
         }
-        # This device rides in the element the others get, the best when there
-        # are two; alone, under the best profile allowed.
-        set used [lmap t $targets { lindex $t 2 }]
-        set p0 [lindex $ps 0]
-        foreach q $ps { if {$q in $used} { set p0 $q; break } }
-        lappend targets [list $accountJid $Device $p0 [$self SelfSession $p0]]
+        # This device is a recipient only when no one else is (a note to
+        # oneself from an account with no other device), under the best
+        # profile allowed: nothing reads our own messages back (our own sid
+        # is an echo), and a key to ourselves rode in every message as a key
+        # exchange for good, the self-session never answering it (the
+        # 2026-10-30 console: kex='true' to the sender's own id on each of
+        # its messages).
+        if {![llength $targets]} {
+            set p0 [lindex $ps 0]
+            lappend targets [list $accountJid $Device $p0 [$self SelfSession $p0]]
+        }
         foreach l $left {
             lassign $l jid dev why
             jlog inform "OMEMO $jid/$dev left out of the send: [expr {$why eq "downgrade"
@@ -3063,6 +3217,9 @@ snit::type tacky_omemo {
             if {$q ne $p} continue
             set w [tacky::omemo::ratchet session encrypt_key $sess $Keys $material]
             dict set Answered [list $jid $dev $p] 1
+            if {$jid eq $accountJid && $dev != $Device} {
+                $self NoteOwnKex $dev $p [dict get $w prekey]
+            }
             lappend keys [dict create device $dev kex [dict get $w prekey] \
                 jid [expr {[prof $p byJid] ? $jid : ""}] data [dict get $w bytes]]
             lappend saves [list session $jid $dev $p]

@@ -45,6 +45,7 @@ proc ::test::omdev::cleanup {} {
     set ::xmpp::client::omemo::LIST_RETRY_MS 5000
     set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 60000
     set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 2000
+    set ::xmpp::client::omemo::OWN_KEX_SILENT_DAYS 7
     ::test::omdev::realDraws
     ::test::omdev::realTime
 }
@@ -599,6 +600,23 @@ test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
 
+test omemo-peer-lists-at-an-unreachable-domain-are-not-asked-again {peers' list fetches our server answers with remote-server-timeout from two JIDs of one domain (a gateway domain that is gone) mark the domain: no retry, and no list of another JID there is asked for this connection (2026-10-30: six contacts of tg.another.im, both lists, again and again)} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::LIST_RETRY_MS 20
+        ::test::omdev::up
+        srv unreachable gone.example
+        foreach jid {a@gone.example b@gone.example} { c omemo prepare_chat -jid $jid }
+        ::test::omdev::settle
+        set first [list [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example]]
+        # The retries' time passes; a third contact there is asked about.
+        ::test::omdev::pause 200
+        ::test::omdev::settle
+        c omemo prepare_chat -jid c@gone.example
+        ::test::omdev::settle
+        list $first [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example] \
+            [::test::omdev::iqsTo c@gone.example] [c omemo device_list -jid a@gone.example]
+    } -result {{2 2} 2 2 0 {}}
+
 # Our own list fetches under $p not yet answered, answered with a passing
 # error (a hiccup of the server, not item-not-found); returns how many. The
 # node is muted on the server (srv mute), so settle leaves them to this.
@@ -1084,6 +1102,44 @@ test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard f
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}] \
             [::test::omdev::listPublishes legacy] [::test::omdev::listPublishes v2]
     } -result {1 1 1 1}
+
+# Our devices a legacy send to romeo carries a key for, each as {device
+# kex}, sorted; romeo's left out.
+proc ::test::omdev::ownKeysOfSend {} {
+    for {set i 0} {$i < 5} {incr i} {
+        if {![catch {c omemo encrypt $::test::omdev::ROMEO x} node]} break
+        ::test::omdev::settle
+    }
+    set out {}
+    foreach k [xsearch $node header key] {
+        set rid [dict get $k attrs rid]
+        if {$rid == $::test::omdev::RDEV || $rid == [c omemo device_id]} continue
+        lappend out [list $rid [expr {[dict getdef $k attrs prekey ""] in {true 1}}]]
+    }
+    lsort -index 0 -integer $out
+}
+
+test omemo-own-device-silent-on-a-key-exchange-gets-no-more-keys {another device of ours that leaves our key exchange unanswered OWN_KEX_SILENT_DAYS and is not heard from gets no key in our sends; one that answers stays, and the dead one is back once heard from (2026-10-30: a dozen dead installs keyed with an X3DH header on every message for weeks)} \
+    {*}$idle -body {
+        ::test::omdev::up
+        foreach id {777 778} { ::test::omdev::ownDevice $id }
+        ::test::omdev::ownLists {777 778}
+        ::test::omdev::reconnectAndWait
+        ::test::omdev::romeoOffers legacy
+        set first [::test::omdev::ownKeysOfSend]
+        # Inside the window nothing changes.
+        set inside [::test::omdev::ownKeysOfSend]
+        # 777 writes; 778 never does. The window then over.
+        c feed [::test::omdev::ownSends 777 "here"]
+        ::test::omdev::settle
+        set ::xmpp::client::omemo::OWN_KEX_SILENT_DAYS 0
+        set past [::test::omdev::ownKeysOfSend]
+        # 778 speaks at last: keyed again.
+        c feed [::test::omdev::ownSends 778 "back"]
+        ::test::omdev::settle
+        set back [lmap k [::test::omdev::ownKeysOfSend] { lindex $k 0 }]
+        list $first $inside [lmap k $past { lindex $k 0 }] $back
+    } -result {{{777 1} {778 1}} {{777 1} {778 1}} 777 {777 778}}
 
 # A connect at which our bundle has to go out again (the server lost it) and
 # our list does not name this device: the list waits for the bundle

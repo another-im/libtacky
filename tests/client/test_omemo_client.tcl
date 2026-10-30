@@ -787,7 +787,7 @@ test omemo-client-peer-stamp-does-not-date-its-last-activity {a peer's own delay
 # both lists, and ours), the <store/> hint, the fallback body and the :2
 # XEP-0380 marker; each device reads its own, and the row keeps the text.
 
-test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on both lists and one on the legacy list alone gets one stanza with the 0.3 element for the one and the :2 element for the other and ours, the :2 marker named OMEMO and the fallback body} \
+test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on both lists and one on the legacy list alone gets one stanza with the 0.3 element for the one and the :2 element for the other (none for this device), the :2 marker named OMEMO and the fallback body} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoDevice 4343
@@ -797,7 +797,7 @@ test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on bot
         ::test::omemoclient::learnJuliet $::R v2
         ::test::omemoclient::learnJuliet $::test::omemoclient::RH(4343) legacy
         list [expr {[::test::omemoclient::shape $s] eq [list [list legacy 4343] \
-                    [list v2 [lsort -integer [list $::test::omemoclient::RDEV $me]]]]}] \
+                    [list v2 $::test::omemoclient::RDEV]]}] \
             [::test::omemoclient::readsAs $::R $s v2] \
             [::test::omemoclient::readsAs $::test::omemoclient::RH(4343) $s legacy] \
             [lmap e [xsearch $s encryption] {list [xsearch $e -get @namespace] [xsearch $e -get @name]}] \

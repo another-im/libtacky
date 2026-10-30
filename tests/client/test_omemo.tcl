@@ -414,7 +414,7 @@ test omemo-encrypt-before-ready {encrypt before the account exists is NOT_READY,
         ::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO x}
     } -result TACKY_OMEMO_NOT_READY
 
-test omemo-encrypt-includes-own-other-devices {our other devices are recipients too} \
+test omemo-encrypt-includes-own-other-devices {our other devices are recipients too, this device not: nothing reads our own messages back, and its self-session's key exchange would ride in every message (2026-10-30)} \
     {*}$common -body {
         ::test::omemo::up
         set ::J2 [omemo_peer $::test::omemo::JBARE 999]
@@ -430,12 +430,20 @@ test omemo-encrypt-includes-own-other-devices {our other devices are recipients 
         ::test::omemo::settle
         set node [c omemo encrypt $::test::omemo::ROMEO "to both"]
         set d [$::J2 decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $node]]
-        # The sender's own key (its session with itself) rides beside them.
+        # The sender's own key (its session with itself) is not among them.
         set rids [lsort -integer [xsearch $node header key -gather @rid]]
         set mine [expr {$dev in $rids}]
         set rids [lsearch -all -inline -not -integer $rids $dev]
         list $rids [dict get $d status] self $mine
-    } -result {{999 4242} ok self 1}
+    } -result {{999 4242} ok self 0}
+
+test omemo-note-to-self-alone-is-sealed-to-this-device {a note to oneself from an account with no other device is still sealed, to this device alone} \
+    {*}$common -body {
+        ::test::omemo::up
+        set node [c omemo encrypt $::test::omemo::JBARE "to me"]
+        list [expr {[xsearch $node header key -gather @rid] eq [list [c omemo device_id]]}] \
+            [llength [xsearch $node payload]]
+    } -result {1 1}
 
 test omemo-bundle-timeout-gives-up-on-device {an unanswered bundle fetch fails the device instead of holding the chat: the send that finds no one else asks once more, and when that times out too, fails} \
     {*}$common -body {
@@ -1303,6 +1311,39 @@ test omemo-heartbeat-postponed-during-mam {an archive page's heartbeat goes at m
         c emit mam <QueryEnd> -id q1
         list $during [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
     } -result {0 1}
+
+test omemo-heartbeat-once-per-account-walk {the account catch-up walk's pages hold their heartbeat until the walk settles: one, not one per page} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        c emit message <CatchupStarted> -jid ""
+        set n 0
+        set after {}
+        foreach page {1 2 3} {
+            for {set i 1} {$i <= 60} {incr i} {
+                c omemo decryptForwarded [::test::omemo::romeoSends "old [incr n]"]
+            }
+            c emit mam <QueryEnd> -id q$page
+            lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        }
+        # A chat's own <CatchupDone> is not the walk's.
+        c emit message <CatchupDone> -jid $::test::omemo::ROMEO -count 180
+        lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        c emit message <CatchupDone> -jid "" -count 180
+        lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        # Outside a walk a query's end flushes as before; romeo has read
+        # our heartbeat, so his next messages are on a new ratchet key.
+        foreach m [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO] {
+            $::R decrypt $::test::omemo::JBARE \
+                [::xmpp::client::omemo::encFromNode [lindex [xsearch $m encrypted] 0]]
+        }
+        for {set i 1} {$i <= 60} {incr i} {
+            c omemo decryptForwarded [::test::omemo::romeoSends "later $i"]
+        }
+        c emit mam <QueryEnd> -id q4
+        lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+    } -result {0 0 0 0 1 2}
 
 # ---- trust -----------------------------------------------------------------------
 
@@ -3197,7 +3238,7 @@ test omemo-v2-outbound-to-a-peer-on-v2-alone {a peer whose device is on the :2 l
         set nodes [::test::omemo::sendToRomeo "hello under :2"]
         list [lmap n $nodes { dict get $n ns }] [::test::omemo::peerReads $::R [lindex $nodes 0]] \
             [lsort -unique [xsearch [lindex $nodes 0] header keys -gather @jid]]
-    } -result {urn:xmpp:omemo:2 {ok {hello under :2} body} {juliet@capulet.lit romeo@montague.lit}}
+    } -result {urn:xmpp:omemo:2 {ok {hello under :2} body} romeo@montague.lit}
 
 test omemo-v2-preferred-when-both {a device on both lists gets the :2 key alone: one :2 element, no 0.3 one} \
     {*}$common -body {
@@ -3393,7 +3434,7 @@ test omemo-v2-double-envelope-for-mixed-devices {a peer with one device on the :
             [::test::omemo::peerReads $::R2 $l] [::test::omemo::peerReads $::R $v] \
             [xsearch $l header key -gather @rid] [lsort -unique [xsearch $v header keys key -gather @rid]] \
             [expr {[c omemo device_id] in [xsearch $v header keys key -gather @rid]}]
-    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {ok {to both}} {ok {to both} {body replace}} 5151 * 1} -match glob
+    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {ok {to both}} {ok {to both} {body replace}} 5151 * 0} -match glob
 
 test omemo-v2-inbound {a :2 message is read out of its envelope, under the :2 marker, and its envelope's other content reaches the message module} \
     {*}$common -body {

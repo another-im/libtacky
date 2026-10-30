@@ -382,13 +382,13 @@ test omemo-muc-switched-off-and-on {a private room can be switched off, and back
 
 foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-muc-sends-to-every-device-of-every-member-$::p \
-        "a room message is encrypted to each device of each member, and ours ($::p)" \
+        "a room message is encrypted to each device of each member, not to this device ($::p)" \
         {*}$::t::common -body {
             ::t::privateRoom $::p
             set s [::t::say "to the lab"]
             set me [c omemo device_id]
             set out [list [dict get [lindex [xsearch $s encrypted] 0] ns] \
-                [expr {[::t::keyed $s] eq [lsort -integer [list 11 12 21 $me]]}]]
+                [expr {[::t::keyed $s] eq [lsort -integer [list 11 12 21]]}]]
             foreach k [list $::t::ROMEO,11 $::t::ROMEO,12 $::t::MERC,21] {
                 ::t::learnJuliet $::t::H($k) $::p
                 lappend out [::t::readAs $::t::H($k) $s]
@@ -486,7 +486,7 @@ test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show
         set s [::t::say "who is here"]
         set me [c omemo device_id]
         list [dict get $st member_list] [lmap m [dict get $st members] {dict get $m jid}] \
-            [expr {[::t::keyed $s] eq [lsort -integer [list 11 $me]]}]
+            [expr {[::t::keyed $s] eq [lsort -integer [list 11]]}]
     } -result [list presence [list $::t::ROMEO] 1]
 
 test omemo-muc-trust-list-of-a-room {trust_list with a room's JID lists every member's devices, each naming its member} \
@@ -981,7 +981,7 @@ test omemo-muc-modern-room-leaves-a-legacy-only-member-unreachable {a room set t
 
 # A room with an OMEMO 2-only member (Kaidan) and an OMEMO 0.3-only one
 # (Gajim): each reads the room, through its own element.
-test omemo-muc-mixed-room-gets-the-double-envelope {a room whose members speak only :2 and only 0.3 gets both elements, 0.3 first, and each member reads its own; we ride in the :2 one} \
+test omemo-muc-mixed-room-gets-the-double-envelope {a room whose members speak only :2 and only 0.3 gets both elements, 0.3 first, and each member reads its own; this device is in neither} \
     {*}$::t::common -body {
         ::t::privateRoom v2 legacy
         set s [::t::say "to everyone"]
@@ -994,7 +994,7 @@ test omemo-muc-mixed-room-gets-the-double-envelope {a room whose members speak o
         set m [$::t::H($::t::MERC,21) decrypt $::t::JBARE [::xmpp::client::omemo::encFromNode $l]]
         list [dict get $l ns] [dict get $v ns] \
             [lsort -integer [xsearch $l header key -gather @rid]] \
-            [expr {[lsort -integer [xsearch $v header keys key -gather @rid]] eq [lsort -integer [list 11 12 $me]]}] \
+            [expr {[lsort -integer [xsearch $v header keys key -gather @rid]] eq [lsort -integer [list 11 12]]}] \
             [xsearch [lindex [dict get $envd content] 0] -get body] \
             [encoding convertfrom utf-8 [dict get $m plaintext]] \
             [dict get [c omemo room_status -jid $::t::ROOM] profile]
@@ -1174,7 +1174,7 @@ test omemo-muc-proven-v2-device-without-a-v2-list-is-left-out {a member's device
         ::t::learnJuliet $::t::H($::t::ROMEO,12) legacy
         set me [c omemo device_id]
         list [lmap e [xsearch $s encrypted] {dict get $e ns}] \
-            [expr {[::t::keyed $s] eq [lsort -integer [list 12 21 $me]]}] \
+            [expr {[::t::keyed $s] eq [lsort -integer [list 12 21]]}] \
             [::t::readAs $::t::H($::t::ROMEO,12) $s] \
             [dict get [c omemo room_status -jid $::t::ROOM] unreachable] \
             [lmap r [c omemo trust_list -jid $::t::ROMEO] {

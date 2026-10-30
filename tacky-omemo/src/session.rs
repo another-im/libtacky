@@ -82,9 +82,14 @@ pub const MAX_ACCEPTED_BASES: usize = 40;
 /// without a version is version 1, read and upgraded in place.
 pub const SESSION_FORMAT: u32 = 2;
 
-/// After how many received messages without a reply a heartbeat is due
-/// (an empty key message, so the receiving chain is ratcheted and old
-/// keys can go): picomemo's and Conversations' practice.
+/// The counter at which a heartbeat is due (an empty key message, so the
+/// receiving chain is ratcheted and old keys can go): XEP-0384 §6, "the
+/// first message for a given ratchet key with a counter of 53 or higher",
+/// counted as picomemo and Conversations count it, the 53rd message of a
+/// chain. Once per ratchet key: a peer that has not read our answer yet
+/// (an archive of its messages, read in one go) keeps its key, and gets
+/// one heartbeat for it, not one per 53 messages more (2026-10-30: one per
+/// catch-up page).
 pub const HEARTBEAT_AFTER: u32 = 53;
 
 /// The peer's bundle as the host read it: the identity, the signed pre-key
@@ -162,8 +167,14 @@ struct State {
     /// accepted from, to tell the peer repeating it from the peer
     /// starting over.
     accepted_base: Option<Key>,
-    /// Messages received since we last sent one, for the heartbeat.
+    /// Messages received since we last sent one; kept in the record, no
+    /// longer what the heartbeat is decided by.
     since_sent: u32,
+    /// Whether a message of the peer's current ratchet key was the first of
+    /// that key at the heartbeat's counter ([`HEARTBEAT_AFTER`]) and nothing
+    /// has been sent since: the heartbeat is due. Not in the record: the
+    /// host asks right after the unwrap.
+    heartbeat_due: bool,
 }
 
 /// A message key derived ahead of its message: the ratchet key and number
@@ -320,10 +331,11 @@ impl<P: Profile> Session<P> {
         }
     }
 
-    /// Whether a heartbeat is due: [`HEARTBEAT_AFTER`] messages received
-    /// since we last sent one.
+    /// Whether a heartbeat is due: a message of the peer's current ratchet
+    /// key was the first of it to reach [`HEARTBEAT_AFTER`], and nothing was
+    /// sent since.
     pub fn wants_heartbeat(&self) -> bool {
-        self.state.since_sent >= HEARTBEAT_AFTER
+        self.state.heartbeat_due
     }
 
     /// Whether the session was started over ([`Session::restart`]) and the
@@ -592,6 +604,7 @@ impl State {
             pending,
             accepted_base: optional_key(fields, 12)?,
             since_sent: required_number(fields, 13)?,
+            heartbeat_due: false,
         };
         if state.skipped.len() > MAX_SKIPPED_KEYS
             || (state.received > 0 && state.their_ratchet.is_none())
@@ -684,6 +697,7 @@ impl State {
             pending: None,
             accepted_base: None,
             since_sent: 0,
+            heartbeat_due: false,
         }
     }
 
@@ -712,6 +726,7 @@ impl State {
         self.sending = *sending;
         self.sent = sent;
         self.since_sent = 0;
+        self.heartbeat_due = false;
         Ok(match &self.pending {
             None => (message, false),
             Some(pending) => {
@@ -743,9 +758,15 @@ impl State {
     fn receive_from<P: Profile>(&mut self, our_identity: &Key, bytes: &[u8], repeat: bool) -> Result<Zeroizing<Vec<u8>>, Error> {
         let message = wire::parse_message::<P>(bytes)?;
         let Header { dh: their_ratchet, n, pn } = message.header;
+        // The first message of this ratchet key to reach the heartbeat's
+        // counter: none before it on the chain did (keys derived so far, 0
+        // for a new chain), and it is not a late one from the skipped keys.
+        let mut heartbeat_due = false;
         let seed = match self.take_skipped(&their_ratchet, n) {
             Some(seed) => seed,
             None => {
+                let before = if self.their_ratchet == Some(their_ratchet) { self.received } else { 0 };
+                heartbeat_due = n.saturating_add(1) >= HEARTBEAT_AFTER && before < HEARTBEAT_AFTER;
                 if repeat && self.their_ratchet.is_some_and(|current| current != their_ratchet) {
                     return Err(Error::State);
                 }
@@ -772,6 +793,9 @@ impl State {
         // exchange any longer.
         self.pending = None;
         self.since_sent = self.since_sent.saturating_add(1);
+        // Due until we send; a new ratchet key of the peer's (it has read
+        // something of ours) answers it too (dh_ratchet).
+        self.heartbeat_due |= heartbeat_due;
         Ok(key_material)
     }
 
@@ -804,6 +828,7 @@ impl State {
         self.previous_sent = self.sent;
         self.sent = 0;
         self.received = 0;
+        self.heartbeat_due = false;
         self.their_ratchet = Some(their_ratchet);
         self.receiving = self.root_step::<P>(&their_ratchet)?;
         self.ratchet = KeyPair::generate()?;
@@ -1338,6 +1363,37 @@ mod tests {
         let (heartbeat, prekey) = b.encrypt_key(&bob, &[]).unwrap();
         assert!(!prekey && !b.wants_heartbeat());
         assert_eq!(*a.decrypt_key(&mut alice, &heartbeat, false).unwrap().key_material, b"");
+    }
+
+    #[test]
+    fn a_heartbeat_is_due_once_per_ratchet_key() {
+        // XEP-0384 §6: the first message of a ratchet key at the counter,
+        // not every 53 since we last sent. A peer that has not read our
+        // heartbeat (its archived messages, read in one go) keeps writing on
+        // the same key: no second heartbeat for it (2026-10-30: one per
+        // catch-up page).
+        let (mut alice, mut a, mut bob, mut b) = established();
+        let held: Vec<_> = (0..3 * HEARTBEAT_AFTER).map(|_| a.encrypt_key(&alice, b"old").unwrap().0).collect();
+        let mut beats = 0;
+        for bytes in &held {
+            assert_eq!(*b.decrypt_key(&mut bob, bytes, false).unwrap().key_material, b"old");
+            if b.wants_heartbeat() {
+                beats += 1;
+                let (heartbeat, _) = b.encrypt_key(&bob, &[]).unwrap();
+                // Read by alice only later: her chain stays the same here.
+                drop(heartbeat);
+            }
+        }
+        assert_eq!(beats, 1);
+        // A new key of hers, after she read something of ours: due again
+        // at its own counter.
+        deliver(&bob, &mut b, &mut alice, &mut a, b"reply");
+        for _ in 0..HEARTBEAT_AFTER - 1 {
+            deliver(&alice, &mut a, &mut bob, &mut b, b"ping");
+            assert!(!b.wants_heartbeat());
+        }
+        deliver(&alice, &mut a, &mut bob, &mut b, b"ping");
+        assert!(b.wants_heartbeat());
     }
 
     #[test]

@@ -514,6 +514,35 @@ test avatar-disable-rejected {a rejected disable keeps the cache and reports thr
             $::avatar_updates
     } -result {{No room} abc123 {}}
 
+# vCard IQs written, each as {to}.
+proc avatar_vcard_requests {} {
+    set out {}
+    foreach stanza [c.conn get_written] {
+        if {[xsearch $stanza vCard -ns vcard-temp] ne "" && [xsearch $stanza -get @type] eq "get"} {
+            lappend out [xsearch $stanza -get @to]
+        }
+    }
+    return $out
+}
+
+test avatar-vcard-hash-asked-once-a-connection {a hash announced again after its vCard came back empty is not asked again this connection; a new hash is, and so is the same one on the next connection (2026-10-30: a room occupant's empty vCard fetched twice in 11 s)} \
+    {*}$avatar_common \
+    -body {
+        set occ room@muc.example.com/untrusem
+        set hash dc5ea4869c7375970b982ae4926483d66753de84
+        c avatar visible -jid $occ
+        c.conn clear
+        c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+        c avatar OnVCardResult $occ [j iq -type result -from $occ { j vCard -ns vcard-temp }]
+        c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+        set same [llength [avatar_vcard_requests]]
+        c avatar OnVCardPresence $occ [vcard_presence $occ [::sha1::sha1 -hex other]]
+        set other [llength [avatar_vcard_requests]]
+        c avatar OnDisconnect
+        c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+        list $same $other [llength [avatar_vcard_requests]]
+    } -result {1 2 3}
+
 test avatar-vcard-writes-when-no-pubsub {vCard still stores an avatar for a JID with no PEP row} \
     {*}$avatar_common \
     -body {
