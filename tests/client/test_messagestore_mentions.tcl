@@ -81,3 +81,24 @@ test messagestore-hinted-statements-without-their-index {unreadTallies, lastUnre
             [store lastUnreadables]]
         list [expr {$with eq $without}] $without
     } -result {1 {{room@muc.example.com?join {unread 2 mentions 1}} 300 {room@muc.example.com?join 300}}}
+
+# With its index there, a hinted statement runs once: Hinted handed a success
+# back with catch's own -level 0, which does not leave the proc, so every
+# chat list query ran a second time without its hint and logged that the
+# index was missing.
+test messagestore-hinted-statements-run-once-with-their-index {unreadTallies, lastUnreadable and lastUnreadables each run their statement once when the indexes exist} \
+    {*}$ms_common -body {
+        store store [list [ms_msg timestamp 100 body "juliet, look" mentions_me 1] \
+                          [ms_msg timestamp 300 body "" unreadable crypto]]
+        set ::hinted_sql {}
+        [ms_store db] trace {lappend ::hinted_sql}
+        set got [list [store unreadTallies] [store lastUnreadable room@muc.example.com?join] \
+            [store lastUnreadables]]
+        [ms_store db] trace {}
+        set tallies 0; set unreadable 0
+        foreach sql $::hinted_sql {
+            if {[string match *chat_own_read* $sql]} { incr tallies }
+            if {[string match "*unreadable != ''*" $sql]} { incr unreadable }
+        }
+        list $tallies $unreadable $got
+    } -result {1 2 {{room@muc.example.com?join {unread 1 mentions 1}} 300 {room@muc.example.com?join 300}}}

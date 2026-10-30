@@ -194,6 +194,8 @@ snit::type tacky_messagestore {
     proc Hinted {how db sql args} {
         set rc [catch {uplevel 1 [list $db $how $sql {*}$args]} out opts]
         if {$rc != 1 || ![string match "no such index:*" $out]} {
+            # catch's options say -level 0, which would not leave Hinted.
+            dict incr opts -level
             return -options $opts $out
         }
         jlog warn "messagestore: $out; the statement runs without its index"
