@@ -483,3 +483,45 @@ test captcha-pow-a-room-asking-again-supersedes-its-solve \
         }]
         list $iqs $::ch [captcha_answer pw10]
     } -result {pw11 {} {No such challenge (it expired or was answered)}}
+
+# Each digest hashes the whole prefix, the form's `from` field, which the
+# challenger writes (audit 2026-10-30 A1 H1: a 120 KB one held a single
+# 200000-digest slice ten seconds, every account and call frozen meanwhile).
+
+test captcha-pow-a-prefix-longer-than-a-jid-is-not-attempted \
+    {a room's proof of work whose from field is longer than any JID (3071 bytes) is not solved: the host hears the <Challenge> and nothing is sent} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw12 a 1 \
+            room@conference.example.com/[string repeat x 4000]]
+        list [dict get $::ch -id] [captcha_pow_iq 100]
+    } -result {pw12 {}}
+
+test captcha-hashcash-refuses-a-prefix-longer-than-a-jid \
+    {hashcash problem refuses a prefix past 3071 bytes of UTF-8 and accepts one of 3071; solve with such a prefix fails as malformed without hashing} \
+    -body {
+        set ::hcFail {}
+        set t [::tacky::hashcash::solve [string repeat \u00e9 1536] a 1000 \
+            {apply {{s} { set ::hcFail [list done $s] }}} \
+            {apply {{w} { set ::hcFail $w }}}]
+        set deadline [expr {[clock milliseconds] + 2000}]
+        while {$::hcFail eq "" && [clock milliseconds] < $deadline} { captcha_wait 10 }
+        list [::tacky::hashcash::problem a [string repeat x 3071]] \
+            [string match "malformed: the prefix is 3072 bytes*" \
+                [::tacky::hashcash::problem a [string repeat x 3072]]] \
+            [lindex $::hcFail 0]
+    } -result {{} 1 malformed}
+
+test captcha-hashcash-a-slice-hashes-a-bounded-number-of-bytes \
+    {a slice tries 200000 digests (512 in pure Tcl) for a short prefix and fewer as the prefix grows, never hashing more than SliceBytes, never fewer than one} \
+    -body {
+        set budget $::tacky::hashcash::SliceBytes
+        set n [::tacky::hashcash::SliceTries 3071 1]
+        set m [::tacky::hashcash::SliceTries 3071 0]
+        list [::tacky::hashcash::SliceTries 30 1] [::tacky::hashcash::SliceTries 30 0] \
+            [expr {$n < 200000 && $n * 3091 <= [dict get $budget native]}] \
+            [expr {$m < 512 && $m * 3091 <= [dict get $budget tcl]}] \
+            [::tacky::hashcash::SliceTries 100000000 1]
+    } -result {200000 512 1 1 1}

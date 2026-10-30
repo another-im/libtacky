@@ -208,15 +208,17 @@ snit::type tacky_captcha {
     # A proof of work in the form, ours to solve: 1 once its solve has
     # started (the <Challenge> $tell held for a failure), 0 when the host
     # is to hear the challenge now (no SHA-256 field, an empty label, a
-    # label refused). The prefix is the form's `from` field, which the
-    # challenger hashes (ejabberd_captcha verify_pow), else the asker.
+    # label or prefix refused). The prefix is the form's `from` field, which
+    # the challenger hashes (ejabberd_captcha verify_pow), else the asker;
+    # a JID, so one longer than any JID is refused (hashcash.tcl).
     method StartPow {id form from about tell} {
         set label ""
         foreach f [dict get $form fields] {
             if {[dict get $f var] eq "SHA-256"} { set label [dict get $f label] }
         }
         if {$label eq ""} { return 0 }
-        set why [::tacky::hashcash::problem $label]
+        set prefix [expr {$about ne "" ? $about : $from}]
+        set why [::tacky::hashcash::problem $label $prefix]
         if {$why ne ""} {
             jlog warn "captcha from $from: the proof of work is $why; the host is asked"
             return 0
@@ -228,7 +230,6 @@ snit::type tacky_captcha {
         foreach other [$self Held $bare] {
             if {$other ne $id && [dict exists $Pending($other) solve]} { $self Forget $other }
         }
-        set prefix [expr {$about ne "" ? $about : $from}]
         jlog debug "captcha from $from: solving its proof of work ([string length $label] hex digits)"
         dict set Pending($id) tell $tell
         dict set Pending($id) powform $form
