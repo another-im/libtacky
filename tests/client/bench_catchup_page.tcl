@@ -353,6 +353,13 @@ namespace eval ::bench::page {
             [lindex [time {::tacky::xmpp::sce::unwrap $env -from user@test.example.com -to peer0@test.example.com} 500] 0] \
             [lindex [time {::tacky::xmpp::sce::Stamp 2026-10-30T05:37:28Z} 500] 0] \
             [lindex [time {jid compared user@test.example.com} 2000] 0]]
+        say "micro client cmd [namespace origin $c] proc? [llength [info procs [namespace origin $c]]] traces [trace info execution $c] alias [interp alias {} $c]"
+        say [format "micro client tier %.2f us, message walkComplete %.2f us, cget -jid %.2f us" [lindex [time {$c tier} 5000] 0] [lindex [time {$c message walkComplete} 5000] 0] [lindex [time {$c cget -jid} 5000] 0]]
+        say [format "micro client has %.2f us, client message walkComplete %.2f us, xsearch tag-ns-get %.2f us, OccupantIdOf %.2f us" \
+            [lindex [time {$c has polls} 5000] 0] \
+            [lindex [time {$c message walkComplete} 5000] 0] \
+            [lindex [time {xsearch [lindex $page 12] forwarded -ns urn:xmpp:forward:0 -get tag} 5000] 0] \
+            [lindex [time {$c message OccupantIdOf [lindex [xsearch [lindex [xsearch [lindex $page 12] forwarded -ns urn:xmpp:forward:0] 0] message] 0]} 2000] 0]]
         say [format "micro setting get %.1f us, jlog debug %.1f us, ParseTimestamp %.1f us" \
             [lindex [time {$c setting get -key link_previews} 2000] 0] \
             [lindex [time {jlog debug "x y z"} 2000] 0] \
