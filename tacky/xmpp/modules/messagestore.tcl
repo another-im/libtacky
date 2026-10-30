@@ -2952,13 +2952,33 @@ snit::type tacky_messagestore {
                     AND chat_jid=$chatJid AND server_id != '')}]
             return [expr {$ts eq "" ? {} : [list $chatJid $ts]}]
         }
-        $db eval {SELECT chat_jid, MAX(ts) FROM (
-                SELECT chat_jid, timestamp AS ts FROM chat_message
-                    WHERE account_id=$account AND kind='message' AND server_id != ''
+        # Chat by chat down the primary key, (account_id, chat_jid,
+        # timestamp): each chat's chat_jid found from the one before it,
+        # and its newest server_id-bearing row read from its newest end,
+        # which is nearly always that row. One GROUP BY over the account's
+        # rows read every row, raw_xml pages and all, once a catch-up
+        # (CatchupAnchor) and again where it settles (68 ms at 300,000 rows).
+        set newest [dict create]
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
                 UNION ALL
-                SELECT chat_jid, timestamp AS ts FROM chat_unreadable_msg
-                    WHERE account_id=$account AND server_id != '')
-            GROUP BY chat_jid}
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND server_id != ''
+                    ORDER BY timestamp DESC LIMIT 1) AS ts
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$ts ne ""} { dict set newest $jid $ts }
+        }
+        $db eval {SELECT chat_jid, MAX(timestamp) AS ts FROM chat_unreadable_msg
+                WHERE account_id=$account AND server_id != '' GROUP BY chat_jid} {
+            if {![dict exists $newest $chat_jid] || $ts > [dict get $newest $chat_jid]} {
+                dict set newest $chat_jid $ts
+            }
+        }
+        lsort -stride 2 -index 0 $newest
     }
 
     # Distinct senders stored for a chat.
@@ -2980,13 +3000,25 @@ snit::type tacky_messagestore {
                 ORDER BY timestamp ASC LIMIT 1}]
         }
         if {$mode eq "after" && $ts ne ""} {
-            return [One $db {SELECT server_id FROM (
-                SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
+            # Each table from its newest end at or under $ts, the newer of
+            # the two (a UNION ALL under one ORDER BY sorted the whole chat).
+            set best ""
+            set bestTs ""
+            $db eval {SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
-                UNION ALL
-                SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
-                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts)
-                ORDER BY timestamp DESC LIMIT 1}]
+                    ORDER BY timestamp DESC LIMIT 1} {
+                set best $server_id
+                set bestTs $timestamp
+            }
+            $db eval {SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts
+                    ORDER BY timestamp DESC LIMIT 1} {
+                if {$bestTs eq "" || $timestamp > $bestTs} {
+                    set best $server_id
+                    set bestTs $timestamp
+                }
+            }
+            return $best
         }
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
