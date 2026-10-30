@@ -582,10 +582,22 @@ namespace eval ::bench::catchup {
             set r [uplevel 1 [list ::sqlite3__bench $name {*}$args]]
             if {[llength $args]} {
                 set cmd [uplevel 1 [list namespace which -command $name]]
+                # BENCH_CACHE_MIB: every store's page cache that many MiB
+                # (SQLite's default, which the stores keep, is 2), set with
+                # the first statement after the key (nothing may come before
+                # PRAGMA key on an encrypted file).
+                if {[info exists ::env(BENCH_CACHE_MIB)] && $::env(BENCH_CACHE_MIB) ne ""} {
+                    set ::bench::cachePending(${cmd}__bench) 1
+                }
                 rename $cmd ${cmd}__bench
                 proc $cmd {sub args} [string map [list @O@ [list ${cmd}__bench]] {
                     switch -- $sub {
                         eval - onecolumn - exists {
+                            if {[info exists ::bench::cachePending(@O@)]
+                                    && ![regexp -nocase {^\s*PRAGMA\s+(key|cipher|rekey)} [lindex $args 0]]} {
+                                unset ::bench::cachePending(@O@)
+                                @O@ eval "PRAGMA cache_size = -[expr {$::env(BENCH_CACHE_MIB) * 1024}]"
+                            }
                             set t0 [clock microseconds]
                             set c [catch {uplevel 1 [list @O@ $sub {*}$args]} r o]
                             ::bench::catchup::onSql [lindex $args 0] \
@@ -776,12 +788,6 @@ namespace eval ::bench::catchup {
             if {[::bench::catchup::Keyed]} {
                 set t0 [clock milliseconds]
                 tacky destroy
-                # BENCH_CACHE_MIB: every store's page cache that many MiB
-                # whatever its size (CACHE_MIN_KIB and CACHE_MAX_KIB both).
-                if {[info exists ::env(BENCH_CACHE_MIB)] && $::env(BENCH_CACHE_MIB) ne ""} {
-                    set ::tacky::core::storage::CACHE_MIN_KIB [expr {$::env(BENCH_CACHE_MIB) * 1024}]
-                    set ::tacky::core::storage::CACHE_MAX_KIB [expr {$::env(BENCH_CACHE_MIB) * 1024}]
-                }
                 # Locked until unlocked: server_tacky's setting waits for it.
                 catch {server_tacky {*}$::bench::catchup::profile}
                 tacky storage unlock -key $::bench::catchup::key
