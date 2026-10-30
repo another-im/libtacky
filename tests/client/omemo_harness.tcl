@@ -230,10 +230,22 @@ snit::type omemo_fake_server {
         return $n
     }
 
+    # Every IQ to a JID at $domain is answered as ejabberd answers one to a
+    # domain that does not resolve: a wait-type remote-server-timeout.
+    method unreachable {domain} { lappend Unreachable $domain }
+    variable Unreachable {}
+
     method Reply {s jid} {
         set id [xsearch $s -get @id]
         set type_ [xsearch $s -get @type]
         set from [expr {$jid eq "" ? {} : [list -from $jid]}]
+        if {$jid ne "" && ![catch {jid domain $jid} dom] && $dom in $Unreachable} {
+            return [j iq {*}$from -type error -id $id {
+                j error -type wait {
+                    j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                }
+            }]
+        }
         set items [lindex [xsearch $s pubsub items] 0]
         set publish [lindex [xsearch $s pubsub publish] 0]
         set configure [lindex [xsearch $s pubsub configure] 0]

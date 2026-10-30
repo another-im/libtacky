@@ -309,6 +309,16 @@ namespace eval ::xmpp::client::omemo {
     # LIST_RETRIES times; each send asks again too.
     variable LIST_RETRY_MS 5000
     variable LIST_RETRIES 5
+    # A peer's list fetch that our server answers with one of these (its
+    # domain does not resolve, or does not answer: ejabberd's wait-type
+    # remote-server-timeout "host-unknown" for a gateway domain that is gone)
+    # marks the domain unreachable for DOMAIN_DOWN_MS: no list of a JID there
+    # is asked for, and no retry runs, until then (DomainDown). 2026-10-30:
+    # six contacts of a dead gateway domain, both lists each, asked for
+    # again and again (each retry, each send) while the server could only
+    # say the domain is unknown.
+    variable DOMAIN_DOWN_ERRORS {remote-server-not-found remote-server-timeout}
+    variable DOMAIN_DOWN_MS 600000
     # Our own list is asked for again the same way for as long as the
     # connection lasts, the delay doubling up to this: until it is read this
     # device is on no list under that profile.
@@ -1063,6 +1073,9 @@ snit::type tacky_omemo {
     variable NewDeviceUnread {}
     # {jid profile} -> a list asked for again after a passing failure (Retry).
     variable ListRetries {}
+    # domain -> the clock-ms until which its JIDs' lists are not asked for
+    # (DOMAIN_DOWN_ERRORS); this connection's.
+    variable DownDomains {}
     # Our other devices whose bundle was found gone (OwnBundleGone): {device
     # profile} -> the recheck's timer, "" once sent; and profile -> the
     # devices taken off that list this connection, with the `after idle` of
@@ -1618,7 +1631,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyTold} {
+                PostponedHeals PostponedBeats Rooms Bundles LegacyTold DownDomains} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -1697,9 +1710,25 @@ snit::type tacky_omemo {
             after cancel [dict get $ListRetries $key token]
             dict set ListRetries $key token ""
         }
+        if {[$self DomainDown $jid]} {
+            jlog debug "OMEMO $p device list of $jid: its domain did not answer lately; not asked"
+            dict unset ListRetries $key
+            notify [list $cb] $jid $p {} 0 0
+            return
+        }
         dict set ListWaiters $key [list $cb]
         $self PepGet $jid [itemsQuery [devicesNode $p]] \
             [mymethod OnFetchedDevicelist $Generation $jid $p]
+    }
+
+    # Whether $jid's domain answered a list fetch with DOMAIN_DOWN_ERRORS
+    # within DOMAIN_DOWN_MS; never for our own account.
+    method DomainDown {jid} {
+        if {$jid eq $accountJid || [catch {jid domain $jid} domain]} { return 0 }
+        if {![dict exists $DownDomains $domain]} { return 0 }
+        if {[dict get $DownDomains $domain] > [clock milliseconds]} { return 1 }
+        dict unset DownDomains $domain
+        return 0
     }
 
     # The bare JID a stanza is from: our account's when it has no `from`.
@@ -1727,12 +1756,20 @@ snit::type tacky_omemo {
             # (OnOwnListForNewDevice).
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
             set final [listErrorIsFinal $stanza]
+            if {$jid ne $accountJid
+                    && [errorCondition $stanza] in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS
+                    && ![catch {jid domain $jid} domain]} {
+                dict set DownDomains $domain \
+                    [expr {[clock milliseconds] + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
+            }
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
             jlog debug "OMEMO $p device list of $jid: error\
                 ([xsearch $stanza error * -gather tag])[expr {$noNode ? ", no node" : ""}]"
             if {$known} {
                 dict unset ListRetries $key
                 $self ApplyDevicelist $jid $p {}
+            } elseif {[$self DomainDown $jid]} {
+                dict unset ListRetries $key
             } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
                 $self RetryDevicelist $jid $p
             }

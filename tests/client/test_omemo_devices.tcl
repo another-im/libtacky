@@ -600,6 +600,23 @@ test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
 
+test omemo-peer-lists-at-an-unreachable-domain-are-not-asked-again {a peer's list fetch our server answers with remote-server-timeout (a gateway domain that is gone) marks the domain: no retry, and no list of another JID there is asked for this connection (2026-10-30: six contacts of tg.another.im, both lists, again and again)} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::LIST_RETRY_MS 20
+        ::test::omdev::up
+        srv unreachable gone.example
+        foreach jid {a@gone.example b@gone.example} { c omemo prepare_chat -jid $jid }
+        ::test::omdev::settle
+        set first [list [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example]]
+        # The retries' time passes; a third contact there is asked about.
+        ::test::omdev::pause 200
+        ::test::omdev::settle
+        c omemo prepare_chat -jid c@gone.example
+        ::test::omdev::settle
+        list $first [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example] \
+            [::test::omdev::iqsTo c@gone.example] [c omemo device_list -jid a@gone.example]
+    } -result {{2 2} 2 2 0 {}}
+
 # Our own list fetches under $p not yet answered, answered with a passing
 # error (a hiccup of the server, not item-not-found); returns how many. The
 # node is muted on the server (srv mute), so settle leaves them to this.
