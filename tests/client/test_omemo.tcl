@@ -1304,6 +1304,34 @@ test omemo-heartbeat-postponed-during-mam {an archive page's heartbeat goes at m
         list $during [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
     } -result {0 1}
 
+test omemo-heartbeat-once-per-account-walk {the account catch-up walk's pages hold their heartbeat until the walk settles: one, not one per page} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        c emit message <CatchupStarted> -jid ""
+        set n 0
+        set after {}
+        foreach page {1 2 3} {
+            for {set i 1} {$i <= 60} {incr i} {
+                c omemo decryptForwarded [::test::omemo::romeoSends "old [incr n]"]
+            }
+            c emit mam <QueryEnd> -id q$page
+            lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        }
+        # A chat's own <CatchupDone> is not the walk's.
+        c emit message <CatchupDone> -jid $::test::omemo::ROMEO -count 180
+        lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        c emit message <CatchupDone> -jid "" -count 180
+        lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        # Outside a walk a query's end flushes as before.
+        for {set i 1} {$i <= 60} {incr i} {
+            c omemo decryptForwarded [::test::omemo::romeoSends "later $i"]
+        }
+        c emit mam <QueryEnd> -id q4
+        lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+    } -result {0 0 0 0 1 2}
+
 # ---- trust -----------------------------------------------------------------------
 
 test omemo-trust-transitions {free among undecided/trusted/untrusted, events on change only} \

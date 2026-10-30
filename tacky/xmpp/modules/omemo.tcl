@@ -1022,7 +1022,15 @@ snit::type tacky_omemo {
     variable SpkForgetToken ""
     # Whether there is a ratchet behind us at all; see the constructor.
     variable HaveExtension 1
+    # During the account's catch-up walk (message <CatchupStarted> to
+    # <CatchupDone> for the account archive, -jid "") they are held until the
+    # walk settles, not each page's end: XEP-0384 postpones what a key
+    # exchange read during a catch-up does "until after the catch-up is
+    # completed", and a heartbeat per 250-result page went to the archive and
+    # back to every device's next catch-up (2026-10-30, four in five seconds
+    # to our own account). AccountWalk is 1 while that walk runs.
     # Counted up at each connection's end (<Disconnect>, or a fresh <Ready>
+    variable AccountWalk 0
     # without one) and passed to every request's -command, so that a reply
     # that arrives after the next connection is up (the IQ layer keeps a
     # request across a drop) is dropped (Stale) rather than taken as the new
@@ -1177,6 +1185,8 @@ snit::type tacky_omemo {
             $client muc AddPersonField keys [mymethod PersonKeys]
         }
         # The chats' choices and the trust decisions, synced with our other
+        $client bus subscribe $self message:<CatchupStarted> [mymethod OnCatchupStarted]
+        $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
         # devices; read only when signed by a device of ours the user
         # verified, since one OMEMO encrypts to under blind trust may be the
         # server's. A stub client of a test may have no pte_seal.
@@ -1626,7 +1636,28 @@ snit::type tacky_omemo {
             $self Heal $jid $dev $p
         }
         set beats $PostponedBeats
+    method OnCatchupStarted {args} {
+        if {[dict getdef $args -jid ""] eq ""} { set AccountWalk 1 }
+    }
+
+    # The account walk settled (its <CatchupDone> for -jid ""): what its pages
+    # held goes now, once. A walk settled by a drop finds them already
+    # dropped (OnDisconnect). AccountWalk follows the two events only (the
+    # message module settles every walk it starts, a drop's included), not
+    # the connection: a fresh <Ready>'s order of subscribers must not end
+    # the new walk's hold.
+    method OnCatchupDone {args} {
+        if {[dict getdef $args -jid ""] ne "" || !$AccountWalk} return
+        set AccountWalk 0
+        $self FlushPostponed
+    }
+
         set PostponedBeats [dict create]
+        if {$AccountWalk} return
+        $self FlushPostponed
+    }
+
+    method FlushPostponed {} {
         foreach key [dict keys $beats] {
             lassign $key jid dev p
             $self Heartbeat $jid $dev $p
