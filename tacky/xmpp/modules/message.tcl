@@ -261,6 +261,12 @@ snit::type tacky_message {
     # lets the client write the call tier's archive cursor (client.tcl
     # CallInboxCursor, callinbox.tcl).
     variable WalkComplete 0
+    # While an archive page is filed (CatchupPage): bare JID -> whether it
+    # is a room we know (IsKnownRoom), asked once a page rather than once a
+    # result (a bookmark read each); "" outside a page. Nothing a page files
+    # makes a room known or forgets one: a join, a bookmark and a MUC/Sub
+    # subscription all wait for the server.
+    variable KnownRoomMemo ""
     # XEP-0490 items naming a stanza-id this device does not hold yet, chat
     # -> stanza-id. The node is read at <Ready>, before the archive walk has
     # landed the rows the items point at, so on a fresh device every one
@@ -1227,6 +1233,8 @@ snit::type tacky_message {
         # One commit for the page rather than one per stored row
         # (messagestore transaction): the page is handled within the
         # <fin/>'s stanza, so it is on disk before that stanza is acked.
+        $self PageMemo 1
+        try {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
                 set ownRow 0
@@ -1409,6 +1417,9 @@ snit::type tacky_message {
                 $self AdvanceOwnRead $jid $ts
             }
             $self ResolvePendingMds
+        }
+        } finally {
+            $self PageMemo 0
         }
 
         foreach {cFrom cNick cTs} $carriedNicks {
@@ -1596,10 +1607,26 @@ snit::type tacky_message {
     # A room this client is in or joining, has bookmarked, or is subscribed
     # to (MUC/Sub, muc.tcl).
     method IsKnownRoom {bare} {
+        if {$KnownRoomMemo ne "" && [dict exists $KnownRoomMemo $bare]} {
+            return [dict get $KnownRoomMemo $bare]
+        }
+        set known [$self KnownRoom $bare]
+        if {$KnownRoomMemo ne ""} { dict set KnownRoomMemo $bare $known }
+        return $known
+    }
+
+    method KnownRoom {bare} {
         if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
         if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
+    }
+
+    # The page memos on ($on 1, emptied) or off: IsKnownRoom's here and
+    # omemo's IsRoom (RoomMemo).
+    method PageMemo {on} {
+        set KnownRoomMemo [expr {$on ? [dict create {} 0] : ""}]
+        catch {$client omemo RoomMemo $on}
     }
 
     # The stranger rule over an account-archive result from $fromBare filed

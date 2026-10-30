@@ -737,13 +737,13 @@ namespace eval ::xmpp::client::omemo {
             foreach group [xsearch $header keys] {
                 set to [xsearch $group -get @jid]
                 foreach k [xsearch $group key] {
-                    if {$only ne "" && [deviceId [xsearch $k -get @rid]] ne $only} continue
+                    if {$only ne "" && [deviceId [dict getdef [dict getdef $k attrs {}] rid ""]] ne $only} continue
                     lappend keys [keyFromNode $k $to]
                 }
             }
         } else {
             foreach k [xsearch $header key] {
-                if {$only ne "" && [deviceId [xsearch $k -get @rid]] ne $only} continue
+                if {$only ne "" && [deviceId [dict getdef [dict getdef $k attrs {}] rid ""]] ne $only} continue
                 lappend keys [keyFromNode $k ""]
             }
         }
@@ -1134,6 +1134,11 @@ snit::type tacky_omemo {
     #   serial       tells one member-list request from the next
     #   shown        the OmemoRoomStatus last emitted
     variable Rooms {}
+    # While message.tcl files an archive page (its PageMemo): room JID ->
+    # IsRoom's answer for PmRoom, once a page rather than once a result
+    # (PmRoom asks for every 1:1 message from a full JID, a bookmark read
+    # and a module_state read each); "" outside a page.
+    variable RoomMemoOf ""
     # {room occupantId} -> real bare JID, as the room's presences paired them:
     # how an archived message is attributed (RoomSender). A cache of the
     # store's occ/ rows.
@@ -4200,7 +4205,7 @@ snit::type tacky_omemo {
         set from [xsearch $stanza -get @from]
         if {$from eq "" || ![jid valid $from] || [jid resource $from] eq ""} { return "" }
         set room [roomOf [jid bare $from]]
-        if {$room eq "" || $room eq $accountJid || ![$self IsRoom $room]} { return "" }
+        if {$room eq "" || $room eq $accountJid || ![$self PmRoomIs $room]} { return "" }
         return $room
     }
 
@@ -4772,6 +4777,20 @@ snit::type tacky_omemo {
     # Whether $jid names a room: a room chat (?join), a room this connection
     # is in or joining, a bookmarked one, or one whose eligibility we
     # remember. A test's client may have no muc or bookmarks.
+    method RoomMemo {on} {
+        set RoomMemoOf [expr {$on ? [dict create {} 0] : ""}]
+    }
+
+    # IsRoom for PmRoom, memoized while a page is filed.
+    method PmRoomIs {jid} {
+        if {$RoomMemoOf ne "" && [dict exists $RoomMemoOf $jid]} {
+            return [dict get $RoomMemoOf $jid]
+        }
+        set is [$self IsRoom $jid]
+        if {$RoomMemoOf ne ""} { dict set RoomMemoOf $jid $is }
+        return $is
+    }
+
     method IsRoom {jid} {
         if {[string match {*\?join} $jid]} { return 1 }
         set room [roomOf $jid]
