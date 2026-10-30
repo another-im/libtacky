@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `urn:tacky:animation:0` (an element in a XEP-0446 `<file/>`) |
 | **Status** | Implemented (read only; written by tackygram) |
-| **Since** | v1.1.16 |
+| **Since** | v1.1.15 |
 | **Code** | `tacky/xmpp/modules/message.tcl` (`MergeFileMetadata`, which `ExtractSfsAttachments` and `ExtractSimsAttachments` call) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0446 (the `<file/>` it sits in), XEP-0447 or XEP-0385 (the share) |
@@ -29,7 +29,7 @@ Requirements:
 
 ## 2. Version history
 
-- v1.1.16: first version.
+- v1.1.15: first version.
 
 No XEP has the meaning. XEP-0446 describes a file (type, name, date, size,
 hashes, description, pixels, length, thumbnail) and says nothing of how it

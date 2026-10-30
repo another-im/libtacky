@@ -50,7 +50,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `urn:tacky:silent:0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
-| `urn:tacky:animation:0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read only) | v1.1.16 | [animation-0.md](animation-0.md) |
+| `urn:tacky:animation:0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read only) | v1.1.15 | [animation-0.md](animation-0.md) |
 | `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
 | `urn:tacky:contact:0` | A contact card in a message: a JID, a name and phones, with a readable fallback body | Implemented | v1.1.5 | [contact-0.md](contact-0.md) |
 | `urn:tacky:poll:0` | Polls: the poll, votes folded in like reactions, the author's corrections closing it or bringing a gateway's results | Implemented | v1.1.5 | [poll-0.md](poll-0.md) |
