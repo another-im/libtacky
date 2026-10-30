@@ -3132,12 +3132,17 @@ snit::type tacky_omemo {
             return [dict create status not_ready missing_device_lists $missingLists \
                 missing_bundles $missingBundles]
         }
-        # This device rides in the element the others get, the best when there
-        # are two; alone, under the best profile allowed.
-        set used [lmap t $targets { lindex $t 2 }]
-        set p0 [lindex $ps 0]
-        foreach q $ps { if {$q in $used} { set p0 $q; break } }
-        lappend targets [list $accountJid $Device $p0 [$self SelfSession $p0]]
+        # This device is a recipient only when no one else is (a note to
+        # oneself from an account with no other device), under the best
+        # profile allowed: nothing reads our own messages back (our own sid
+        # is an echo), and a key to ourselves rode in every message as a key
+        # exchange for good, the self-session never answering it (the
+        # 2026-10-30 console: kex='true' to the sender's own id on each of
+        # its messages).
+        if {![llength $targets]} {
+            set p0 [lindex $ps 0]
+            lappend targets [list $accountJid $Device $p0 [$self SelfSession $p0]]
+        }
         foreach l $left {
             lassign $l jid dev why
             jlog inform "OMEMO $jid/$dev left out of the send: [expr {$why eq "downgrade"
