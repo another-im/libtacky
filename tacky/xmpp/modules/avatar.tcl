@@ -75,6 +75,13 @@ snit::type tacky_avatar {
     variable PendingVCardHash
     variable PendingPubSubHash
     variable RefetchedHash
+    # JID -> the XEP-0153 hash its vCard was asked for under, this
+    # connection (FetchVCardFor): the same hash announced again is not asked
+    # again, whatever the answer was. A vCard with no photo, or one whose
+    # photo is not the hash, stores nothing, and every presence repeating
+    # the hash asked again (2026-10-30: a room occupant's empty vCard fetched
+    # twice in 11 s). Bounded by MaxPendingVCard like the parked hashes.
+    variable VCardAsked
     variable ActiveTags
 
     option -client -readonly yes
@@ -86,6 +93,7 @@ snit::type tacky_avatar {
         set PendingVCardHash [dict create]
         set PendingPubSubHash [dict create]
         set RefetchedHash [dict create]
+        set VCardAsked [dict create]
         array set ActiveTags {}
         # A stranger's metadata is not taken (pubsub.tcl, -contacts): it
         # would put its picture on its first message's chat row.
@@ -154,6 +162,7 @@ snit::type tacky_avatar {
         set PendingVCardHash [dict create]
         set PendingPubSubHash [dict create]
         set RefetchedHash [dict create]
+        set VCardAsked [dict create]
         set ServerConvertsVCard 0
         array unset ActiveTags
     }
@@ -495,9 +504,12 @@ snit::type tacky_avatar {
 
         set fetching 0
         if {[dict exists $PendingVCardHash $jid]} {
+            set hash [dict get $PendingVCardHash $jid]
             dict unset PendingVCardHash $jid
-            $self FetchVCard $jid
-            set fetching 1
+            if {[dict getdef $VCardAsked $jid ""] ne $hash} {
+                $self FetchVCardFor $jid $hash
+                set fetching 1
+            }
         }
         if {[dict exists $PendingPubSubHash $jid]} {
             set hash [dict get $PendingPubSubHash $jid]
@@ -654,8 +666,9 @@ snit::type tacky_avatar {
         }
 
         if {$existing eq $hash || $source eq "pubsub"} return
+        if {[dict getdef $VCardAsked $jid ""] eq $hash} return
         if {[$self IsVisible $jid]} {
-            $self FetchVCard $jid
+            $self FetchVCardFor $jid $hash
         } else {
             dict unset PendingVCardHash $jid
             dict set PendingVCardHash $jid $hash
@@ -663,6 +676,16 @@ snit::type tacky_avatar {
                 dict unset PendingVCardHash [lindex [dict keys $PendingVCardHash] 0]
             }
         }
+    }
+
+    # Ask $jid's vCard for the hash it announced, once per hash a connection.
+    method FetchVCardFor {jid hash} {
+        dict unset VCardAsked $jid
+        dict set VCardAsked $jid $hash
+        if {[dict size $VCardAsked] > $MaxPendingVCard} {
+            dict unset VCardAsked [lindex [dict keys $VCardAsked] 0]
+        }
+        $self FetchVCard $jid
     }
 
     method FetchVCard {jid} {
