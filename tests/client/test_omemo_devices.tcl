@@ -104,15 +104,21 @@ proc ::test::omdev::pause {ms} {
 # instead of in the event loop (and so is its cancel); every other `after`
 # is the real one. advance moves the clock and runs the deadlines it passed,
 # in the order they fall due. realTime (in cleanup) puts `after` back.
-proc ::test::omdev::virtualDeadlines {} {
+# $patterns (globs on the `after` script) name the timers kept: the
+# deadlines by default, the device list retries (FetchDevicelist) too where
+# a test waits for one.
+proc ::test::omdev::virtualDeadlines {{patterns {*OnBundleFetchTimeout*}}} {
     if {[info commands ::test::omdev::realAfter] ne ""} return
+    set ::test::omdev::vpatterns $patterns
     set ::test::omdev::now 0
     set ::test::omdev::vseq 0
     set ::test::omdev::vtimers [dict create]
     rename ::after ::test::omdev::realAfter
     proc ::after {args} {
         if {[llength $args] == 2 && [string is integer -strict [lindex $args 0]]
-                && [string match *OnBundleFetchTimeout* [lindex $args 1]]} {
+                && [lsearch -exact [lmap pat $::test::omdev::vpatterns {
+                    string match $pat [lindex $args 1]
+                }] 1] >= 0} {
             set tok vafter#[incr ::test::omdev::vseq]
             dict set ::test::omdev::vtimers $tok \
                 [list [expr {$::test::omdev::now + [lindex $args 0]}] [lindex $args 1]]
@@ -695,11 +701,16 @@ test omemo-new-device-own-list-read-later-by-a-send-is-published-with-the-others
 
 test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the new device could not read is asked for again on its own, unprompted by any send, and published with this device on it once the server answers} \
     {*}$common -body {
+        # The list's retry on the test's clock: on the wall clock its 30 ms
+        # ran out before the unmute on a loaded machine, the fetch went to the
+        # muted node and was never answered, so no retry followed it (27 of
+        # 240 runs under load).
+        ::test::omdev::virtualDeadlines {*OnBundleFetchTimeout* *FetchDevicelist*}
         set ::xmpp::client::omemo::LIST_RETRY_MS 30
         lassign [::test::omdev::newDeviceWithUnreadList] p fetches
         srv unmute [::test::omdev::dnode $p]
         set before [::test::omdev::fetchesOf $::test::omdev::JBARE [::test::omdev::dnode $p]]
-        ::test::omdev::pause 60
+        ::test::omdev::advance $::xmpp::client::omemo::OWN_LIST_RETRY_MAX_MS
         ::test::omdev::settle
         list [expr {[::test::omdev::fetchesOf $::test::omdev::JBARE [::test::omdev::dnode $p]] > $before}] \
             [::test::omdev::served $::test::omdev::JBARE $p]
