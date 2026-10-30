@@ -543,6 +543,44 @@ test avatar-vcard-hash-asked-once-a-connection {a hash announced again after its
         list $same $other [llength [avatar_vcard_requests]]
     } -result {1 2 3}
 
+test avatar-vcard-passing-failure-asked-again {a vCard fetch that failed for a passing reason (a timeout) is asked again after VCardRetryMs while its hash is still the one wanted, VCardRetries times at most; a settled refusal is not (audit 2026-10-30 A1 L3)} \
+    {*}$avatar_common \
+    -body {
+        set saved $::tacky_avatar::VCardRetryMs
+        set ::tacky_avatar::VCardRetryMs 20
+        try {
+            set occ room@muc.example.com/slow
+            set hash dc5ea4869c7375970b982ae4926483d66753de84
+            set timeout [j iq -type error -from $occ {
+                j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            c avatar visible -jid $occ
+            c.conn clear
+            c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+            c avatar OnVCardResult $occ $timeout
+            set n0 [llength [avatar_vcard_requests]]
+            after 60 {set ::avr 1}; vwait ::avr
+            set n1 [llength [avatar_vcard_requests]]
+            # Every retry times out too: three, then no more.
+            foreach i {1 2 3 4} {
+                c avatar OnVCardResult $occ $timeout
+                after 200 {set ::avr 1}; vwait ::avr
+            }
+            set n2 [llength [avatar_vcard_requests]]
+            # A refusal for good is not asked again.
+            set other room@muc.example.com/gone
+            c avatar visible -jid $other
+            c avatar OnVCardPresence $other [vcard_presence $other $hash]
+            c avatar OnVCardResult $other [j iq -type error -from $other {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            after 60 {set ::avr 1}; vwait ::avr
+            list $n0 $n1 $n2 [llength [lsearch -all [avatar_vcard_requests] $other]]
+        } finally {
+            set ::tacky_avatar::VCardRetryMs $saved
+        }
+    } -result {1 2 4 1}
+
 test avatar-vcard-writes-when-no-pubsub {vCard still stores an avatar for a JID with no PEP row} \
     {*}$avatar_common \
     -body {
