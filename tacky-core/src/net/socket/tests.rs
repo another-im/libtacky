@@ -37,6 +37,12 @@ pub(crate) fn dead_port() -> u16 {
     l.local_addr().unwrap().port()
 }
 
+/// A name that resolves nowhere without asking any resolver: a label over 63
+/// octets is refused by getaddrinfo before a query is made, so neither a
+/// search domain (no-such-host.invalid.<search>) nor a slow nameserver can
+/// turn the resolve failure into a timeout.
+const UNRESOLVABLE: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.invalid";
+
 const T: Duration = Duration::from_secs(5);
 
 #[test]
@@ -130,7 +136,7 @@ fn literal_addresses_with_or_without_brackets_and_localhost_by_name() {
 
 #[test]
 fn a_name_that_does_not_resolve_is_a_resolve_failure() {
-    let f = connect("no-such-host.invalid", 80, T, &Control::new()).unwrap_err();
+    let f = connect(UNRESOLVABLE, 80, T, &Control::new()).unwrap_err();
     assert_eq!(f.kind, Kind::Resolve, "{f:?}");
     assert!(!f.error.is_empty());
 }

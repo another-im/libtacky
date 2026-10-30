@@ -20,6 +20,14 @@
 # challenges romeo with the image alone; the host hears <Challenge> and
 # answers the key with_ejabberd.sh's captcha_cmd stand-in wrote into
 # XMPP_CAPTCHA_DIR, and romeo is in.
+#
+# anotherim-server's ejabberd (with_ejabberd.sh XMPP_IMAGE=its image)
+# carries ejabberd-captcha-pow-challenges.patch: its captcha-protected rooms
+# put captcha_pow's SHA-256 field into the join's challenge too (beside the
+# image while captcha_cmd is set, alone with XMPP_NO_CAPTCHA_CMD=1). One
+# join at load asks the server's room which it sends: `roomPow` runs the
+# case where the library solves it, `noRoomPow` the image case above, whose
+# challenge never reaches the host on such a server.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -274,9 +282,55 @@ namespace eval ::test::muc_captcha_int {
         return $room
     }
 
+    # The var names of the data form $x (a node).
+    proc formVars {x} {
+        set out {}
+        foreach f [dict get $x children] {
+            if {[dict get $f tag] eq "field"} { lappend out [attr $f var] }
+        }
+        return $out
+    }
+
+    # Whether the server's captcha-protected room puts the proof of work in
+    # a join's challenge: romeo starts a join and the debug tap reads the
+    # challenge as it comes; pow, image, or "" when none came.
+    proc probeRoomPow {} {
+        variable ROMEO
+        variable JULIET
+        variable TIMEOUT
+        setup [list $JULIET $ROMEO]
+        try {
+            set room [captchaRoom $JULIET]
+            set var [namespace current]::_probe
+            set $var ""
+            set tap [tacky debugtap on -acc $ROMEO]
+            set ttag [tacky listen debugtap <Stanza> [list apply {{var ev} {
+                set st [dict get $ev -stanza]
+                if {[dict get $ev -dir] ne "in"} return
+                set c [::test::muc_captcha_int::child $st captcha]
+                if {$c eq ""} return
+                set $var [expr {"SHA-256" in [::test::muc_captcha_int::formVars \
+                    [::test::muc_captcha_int::child $c x]] ? "pow" : "image"}]
+            }} $var]]
+            [tacky client $ROMEO] muc join -jid $room -nick romeo
+            catch {wait_var $var $TIMEOUT}
+            tacky unlisten $ttag
+            tacky debugtap off -tap $tap
+            return [set $var]
+        } finally {
+            cleanup
+        }
+    }
+    if {[::tcltest::testConstraint withServer] && [::tcltest::testConstraint notProsody]
+            && [::tcltest::testConstraint notMongoose]} {
+        set pow [probeRoomPow]
+        ::tcltest::testConstraint roomPow [expr {$pow eq "pow"}]
+        ::tcltest::testConstraint noRoomPow [expr {$pow eq "image"}]
+    }
+
     test muc-captcha-int-ejabberd-image-captcha-is-the-hosts \
         {ejabberd's own captcha-protected room challenges with the image alone (no proof of work in a room's challenge on 26.09): the host hears <Challenge>, answers the key, and romeo is in} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose noRoomPow} \
         -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
         -cleanup { ::test::muc_captcha_int::cleanup } \
         -body {
@@ -302,6 +356,40 @@ namespace eval ::test::muc_captcha_int {
             list [expr {[dict get $ev -from] eq $room}] [dict get $ev -known] [expr {"ocr" in $fv}] \
                 [expr {"SHA-256" in $fv}] $ok [set $jvar]
         } -result {1 1 1 0 {} joined}
+
+    # anotherim-server's patched ejabberd: the room's challenge carries the
+    # proof of work, which the library answers with no host answer. The
+    # debug tap shows the challenge as it came and the answer as it went.
+    test muc-captcha-int-ejabberd-room-proof-of-work-is-solved \
+        {ejabberd's own captcha-protected room (patched for captcha_pow) challenges with the proof of work: the library solves it, answers SHA-256 alone to the room, and romeo is in with no <Challenge>} \
+        -constraints {withServer notProsody notMongoose roomPow} \
+        -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
+        -cleanup { ::test::muc_captcha_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+            set room [captchaRoom $JULIET]
+            set ::test::muc_captcha_int::Tapped {}
+            set tap [tacky debugtap on -acc $ROMEO]
+            set ttag [tacky listen debugtap <Stanza> [list apply {{ev} {
+                set st [dict get $ev -stanza]
+                set c [::test::muc_captcha_int::child $st captcha]
+                if {$c ne ""} {
+                    lappend ::test::muc_captcha_int::Tapped [list [dict get $ev -dir] [dict get $st tag] \
+                        [::test::muc_captcha_int::attr $st type] \
+                        [::test::muc_captcha_int::formVars [::test::muc_captcha_int::child $c x]]]
+                }
+            }}]]
+            set r [joinWait $ROMEO $room romeo]
+            tacky unlisten $ttag
+            tacky debugtap off -tap $tap
+            set in [lsearch -inline -index 0 $::test::muc_captcha_int::Tapped in]
+            set out [lsearch -inline -index 0 $::test::muc_captcha_int::Tapped out]
+            list $r [llength $::test::muc_captcha_int::Challenges] \
+                [lindex $in 1] [expr {"SHA-256" in [lindex $in 3]}] \
+                [lindex $out 1] [lindex $out 2] [expr {"SHA-256" in [lindex $out 3]}] [expr {"ocr" in [lindex $out 3]}]
+        } -result {joined 0 message 1 iq set 1 0}
 
     componentDown
 }

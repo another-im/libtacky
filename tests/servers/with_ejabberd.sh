@@ -26,6 +26,13 @@
 # ours that writes the key it is given into XMPP_CAPTCHA_DIR (mounted into
 # the server and, by in_image.sh, into the suites' image) and prints a
 # fixed PNG: the suite reads the key back to answer the CAPTCHA right.
+# XMPP_NO_CAPTCHA_CMD=1 leaves captcha_cmd out (captcha_pow alone, as
+# anotherim-server's prod runs it).
+#
+# XMPP_IMAGE runs another image in place of the pinned one (a local
+# build, localhost/..., is not pulled): anotherim-server's, whose patched
+# ejabberd puts captcha_pow's SHA-256 field into a captcha-protected room's
+# join challenge too (integration/test_muc_captcha.tcl).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +46,7 @@ DISPLAY_NAME="ejabberd"
 # the component probe of 2026-10-07 ran against), so a new image cannot
 # change the ejabberd_service option syntax or a refusal under the suites
 # unnoticed. Move it on purpose.
-IMAGE="ghcr.io/processone/ejabberd:26.09"
+IMAGE="${XMPP_IMAGE:-ghcr.io/processone/ejabberd:26.09}"
 MAX_WAIT=90
 INTERVAL=2
 # The container is named after the rig's client port as well as this
@@ -197,6 +204,12 @@ if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
   export XMPP_SCHEDULE=1
 fi
 
+if [ -n "${XMPP_NO_CAPTCHA_CMD-}" ]; then
+  CAPTCHA_CMD_LINE="# no captcha_cmd (XMPP_NO_CAPTCHA_CMD)"
+else
+  CAPTCHA_CMD_LINE="captcha_cmd: /opt/ejabberd/captcha/captcha.sh"
+fi
+
 cat > "${TEST_DIR}/conf/ejabberd.yml" <<EOF
 loglevel: warning
 
@@ -256,7 +269,7 @@ s2s_use_starttls: optional
 # XEP-0158 on registration (see the header): the proof of work, one hex
 # digit, and the CAPTCHA stand-in; both in every form.
 captcha_pow: 1
-captcha_cmd: /opt/ejabberd/captcha/captcha.sh
+${CAPTCHA_CMD_LINE}
 registration_timeout: infinity
 
 # ejabberd_oauth (see the header): anyone may be issued a token, and a

@@ -111,9 +111,12 @@ test draft-is-signed-by-the-publishing-devices-identity \
         set h [$::_client omemo handle]
         lassign [::xmpp::client::pte_seal::signature $acc [list $NS_DRAFT bob@example.com] [::drafts_h::stamp $draft] \
             [::drafts_h::inner $draft]] by msg sig
+        # The last byte with its low bit flipped: one replaced by "x" was
+        # left as it was when it already was one (1 in 256 runs).
+        set tampered [string range $msg 0 end-1][format %c [expr {[scan [string index $msg end] %c] ^ 1}]]
         list [expr {$by == [dict get $me dev]}] [string length $sig] \
             [$h verify $acc $by $msg $sig] \
-            [$h verify $acc $by [string replace $msg end end x] $sig]
+            [$h verify $acc $by $tampered $sig]
     } -result {1 64 ok bad}
 
 test draft-sealed-and-signed-by-another-own-device-is-applied \

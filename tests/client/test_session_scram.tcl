@@ -148,15 +148,20 @@ test scram-verify-refuses-what-does-not-prove {v= other than ours, none, an e= a
 test scram-keys-handed-back-and-taken-in {ClientFinal hands back {ClientKey ServerKey} and, given them again, derives nothing and gives the same proof; the keys are those RFC 7677's exchange derives (design §3.4: the caller keeps them per hash, salt and count)} -body {
     namespace eval ::scramtest {
         set sf "r=abcdsrv,s=[binary encode base64 cache-salt],i=200000"
-        set t0 [clock microseconds]
+        # "Derives nothing" counted, not timed: the second call made 5 times
+        # faster failed when a loaded machine took the process off its core
+        # during it (one run of the tree in 11 beside another).
+        set ::scramtest::derived 0
+        set count {apply {args { incr ::scramtest::derived }}}
+        trace add execution ::tacky::xmpp::session::scram::Salted enter $count
         lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf ""] a sa keys
-        set first [expr {[clock microseconds] - $t0}]
-        set t0 [clock microseconds]
+        set first $::scramtest::derived
         lassign [ClientFinal sha-256 pw "n,,n=u,r=abcd" $sf "" $keys] b sb keys2
-        set second [expr {[clock microseconds] - $t0}]
+        set second [expr {$::scramtest::derived - $first}]
+        trace remove execution ::tacky::xmpp::session::scram::Salted enter $count
         lassign [ClientFinal sha-256 pencil "n,,n=user,r=$nonce256" $first256 ""] - - k7677
         set salted [tacky::crypto::pbkdf2 sha-256 pencil [binary decode base64 W22ZaJ0SNY7soEsUEjb6gQ==] 4096 32]
-        list [expr {$a eq $b && $sa eq $sb && $keys eq $keys2}] [expr {$second * 5 < $first}] \
+        list [expr {$a eq $b && $sa eq $sb && $keys eq $keys2}] [expr {$first == 1 && $second == 0}] \
             [expr {$k7677 eq [list [tacky::crypto::hmac sha-256 $salted "Client Key"] [tacky::crypto::hmac sha-256 $salted "Server Key"]]}] \
             [Salt "r=x,s=c2FsdA==,i=1"] [Salt "r=x,i=1"] [Salt "r=x,s=***,i=1"]
     }
