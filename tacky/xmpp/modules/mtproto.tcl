@@ -2019,9 +2019,12 @@ snit::type tacky_mtproto {
     # one, so a contact or a room occupant cannot hide a message others
     # see behind a <notice/> (AUDIT 2026-10-25 #17).
     method NoticeChat {stanza} {
-        if {![$self Enabled]} { return "" }
+        # The element first: the setting is a store read, and nearly no
+        # message carries one (every archived result asks, message.tcl
+        # SecretArchived).
         set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS -get node]
         if {$n eq "" || [xsearch $stanza -get @type] eq "groupchat"} { return "" }
+        if {![$self Enabled]} { return "" }
         set chat [xsearch $n -get @chat]
         set raw [xsearch $stanza -get @from]
         if {![regexp {^-?[0-9]{1,11}$} $chat] || ![jid valid $raw]} { return "" }
