@@ -309,11 +309,15 @@ namespace eval ::xmpp::client::omemo {
     # LIST_RETRIES times; each send asks again too.
     variable LIST_RETRY_MS 5000
     variable LIST_RETRIES 5
-    # A peer's list fetch that our server answers with one of these (its
-    # domain does not resolve, or does not answer: ejabberd's wait-type
-    # remote-server-timeout "host-unknown" for a gateway domain that is gone)
-    # marks the domain unreachable for DOMAIN_DOWN_MS: no list of a JID there
-    # is asked for, and no retry runs, until then (DomainDown). 2026-10-30:
+    # Peers' list fetches answered with one of these (the domain does not
+    # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
+    # "host-unknown" for a gateway domain that is gone) mark the domain
+    # unreachable for DOMAIN_DOWN_MS: no list of a JID there is asked for, and
+    # no retry runs, until then (DomainDown). remote-server-not-found marks
+    # it at once; remote-server-timeout, which is also the IQ layer's own
+    # answer to a request nobody answered (iq.tcl OnTimeout, a slow server),
+    # only from a second JID of the domain, so one peer's timeouts keep their
+    # retries (LIST_RETRIES). 2026-10-30:
     # six contacts of a dead gateway domain, both lists each, asked for
     # again and again (each retry, each send) while the server could only
     # say the domain is unknown.
@@ -1074,8 +1078,10 @@ snit::type tacky_omemo {
     # {jid profile} -> a list asked for again after a passing failure (Retry).
     variable ListRetries {}
     # domain -> the clock-ms until which its JIDs' lists are not asked for
-    # (DOMAIN_DOWN_ERRORS); this connection's.
+    # (DOMAIN_DOWN_ERRORS), and domain -> the JIDs there whose fetch was
+    # answered remote-server-timeout; this connection's.
     variable DownDomains {}
+    variable DownVotes {}
     # Our other devices whose bundle was found gone (OwnBundleGone): {device
     # profile} -> the recheck's timer, "" once sent; and profile -> the
     # devices taken off that list this connection, with the `after idle` of
@@ -1631,7 +1637,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyTold DownDomains} {
+                PostponedHeals PostponedBeats Rooms Bundles LegacyTold DownDomains DownVotes} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -1756,11 +1762,20 @@ snit::type tacky_omemo {
             # (OnOwnListForNewDevice).
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
             set final [listErrorIsFinal $stanza]
-            if {$jid ne $accountJid
-                    && [errorCondition $stanza] in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS
+            set cond [errorCondition $stanza]
+            if {$jid ne $accountJid && $cond in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS
                     && ![catch {jid domain $jid} domain]} {
-                dict set DownDomains $domain \
-                    [expr {[clock milliseconds] + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
+                set votes [dict getdef $DownVotes $domain {}]
+                if {$jid ni $votes} { lappend votes $jid }
+                dict set DownVotes $domain $votes
+                if {$cond eq "remote-server-not-found" || [llength $votes] > 1} {
+                    dict set DownDomains $domain \
+                        [expr {[clock milliseconds] + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
+                    dict unset DownVotes $domain
+                    jlog inform "OMEMO $domain did not answer ($cond); its JIDs' device\
+                        lists are not asked for in the next\
+                        [expr {$::xmpp::client::omemo::DOMAIN_DOWN_MS / 60000}] minutes"
+                }
             }
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
             jlog debug "OMEMO $p device list of $jid: error\

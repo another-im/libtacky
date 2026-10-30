@@ -600,7 +600,7 @@ test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
 
-test omemo-peer-lists-at-an-unreachable-domain-are-not-asked-again {a peer's list fetch our server answers with remote-server-timeout (a gateway domain that is gone) marks the domain: no retry, and no list of another JID there is asked for this connection (2026-10-30: six contacts of tg.another.im, both lists, again and again)} \
+test omemo-peer-lists-at-an-unreachable-domain-are-not-asked-again {peers' list fetches our server answers with remote-server-timeout from two JIDs of one domain (a gateway domain that is gone) mark the domain: no retry, and no list of another JID there is asked for this connection (2026-10-30: six contacts of tg.another.im, both lists, again and again)} \
     {*}$common -body {
         set ::xmpp::client::omemo::LIST_RETRY_MS 20
         ::test::omdev::up
