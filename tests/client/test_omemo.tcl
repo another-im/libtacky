@@ -1324,7 +1324,12 @@ test omemo-heartbeat-once-per-account-walk {the account catch-up walk's pages ho
         lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
         c emit message <CatchupDone> -jid "" -count 180
         lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
-        # Outside a walk a query's end flushes as before.
+        # Outside a walk a query's end flushes as before; romeo has read
+        # our heartbeat, so his next messages are on a new ratchet key.
+        foreach m [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO] {
+            $::R decrypt $::test::omemo::JBARE \
+                [::xmpp::client::omemo::encFromNode [lindex [xsearch $m encrypted] 0]]
+        }
         for {set i 1} {$i <= 60} {incr i} {
             c omemo decryptForwarded [::test::omemo::romeoSends "later $i"]
         }

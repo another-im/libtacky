@@ -355,9 +355,10 @@ int tacky_omemo_prekey_message_identity_profile(int profile,
 /* The session's profile, TACKY_OMEMO_PROFILE_*, into `*out`. */
 int tacky_omemo_session_profile(const tacky_omemo_session_t *session, int *out);
 
-/* 1 when 53 messages have been unwrapped since the session last wrapped one:
- * send the peer a heartbeat, an empty encrypt_key in a message without
- * <payload>. 0 otherwise, and for NULL. */
+/* 1 when a message of the peer's current ratchet key was the first of that
+ * key with a counter of 53 (XEP-0384 6, once per ratchet key) and the session
+ * has wrapped nothing since: send the peer a heartbeat, an empty encrypt_key
+ * in a message without <payload>. 0 otherwise, and for NULL. */
 int tacky_omemo_session_wants_heartbeat(const tacky_omemo_session_t *session);
 
 /* 1 when the session was started over (_restart) and the peer has not yet
