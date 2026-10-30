@@ -311,18 +311,22 @@ namespace eval ::xmpp::client::omemo {
     variable LIST_RETRIES 5
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
-    # "host-unknown" for a gateway domain that is gone) mark the domain
-    # unreachable for DOMAIN_DOWN_MS: no list of a JID there is asked for, and
-    # no retry runs, until then (DomainDown). remote-server-not-found marks
-    # it at once; remote-server-timeout, which is also the IQ layer's own
-    # answer to a request nobody answered (iq.tcl OnTimeout, a slow server),
-    # only from a second JID of the domain, so one peer's timeouts keep their
-    # retries (LIST_RETRIES). 2026-10-30:
-    # six contacts of a dead gateway domain, both lists each, asked for
-    # again and again (each retry, each send) while the server could only
-    # say the domain is unknown.
+    # "host-unknown" for a gateway domain that is gone) vote the domain
+    # unreachable (DownVote); two votes, from at least two of its JIDs, mark
+    # it for DOMAIN_DOWN_MS: no list of a JID there is asked for, and no
+    # retry runs, until then (DomainDown). 2026-10-30: six contacts of a dead
+    # gateway domain, both lists each, asked for again and again (each
+    # retry, each send) while the server could only say the domain is
+    # unknown. What one passing s2s or DNS failure must not do (audit
+    # 2026-10-30 A1 M2): the failures within DOMAIN_VOTE_BURST_MS of a vote's
+    # first are that vote (a connect asks for every list there at once, and
+    # they fail together), remote-server-not-found votes like a timeout
+    # rather than marking alone, votes go after DOMAIN_DOWN_MS, any other
+    # answer from the domain clears its votes and its mark, and our own
+    # account's domain is never voted on.
     variable DOMAIN_DOWN_ERRORS {remote-server-not-found remote-server-timeout}
     variable DOMAIN_DOWN_MS 600000
+    variable DOMAIN_VOTE_BURST_MS 3000
     # Our own list is asked for again the same way for as long as the
     # connection lasts, the delay doubling up to this: until it is read this
     # device is on no list under that profile.
@@ -1541,6 +1545,7 @@ snit::type tacky_omemo {
             $self AwaitOwnListsForNewDevice
             return
         }
+        $self LoadHeld
         $self Maintain
         # The bundle before the list: a list that must be republished with
         # this device on it waits for the bundle (ListHeld).
@@ -1654,7 +1659,7 @@ snit::type tacky_omemo {
         $self CancelOwnGone
         set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
-                PostponedHeals PostponedBeats Rooms Bundles LegacyTold DownDomains DownVotes} {
+                Rooms Bundles LegacyTold DownDomains DownVotes} {
             set $v [dict create]
         }
         set BundleQueue {}
@@ -1677,8 +1682,9 @@ snit::type tacky_omemo {
     }
 
     # The account walk settled (its <CatchupDone> for -jid ""): what its pages
-    # held goes now, once. A walk settled by a drop finds them already
-    # dropped (OnDisconnect). AccountWalk follows the two events only (the
+    # held goes now, once. A walk settled by a drop (offline, or at the next
+    # <Ready> before this module's) keeps them for the next walk's settle
+    # (FlushPostponed, Postpone). AccountWalk follows the two events only (the
     # message module settles every walk it starts, a drop's included), not
     # the connection: a fresh <Ready>'s order of subscribers must not end
     # the new walk's hold.
@@ -1693,8 +1699,41 @@ snit::type tacky_omemo {
         $self FlushPostponed
     }
 
+    # A heal or heartbeat held for the walk's end, kept in the store too
+    # (OWN_MODULE held): a drop or the app's end before the walk settles
+    # must not lose it (audit 2026-10-30 A1 L2), since the ratchet says a
+    # heartbeat is due once per ratchet key and would not say it again for
+    # that key. OnDisconnect keeps the held ones; the next connection's
+    # settle sends them, and a fresh start reads them back (LoadHeld).
+    method Postpone {var key} {
+        if {[dict exists [set $var] $key]} return
+        dict set $var $key 1
+        $self StoreHeld
+    }
+
+    method StoreHeld {} {
+        if {![dict size $PostponedHeals] && ![dict size $PostponedBeats]} {
+            catch {$self DeleteRows $::xmpp::client::omemo::OWN_MODULE held}
+            return
+        }
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE held \
+            [dict create heals [dict keys $PostponedHeals] beats [dict keys $PostponedBeats]]}
+    }
+
+    method LoadHeld {} {
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE held} v]
+                || $v eq "" || [catch {dict size $v}]} return
+        foreach {k var} {heals PostponedHeals beats PostponedBeats} {
+            foreach key [dict getdef $v $k {}] {
+                if {[llength $key] == 3} { dict set $var $key 1 }
+            }
+        }
+    }
+
     method FlushPostponed {} {
-        if {!$mamHadOmemo} return
+        # Offline (a walk settled by its drop): kept for the next settle.
+        if {!$Connected} return
+        if {!$mamHadOmemo && ![dict size $PostponedHeals] && ![dict size $PostponedBeats]} return
         set mamHadOmemo 0
         if {$PostponedRepublish} {
             set PostponedRepublish 0
@@ -1708,6 +1747,7 @@ snit::type tacky_omemo {
         }
         set beats $PostponedBeats
         set PostponedBeats [dict create]
+        if {[dict size $heals] || [dict size $beats]} { $self StoreHeld }
         foreach key [dict keys $beats] {
             lassign $key jid dev p
             $self Heartbeat $jid $dev $p
@@ -1748,10 +1788,52 @@ snit::type tacky_omemo {
     # within DOMAIN_DOWN_MS; never for our own account.
     method DomainDown {jid} {
         if {$jid eq $accountJid || [catch {jid domain $jid} domain]} { return 0 }
+        if {[$self OwnDomain $domain]} { return 0 }
         if {![dict exists $DownDomains $domain]} { return 0 }
         if {[dict get $DownDomains $domain] > [clock milliseconds]} { return 1 }
         dict unset DownDomains $domain
         return 0
+    }
+
+    # Whether $domain is our own account's (never voted down: what fails
+    # there is our server or our connection, not a peer's domain).
+    method OwnDomain {domain} {
+        expr {![catch {jid domain $accountJid} own] && [jid norm $domain] eq [jid norm $own]}
+    }
+
+    # A list fetch of $jid at $domain failed with a DOMAIN_DOWN_ERRORS
+    # condition: a vote, or part of the latest one when within
+    # DOMAIN_VOTE_BURST_MS of its first failure; two live votes naming two
+    # JIDs or more mark the domain. DownVotes: domain -> {{firstMs jids} ...}.
+    method DownVote {domain jid cond} {
+        set now [clock milliseconds]
+        set votes [lmap v [dict getdef $DownVotes $domain {}] {
+            if {$now - [lindex $v 0] > $::xmpp::client::omemo::DOMAIN_DOWN_MS} continue
+            set v
+        }]
+        if {[llength $votes]
+                && $now - [lindex $votes end 0] < $::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS} {
+            set last [lindex $votes end]
+            if {$jid ni [lindex $last 1]} { lset votes end 1 [linsert [lindex $last 1] end $jid] }
+        } else {
+            lappend votes [list $now [list $jid]]
+        }
+        set jids [lsort -unique [concat {*}[lmap v $votes { lindex $v 1 }]]]
+        if {[llength $votes] < 2 || [llength $jids] < 2} {
+            dict set DownVotes $domain $votes
+            return
+        }
+        dict set DownDomains $domain [expr {$now + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
+        dict unset DownVotes $domain
+        jlog inform "OMEMO $domain did not answer ($cond); its JIDs' device\
+            lists are not asked for in the next\
+            [expr {$::xmpp::client::omemo::DOMAIN_DOWN_MS / 60000}] minutes"
+    }
+
+    # Something of $domain answered: its votes and its mark go.
+    method DomainAnswered {domain} {
+        dict unset DownVotes $domain
+        dict unset DownDomains $domain
     }
 
     # The bare JID a stanza is from: our account's when it has no `from`.
@@ -1780,18 +1862,13 @@ snit::type tacky_omemo {
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
             set final [listErrorIsFinal $stanza]
             set cond [errorCondition $stanza]
-            if {$jid ne $accountJid && $cond in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS
-                    && ![catch {jid domain $jid} domain]} {
-                set votes [dict getdef $DownVotes $domain {}]
-                if {$jid ni $votes} { lappend votes $jid }
-                dict set DownVotes $domain $votes
-                if {$cond eq "remote-server-not-found" || [llength $votes] > 1} {
-                    dict set DownDomains $domain \
-                        [expr {[clock milliseconds] + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
-                    dict unset DownVotes $domain
-                    jlog inform "OMEMO $domain did not answer ($cond); its JIDs' device\
-                        lists are not asked for in the next\
-                        [expr {$::xmpp::client::omemo::DOMAIN_DOWN_MS / 60000}] minutes"
+            if {$jid ne $accountJid && ![catch {jid domain $jid} domain]
+                    && ![$self OwnDomain $domain]} {
+                if {$cond in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS} {
+                    $self DownVote $domain $jid $cond
+                } else {
+                    # The domain answered, if only to refuse.
+                    $self DomainAnswered $domain
                 }
             }
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
@@ -1809,6 +1886,9 @@ snit::type tacky_omemo {
             return
         }
         dict unset ListRetries $key
+        if {$jid ne $accountJid && ![catch {jid domain $jid} domain]} {
+            $self DomainAnswered $domain
+        }
         set devices [$self ParseDevicelist $stanza $p]
         jlog debug "OMEMO $p device list of $jid: [llength $devices] device(s) = $devices"
         $self ApplyDevicelist $jid $p $devices
@@ -4504,7 +4584,7 @@ snit::type tacky_omemo {
         # since the ratchet has moved.
         if {[dict get $d heartbeat_due] || [dict get $d ack_due]} {
             if {$isMam} {
-                dict set PostponedBeats [list $peerJid $dev $p] 1
+                $self Postpone PostponedBeats [list $peerJid $dev $p]
             } else {
                 $self Heartbeat $peerJid $dev $p
             }
@@ -4553,7 +4633,7 @@ snit::type tacky_omemo {
             } elseif {$isMam == 2} {
                 jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
             } elseif {$isMam} {
-                dict set PostponedHeals [list $peerJid $dev $p] 1
+                $self Postpone PostponedHeals [list $peerJid $dev $p]
             } else {
                 $self Heal $peerJid $dev $p
             }

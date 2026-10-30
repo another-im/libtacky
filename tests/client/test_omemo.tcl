@@ -1345,6 +1345,80 @@ test omemo-heartbeat-once-per-account-walk {the account catch-up walk's pages ho
         lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
     } -result {0 0 0 0 1 2}
 
+# The empty messages client $cl wrote to $jid.
+proc ::test::omemo::emptiesOf {cl jid} {
+    set n 0
+    foreach s [$cl written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $jid} continue
+        set enc [lindex [xsearch $s encrypted] 0]
+        if {$enc eq "" || [llength [xsearch $enc payload]]} continue
+        incr n
+    }
+    return $n
+}
+
+# An account walk whose pages read 60 of romeo's messages (a heartbeat due),
+# dropped before it settles: the drop's own settle, offline, sends nothing.
+proc ::test::omemo::walkDropped {} {
+    ::test::omemo::up
+    ::test::omemo::acknowledged
+    c clear
+    c emit message <CatchupStarted> -jid ""
+    for {set i 1} {$i <= 60} {incr i} {
+        c omemo decryptForwarded [::test::omemo::romeoSends "old $i"]
+    }
+    c emit mam <QueryEnd> -id q1
+    c disconnect
+    c emit message <CatchupDone> -jid "" -count 60
+    ::test::omemo::emptiesOf c $::test::omemo::ROMEO
+}
+
+test omemo-heartbeat-held-across-a-drop {a heartbeat a walk held is not dropped with the connection: the next connection's walk sends it when it settles (audit 2026-10-30 A1 L2: the ratchet says it once per ratchet key)} \
+    {*}$common -body {
+        set offline [::test::omemo::walkDropped]
+        c ready
+        ::test::omemo::settle
+        c emit message <CatchupStarted> -jid ""
+        set during [::test::omemo::emptiesOf c $::test::omemo::ROMEO]
+        c emit message <CatchupDone> -jid "" -count 0
+        list $offline $during [::test::omemo::emptiesOf c $::test::omemo::ROMEO]
+    } -result {0 0 1}
+
+test omemo-heartbeat-held-across-a-restart {a heartbeat a walk held survives the app's end: a client started on the same store sends it when its first walk settles, once} \
+    {*}$common -body {
+        ::test::omemo::walkDropped
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
+        c2 ready
+        ::test::omemo::settle c2
+        c2 emit message <CatchupStarted> -jid ""
+        c2 emit message <CatchupDone> -jid "" -count 0
+        set first [::test::omemo::emptiesOf c2 $::test::omemo::ROMEO]
+        c2 emit message <CatchupStarted> -jid ""
+        c2 emit message <CatchupDone> -jid "" -count 0
+        set out [list $first [::test::omemo::emptiesOf c2 $::test::omemo::ROMEO]]
+        c2 destroy
+        set out
+    } -result {1 1}
+
+test omemo-heal-held-across-a-drop {a heal a walk held is not dropped with the connection: the next connection's walk heals when it settles} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        c emit message <CatchupStarted> -jid ""
+        c omemo decryptForwarded [::test::omemo::breakKey [::test::omemo::romeoSends a]]
+        c disconnect
+        c emit message <CatchupDone> -jid "" -count 1
+        set node [::xmpp::client::omemo::bundlesNode legacy 4242]
+        set offline [::test::omemo::fetchesOf $::test::omemo::ROMEO $node]
+        c ready
+        ::test::omemo::settle
+        c emit message <CatchupStarted> -jid ""
+        c emit message <CatchupDone> -jid "" -count 0
+        ::test::omemo::settle
+        list $offline [expr {[::test::omemo::fetchesOf $::test::omemo::ROMEO $node] > 0}]
+    } -result {0 1}
+
 # ---- trust -----------------------------------------------------------------------
 
 test omemo-trust-transitions {free among undecided/trusted/untrusted, events on change only} \

@@ -1276,10 +1276,12 @@ sees and of the submit, and `<Form>` carries `-challenges` (offered) and
 `-challenge` (answered). The solver is hashcash.tcl's (`::tacky::hashcash`
 problem/solve/cancel: label caps, native slices, a deadline), shared with
 captcha.tcl: a challenge in a message whose form has `SHA-256`, from our
-server or a room we know, is solved and answered there (an IQ set with the
+server or a room whose join is in flight (muc IsJoining), is solved and answered there (an IQ set with the
 hidden fields and the solution, prefix the form's `from`) with no
-`captcha <Challenge>`, the join held meanwhile; an image-only challenge, an
-unknown asker, a refused label, a solve past 90 s or a refused answer is
+`captcha <Challenge>`, the join held meanwhile and the solve stopped when
+the join ends (muc <Joined>/<Left>/<Error>, or `leave`'s internal
+muc:<Leaving>); an image-only challenge, an unknown asker, a room we are
+in already or have only bookmarked, a refused label or prefix, a solve past 90 s or a refused answer is
 the host's `<Challenge>`, without `SHA-256` when a field for a person sits
 beside it. ejabberd 26.09's own rooms never send the proof of work
 (mod_muc_room uses create_captcha, image only; captcha_pow reaches only

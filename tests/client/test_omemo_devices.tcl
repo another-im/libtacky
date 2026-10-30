@@ -46,6 +46,8 @@ proc ::test::omdev::cleanup {} {
     set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 60000
     set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 2000
     set ::xmpp::client::omemo::OWN_KEX_SILENT_DAYS 7
+    set ::xmpp::client::omemo::DOMAIN_DOWN_MS 600000
+    set ::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS 3000
     ::test::omdev::realDraws
     ::test::omdev::realTime
 }
@@ -600,22 +602,115 @@ test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
 
-test omemo-peer-lists-at-an-unreachable-domain-are-not-asked-again {peers' list fetches our server answers with remote-server-timeout from two JIDs of one domain (a gateway domain that is gone) mark the domain: no retry, and no list of another JID there is asked for this connection (2026-10-30: six contacts of tg.another.im, both lists, again and again)} \
+test omemo-peer-lists-at-an-unreachable-domain-are-not-asked-again {peers' list fetches our server answers with remote-server-timeout from two JIDs of one domain (a gateway domain that is gone), in two votes (the connect's burst, then the retries), mark the domain: no more retries, and no list of another JID there is asked for this connection (2026-10-30: six contacts of tg.another.im, both lists, again and again)} \
     {*}$common -body {
-        set ::xmpp::client::omemo::LIST_RETRY_MS 20
+        set ::xmpp::client::omemo::LIST_RETRY_MS 300
+        set ::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS 100
         ::test::omdev::up
         srv unreachable gone.example
         foreach jid {a@gone.example b@gone.example} { c omemo prepare_chat -jid $jid }
         ::test::omdev::settle
         set first [list [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example]]
-        # The retries' time passes; a third contact there is asked about.
-        ::test::omdev::pause 200
+        # The first retries fail too: a second vote. Later retries' time
+        # passes; a third contact there is asked about.
+        ::test::omdev::pause 450
+        ::test::omdev::settle
+        set marked [list [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example]]
+        ::test::omdev::pause 1500
         ::test::omdev::settle
         c omemo prepare_chat -jid c@gone.example
         ::test::omdev::settle
-        list $first [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example] \
+        list $first [expr {[lindex $marked 0] > 2 && [lindex $marked 1] > 2}] \
+            [expr {[list [::test::omdev::iqsTo a@gone.example] [::test::omdev::iqsTo b@gone.example]] eq $marked}] \
             [::test::omdev::iqsTo c@gone.example] [c omemo device_list -jid a@gone.example]
-    } -result {{2 2} 2 2 0 {}}
+    } -result {{2 2} 1 1 0 {}}
+
+# The fetches of a@ and b@ at $domain fail with $how (srv unreachable or
+# unresolved) in two votes, as the test above; then c@ is asked about.
+# Returns how many IQs went to c@ (0: the domain is marked).
+proc ::test::omdev::twoVotes {domain how {between {}}} {
+    set ::xmpp::client::omemo::LIST_RETRY_MS 300
+    set ::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS 100
+    srv $how $domain
+    foreach u {a b} { c omemo prepare_chat -jid $u@$domain }
+    ::test::omdev::settle
+    if {$between ne ""} { uplevel 1 $between }
+    ::test::omdev::pause 450
+    ::test::omdev::settle
+    ::test::omdev::pause 1500
+    ::test::omdev::settle
+    c omemo prepare_chat -jid c@$domain
+    ::test::omdev::settle
+    ::test::omdev::iqsTo c@$domain
+}
+
+test omemo-domain-down-one-burst-is-one-vote {the connect's burst of failures at a domain is one vote however many JIDs fail in it: without a second vote the domain is not marked, and a third contact there is asked about (audit 2026-10-30 A1 M2)} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::LIST_RETRY_MS 60000
+        ::test::omdev::up
+        srv unreachable slow.example
+        foreach u {a b c d} { c omemo prepare_chat -jid $u@slow.example }
+        ::test::omdev::settle
+        c omemo prepare_chat -jid e@slow.example
+        ::test::omdev::settle
+        ::test::omdev::iqsTo e@slow.example
+    } -result 2
+
+test omemo-domain-down-not-found-votes-and-marks-with-a-second {remote-server-not-found is a vote like a timeout, not a mark alone: one JID's not-found leaves the domain asked; two votes from two JIDs mark it} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::LIST_RETRY_MS 60000
+        ::test::omdev::up
+        srv unresolved dns.example
+        c omemo prepare_chat -jid x@dns.example
+        ::test::omdev::settle
+        c omemo prepare_chat -jid y@dns.example
+        ::test::omdev::settle
+        set one [::test::omdev::iqsTo y@dns.example]
+        list $one [::test::omdev::twoVotes dns2.example unresolved]
+    } -result {2 0}
+
+test omemo-domain-down-never-our-own-domain {our own account's domain is never marked, whatever its JIDs' fetches answer} \
+    {*}$common -body {
+        ::test::omdev::up
+        ::test::omdev::twoVotes [jid domain $::test::omdev::JBARE] unreachable
+    } -result 2
+
+test omemo-domain-down-votes-expire {a vote older than DOMAIN_DOWN_MS no longer counts: two votes further apart do not mark the domain} \
+    {*}$common -body {
+        ::test::omdev::up
+        set ::xmpp::client::omemo::LIST_RETRY_MS 300
+        set ::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS 100
+        set ::xmpp::client::omemo::DOMAIN_DOWN_MS 250
+        srv unreachable old.example
+        foreach u {a b} { c omemo prepare_chat -jid $u@old.example }
+        ::test::omdev::settle
+        # The retries' failures come 300 ms after the burst's, whose vote
+        # has expired by then; c@ is asked about at once.
+        ::test::omdev::pause 450
+        ::test::omdev::settle
+        c omemo prepare_chat -jid c@old.example
+        ::test::omdev::settle
+        ::test::omdev::iqsTo c@old.example
+    } -result 2
+
+test omemo-domain-down-an-answer-clears-the-votes {any other answer from the domain (a contact's list read) clears its votes: the failures before it and after it do not add up to a mark} \
+    {*}$common -body {
+        ::test::omdev::up
+        set ::xmpp::client::omemo::LIST_RETRY_MS 300
+        set ::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS 100
+        srv unreachable a@mixed.example
+        srv unreachable b@mixed.example
+        foreach u {a b} { c omemo prepare_chat -jid $u@mixed.example }
+        ::test::omdev::settle
+        # Between the burst and the retries, a JID of the domain answers.
+        c omemo prepare_chat -jid ok@mixed.example
+        ::test::omdev::settle
+        ::test::omdev::pause 450
+        ::test::omdev::settle
+        c omemo prepare_chat -jid c@mixed.example
+        ::test::omdev::settle
+        ::test::omdev::iqsTo c@mixed.example
+    } -result 2
 
 # Our own list fetches under $p not yet answered, answered with a passing
 # error (a hiccup of the server, not item-not-found); returns how many. The

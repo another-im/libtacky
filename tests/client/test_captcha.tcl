@@ -464,8 +464,8 @@ test captcha-pow-cancel-stops-the-solve \
         $::_client.conn feed [captcha_pow_msg example.com pw9 0123456789abcdef 0 example.com]
         $::_client bus publish <Disconnect>
         captcha_wait 100
-        list $::ch [captcha_pow_iq 10]
-    } -result {{} {}}
+        list $::ch [captcha_pow_iq 10] [array size ::tacky::hashcash::Solves]
+    } -result {{} {} 0}
 
 test captcha-pow-a-room-asking-again-supersedes-its-solve \
     {a second proof of work from the same room stops the first one's solve: only the second is answered, and the first is gone} \
@@ -483,3 +483,126 @@ test captcha-pow-a-room-asking-again-supersedes-its-solve \
         }]
         list $iqs $::ch [captcha_answer pw10]
     } -result {pw11 {} {No such challenge (it expired or was answered)}}
+
+# Each digest hashes the whole prefix, the form's `from` field, which the
+# challenger writes (audit 2026-10-30 A1 H1: a 120 KB one held a single
+# 200000-digest slice ten seconds, every account and call frozen meanwhile).
+
+test captcha-pow-a-prefix-longer-than-a-jid-is-not-attempted \
+    {a room's proof of work whose from field is longer than any JID (3071 bytes) is not solved: the host hears the <Challenge> and nothing is sent} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw12 a 1 \
+            room@conference.example.com/[string repeat x 4000]]
+        list [dict get $::ch -id] [captcha_pow_iq 100]
+    } -result {pw12 {}}
+
+test captcha-hashcash-refuses-a-prefix-longer-than-a-jid \
+    {hashcash problem refuses a prefix past 3071 bytes of UTF-8 and accepts one of 3071; solve with such a prefix fails as malformed without hashing} \
+    -body {
+        set ::hcFail {}
+        set t [::tacky::hashcash::solve [string repeat \u00e9 1536] a 1000 \
+            {apply {{s} { set ::hcFail [list done $s] }}} \
+            {apply {{w} { set ::hcFail $w }}}]
+        set deadline [expr {[clock milliseconds] + 2000}]
+        while {$::hcFail eq "" && [clock milliseconds] < $deadline} { captcha_wait 10 }
+        list [::tacky::hashcash::problem a [string repeat x 3071]] \
+            [string match "malformed: the prefix is 3072 bytes*" \
+                [::tacky::hashcash::problem a [string repeat x 3072]]] \
+            [lindex $::hcFail 0]
+    } -result {{} 1 malformed}
+
+test captcha-hashcash-a-slice-hashes-a-bounded-number-of-bytes \
+    {a slice tries 200000 digests (512 in pure Tcl) for a short prefix and fewer as the prefix grows, never hashing more than SliceBytes, never fewer than one} \
+    -body {
+        set budget $::tacky::hashcash::SliceBytes
+        set n [::tacky::hashcash::SliceTries 3071 1]
+        set m [::tacky::hashcash::SliceTries 3071 0]
+        list [::tacky::hashcash::SliceTries 30 1] [::tacky::hashcash::SliceTries 30 0] \
+            [expr {$n < 200000 && $n * 3091 <= [dict get $budget native]}] \
+            [expr {$m < 512 && $m * 3091 <= [dict get $budget tcl]}] \
+            [::tacky::hashcash::SliceTries 100000000 1]
+    } -result {200000 512 1 1 1}
+
+# A room's proof of work is solved for our join to it alone (audit
+# 2026-10-30 A1 M1): a room we are in already, or one only bookmarked, could
+# keep a core busy for as long as it liked.
+
+proc captcha_joined {room} {
+    $::_client muc join -jid $room -nick me
+    $::_client.conn feed [j presence -from $room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation none
+            j status -code 110
+        }
+    }]
+    $::_client.conn clear
+}
+
+test captcha-pow-from-a-room-we-are-in-is-the-hosts \
+    {a room we are in already (no join in flight) that sends a proof of work is not solved for: the host hears the <Challenge>, marked known, and nothing is sent} \
+    {*}$captcha_common \
+    -body {
+        captcha_joined room@conference.example.com
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw13 a]
+        list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
+    } -result {pw13 1 {}}
+
+test captcha-pow-from-a-bookmarked-room-not-joining-is-the-hosts \
+    {a bookmarked room we are not joining is a known asker, but its proof of work is the host's} \
+    {*}$captcha_common \
+    -body {
+        $::_client bookmarks Put {jid book@conference.example.com name Book autojoin 0 nick me password "" extensions ""}
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg book@conference.example.com pw14 a 0 book@conference.example.com/me]
+        list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
+    } -result {pw14 1 {}}
+
+test captcha-pow-leaving-the-room-stops-the-solve \
+    {leaving a room while its proof of work is solved stops the solve: nothing is sent and no <Challenge> follows} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw15 0123456789abcdef]
+        $::_client muc leave -jid room@conference.example.com
+        captcha_wait 100
+        list $::ch [captcha_pow_iq 10] [captcha_answer pw15] [array size ::tacky::hashcash::Solves]
+    } -result {{} {} {No such challenge (it expired or was answered)} 0}
+
+test captcha-pow-a-refused-join-stops-the-solve \
+    {the room refusing the join while its proof of work is solved stops the solve} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw16 0123456789abcdef]
+        $::_client.conn feed [j presence -from room@conference.example.com/me -type error {
+            j error -type auth { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        captcha_wait 100
+        list $::ch [captcha_pow_iq 10] [array size ::tacky::hashcash::Solves]
+    } -result {{} {} 0}
+
+test captcha-pow-refused-holds-the-join-again \
+    {a proof of work the room refuses holds the join again while the host answers the fallback CAPTCHA: the join does not time out at the usual join timeout (audit 2026-10-30 A1 L4)} \
+    {*}$captcha_common \
+    -body {
+        set saved $::tacky_muc::JoinTimeoutMs
+        set ::tacky_muc::JoinTimeoutMs 300
+        try {
+            $::_client muc join -jid room@conference.example.com -nick me
+            $::_client.conn clear
+            $::_client.conn feed [captcha_pow_msg room@conference.example.com pw17 a]
+            set iq [captcha_pow_iq]
+            $::_client.conn feed [j iq -type error -from room@conference.example.com -id [xsearch $iq -get @id] {
+                j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            captcha_wait 700
+            list [dict get $::ch -id] [$::_client muc IsJoining room@conference.example.com]
+        } finally {
+            set ::tacky_muc::JoinTimeoutMs $saved
+        }
+    } -result {pw17 1}

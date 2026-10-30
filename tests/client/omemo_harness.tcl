@@ -230,21 +230,38 @@ snit::type omemo_fake_server {
         return $n
     }
 
-    # Every IQ to a JID at $domain is answered as ejabberd answers one to a
-    # domain that does not resolve: a wait-type remote-server-timeout.
+    # Every IQ to a JID at $domain (or to the bare JID $domain names) is
+    # answered as ejabberd answers one to a domain that does not answer: a
+    # wait-type remote-server-timeout; `unresolved` the same with
+    # remote-server-not-found (a domain that does not resolve); `reachable`
+    # undoes either.
     method unreachable {domain} { lappend Unreachable $domain }
+    method unresolved {domain} { lappend Unresolved $domain }
+    method reachable {domain} {
+        set Unreachable [lsearch -all -inline -not -exact $Unreachable $domain]
+        set Unresolved [lsearch -all -inline -not -exact $Unresolved $domain]
+    }
     variable Unreachable {}
+    variable Unresolved {}
 
     method Reply {s jid} {
         set id [xsearch $s -get @id]
         set type_ [xsearch $s -get @type]
         set from [expr {$jid eq "" ? {} : [list -from $jid]}]
-        if {$jid ne "" && ![catch {jid domain $jid} dom] && $dom in $Unreachable} {
-            return [j iq {*}$from -type error -id $id {
-                j error -type wait {
-                    j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
-                }
-            }]
+        if {$jid ne "" && ![catch {jid domain $jid} dom]} {
+            set cond ""
+            if {$dom in $Unreachable || [jid bare $jid] in $Unreachable} {
+                set cond remote-server-timeout
+            } elseif {$dom in $Unresolved || [jid bare $jid] in $Unresolved} {
+                set cond remote-server-not-found
+            }
+            if {$cond ne ""} {
+                return [j iq {*}$from -type error -id $id {
+                    j error -type [expr {$cond eq "remote-server-timeout" ? "wait" : "cancel"}] {
+                        j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    }
+                }]
+            }
         }
         set items [lindex [xsearch $s pubsub items] 0]
         set publish [lindex [xsearch $s pubsub publish] 0]

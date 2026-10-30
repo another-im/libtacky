@@ -873,7 +873,8 @@ snit::type tacky_register_session {
             if {[dict get $field var] eq "SHA-256"} {
                 set label [dict get $field label]
                 if {$label ne ""} {
-                    set why [::tacky::hashcash::problem $label]
+                    set why [::tacky::hashcash::problem $label \
+                        [expr {$fromValue ne "" ? $fromValue : $options(-host)}]]
                     if {$why ne ""} {
                         $self FireEvent <Error> -message "The server's proof-of-work challenge is $why"
                         return

@@ -185,6 +185,22 @@ snit::type tacky_messagestore {
         uplevel 1 [list $db onecolumn [Sql $sql]]
     }
 
+    # $db eval (or onecolumn, $how) of a statement naming its index (INDEXED
+    # BY, for a count read off the index alone), in the caller's frame; a
+    # store without that index (one an outside tool rebuilt: every open
+    # makes them, storage.tcl SWEEP_INDEX) gets the statement without the
+    # hint and the planner's choice rather than an error that took the whole
+    # chat list with it (audit 2026-10-30 A1 L5).
+    proc Hinted {how db sql args} {
+        set rc [catch {uplevel 1 [list $db $how $sql {*}$args]} out opts]
+        if {$rc != 1 || ![string match "no such index:*" $out]} {
+            return -options $opts $out
+        }
+        jlog warn "messagestore: $out; the statement runs without its index"
+        regsub -all {\mINDEXED BY \w+} $sql {} sql
+        uplevel 1 [list $db $how $sql {*}$args]
+    }
+
     proc Exists {db sql} {
         expr {[llength [uplevel 1 [list $db eval $sql]]] > 0}
     }
@@ -1315,7 +1331,7 @@ snit::type tacky_messagestore {
 
     method unreadTallies {} {
         set tallies {}
-        $db eval {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
+        Hinted eval $db {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
                     COALESCE(SUM(m.mentions_me=1),0) AS mentions
             FROM chat_message m INDEXED BY chat_message_unread
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
@@ -2901,14 +2917,14 @@ snit::type tacky_messagestore {
     # nothing readable for lastMessage, so it is in the chat list all the
     # same (anotherim-js #26).
     method lastUnreadable {chatJid} {
-        One $db {SELECT MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
+        Hinted onecolumn $db {SELECT MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
     }
 
     # chat_jid -> lastUnreadable, for every chat that has such a row, in
     # one pass, over chat_message_unreadable's few rows.
     method lastUnreadables {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
+        Hinted eval $db {SELECT chat_jid, MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND kind='message' AND unreadable != ''
             GROUP BY chat_jid}
     }

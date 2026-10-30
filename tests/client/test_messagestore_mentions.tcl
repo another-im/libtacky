@@ -64,3 +64,20 @@ test messagestore-mention-counts-empty-store {with nothing stored mentionCounts 
     {*}$ms_common -body {
         dict size [store mentionCounts]
     } -result 0
+
+# The statements that name their index (INDEXED BY) on a store that lacks it
+# (an outside tool rebuilt it; every open makes them): the planner's choice
+# and the same answers, not an error that broke the whole chat list (audit
+# 2026-10-30 A1 L5).
+test messagestore-hinted-statements-without-their-index {unreadTallies, lastUnreadable and lastUnreadables answer the same with chat_message_unread and chat_message_unreadable dropped} \
+    {*}$ms_common -body {
+        store store [list [ms_msg timestamp 100 body "juliet, look" mentions_me 1] \
+                          [ms_msg timestamp 200 body "no one"] \
+                          [ms_msg timestamp 300 body "" unreadable crypto]]
+        set with [list [store unreadTallies] [store lastUnreadable room@muc.example.com?join] \
+            [store lastUnreadables]]
+        [ms_store db] eval {DROP INDEX chat_message_unread; DROP INDEX chat_message_unreadable}
+        set without [list [store unreadTallies] [store lastUnreadable room@muc.example.com?join] \
+            [store lastUnreadables]]
+        list [expr {$with eq $without}] $without
+    } -result {1 {{room@muc.example.com?join {unread 2 mentions 1}} 300 {room@muc.example.com?join 300}}}
