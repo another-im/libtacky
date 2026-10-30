@@ -1317,7 +1317,7 @@ snit::type tacky_messagestore {
         set tallies {}
         $db eval {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
                     COALESCE(SUM(m.mentions_me=1),0) AS mentions
-            FROM chat_message m
+            FROM chat_message m INDEXED BY chat_message_unread
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
             WHERE m.account_id=$account AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
               AND m.unreadable='' AND m.notice=''
@@ -2906,9 +2906,24 @@ snit::type tacky_messagestore {
     # chat_jid -> newest message timestamp, most recent chat first; what this
     # device cannot read (lastMessage) moves no chat up.
     method activity {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND kind='message' AND unreadable='' AND notice=''
-            GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
+        # Chat by chat down the primary key, each chat's newest such row read
+        # from its newest end (newestArchived says why): a GROUP BY over the
+        # account read every row of it at each client's start.
+        set out {}
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND unreadable='' AND notice=''
+                    ORDER BY timestamp DESC LIMIT 1) AS ts
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$ts ne ""} { lappend out [list $jid $ts] }
+        }
+        concat {*}[lsort -integer -decreasing -index 1 $out]
     }
 
     # The stanza-id of the newest message at or before $ts that is not

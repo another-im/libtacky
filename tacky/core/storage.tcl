@@ -379,6 +379,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @OWN_UNREAD_INDEX@
     @CONTENT_SQL@
     @EPHEMERAL_INDEX@
+    @SWEEP_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -610,6 +611,34 @@ set ::tacky::core::storage::QUICK_COLUMNS {
 set ::tacky::core::storage::EPHEMERAL_COLUMNS {
     eph_ttl     {INTEGER NOT NULL DEFAULT 0}
     eph_expires {INTEGER NOT NULL DEFAULT 0}
+}
+# The indexes that keep the per-account sweeps and counts off the table's
+# pages (since 1.1.16): what each names is a few rows, or a few bytes a row,
+# where without them every statement below read every row of the account --
+# on an encrypted store each page decrypted and authenticated again, with a
+# 2 MiB page cache in front of a store of hundreds of MB (the 2026-10-30
+# report: "the sync takes long time and took many CPU"). Their readers:
+#   chat_message_attach     messagestore attachWaiting, attachSourcesPending
+#                           (every catch-up's settle, FlushAttachTails)
+#   chat_message_uploading  failStaleUploads (each client's start)
+#   chat_message_no_ids     failStaleP2pOffers (each client's start)
+#   chat_message_unread     unreadTally, unreadTallies (every chat list
+#                           entry): the count read off the index alone,
+#                           which holds its condition's columns too (the
+#                           planner reads a partial index's condition off
+#                           the rows otherwise); each nearly always ''/0
+set ::tacky::core::storage::SWEEP_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_attach
+        ON chat_message (account_id, timestamp) WHERE attach != '';
+    CREATE INDEX IF NOT EXISTS chat_message_uploading
+        ON chat_message (account_id) WHERE server_status = 'uploading';
+    CREATE INDEX IF NOT EXISTS chat_message_no_ids
+        ON chat_message (account_id) WHERE own_id = '' AND server_id = '' AND origin_id = '';
+    CREATE INDEX IF NOT EXISTS chat_message_unread
+        ON chat_message (account_id, chat_jid, timestamp, mentions_me, kind, attached_ts,
+                         call, own_id, retracted, unreadable, notice)
+        WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
+          AND retracted = 0 AND unreadable = '' AND notice = '';
 }
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires
@@ -911,6 +940,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @OWN_UNREAD_INDEX@ $::tacky::core::storage::OWN_UNREAD_INDEX \
     @CONTENT_SQL@ $::tacky::core::storage::CONTENT_SQL \
     @EPHEMERAL_INDEX@ $::tacky::core::storage::EPHEMERAL_INDEX \
+    @SWEEP_INDEX@ $::tacky::core::storage::SWEEP_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -1088,7 +1118,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
-        variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX
+        variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
@@ -1101,6 +1131,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
             $db eval $EPHEMERAL_INDEX
+            $db eval $SWEEP_INDEX
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL
