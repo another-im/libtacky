@@ -2873,13 +2873,23 @@ snit::type tacky_messagestore {
     # timestamp is unique within a chat, so the join picks one row per chat.
     method lastMessages {} {
         set out {}
-        foreach row [Rows $db {SELECT COLS FROM chat_message
-                JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
-                      FROM chat_message WHERE account_id=$account AND kind='message' AND attached_ts=0
-                        AND unreadable='' AND notice=''
-                      GROUP BY chat_jid) tail
-                  ON chat_jid=tail_jid AND timestamp=tail_ts
-                WHERE account_id=$account AND kind='message' AND attached_ts=0 AND unreadable='' AND notice=''
+        # Chat by chat down the primary key, each chat's newest such row
+        # read from its newest end (newestArchived says why): the GROUP BY
+        # over the account read every row of it, page by page decrypted
+        # again on an encrypted store, at every `chatlist get` (0.67 s at
+        # 62,000 messages, three times a catch-up as the host redraws).
+        foreach row [Rows $db {WITH RECURSIVE chats(jid) AS (
+                    SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                    UNION ALL
+                    SELECT (SELECT MIN(chat_jid) FROM chat_message
+                            WHERE account_id=$account AND chat_jid > chats.jid)
+                        FROM chats WHERE chats.jid IS NOT NULL)
+                SELECT COLS FROM chat_message WHERE rowid IN (
+                    SELECT (SELECT rowid FROM chat_message
+                            WHERE account_id=$account AND chat_jid=chats.jid AND kind='message'
+                              AND attached_ts=0 AND unreadable='' AND notice=''
+                            ORDER BY timestamp DESC LIMIT 1)
+                        FROM chats WHERE jid IS NOT NULL)
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
@@ -2891,14 +2901,14 @@ snit::type tacky_messagestore {
     # nothing readable for lastMessage, so it is in the chat list all the
     # same (anotherim-js #26).
     method lastUnreadable {chatJid} {
-        One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
+        One $db {SELECT MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
     }
 
     # chat_jid -> lastUnreadable, for every chat that has such a row, in
-    # one pass.
+    # one pass, over chat_message_unreadable's few rows.
     method lastUnreadables {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
+        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND kind='message' AND unreadable != ''
             GROUP BY chat_jid}
     }

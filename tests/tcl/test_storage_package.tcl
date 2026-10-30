@@ -319,6 +319,7 @@ check "neither left a handle" {[info commands T] eq ""}
 set V3_SQL {DROP TABLE message_revision;
             DROP TABLE chat_unreadable_msg;
             DROP INDEX chat_message_unread;
+            DROP INDEX chat_message_unreadable;
             ALTER TABLE chat_message DROP COLUMN unreadable;
             ALTER TABLE chat_message DROP COLUMN unreadable_run;
             ALTER TABLE chat_message DROP COLUMN omemo_profiles;

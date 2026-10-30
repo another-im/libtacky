@@ -18,6 +18,7 @@ file mkdir $up_dir
 set up_V3 {DROP TABLE message_revision;
            DROP TABLE chat_unreadable_msg;
            DROP INDEX chat_message_unread;
+           DROP INDEX chat_message_unreadable;
            ALTER TABLE chat_message DROP COLUMN unreadable;
            ALTER TABLE chat_message DROP COLUMN unreadable_run;
            ALTER TABLE chat_message DROP COLUMN omemo_profiles;

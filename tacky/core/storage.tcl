@@ -622,6 +622,9 @@ set ::tacky::core::storage::EPHEMERAL_COLUMNS {
 #                           (every catch-up's settle, FlushAttachTails)
 #   chat_message_uploading  failStaleUploads (each client's start)
 #   chat_message_no_ids     failStaleP2pOffers (each client's start)
+#   chat_message_unreadable lastUnreadable, lastUnreadables (every
+#                           `chatlist get`), off the index alone
+#   chat_message_upload_state  pendingUploads (each client's start)
 #   chat_message_unread     unreadTally, unreadTallies (every chat list
 #                           entry): the count read off the index alone,
 #                           which holds its condition's columns too (the
@@ -634,6 +637,10 @@ set ::tacky::core::storage::SWEEP_INDEX {
         ON chat_message (account_id) WHERE server_status = 'uploading';
     CREATE INDEX IF NOT EXISTS chat_message_no_ids
         ON chat_message (account_id) WHERE own_id = '' AND server_id = '' AND origin_id = '';
+    CREATE INDEX IF NOT EXISTS chat_message_unreadable
+        ON chat_message (account_id, chat_jid, timestamp, kind) WHERE unreadable != '';
+    CREATE INDEX IF NOT EXISTS chat_message_upload_state
+        ON chat_message (account_id, timestamp) WHERE server_status IN ('uploading', 'failed');
     CREATE INDEX IF NOT EXISTS chat_message_unread
         ON chat_message (account_id, chat_jid, timestamp, mentions_me, kind, attached_ts,
                          call, own_id, retracted, unreadable, notice)
