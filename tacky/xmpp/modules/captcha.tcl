@@ -334,6 +334,12 @@ snit::type tacky_captcha {
         if {[info exists Pending($id)]} return
         if {![$self MakeRoom $from [dict get $challenge known]]} return
         set Pending($id) [dict merge $challenge [dict create at [clock milliseconds] seq [incr Seq]]]
+        # PowSolved let the join wait the usual time again; the user now
+        # answers the fallback, so it is held as on the challenge's arrival
+        # (audit 2026-10-30 A1 L4).
+        if {[dict get $challenge known]} {
+            catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS}
+        }
         $client emit captcha <Challenge> {*}[dict get $challenge tell]
     }
 

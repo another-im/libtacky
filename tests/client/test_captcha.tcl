@@ -585,3 +585,24 @@ test captcha-pow-a-refused-join-stops-the-solve \
         captcha_wait 100
         list $::ch [captcha_pow_iq 10] [array size ::tacky::hashcash::Solves]
     } -result {{} {} 0}
+
+test captcha-pow-refused-holds-the-join-again \
+    {a proof of work the room refuses holds the join again while the host answers the fallback CAPTCHA: the join does not time out at the usual join timeout (audit 2026-10-30 A1 L4)} \
+    {*}$captcha_common \
+    -body {
+        set saved $::tacky_muc::JoinTimeoutMs
+        set ::tacky_muc::JoinTimeoutMs 300
+        try {
+            $::_client muc join -jid room@conference.example.com -nick me
+            $::_client.conn clear
+            $::_client.conn feed [captcha_pow_msg room@conference.example.com pw17 a]
+            set iq [captcha_pow_iq]
+            $::_client.conn feed [j iq -type error -from room@conference.example.com -id [xsearch $iq -get @id] {
+                j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            captcha_wait 700
+            list [dict get $::ch -id] [$::_client muc IsJoining room@conference.example.com]
+        } finally {
+            set ::tacky_muc::JoinTimeoutMs $saved
+        }
+    } -result {pw17 1}
