@@ -15,7 +15,8 @@
 # a cost inside the stanza timing), and BENCH_MIX=merged has the receipts
 # and <received/> markers sent as AutoReceipt sends them since 2026-10-12,
 # BENCH_HISTORY=N puts N rows of older history in the store first, and
-# BENCH_CALLERS=1 names the callers of every statement slower than 300 us. The figures are
+# BENCH_CALLERS=1 names the callers of every statement slower than 300 us,
+# BENCH_MIX=dump the mix of the 2026-10-30 console dump instead (below). The figures are
 # printed to stderr as `bench: ...` lines; the one test passes whenever the
 # catch-up completes, timing is never asserted (ROBOTS.md).
 #
@@ -32,6 +33,18 @@
 # round a reaction and an OMEMO correction from the peer. Beside it a room
 # (not OMEMO) gets one groupchat message per round from juliet, walked from
 # the room's own archive once the account rejoins.
+#
+# BENCH_MIX=dump mirrors the account archive of the console dump of
+# 2026-10-30 (a desktop back after a day away): per 25 archived stanzas
+# (BENCH_ROUNDS counts these blocks, so 200 is 5,000 stanzas) 7 OMEMO
+# messages of ours from our other device (search5a/Js2, a second libtacky
+# client with an OMEMO device of its own, so they are really encrypted to
+# this device, and keyed besides to BENCH_STALE (10) own devices that
+# published once and never answer, each a key exchange on every message,
+# as in the dump), 3 body-less OMEMO heartbeats of that device to this one,
+# 8 <displayed/> and 2 receipts of ours (search5a/Js, a bare session) for
+# the peers' messages, 2 OMEMO messages from romeo or juliet and 3 plain
+# ones from them; the room gets one line per block.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -196,6 +209,7 @@ namespace eval ::bench::catchup {
         ping juliet@$HOST
         ping $ME
         History $me
+        if {[Dump]} { DumpDevices $me }
         after 1000 {set ::bench::catchup::settle 1}
         vwait ::bench::catchup::settle
         tacky account disable -acc $ME
@@ -211,6 +225,10 @@ namespace eval ::bench::catchup {
         wait_value ::bench::catchup::jsready 1 $TIMEOUT
         js write [j presence]
 
+        if {[Dump]} {
+            FillDump
+            return
+        }
         say "filling: $ROUNDS rounds"
         set t0 [clock milliseconds]
         set sends 0
@@ -240,6 +258,159 @@ namespace eval ::bench::catchup {
         say "filled in [expr {[clock milliseconds] - $t0}] ms"
         js close
         js destroy
+    }
+
+    proc Dump {} { expr {[info exists ::env(BENCH_MIX)] && $::env(BENCH_MIX) eq "dump"} }
+
+    proc settle {ms} {
+        after $ms [list set ::bench::catchup::_settled 1]
+        vwait ::bench::catchup::_settled
+    }
+    proc waitUntil {body {timeout 60000}} {
+        set deadline [expr {[clock milliseconds] + $timeout}]
+        while {![uplevel 1 [list expr $body]]} {
+            if {[clock milliseconds] > $deadline} { error "waitUntil timeout: $body" }
+            settle 50
+        }
+    }
+
+    # Another session of search5a outside tacky's account table, a libtacky
+    # client with a store and an OMEMO device of its own, its device on
+    # both our lists once this returns.
+    proc twin {name resource} {
+        variable HOST
+        set c [tacky_client ::bench::catchup::$name -username search5a \
+            -password [pass search5a] -host $HOST -resource $resource -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $c connect
+        waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
+        waitUntil {[$c omemo listed_device_id] != 0}
+        return $c
+    }
+
+    # The dump's devices, while the account here is still online: BENCH_STALE
+    # own devices that publish and go away for good (their ids stay on our
+    # lists, their bundles on PEP), then our other device, Js2, which has
+    # sessions with this device and the peers before the account signs out:
+    # its first message is the key exchange this device answers live.
+    proc DumpDevices {me} {
+        variable HOST
+        variable ME
+        variable TIMEOUT
+        set n [expr {[info exists ::env(BENCH_STALE)] ? $::env(BENCH_STALE) : 10}]
+        set t0 [clock milliseconds]
+        for {set i 0} {$i < $n} {incr i} {
+            set c [twin stale$i stale$i]
+            # Gone without a word: no retireDevice, as a wiped install.
+            $c destroy
+        }
+        set js2 [twin js2 Js2]
+        set ::bench::catchup::js2 $js2
+        foreach u {romeo juliet} {
+            set ::bench::catchup::prep 0
+            $js2 omemo prepare_chat -jid $u@$HOST \
+                -command {apply {args { set ::bench::catchup::prep 1 }}}
+            wait_value ::bench::catchup::prep 1 $TIMEOUT
+        }
+        set ::bench::catchup::prep 0
+        $js2 omemo prepare_chat -jid $ME \
+            -command {apply {args { set ::bench::catchup::prep 1 }}}
+        wait_value ::bench::catchup::prep 1 $TIMEOUT
+        # The first messages: key exchanges, answered by this device live.
+        set myDev [$me omemo device_id]
+        foreach u {romeo juliet} {
+            $js2 message send -chat $u@$HOST -body "hello from Js2 to $u"
+        }
+        waitUntil {[$js2 omemo Session $ME $myDev v2] ne "" || [$js2 omemo Session $ME $myDev legacy] ne ""}
+        settle 2000
+        set ::bench::catchup::myDev $myDev
+        say "dump devices: $n stale own devices, Js2 device [$js2 omemo device_id], ours $myDev, in [expr {[clock milliseconds] - $t0}] ms"
+    }
+
+    # The dump's mix, BENCH_ROUNDS blocks of 25 archived stanzas.
+    proc FillDump {} {
+        variable HOST
+        variable ME
+        variable ROOM
+        variable ROUNDS
+        variable SENDERS
+        variable TIMEOUT
+        set js2 $::bench::catchup::js2
+        set myDev $::bench::catchup::myDev
+        set p [expr {[$js2 omemo Session $ME $myDev v2] ne "" ? "v2" : "legacy"}]
+        say "filling (dump mix): $ROUNDS blocks of 25, heartbeats under $p"
+        set t0 [clock milliseconds]
+        set k 0
+        for {set i 0} {$i < $ROUNDS} {incr i} {
+            # 2 OMEMO messages from the peers, 3 plain ones.
+            foreach u $SENDERS {
+                [tacky client $u@$HOST] message send -chat $ME -body "$u says $i: [string repeat x [expr {20 + $i % 60}]]"
+            }
+            for {set j 0} {$j < 3} {incr j} {
+                set u [lindex $SENDERS [expr {$j % 2}]]
+                set id plain$i-$j
+                [tacky client $u@$HOST] conn writeImmediate [j message -to $ME -type chat -id $id {
+                    j body -body "a plain line $i.$j from $u"
+                    j request -ns urn:xmpp:receipts
+                    j markable -ns urn:xmpp:chat-markers:0
+                    j origin-id -ns urn:xmpp:sid:0 -id $id
+                }]
+            }
+            # 7 OMEMO messages of ours from Js2.
+            for {set j 0} {$j < 7} {incr j} {
+                set u [lindex $SENDERS [expr {($i + $j) % 2}]]
+                $js2 message send -chat $u@$HOST -body "ours from Js2 $i.$j: [string repeat z [expr {10 + ($i * 7 + $j) % 70}]]"
+            }
+            # 3 heartbeats of Js2 to this device.
+            for {set j 0} {$j < 3} {incr j} {
+                $js2 omemo Heartbeat $ME $myDev $p
+            }
+            [tacky client juliet@$HOST] muc say -jid $ROOM -body "room line $i"
+            if {$i % 4 == 3} {
+                foreach s $SENDERS { ping $s@$HOST }
+                rawPing
+                AnswerDump
+            }
+        }
+        foreach s $SENDERS { ping $s@$HOST }
+        rawPing
+        AnswerDump
+        rawPing
+        foreach u $SENDERS { ping $u@$HOST }
+        say "filled in [expr {[clock milliseconds] - $t0}] ms"
+        js close
+        js destroy
+        $js2 destroy
+    }
+
+    # What search5a/Js sends for the peer messages it saw, the dump's ratio:
+    # per 5 peer messages 8 <displayed/> (some answered twice, as a second
+    # device reading again does) and 2 merged receipts, each with <store/>.
+    proc AnswerDump {} {
+        variable ME
+        set seen $::bench::catchup::seen
+        set ::bench::catchup::seen {}
+        set i 0
+        foreach s $seen {
+            lassign $s from id
+            set to [jid bare $from]
+            # Our own (Js2's messages and heartbeats reach this session too).
+            if {$to eq $ME} continue
+            incr i
+            foreach n [expr {$i % 5 < 3 ? {1 2} : {1}}] {
+                js write [j message -to $to -type chat -id js[clock microseconds]d$n {
+                    j displayed -ns urn:xmpp:chat-markers:0 -id $id
+                    j store -ns urn:xmpp:hints
+                }]
+            }
+            if {$i % 5 < 2} {
+                js write [j message -to $from -type chat -id js[clock microseconds]r {
+                    j received -ns urn:xmpp:receipts -id $id
+                    j received -ns urn:xmpp:chat-markers:0 -id $id
+                    j store -ns urn:xmpp:hints
+                }]
+            }
+        }
     }
 
     # BENCH_HISTORY rows of older history in the account's store, as a
