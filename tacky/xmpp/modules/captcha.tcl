@@ -30,6 +30,18 @@
 #       Forget the challenge (nothing is sent: an unanswered challenge
 #       expires at the challenger).
 #
+# A proof of work (the form's `SHA-256` field, ejabberd's captcha_pow: the
+# label is the hex suffix sha256(<from field><counter>) must end with) from
+# a known asker -- our server, a room we know -- is solved here, in slices of
+# the event loop (hashcash.tcl, shared with register.tcl), and answered with
+# the form's hidden fields and the solution alone (4.2): no <Challenge>, a
+# room's join held meanwhile and completing when the room lets us in. The
+# host hears the <Challenge> as before only when there is no proof of work
+# to solve (an image-only CAPTCHA), the asker is not known, the label is
+# refused (::tacky::hashcash::problem), the solve outlasts POW_DEADLINE_MS,
+# or the challenger refuses the answer; it then answers the other fields
+# (a CAPTCHA beside the proof) or cancels.
+#
 # Who may ask (ROBOTS.md §6). A challenge is taken from our own server, from
 # a room we know (one we are in, joining or have bookmarked) by its bare
 # JID or our own occupant JID in it -- from any other room/nick it is an
@@ -52,8 +64,10 @@
 
 snit::type tacky_captcha {
     variable client
-    # id -> {from J known 0|1 form F at MS seq N}: `at` for expiry, `seq`
-    # (the order of arrival) for which is the oldest.
+    # id -> {from J known 0|1 form F at MS seq N ?solve T tell ARGS?}: `at`
+    # for expiry, `seq` (the order of arrival) for which is the oldest;
+    # `solve` the proof of work's token while it is solved and `tell` the
+    # <Challenge> held meanwhile, for the host should it fail.
     variable Pending -array {}
     variable Seq 0
 
@@ -63,6 +77,9 @@ snit::type tacky_captcha {
     typevariable MAX_PENDING 16
     typevariable MAX_PER_SENDER 4
     typevariable EXPIRE_MS 900000
+    # A proof of work not found by then is the host's (register.tcl's
+    # PowDeadlineMs; well inside a challenger's minutes).
+    typevariable POW_DEADLINE_MS 90000
 
     option -client -readonly yes
 
@@ -80,7 +97,15 @@ snit::type tacky_captcha {
 
     # A challenge belongs to the stream it came on.
     method OnDisconnect {args} {
-        array unset Pending
+        foreach id [array names Pending] { $self Forget $id }
+    }
+
+    # A challenge goes from the table, its proof of work no longer solved.
+    method Forget {id} {
+        if {[dict exists $Pending($id) solve]} {
+            ::tacky::hashcash::cancel [dict get $Pending($id) solve]
+        }
+        unset Pending($id)
     }
 
     # 1 when the message was a challenge (it is claimed, valid or not: a
@@ -145,11 +170,12 @@ snit::type tacky_captcha {
                 jlog warn "captcha from $from: id $id is already another challenger's; ignored"
                 return 1
             }
+            $self Forget $id
         } elseif {![$self MakeRoom $from $known]} {
             jlog warn "captcha from $from: no room for another challenge; ignored"
             return 1
         }
-        set Pending($id) [dict create from $from known $known form $form \
+        set Pending($id) [dict create from $from known $known form [$self HostForm $form] \
             at [clock milliseconds] seq [incr Seq]]
         # A room asking on our join holds the join while the user answers.
         if {$known} { catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS} }
@@ -172,10 +198,106 @@ snit::type tacky_captcha {
 
         set text [string trim [xsearch $stanza body -get body]]
         set about [dict getdef $values from ""]
-        $client emit captcha <Challenge> -id $id -from $from \
-            -about $about -known $known \
-            -text $text -form $form -media $media
+        set tell [list -id $id -from $from -about $about -known $known \
+            -text $text -form [dict get $Pending($id) form] -media $media]
+        if {$known && [$self StartPow $id $form $from $about $tell]} { return 1 }
+        $client emit captcha <Challenge> {*}$tell
         return 1
+    }
+
+    # A proof of work in the form, ours to solve: 1 once its solve has
+    # started (the <Challenge> $tell held for a failure), 0 when the host
+    # is to hear the challenge now (no SHA-256 field, an empty label, a
+    # label refused). The prefix is the form's `from` field, which the
+    # challenger hashes (ejabberd_captcha verify_pow), else the asker.
+    method StartPow {id form from about tell} {
+        set label ""
+        foreach f [dict get $form fields] {
+            if {[dict get $f var] eq "SHA-256"} { set label [dict get $f label] }
+        }
+        if {$label eq ""} { return 0 }
+        set why [::tacky::hashcash::problem $label]
+        if {$why ne ""} {
+            jlog warn "captcha from $from: the proof of work is $why; the host is asked"
+            return 0
+        }
+        set prefix [expr {$about ne "" ? $about : $from}]
+        jlog debug "captcha from $from: solving its proof of work ([string length $label] hex digits)"
+        dict set Pending($id) tell $tell
+        dict set Pending($id) powform $form
+        dict set Pending($id) solve [::tacky::hashcash::solve $prefix $label \
+            $POW_DEADLINE_MS [mymethod PowSolved $id] [mymethod PowFailed $id]]
+        return 1
+    }
+
+    # The solution: the form goes back with its hidden fields (FORM_TYPE,
+    # from, challenge, sid) and SHA-256 filled in, the human answer fields
+    # left out (ejabberd's process_pow_reply reads challenge and SHA-256).
+    # The join waits the usual time for the room again.
+    method PowSolved {id solution} {
+        if {![info exists Pending($id)] || ![dict exists $Pending($id) solve]} return
+        set challenge $Pending($id)
+        dict unset challenge solve
+        unset Pending($id)
+        set form [::tacky::forms::apply [dict get $challenge powform] [list SHA-256 $solution]]
+        dict set form fields [lmap f [dict get $form fields] {
+            if {[dict get $f type] ne "hidden" && [dict get $f var] ne "SHA-256"} continue
+            set f
+        }]
+        set x [::tacky::forms::serialize $form]
+        set from [dict get $challenge from]
+        jlog debug "captcha from $from: proof of work solved; answering"
+        $self ResumeJoin $from
+        $client iq request -type set -to $from \
+            -payload [j captcha -ns $NS { j #as-is $x }] \
+            -command [mymethod OnPowAnswered $id $challenge]
+    }
+
+    method PowFailed {id why} {
+        if {![info exists Pending($id)] || ![dict exists $Pending($id) solve]} return
+        dict unset Pending($id) solve
+        lassign $why kind detail
+        jlog warn "captcha from [dict get $Pending($id) from]: the proof of work failed ($kind $detail); the host is asked"
+        $client emit captcha <Challenge> {*}[dict get $Pending($id) tell]
+    }
+
+    # The form the host answers: with a field for a person beside the proof
+    # of work (ejabberd with captcha_cmd and captcha_pow: ocr beside
+    # SHA-256, both required) the SHA-256 field is left out, as register.tcl
+    # does for `-challenge captcha`, so the typed answer alone is complete
+    # (the server takes the CAPTCHA when SHA-256 has no value); a form with
+    # the proof of work alone is the host's as it came.
+    method HostForm {form} {
+        set vars [lmap f [dict get $form fields] {
+            if {[dict get $f type] in {hidden fixed}} continue
+            dict get $f var
+        }]
+        if {"SHA-256" ni $vars} { return $form }
+        set people [lmap v $vars {
+            if {$v in {SHA-256 captcha-fallback-url}} continue
+            set v
+        }]
+        if {![llength $people]} { return $form }
+        dict set form fields [lmap f [dict get $form fields] {
+            if {[dict get $f var] eq "SHA-256"} continue
+            set f
+        }]
+        return $form
+    }
+
+    # A refused proof of work is the host's after all: the challenge is
+    # pending again (the same id) and <Challenge> is told as it would have
+    # been, unless the table has since filled with others.
+    method OnPowAnswered {id challenge stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} return
+        set from [dict get $challenge from]
+        set err [stanza_error $stanza]
+        jlog warn "captcha from $from: the proof of work was refused ([dict get $err condition]); the host is asked"
+        $self Prune
+        if {[info exists Pending($id)]} return
+        if {![$self MakeRoom $from [dict get $challenge known]]} return
+        set Pending($id) [dict merge $challenge [dict create at [clock milliseconds] seq [incr Seq]]]
+        $client emit captcha <Challenge> {*}[dict get $challenge tell]
     }
 
     # Our own server (or our own account, which only it speaks for), or a
@@ -220,7 +342,7 @@ snit::type tacky_captcha {
     method Prune {} {
         set now [clock milliseconds]
         foreach id [array names Pending] {
-            if {$now - [dict get $Pending($id) at] > $EXPIRE_MS} { unset Pending($id) }
+            if {$now - [dict get $Pending($id) at] > $EXPIRE_MS} { $self Forget $id }
         }
     }
 
@@ -273,7 +395,7 @@ snit::type tacky_captcha {
     # timed again, as for one cancelled.
     method Evict {id} {
         $self ResumeJoin [dict get $Pending($id) from]
-        unset Pending($id)
+        $self Forget $id
     }
 
     method answer {args} {
@@ -282,6 +404,10 @@ snit::type tacky_captcha {
         set id [dict get $args -id]
         $self Prune
         if {![info exists Pending($id)]} {
+            if {$opts(-onerror) ne ""} { {*}$opts(-onerror) "No such challenge (it expired or was answered)" }
+            return
+        }
+        if {[dict exists $Pending($id) solve]} {
             if {$opts(-onerror) ne ""} { {*}$opts(-onerror) "No such challenge (it expired or was answered)" }
             return
         }
@@ -320,7 +446,7 @@ snit::type tacky_captcha {
         set id [dict get $args -id]
         if {[info exists Pending($id)]} {
             $self ResumeJoin [dict get $Pending($id) from]
-            unset Pending($id)
+            $self Forget $id
         }
         return ""
     }
