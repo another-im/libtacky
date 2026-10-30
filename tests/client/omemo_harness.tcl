@@ -441,8 +441,16 @@ snit::type omemo_test_peer {
         if {[dict exists $Sessions [list $jid $dev $p]]} { return [dict get $Sessions [list $jid $dev $p]] }
         if {![dict exists $Bundles [list $jid $dev $p]]} { error "no $p session with and no bundle of $jid/$dev" }
         set b [dict get $Bundles [list $jid $dev $p]]
+        # A pre-key no other test peer has taken from this bundle: two
+        # devices drawing the same one at random (1 in 100) made the second
+        # one's first message unreadable once the first had used it up.
         set pks [dict get $b prekeys]
-        set pk [lindex $pks [expr {int(rand() * [llength $pks])}]]
+        set ident [list [dict get $b identity_key] $p]
+        set taken [dict getdef $::omemo_test_peer_taken $ident {}]
+        set free [lmap k $pks { if {[dict get $k id] in $taken} continue; set k }]
+        if {![llength $free]} { set free $pks }
+        set pk [lindex $free [expr {int(rand() * [llength $free])}]]
+        dict lappend ::omemo_test_peer_taken $ident [dict get $pk id]
         set s [tacky::omemo::ratchet session initiate $Store \
             -identity [::xmpp::client::omemo::raw [dict get $b identity_key]] \
             -signed_prekey [dict create id [dict get $b signed_pre_key_id] \
@@ -569,4 +577,6 @@ snit::type omemo_test_peer {
 }
 
 # A peer device: `omemo_peer romeo@montague.lit 4242`.
+# The pre-key ids test peers took, by bundle (its identity key and profile).
+set ::omemo_test_peer_taken [dict create]
 proc omemo_peer {jid dev} { omemo_test_peer %AUTO% -jid $jid -device $dev }
