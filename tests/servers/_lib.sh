@@ -182,6 +182,8 @@ lib_generate_certs() {
 # Pull the Docker image.
 lib_pull_image() {
   local image="$1"
+  # A local build has nowhere to be pulled from.
+  case $image in localhost/*) return 0 ;; esac
   echo ">>> Pulling image: ${image}"
   "$CTR" pull --quiet "$image"
 }
