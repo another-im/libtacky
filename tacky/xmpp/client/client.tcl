@@ -24,6 +24,7 @@ package require control
 package require tacky::xmpp
 # The redaction of every log and trace (redact.tcl): jlog and tacky_bg use it.
 source [file join [file dirname [info script]] redact.tcl]
+source [file join [file dirname [info script]] prolog.tcl]
 # The keyring (tacky-keyring/README.md): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
@@ -1254,3 +1255,7 @@ snit::type tacky_type {
         [$self client [dict get $args -acc]] $module $method {*}$args
     }
 }
+
+# Every snit type there is now, the modules' and tacky_type, its method
+# prologs cut to the variables each method names (prolog.tcl).
+::tacky::prolog::trim
