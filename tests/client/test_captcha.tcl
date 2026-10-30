@@ -464,8 +464,8 @@ test captcha-pow-cancel-stops-the-solve \
         $::_client.conn feed [captcha_pow_msg example.com pw9 0123456789abcdef 0 example.com]
         $::_client bus publish <Disconnect>
         captcha_wait 100
-        list $::ch [captcha_pow_iq 10]
-    } -result {{} {}}
+        list $::ch [captcha_pow_iq 10] [array size ::tacky::hashcash::Solves]
+    } -result {{} {} 0}
 
 test captcha-pow-a-room-asking-again-supersedes-its-solve \
     {a second proof of work from the same room stops the first one's solve: only the second is answered, and the first is gone} \
@@ -525,3 +525,63 @@ test captcha-hashcash-a-slice-hashes-a-bounded-number-of-bytes \
             [expr {$m < 512 && $m * 3091 <= [dict get $budget tcl]}] \
             [::tacky::hashcash::SliceTries 100000000 1]
     } -result {200000 512 1 1 1}
+
+# A room's proof of work is solved for our join to it alone (audit
+# 2026-10-30 A1 M1): a room we are in already, or one only bookmarked, could
+# keep a core busy for as long as it liked.
+
+proc captcha_joined {room} {
+    $::_client muc join -jid $room -nick me
+    $::_client.conn feed [j presence -from $room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation none
+            j status -code 110
+        }
+    }]
+    $::_client.conn clear
+}
+
+test captcha-pow-from-a-room-we-are-in-is-the-hosts \
+    {a room we are in already (no join in flight) that sends a proof of work is not solved for: the host hears the <Challenge>, marked known, and nothing is sent} \
+    {*}$captcha_common \
+    -body {
+        captcha_joined room@conference.example.com
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw13 a]
+        list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
+    } -result {pw13 1 {}}
+
+test captcha-pow-from-a-bookmarked-room-not-joining-is-the-hosts \
+    {a bookmarked room we are not joining is a known asker, but its proof of work is the host's} \
+    {*}$captcha_common \
+    -body {
+        $::_client bookmarks Put {jid book@conference.example.com name Book autojoin 0 nick me password "" extensions ""}
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg book@conference.example.com pw14 a 0 book@conference.example.com/me]
+        list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
+    } -result {pw14 1 {}}
+
+test captcha-pow-leaving-the-room-stops-the-solve \
+    {leaving a room while its proof of work is solved stops the solve: nothing is sent and no <Challenge> follows} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw15 0123456789abcdef]
+        $::_client muc leave -jid room@conference.example.com
+        captcha_wait 100
+        list $::ch [captcha_pow_iq 10] [captcha_answer pw15] [array size ::tacky::hashcash::Solves]
+    } -result {{} {} {No such challenge (it expired or was answered)} 0}
+
+test captcha-pow-a-refused-join-stops-the-solve \
+    {the room refusing the join while its proof of work is solved stops the solve} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw16 0123456789abcdef]
+        $::_client.conn feed [j presence -from room@conference.example.com/me -type error {
+            j error -type auth { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        captcha_wait 100
+        list $::ch [captcha_pow_iq 10] [array size ::tacky::hashcash::Solves]
+    } -result {{} {} 0}

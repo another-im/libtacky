@@ -32,12 +32,13 @@
 #
 # A proof of work (the form's `SHA-256` field, ejabberd's captcha_pow: the
 # label is the hex suffix sha256(<from field><counter>) must end with) from
-# a known asker -- our server, a room we know -- is solved here, in slices of
+# our server, or a room while our join to it is in flight, is solved here, in slices of
 # the event loop (hashcash.tcl, shared with register.tcl), and answered with
 # the form's hidden fields and the solution alone (4.2): no <Challenge>, a
 # room's join held meanwhile and completing when the room lets us in. The
 # host hears the <Challenge> as before only when there is no proof of work
-# to solve (an image-only CAPTCHA), the asker is not known, the label is
+# to solve (an image-only CAPTCHA), the asker is not known or is a room we
+# are not joining (in already, or bookmarked only), the label or prefix is
 # refused (::tacky::hashcash::problem), the solve outlasts POW_DEADLINE_MS,
 # or the challenger refuses the answer; it then answers the other fields
 # (a CAPTCHA beside the proof) or cancels.
@@ -89,6 +90,34 @@ snit::type tacky_captcha {
         # 5: a client that can be challenged says so.
         $client caps addFeature $NS
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        # A room's proof of work is solved for its join alone: the join's
+        # end, whichever way, stops it.
+        foreach ev {<Joined> <Left> <Error> <Leaving>} {
+            $client bus subscribe $self muc:$ev [mymethod OnJoinEnded]
+        }
+    }
+
+    method OnJoinEnded {args} {
+        set bare [jid norm [jid bare [dict getdef $args -jid ""]]]
+        if {$bare eq ""} return
+        foreach id [$self Held $bare] {
+            if {![dict exists $Pending($id) solve]} continue
+            jlog debug "captcha from [dict get $Pending($id) from]: the join ended; its proof of work is no longer solved"
+            $self Forget $id
+        }
+    }
+
+    # Whose proof of work is solved without asking: our own server's (or
+    # our own account's), and a room's only while our join to it is in
+    # flight. A room we are in already, or have only bookmarked, could have
+    # a core kept busy for as long as it likes (audit 2026-10-30 A1 M1):
+    # its challenge is the host's.
+    method SolvesFor {from} {
+        set bare [jid norm [jid bare $from]]
+        set mine [jid norm [$client cget -jid]]
+        if {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]} { return 1 }
+        if {[catch {$client muc IsJoining $bare} joining]} { return 0 }
+        return $joining
     }
 
     destructor {
@@ -200,7 +229,7 @@ snit::type tacky_captcha {
         set about [dict getdef $values from ""]
         set tell [list -id $id -from $from -about $about -known $known \
             -text $text -form [dict get $Pending($id) form] -media $media]
-        if {$known && [$self StartPow $id $form $from $about $tell]} { return 1 }
+        if {$known && [$self SolvesFor $from] && [$self StartPow $id $form $from $about $tell]} { return 1 }
         $client emit captcha <Challenge> {*}$tell
         return 1
     }
