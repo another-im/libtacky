@@ -912,13 +912,22 @@ snit::type tacky_client {
     # absent from as "our own server answering".
     method ingressAddresses {stanza {fillFrom 1}} {
         if {![dict exists $stanza tag]} { return "" }
-        set stanza [$self ensureTo $stanza]
-        if {$fillFrom} {
-            set stanza [$self ensureFrom $stanza]
+        # ensureTo and ensureFrom, inline: every stanza in, and three times
+        # every archived result (CatchupPage, ParseResultNode), passes here,
+        # and a stanza that has both addresses (nearly every one) is
+        # neither copied nor re-read.
+        set to [expr {[dict exists $stanza attrs to] ? [dict get $stanza attrs to] : ""}]
+        set from [expr {[dict exists $stanza attrs from] ? [dict get $stanza attrs from] : ""}]
+        if {$to eq ""} {
+            set to [jid bare $options(-jid)]
+            dict set stanza attrs to $to
         }
-        foreach addr [xsearch $stanza -get {@from @to}] {
-            if {$addr ne "" && ![jid valid $addr]} { return "" }
+        if {$fillFrom && $from eq ""} {
+            set from [jid bare $options(-jid)]
+            dict set stanza attrs from $from
         }
+        if {$from ne "" && ![jid valid $from]} { return "" }
+        if {$to ne "" && ![jid valid $to]} { return "" }
         return $stanza
     }
 

@@ -312,11 +312,14 @@ check "a keyed transient store is refused" {[catch {tacky_store create T -transi
 check "-passphrase and -rawkey are exclusive" {[catch {tacky_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}
 check "neither left a handle" {[info commands T] eq ""}
 
-# What a v3 file is: this schema without v5's revision table, v4's unreadable columns and table,
+# What a v3 file is: this schema without v5's revision table, v4's unreadable columns and table
+# (and 1.1.16's chat_message_unread, which names them),
 # and without omemo_profiles, which a v3 file only has from a test build that
 # added it in place (the case below that puts it back).
 set V3_SQL {DROP TABLE message_revision;
             DROP TABLE chat_unreadable_msg;
+            DROP INDEX chat_message_unread;
+            DROP INDEX chat_message_unreadable;
             ALTER TABLE chat_message DROP COLUMN unreadable;
             ALTER TABLE chat_message DROP COLUMN unreadable_run;
             ALTER TABLE chat_message DROP COLUMN omemo_profiles;

@@ -712,7 +712,20 @@ proc ParseTimestamp {stamp} {
     # seconds (.123456) and a zone of Z or +hh:mm / -hh:mm (a stamp with no
     # zone is read as UTC, as before). An offset is the local time's
     # distance ahead of UTC, so it is taken off.
-    if {![regexp {^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|([+-])(\d\d):(\d\d))?$} \
+    # The form servers write, UTC with a Z and maybe a fraction, read by
+    # position: the general pattern below is some 11 us of the regexp
+    # engine's time, and every archived result has a stamp.
+    if {[string length $stamp] >= 20 && [string index $stamp end] eq "Z"
+            && [string index $stamp 4] eq "-" && [string index $stamp 7] eq "-"
+            && [string index $stamp 10] eq "T" && [string index $stamp 13] eq ":"
+            && [string index $stamp 16] eq ":"
+            && [string is digit -strict [string range $stamp 0 3][string range $stamp 5 6][string range $stamp 8 9][string range $stamp 11 12][string range $stamp 14 15][string range $stamp 17 18]]
+            && ([string length $stamp] == 20 || ([string index $stamp 19] eq "."
+                && [string is digit -strict [string range $stamp 20 end-1]]))} {
+        set base [string range $stamp 0 18]
+        set frac [string range $stamp 20 end-1]
+        set sign ""
+    } elseif {![regexp {^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|([+-])(\d\d):(\d\d))?$} \
             $stamp -> base frac zone sign oh om]} {
         return ""
     }

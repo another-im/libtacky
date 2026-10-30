@@ -315,6 +315,7 @@ snit::type tacky_messagestore {
             }
             set hadRealOverlap 0
             set prevTs -1
+            set expiring 0
             foreach m $messages {
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m] dupTs status
@@ -339,6 +340,7 @@ snit::type tacky_messagestore {
                 # device came) is not stored at all (EphemeralRow).
                 set m [$self EphemeralRow $jid $m $ts]
                 if {$m eq ""} continue
+                if {[dict get $m eph_expires] != 0} { set expiring 1 }
                 dict with m {
                     $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
                             from_jid, from_resource, body, server_id, own_id, origin_id,
@@ -372,8 +374,10 @@ snit::type tacky_messagestore {
             $self FlushMarks
         }
         if {$options(-client) ne "" && [llength $inserted]} {
+            # -expiring: whether a row stored has a countdown running, the
+            # only rows ephemeral's timer (Arm) has to look again for.
             $options(-client) bus publish messagestore:<Inserted> \
-                -jid $jid -timestamps $inserted
+                -jid $jid -timestamps $inserted -expiring $expiring
         }
         return [dict create confirmed $confirmed inserted $inserted]
     }
@@ -1313,7 +1317,7 @@ snit::type tacky_messagestore {
         set tallies {}
         $db eval {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
                     COALESCE(SUM(m.mentions_me=1),0) AS mentions
-            FROM chat_message m
+            FROM chat_message m INDEXED BY chat_message_unread
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
             WHERE m.account_id=$account AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
               AND m.unreadable='' AND m.notice=''
@@ -2410,6 +2414,24 @@ snit::type tacky_messagestore {
     # --- Point lookups and maintenance (callers: tacky_message and friends) ----
 
     # The stored row at a stamp (any kind), as a plain column dict, or "".
+    # What a subscriber of messagestore:<Inserted> reads off a row it was
+    # told of, without the whole row (rowAt, raw_xml and all): kind, from_jid,
+    # the three ids, attach_to, attached_ts and attachments, as stored; ""
+    # for no row.
+    method rowFacts {chatJid ts} {
+        set ts [Int $ts]
+        set out ""
+        $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, attach_to,
+                attached_ts, attachments FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts} r {
+            set out [dict create kind $r(kind) from_jid $r(from_jid) \
+                server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
+                attach_to $r(attach_to) attached_ts $r(attached_ts) \
+                attachments $r(attachments)]
+        }
+        return $out
+    }
+
     method rowAt {chatJid ts} {
         set ts [Int $ts]
         lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
@@ -2851,13 +2873,23 @@ snit::type tacky_messagestore {
     # timestamp is unique within a chat, so the join picks one row per chat.
     method lastMessages {} {
         set out {}
-        foreach row [Rows $db {SELECT COLS FROM chat_message
-                JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
-                      FROM chat_message WHERE account_id=$account AND kind='message' AND attached_ts=0
-                        AND unreadable='' AND notice=''
-                      GROUP BY chat_jid) tail
-                  ON chat_jid=tail_jid AND timestamp=tail_ts
-                WHERE account_id=$account AND kind='message' AND attached_ts=0 AND unreadable='' AND notice=''
+        # Chat by chat down the primary key, each chat's newest such row
+        # read from its newest end (newestArchived says why): the GROUP BY
+        # over the account read every row of it, page by page decrypted
+        # again on an encrypted store, at every `chatlist get` (0.67 s at
+        # 62,000 messages, three times a catch-up as the host redraws).
+        foreach row [Rows $db {WITH RECURSIVE chats(jid) AS (
+                    SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                    UNION ALL
+                    SELECT (SELECT MIN(chat_jid) FROM chat_message
+                            WHERE account_id=$account AND chat_jid > chats.jid)
+                        FROM chats WHERE chats.jid IS NOT NULL)
+                SELECT COLS FROM chat_message WHERE rowid IN (
+                    SELECT (SELECT rowid FROM chat_message
+                            WHERE account_id=$account AND chat_jid=chats.jid AND kind='message'
+                              AND attached_ts=0 AND unreadable='' AND notice=''
+                            ORDER BY timestamp DESC LIMIT 1)
+                        FROM chats WHERE jid IS NOT NULL)
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
@@ -2869,14 +2901,14 @@ snit::type tacky_messagestore {
     # nothing readable for lastMessage, so it is in the chat list all the
     # same (anotherim-js #26).
     method lastUnreadable {chatJid} {
-        One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
+        One $db {SELECT MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
     }
 
     # chat_jid -> lastUnreadable, for every chat that has such a row, in
-    # one pass.
+    # one pass, over chat_message_unreadable's few rows.
     method lastUnreadables {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
+        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND kind='message' AND unreadable != ''
             GROUP BY chat_jid}
     }
@@ -2884,9 +2916,24 @@ snit::type tacky_messagestore {
     # chat_jid -> newest message timestamp, most recent chat first; what this
     # device cannot read (lastMessage) moves no chat up.
     method activity {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND kind='message' AND unreadable='' AND notice=''
-            GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
+        # Chat by chat down the primary key, each chat's newest such row read
+        # from its newest end (newestArchived says why): a GROUP BY over the
+        # account read every row of it at each client's start.
+        set out {}
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND unreadable='' AND notice=''
+                    ORDER BY timestamp DESC LIMIT 1) AS ts
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$ts ne ""} { lappend out [list $jid $ts] }
+        }
+        concat {*}[lsort -integer -decreasing -index 1 $out]
     }
 
     # The stanza-id of the newest message at or before $ts that is not
@@ -2930,13 +2977,33 @@ snit::type tacky_messagestore {
                     AND chat_jid=$chatJid AND server_id != '')}]
             return [expr {$ts eq "" ? {} : [list $chatJid $ts]}]
         }
-        $db eval {SELECT chat_jid, MAX(ts) FROM (
-                SELECT chat_jid, timestamp AS ts FROM chat_message
-                    WHERE account_id=$account AND kind='message' AND server_id != ''
+        # Chat by chat down the primary key, (account_id, chat_jid,
+        # timestamp): each chat's chat_jid found from the one before it,
+        # and its newest server_id-bearing row read from its newest end,
+        # which is nearly always that row. One GROUP BY over the account's
+        # rows read every row, raw_xml pages and all, once a catch-up
+        # (CatchupAnchor) and again where it settles (68 ms at 300,000 rows).
+        set newest [dict create]
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
                 UNION ALL
-                SELECT chat_jid, timestamp AS ts FROM chat_unreadable_msg
-                    WHERE account_id=$account AND server_id != '')
-            GROUP BY chat_jid}
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND server_id != ''
+                    ORDER BY timestamp DESC LIMIT 1) AS ts
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$ts ne ""} { dict set newest $jid $ts }
+        }
+        $db eval {SELECT chat_jid, MAX(timestamp) AS ts FROM chat_unreadable_msg
+                WHERE account_id=$account AND server_id != '' GROUP BY chat_jid} {
+            if {![dict exists $newest $chat_jid] || $ts > [dict get $newest $chat_jid]} {
+                dict set newest $chat_jid $ts
+            }
+        }
+        lsort -stride 2 -index 0 $newest
     }
 
     # Distinct senders stored for a chat.
@@ -2958,13 +3025,25 @@ snit::type tacky_messagestore {
                 ORDER BY timestamp ASC LIMIT 1}]
         }
         if {$mode eq "after" && $ts ne ""} {
-            return [One $db {SELECT server_id FROM (
-                SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
+            # Each table from its newest end at or under $ts, the newer of
+            # the two (a UNION ALL under one ORDER BY sorted the whole chat).
+            set best ""
+            set bestTs ""
+            $db eval {SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
-                UNION ALL
-                SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
-                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts)
-                ORDER BY timestamp DESC LIMIT 1}]
+                    ORDER BY timestamp DESC LIMIT 1} {
+                set best $server_id
+                set bestTs $timestamp
+            }
+            $db eval {SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts
+                    ORDER BY timestamp DESC LIMIT 1} {
+                if {$bestTs eq "" || $timestamp > $bestTs} {
+                    set best $server_id
+                    set bestTs $timestamp
+                }
+            }
+            return $best
         }
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }

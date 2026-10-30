@@ -744,8 +744,14 @@ namespace eval ::xmpp::client::omemo {
         return [j key {*}$opts]
     }
 
-    # An <encrypted/> node as a dict; Unwrap checks what it says.
-    proc encFromNode {node} {
+    # An <encrypted/> node as a dict; Unwrap checks what it says. With
+    # $only, a device id, its `keys` are only the <key/>s addressed to that
+    # device: what a reader of its own keys needs (OurKey), without decoding
+    # the rest -- a message of our other device carries one for every
+    # device of ours and of the peer's, key exchanges to devices that never
+    # answer among them (the dump of 2026-10-30: some 22 a message), and
+    # what is not ours is never read.
+    proc encFromNode {node {only ""}} {
         set p [profileOf $node]
         if {$p eq ""} { error "not an OMEMO element" }
         set header [lindex [xsearch $node header] 0]
@@ -754,10 +760,16 @@ namespace eval ::xmpp::client::omemo {
         if {[prof $p byJid]} {
             foreach group [xsearch $header keys] {
                 set to [xsearch $group -get @jid]
-                foreach k [xsearch $group key] { lappend keys [keyFromNode $k $to] }
+                foreach k [xsearch $group key] {
+                    if {$only ne "" && [deviceId [dict getdef [dict getdef $k attrs {}] rid ""]] ne $only} continue
+                    lappend keys [keyFromNode $k $to]
+                }
             }
         } else {
-            foreach k [xsearch $header key] { lappend keys [keyFromNode $k ""] }
+            foreach k [xsearch $header key] {
+                if {$only ne "" && [deviceId [dict getdef [dict getdef $k attrs {}] rid ""]] ne $only} continue
+                lappend keys [keyFromNode $k ""]
+            }
         }
         set iv ""
         set ivNode [lindex [xsearch $header iv] 0]
@@ -1163,6 +1175,11 @@ snit::type tacky_omemo {
     #   serial       tells one member-list request from the next
     #   shown        the OmemoRoomStatus last emitted
     variable Rooms {}
+    # While message.tcl files an archive page (its PageMemo): room JID ->
+    # IsRoom's answer for PmRoom, once a page rather than once a result
+    # (PmRoom asks for every 1:1 message from a full JID, a bookmark read
+    # and a module_state read each); "" outside a page.
+    variable RoomMemoOf ""
     # {room occupantId} -> real bare JID, as the room's presences paired them:
     # how an archived message is attributed (RoomSender). A cache of the
     # store's occ/ rows.
@@ -4153,12 +4170,12 @@ snit::type tacky_omemo {
         set legacy [lindex [dict getdef $byProfile legacy {}] 0]
         if {$v2 eq ""} { return $legacy }
         if {$legacy eq ""} { return $v2 }
-        if {[catch {encFromNode $v2} enc]
+        if {[catch {encFromNode $v2 $Device} enc]
                 || ![string is integer -strict [dict get $enc sender_device]]
                 || [$self KeyedForUs $enc]} {
             return $v2
         }
-        if {![catch {encFromNode $legacy} enc] && [$self KeyedForUs $enc]} {
+        if {![catch {encFromNode $legacy $Device} enc] && [$self KeyedForUs $enc]} {
             return $legacy
         }
         return $v2
@@ -4345,7 +4362,7 @@ snit::type tacky_omemo {
         set from [xsearch $stanza -get @from]
         if {$from eq "" || ![jid valid $from] || [jid resource $from] eq ""} { return "" }
         set room [roomOf [jid bare $from]]
-        if {$room eq "" || $room eq $accountJid || ![$self IsRoom $room]} { return "" }
+        if {$room eq "" || $room eq $accountJid || ![$self PmRoomIs $room]} { return "" }
         return $room
     }
 
@@ -4454,7 +4471,7 @@ snit::type tacky_omemo {
             set r [expr {$hasPayload ? [Failed not_for_us "" $p $dev] : [Result keytransport "" "" $p $dev]}]
             return [dict replace $r status not_for_us]
         }
-        if {[catch {$self Unwrap $peerJid [encFromNode $encNode] $when $relayed} d opts]} {
+        if {[catch {$self Unwrap $peerJid [encFromNode $encNode $Device] $when $relayed} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -4822,7 +4839,7 @@ snit::type tacky_omemo {
             return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]]
         }
         set group [expr {[xsearch $msgNode -get @type] eq "groupchat"}]
-        set d [$self Peek $accountJid [encFromNode $encNode]]
+        set d [$self Peek $accountJid [encFromNode $encNode $Device]]
         set r [$self Outcome $d $p [expr {[llength [xsearch $encNode payload]] > 0}] \
             $accountJid [$self ExpectedTo $msgNode $accountJid] $group]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
@@ -4917,6 +4934,20 @@ snit::type tacky_omemo {
     # Whether $jid names a room: a room chat (?join), a room this connection
     # is in or joining, a bookmarked one, or one whose eligibility we
     # remember. A test's client may have no muc or bookmarks.
+    method RoomMemo {on} {
+        set RoomMemoOf [expr {$on ? [dict create {} 0] : ""}]
+    }
+
+    # IsRoom for PmRoom, memoized while a page is filed.
+    method PmRoomIs {jid} {
+        if {$RoomMemoOf ne "" && [dict exists $RoomMemoOf $jid]} {
+            return [dict get $RoomMemoOf $jid]
+        }
+        set is [$self IsRoom $jid]
+        if {$RoomMemoOf ne ""} { dict set RoomMemoOf $jid $is }
+        return $is
+    }
+
     method IsRoom {jid} {
         if {[string match {*\?join} $jid]} { return 1 }
         set room [roomOf $jid]

@@ -123,12 +123,17 @@ proc ::tacky::xmpp::session::console::Line {S dir xml bytes} {
 proc ::tacky::xmpp::session::console::Record {S dir node {bytes ""}} {
     if {![Tapping $S]} return
     set whole [Write $node]
+    set raw ""
     if {$dir eq "in" || $bytes eq ""} {
-        set bytes [string length [encoding convertto utf-8 $whole]]
+        set raw [encoding convertto utf-8 $whole]
+        set bytes [string length $raw]
     }
     set xml $whole
-    if {[NeedsRedaction $node]} { set xml [Write [Redact $node]] }
-    Line $S $dir [Truncated $xml $bytes] $bytes
+    if {[MayNeedRedaction $whole] && [NeedsRedaction $node]} {
+        set xml [Write [Redact $node]]
+        set raw ""
+    }
+    Line $S $dir [Truncated $xml $bytes $raw] $bytes
 }
 
 # A stream header, ours (ATTRS, as tacky::core::stream open took them) or the
@@ -187,9 +192,11 @@ proc ::tacky::xmpp::session::console::Write {node} {
 
 # `xml` cut to MAX_XML bytes at a character boundary, with a marker naming
 # the whole size.
-proc ::tacky::xmpp::session::console::Truncated {xml bytes} {
+proc ::tacky::xmpp::session::console::Truncated {xml bytes {raw ""}} {
     variable MAX_XML
-    set raw [encoding convertto utf-8 $xml]
+    # At most four bytes a character: short text is short enough unread.
+    if {[string length $xml] * 4 <= $MAX_XML} { return $xml }
+    if {$raw eq ""} { set raw [encoding convertto utf-8 $xml] }
     if {[string length $raw] <= $MAX_XML} { return $xml }
     set cut $MAX_XML
     while {$cut > 0 && ([scan [string index $raw $cut] %c] & 0xC0) == 0x80} { incr cut -1 }
@@ -266,6 +273,26 @@ proc ::tacky::xmpp::session::console::Rule {node} {
         }
     if {$name in {password secret handshake}} { return text }
     return keep
+}
+
+# Whether the element's text $xml (Write's) could hold anything Rule
+# redacts: a namespace Rule looks at (the writer declares each where it
+# starts) or an element it takes by name anywhere. False is final; true
+# means NeedsRedaction walks the tree to see. Nearly no stanza a session
+# reads has any, and the walk over a 7 KB OMEMO message is 24 us.
+proc ::tacky::xmpp::session::console::MayNeedRedaction {xml} {
+    variable NS_SASL
+    variable NS_SASL2
+    variable NS_SCRAM_UPGRADE
+    variable NS_FAST
+    variable NS_SM
+    variable NS_DATA
+    variable NS_UPLOAD
+    foreach needle [list $NS_SASL $NS_SASL2 $NS_SCRAM_UPGRADE $NS_FAST $NS_SM $NS_DATA \
+            $NS_UPLOAD <password <secret <handshake] {
+        if {[string first $needle $xml] >= 0} { return 1 }
+    }
+    return 0
 }
 
 proc ::tacky::xmpp::session::console::NeedsRedaction {node} {

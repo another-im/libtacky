@@ -75,6 +75,11 @@ snit::type tacky_schedule {
     # {chat oid} -> 1 while a <replace/> of this device's (PutChange) is
     # unanswered: a list read meanwhile shows the item as it was.
     variable PutPending {}
+    # Whether the account has a row in scheduled_message: 1, 0, or "" not
+    # known (read on demand). Put sets it, Delete forgets it; Released asks
+    # it first, so the archive's results (a catch-up reads hundreds a page)
+    # skip the per-id reads when nothing is scheduled.
+    variable HasRows ""
 
     constructor args {
         $self configurelist $args
@@ -407,6 +412,17 @@ snit::type tacky_schedule {
         $db eval {INSERT OR REPLACE INTO scheduled_message(account_id, chat_jid, origin_id,
                     at_us, state, silent, msg, stanza, created, changed)
                   VALUES ($acc, $chatJid, $oid, $at, $state, $silent, $row, $stanza, $now, $now)}
+        set HasRows 1
+    }
+
+    # HasRows, read from the store when not known.
+    method AnyRows {} {
+        if {$HasRows eq ""} {
+            set db [$self Db]; set acc [$self Acc]
+            set HasRows [expr {[llength [$db eval {SELECT 1 FROM scheduled_message
+                WHERE account_id = $acc LIMIT 1}]] > 0}]
+        }
+        return $HasRows
     }
 
     # A row as a dict of its columns, or "".
@@ -446,6 +462,7 @@ snit::type tacky_schedule {
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
         $db eval {DELETE FROM scheduled_message WHERE account_id = $acc
                   AND chat_jid = $chatJid AND origin_id = $oid}
+        set HasRows ""
     }
 
     method Fail {chatJid oid reason {text ""}} {
@@ -944,6 +961,7 @@ snit::type tacky_schedule {
     # The scheduled row a copy of ours names by its origin-id (or id),
     # moved into the history: the message dict Classify stores, or "".
     method Released {chatJid msgNode ts serverId ownId originId} {
+        if {![$self AnyRows]} { return "" }
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
         set hit ""
         foreach id [list $originId $ownId] {
