@@ -221,6 +221,13 @@ snit::type tacky_captcha {
             jlog warn "captcha from $from: the proof of work is $why; the host is asked"
             return 0
         }
+        # One solve per asker: a room that asks again supersedes its
+        # earlier challenge (the newest is the live one, as in MakeRoom),
+        # so a room cannot keep several solves turning at once.
+        set bare [jid norm [jid bare $from]]
+        foreach other [$self Held $bare] {
+            if {$other ne $id && [dict exists $Pending($other) solve]} { $self Forget $other }
+        }
         set prefix [expr {$about ne "" ? $about : $from}]
         jlog debug "captcha from $from: solving its proof of work ([string length $label] hex digits)"
         dict set Pending($id) tell $tell

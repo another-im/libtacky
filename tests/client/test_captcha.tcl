@@ -466,3 +466,20 @@ test captcha-pow-cancel-stops-the-solve \
         captcha_wait 100
         list $::ch [captcha_pow_iq 10]
     } -result {{} {}}
+
+test captcha-pow-a-room-asking-again-supersedes-its-solve \
+    {a second proof of work from the same room stops the first one's solve: only the second is answered, and the first is gone} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw10 0123456789abcdef]
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw11 c]
+        set iq [captcha_pow_iq]
+        captcha_wait 100
+        set iqs [lmap s [$::_client.conn get_written] {
+            if {[xsearch $s captcha -ns urn:xmpp:captcha -get node] eq ""} continue
+            dict get [captcha_pow_fields $s] challenge
+        }]
+        list $iqs $::ch [captcha_answer pw10]
+    } -result {pw11 {} {No such challenge (it expired or was answered)}}
