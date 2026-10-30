@@ -8856,13 +8856,16 @@ snit::type tacky_message {
         set chatJid [dict get $args -jid]
         set patches [$messagestore hasPendingPatches $chatJid]
         foreach ts [dict get $args -timestamps] {
-            set row [$messagestore rowAt $chatJid $ts]
+            set row [$messagestore rowFacts $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue
             set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            # A caption: FoldCaption reads the whole row, as it was stored.
+            set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
+            if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
             if {$patches} {
                 $self ApplyPendingPatches $chatJid $ts $ids
             }
-            if {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0} {
+            if {$caption} {
                 $self FoldCaption $chatJid $row 0
             } elseif {[llength [dict get $row attachments]] > 0} {
                 foreach cap [$messagestore looseCaptions $chatJid $ids] {

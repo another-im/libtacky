@@ -494,6 +494,9 @@ snit::type tacky_ephemeral {
     # Arm the sweep for the soonest end, unless it is armed for that or
     # sooner already.
     method Arm {args} {
+        # Rows stored with no countdown running leave the next end where it
+        # was (messagestore store's -expiring): no read for them.
+        if {[dict exists $args -expiring] && ![dict get $args -expiring]} return
         set next [$client message messagestore ephemeralNext]
         if {$next eq ""} return
         if {$Timer ne "" && $TimerAt != 0 && $TimerAt <= $next} return

@@ -315,6 +315,7 @@ snit::type tacky_messagestore {
             }
             set hadRealOverlap 0
             set prevTs -1
+            set expiring 0
             foreach m $messages {
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m] dupTs status
@@ -339,6 +340,7 @@ snit::type tacky_messagestore {
                 # device came) is not stored at all (EphemeralRow).
                 set m [$self EphemeralRow $jid $m $ts]
                 if {$m eq ""} continue
+                if {[dict get $m eph_expires] != 0} { set expiring 1 }
                 dict with m {
                     $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
                             from_jid, from_resource, body, server_id, own_id, origin_id,
@@ -372,8 +374,10 @@ snit::type tacky_messagestore {
             $self FlushMarks
         }
         if {$options(-client) ne "" && [llength $inserted]} {
+            # -expiring: whether a row stored has a countdown running, the
+            # only rows ephemeral's timer (Arm) has to look again for.
             $options(-client) bus publish messagestore:<Inserted> \
-                -jid $jid -timestamps $inserted
+                -jid $jid -timestamps $inserted -expiring $expiring
         }
         return [dict create confirmed $confirmed inserted $inserted]
     }
@@ -2410,6 +2414,24 @@ snit::type tacky_messagestore {
     # --- Point lookups and maintenance (callers: tacky_message and friends) ----
 
     # The stored row at a stamp (any kind), as a plain column dict, or "".
+    # What a subscriber of messagestore:<Inserted> reads off a row it was
+    # told of, without the whole row (rowAt, raw_xml and all): kind, from_jid,
+    # the three ids, attach_to, attached_ts and attachments, as stored; ""
+    # for no row.
+    method rowFacts {chatJid ts} {
+        set ts [Int $ts]
+        set out ""
+        $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, attach_to,
+                attached_ts, attachments FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts} r {
+            set out [dict create kind $r(kind) from_jid $r(from_jid) \
+                server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
+                attach_to $r(attach_to) attached_ts $r(attached_ts) \
+                attachments $r(attachments)]
+        }
+        return $out
+    }
+
     method rowAt {chatJid ts} {
         set ts [Int $ts]
         lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
