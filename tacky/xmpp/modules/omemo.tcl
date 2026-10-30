@@ -253,6 +253,16 @@ namespace eval ::xmpp::client::omemo {
     # days leaves our lists (PruneIdleOwn): a reinstalled app's old device
     # keeps its bundle on the server, and nothing else catches it.
     variable OWN_IDLE_DAYS 30
+    # Another device of ours that has left our key exchange unanswered this
+    # many days, and was not heard from since it began, gets no more keys
+    # until it is heard from (OwnKexSilent): XEP-0384 repeats the exchange
+    # "until a response by the recipient confirms" it, and a dead install
+    # never confirms, so every message we write carried its X3DH header for
+    # good (2026-10-30: a dozen dead own devices, a kex each on every
+    # message, ~5 KB a message, for weeks). It stays on our lists, and a
+    # session already answered is never affected: only an exchange that was
+    # never completed.
+    variable OWN_KEX_SILENT_DAYS 7
     # last_active moves only by this much: it is a "last used" time, and a
     # chat must not rewrite the device's row with every message.
     variable ACTIVE_STEP 3600
@@ -1012,7 +1022,15 @@ snit::type tacky_omemo {
     # During an archive query the side effects of decrypts are held until
     # mam:<QueryEnd>, so a page of old pre-key messages makes one republish,
     # and one heal or heartbeat per device and profile, not one per message.
+    # During the account's catch-up walk (message <CatchupStarted> to
+    # <CatchupDone> for the account archive, -jid "") they are held until the
+    # walk settles, not each page's end: XEP-0384 postpones what a key
+    # exchange read during a catch-up does "until after the catch-up is
+    # completed", and a heartbeat per 250-result page went to the archive and
+    # back to every device's next catch-up (2026-10-30, four in five seconds
+    # to our own account). AccountWalk is 1 while that walk runs.
     variable mamHadOmemo 0
+    variable AccountWalk 0
     variable PostponedRepublish 0
     variable PostponedHeals
     variable PostponedBeats
@@ -1022,15 +1040,7 @@ snit::type tacky_omemo {
     variable SpkForgetToken ""
     # Whether there is a ratchet behind us at all; see the constructor.
     variable HaveExtension 1
-    # During the account's catch-up walk (message <CatchupStarted> to
-    # <CatchupDone> for the account archive, -jid "") they are held until the
-    # walk settles, not each page's end: XEP-0384 postpones what a key
-    # exchange read during a catch-up does "until after the catch-up is
-    # completed", and a heartbeat per 250-result page went to the archive and
-    # back to every device's next catch-up (2026-10-30, four in five seconds
-    # to our own account). AccountWalk is 1 while that walk runs.
     # Counted up at each connection's end (<Disconnect>, or a fresh <Ready>
-    variable AccountWalk 0
     # without one) and passed to every request's -command, so that a reply
     # that arrives after the next connection is up (the IQ layer keeps a
     # request across a drop) is dropped (Stale) rather than taken as the new
@@ -1099,6 +1109,10 @@ snit::type tacky_omemo {
     variable PeerGone {}
     # device -> the lists PruneIdleOwn took it off this connection.
     variable OwnIdle {}
+    # {device profile} -> when our key exchange to that device of ours was
+    # first seen unanswered (Wrap; OwnKexSilent), stored as OWN_MODULE
+    # kex_open; "-" until read.
+    variable OwnKexOpen -
     # How long this device was away before this connection (NoteWatching), -1
     # when unknown.
     variable AwayFor -1
@@ -1171,6 +1185,8 @@ snit::type tacky_omemo {
         $client bus subscribe $self <Disconnect>   [mymethod OnDisconnect]
         $client bus subscribe $self <RolledBack>   [mymethod OnRolledBack]
         $client bus subscribe $self mam:<QueryEnd> [mymethod OnMamQueryEnd]
+        $client bus subscribe $self message:<CatchupStarted> [mymethod OnCatchupStarted]
+        $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
         $client bus subscribe $self muc:<Joining>   [mymethod OnMucJoining]
         $client bus subscribe $self muc:<Joined>    [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>      [mymethod OnMucLeft]
@@ -1185,8 +1201,6 @@ snit::type tacky_omemo {
             $client muc AddPersonField keys [mymethod PersonKeys]
         }
         # The chats' choices and the trust decisions, synced with our other
-        $client bus subscribe $self message:<CatchupStarted> [mymethod OnCatchupStarted]
-        $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
         # devices; read only when signed by a device of ours the user
         # verified, since one OMEMO encrypts to under blind trust may be the
         # server's. A stub client of a test may have no pte_seal.
@@ -1622,20 +1636,6 @@ snit::type tacky_omemo {
         return 1
     }
 
-    method OnMamQueryEnd {args} {
-        if {!$mamHadOmemo} return
-        set mamHadOmemo 0
-        if {$PostponedRepublish} {
-            set PostponedRepublish 0
-            foreach p $::xmpp::client::omemo::PROFILES { $self PublishBundle $p }
-        }
-        set heals $PostponedHeals
-        set PostponedHeals [dict create]
-        foreach key [dict keys $heals] {
-            lassign $key jid dev p
-            $self Heal $jid $dev $p
-        }
-        set beats $PostponedBeats
     method OnCatchupStarted {args} {
         if {[dict getdef $args -jid ""] eq ""} { set AccountWalk 1 }
     }
@@ -1652,12 +1652,26 @@ snit::type tacky_omemo {
         $self FlushPostponed
     }
 
-        set PostponedBeats [dict create]
+    method OnMamQueryEnd {args} {
         if {$AccountWalk} return
         $self FlushPostponed
     }
 
     method FlushPostponed {} {
+        if {!$mamHadOmemo} return
+        set mamHadOmemo 0
+        if {$PostponedRepublish} {
+            set PostponedRepublish 0
+            foreach p $::xmpp::client::omemo::PROFILES { $self PublishBundle $p }
+        }
+        set heals $PostponedHeals
+        set PostponedHeals [dict create]
+        foreach key [dict keys $heals] {
+            lassign $key jid dev p
+            $self Heal $jid $dev $p
+        }
+        set beats $PostponedBeats
+        set PostponedBeats [dict create]
         foreach key [dict keys $beats] {
             lassign $key jid dev p
             $self Heartbeat $jid $dev $p
@@ -2476,6 +2490,57 @@ snit::type tacky_omemo {
         }
     }
 
+    # Our other device $dev was just written a key under $p, as a key
+    # exchange ($kex 1) or in a session it has answered ($kex 0): when an
+    # exchange was first seen open is kept (OwnKexOpen) until one is answered.
+    method NoteOwnKex {dev p kex} {
+        set open [$self OwnKexOpenRead]
+        set key [list $dev $p]
+        if {$kex == [dict exists $open $key]} return
+        if {$kex} {
+            dict set open $key [clock seconds]
+        } else {
+            dict unset open $key
+        }
+        # Only devices still on our lists are kept, or the row would grow
+        # with every reinstall.
+        set OwnKexOpen [dict filter $open script {k at} {
+            expr {[lindex $k 0] in [dict getdef $Lists [list $accountJid [lindex $k 1]] {}]}
+        }]
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE kex_open $OwnKexOpen}
+    }
+
+    method OwnKexOpenRead {} {
+        if {$OwnKexOpen ne "-"} { return $OwnKexOpen }
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE kex_open} v]
+                || [catch {dict size $v}]} {
+            set v {}
+        }
+        set OwnKexOpen [dict filter $v script {k at} {
+            expr {[llength $k] == 2 && [string is wide -strict $at]}
+        }]
+        return $OwnKexOpen
+    }
+
+    # Whether our device $dev is left out of a send under $p: our key
+    # exchange to it has been open OWN_KEX_SILENT_DAYS, and nothing of it has
+    # read here since it opened (its row's last_active). It is back in once
+    # it is heard from: a message of its own, or its answer to the exchange.
+    method OwnKexSilent {dev p} {
+        set open [$self OwnKexOpenRead]
+        set key [list $dev $p]
+        if {![dict exists $open $key]} { return 0 }
+        set since [dict get $open $key]
+        if {[clock seconds] - $since < $::xmpp::client::omemo::OWN_KEX_SILENT_DAYS * 86400} {
+            return 0
+        }
+        set row [$self Row $accountJid $dev]
+        if {$row ne "" && [dict get $row last_active] >= $since} { return 0 }
+        jlog debug "OMEMO our device $dev ($p): its key exchange open since\
+            [clock format $since -format %Y-%m-%d -gmt 1], nothing heard; no key for it"
+        return 1
+    }
+
     # Our other devices on our $p list that went OWN_IDLE_DAYS without a sign
     # of life leave it: a reinstall leaves its old device listed with its
     # bundle, nothing else removes it, and every peer encrypts to it. A sign
@@ -2986,6 +3051,7 @@ snit::type tacky_omemo {
                     continue
                 }
                 if {![$self Usable $jid $dev $verified]} continue
+                if {$jid eq $accountJid && [$self OwnKexSilent $dev $p]} continue
                 set sess [$self Session $jid $dev $p]
                 set slot [list $jid $dev $p]
                 if {$sess eq ""} {
@@ -3094,6 +3160,9 @@ snit::type tacky_omemo {
             if {$q ne $p} continue
             set w [tacky::omemo::ratchet session encrypt_key $sess $Keys $material]
             dict set Answered [list $jid $dev $p] 1
+            if {$jid eq $accountJid && $dev != $Device} {
+                $self NoteOwnKex $dev $p [dict get $w prekey]
+            }
             lappend keys [dict create device $dev kex [dict get $w prekey] \
                 jid [expr {[prof $p byJid] ? $jid : ""}] data [dict get $w bytes]]
             lappend saves [list session $jid $dev $p]
