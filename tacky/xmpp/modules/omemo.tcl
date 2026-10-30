@@ -311,18 +311,22 @@ namespace eval ::xmpp::client::omemo {
     variable LIST_RETRIES 5
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
-    # "host-unknown" for a gateway domain that is gone) mark the domain
-    # unreachable for DOMAIN_DOWN_MS: no list of a JID there is asked for, and
-    # no retry runs, until then (DomainDown). remote-server-not-found marks
-    # it at once; remote-server-timeout, which is also the IQ layer's own
-    # answer to a request nobody answered (iq.tcl OnTimeout, a slow server),
-    # only from a second JID of the domain, so one peer's timeouts keep their
-    # retries (LIST_RETRIES). 2026-10-30:
-    # six contacts of a dead gateway domain, both lists each, asked for
-    # again and again (each retry, each send) while the server could only
-    # say the domain is unknown.
+    # "host-unknown" for a gateway domain that is gone) vote the domain
+    # unreachable (DownVote); two votes, from at least two of its JIDs, mark
+    # it for DOMAIN_DOWN_MS: no list of a JID there is asked for, and no
+    # retry runs, until then (DomainDown). 2026-10-30: six contacts of a dead
+    # gateway domain, both lists each, asked for again and again (each
+    # retry, each send) while the server could only say the domain is
+    # unknown. What one passing s2s or DNS failure must not do (audit
+    # 2026-10-30 A1 M2): the failures within DOMAIN_VOTE_BURST_MS of a vote's
+    # first are that vote (a connect asks for every list there at once, and
+    # they fail together), remote-server-not-found votes like a timeout
+    # rather than marking alone, votes go after DOMAIN_DOWN_MS, any other
+    # answer from the domain clears its votes and its mark, and our own
+    # account's domain is never voted on.
     variable DOMAIN_DOWN_ERRORS {remote-server-not-found remote-server-timeout}
     variable DOMAIN_DOWN_MS 600000
+    variable DOMAIN_VOTE_BURST_MS 3000
     # Our own list is asked for again the same way for as long as the
     # connection lasts, the delay doubling up to this: until it is read this
     # device is on no list under that profile.
@@ -1748,10 +1752,52 @@ snit::type tacky_omemo {
     # within DOMAIN_DOWN_MS; never for our own account.
     method DomainDown {jid} {
         if {$jid eq $accountJid || [catch {jid domain $jid} domain]} { return 0 }
+        if {[$self OwnDomain $domain]} { return 0 }
         if {![dict exists $DownDomains $domain]} { return 0 }
         if {[dict get $DownDomains $domain] > [clock milliseconds]} { return 1 }
         dict unset DownDomains $domain
         return 0
+    }
+
+    # Whether $domain is our own account's (never voted down: what fails
+    # there is our server or our connection, not a peer's domain).
+    method OwnDomain {domain} {
+        expr {![catch {jid domain $accountJid} own] && [jid norm $domain] eq [jid norm $own]}
+    }
+
+    # A list fetch of $jid at $domain failed with a DOMAIN_DOWN_ERRORS
+    # condition: a vote, or part of the latest one when within
+    # DOMAIN_VOTE_BURST_MS of its first failure; two live votes naming two
+    # JIDs or more mark the domain. DownVotes: domain -> {{firstMs jids} ...}.
+    method DownVote {domain jid cond} {
+        set now [clock milliseconds]
+        set votes [lmap v [dict getdef $DownVotes $domain {}] {
+            if {$now - [lindex $v 0] > $::xmpp::client::omemo::DOMAIN_DOWN_MS} continue
+            set v
+        }]
+        if {[llength $votes]
+                && $now - [lindex $votes end 0] < $::xmpp::client::omemo::DOMAIN_VOTE_BURST_MS} {
+            set last [lindex $votes end]
+            if {$jid ni [lindex $last 1]} { lset votes end 1 [linsert [lindex $last 1] end $jid] }
+        } else {
+            lappend votes [list $now [list $jid]]
+        }
+        set jids [lsort -unique [concat {*}[lmap v $votes { lindex $v 1 }]]]
+        if {[llength $votes] < 2 || [llength $jids] < 2} {
+            dict set DownVotes $domain $votes
+            return
+        }
+        dict set DownDomains $domain [expr {$now + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
+        dict unset DownVotes $domain
+        jlog inform "OMEMO $domain did not answer ($cond); its JIDs' device\
+            lists are not asked for in the next\
+            [expr {$::xmpp::client::omemo::DOMAIN_DOWN_MS / 60000}] minutes"
+    }
+
+    # Something of $domain answered: its votes and its mark go.
+    method DomainAnswered {domain} {
+        dict unset DownVotes $domain
+        dict unset DownDomains $domain
     }
 
     # The bare JID a stanza is from: our account's when it has no `from`.
@@ -1780,18 +1826,13 @@ snit::type tacky_omemo {
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
             set final [listErrorIsFinal $stanza]
             set cond [errorCondition $stanza]
-            if {$jid ne $accountJid && $cond in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS
-                    && ![catch {jid domain $jid} domain]} {
-                set votes [dict getdef $DownVotes $domain {}]
-                if {$jid ni $votes} { lappend votes $jid }
-                dict set DownVotes $domain $votes
-                if {$cond eq "remote-server-not-found" || [llength $votes] > 1} {
-                    dict set DownDomains $domain \
-                        [expr {[clock milliseconds] + $::xmpp::client::omemo::DOMAIN_DOWN_MS}]
-                    dict unset DownVotes $domain
-                    jlog inform "OMEMO $domain did not answer ($cond); its JIDs' device\
-                        lists are not asked for in the next\
-                        [expr {$::xmpp::client::omemo::DOMAIN_DOWN_MS / 60000}] minutes"
+            if {$jid ne $accountJid && ![catch {jid domain $jid} domain]
+                    && ![$self OwnDomain $domain]} {
+                if {$cond in $::xmpp::client::omemo::DOMAIN_DOWN_ERRORS} {
+                    $self DownVote $domain $jid $cond
+                } else {
+                    # The domain answered, if only to refuse.
+                    $self DomainAnswered $domain
                 }
             }
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
@@ -1809,6 +1850,9 @@ snit::type tacky_omemo {
             return
         }
         dict unset ListRetries $key
+        if {$jid ne $accountJid && ![catch {jid domain $jid} domain]} {
+            $self DomainAnswered $domain
+        }
         set devices [$self ParseDevicelist $stanza $p]
         jlog debug "OMEMO $p device list of $jid: [llength $devices] device(s) = $devices"
         $self ApplyDevicelist $jid $p $devices
