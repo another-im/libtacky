@@ -752,15 +752,36 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
     ::s5t::contacts
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
     set path [::s5t::write_file pic.png 200000]
-    # Romeo closes his end after the first bytes.
+    # Romeo's stream breaks after its first 1000 bytes: he takes those,
+    # closes his end, and whatever else came over SOCKS5 is lost with it.
+    # Juliet writes no more than her first chunk until then, so the break
+    # finds her still writing (a loaded machine let the whole file reach
+    # Romeo's first read, or her socket buffer, before the close: 19 of 240
+    # runs finished over SOCKS5, and once the bytes after the cut were
+    # dropped, a sender with nothing left to write never heard of it).
     rename ::tacky_jinglefile::Snit_methodOnBytes ::tacky_jinglefile::Snit_methodOnBytes.real
     proc ::tacky_jinglefile::Snit_methodOnBytes {type selfns win self sid bytes} {
         set s [dict get [$self sessions] $sid]
-        if {[dict get $s transport] eq "socks5" && ![info exists ::s5t::cut]} {
+        if {[dict get $s transport] eq "socks5"} {
+            if {[info exists ::s5t::cut]} return
             set ::s5t::cut 1
+            set bytes [string range $bytes 0 999]
             after 0 [list close [dict get $s s5b_chan]]
+            # Juliet writes on.
+            foreach {chan script} $::s5t::held { fileevent $chan writable $script }
         }
         ::tacky_jinglefile::Snit_methodOnBytes.real $type $selfns $win $self $sid $bytes
+    }
+    set ::s5t::held {}
+    rename ::tacky_jinglefile::Snit_methodS5bPump ::tacky_jinglefile::Snit_methodS5bPump.real
+    proc ::tacky_jinglefile::Snit_methodS5bPump {type selfns win self sid chan} {
+        if {![info exists ::s5t::cut] && [dict exists [$self sessions] $sid]
+                && [dict get [$self sessions] $sid sent] > 0} {
+            lappend ::s5t::held $chan [fileevent $chan writable]
+            fileevent $chan writable {}
+            return
+        }
+        ::tacky_jinglefile::Snit_methodS5bPump.real $type $selfns $win $self $sid $chan
     }
     unset -nocomplain ::s5t::cut
     try {
@@ -769,6 +790,8 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
     } finally {
         rename ::tacky_jinglefile::Snit_methodOnBytes {}
         rename ::tacky_jinglefile::Snit_methodOnBytes.real ::tacky_jinglefile::Snit_methodOnBytes
+        rename ::tacky_jinglefile::Snit_methodS5bPump {}
+        rename ::tacky_jinglefile::Snit_methodS5bPump.real ::tacky_jinglefile::Snit_methodS5bPump
     }
     list [info exists ::s5t::cut] [llength [::s5t::jingles c transport-replace]] \
         [::s5t::delivered $path] [::s5t::ends]
