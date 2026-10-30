@@ -703,7 +703,8 @@ test otr-verify-marks-only-the-fingerprint-compared \
     {*}$::otrt::common -body {
         ::otrt::ake
         set fp [d otr fingerprint]
-        set other [string map {0 1 1 0} $fp]
+        # every hex digit moved one on, so no fingerprint maps onto itself
+        set other [string map -nocase {0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 a a b b c c d d e e f f 0} $fp]
         set out [list [::otrt::code {c otr verify -jid $::otrt::RFULL -fingerprint $other -value 1}] \
             [dict get [c otr state -jid $::otrt::RFULL] trust]]
         lappend out [c otr verify -jid $::otrt::RFULL -fingerprint [string tolower $fp] -value 1] \
