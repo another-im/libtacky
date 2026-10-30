@@ -18,7 +18,8 @@
 # statements by text, BENCH_PRIM=1 the calls and time of jid, xsearch and
 # the node writer (and of the procs BENCH_PRIM_PROCS names, comma-separated),
 # BENCH_SHAPES=1 xsearch's calls by their arguments. BENCH_SORT=incl
-# sorts BENCH_PROF's methods by their inclusive time.
+# sorts BENCH_PROF's methods by their inclusive time. BENCH_KEYED=1 runs
+# on an encrypted store on disk (below), as a real account does.
 # BENCH_MIX=dump has the account archive mirror the console dump of
 # 2026-10-30 instead, OMEMO really encrypted to this device by in-process
 # peers (omemo_harness.tcl) and its keys answered by the PEP stand-in: per
@@ -609,7 +610,26 @@ namespace eval ::bench::page {
     }
 }
 
-set ::bench::page::common [tacky_env -mock conn -account $::bench::page::ME]
+# BENCH_KEYED=1: the account's store a file on disk under a raw key, as
+# every real store is (SQLCipher: each page read from the file is
+# decrypted and authenticated), not the transient plaintext one; with it
+# BENCH_RAW (900) bytes of raw_xml on every history row, near the size a
+# real row has (the 2026-10-30 laptop's: 61 MB for 60,000 rows), spread
+# over BENCH_CHATS (40) chats in runs of BENCH_CHUNK (25) as an archive walk
+# stores them, so a chat's rows are scattered over the file; BENCH_READ=1
+# marks every history chat read up to its newest row.
+if {[::bench::page::env BENCH_KEYED 0]} {
+    set ::bench::page::keyedPath /tmp/bench-keyed-[pid].aps
+    foreach f [glob -nocomplain $::bench::page::keyedPath*] { file delete $f }
+    set ::bench::page::common [tacky_env -mock conn -backend-client [list \
+        -host test.example.com -username user -password pass -resource res \
+        -store-path $::bench::page::keyedPath \
+        -rawkey [::tacky::crypto::random 32]] \
+        -extra-setup {set ::_client c} \
+        -extra-cleanup {foreach f [glob -nocomplain $::bench::page::keyedPath*] { catch {file delete $f} }}]
+} else {
+    set ::bench::page::common [tacky_env -mock conn -account $::bench::page::ME]
+}
 
 test bench-catchup-page {the account and its rooms catch up a night's archive, timed} \
     {*}$::bench::page::common \
@@ -624,17 +644,33 @@ test bench-catchup-page {the account and its rooms catch up a night's archive, t
             tacky setting set -key messages_from_strangers -value 1
             set base [expr {[clock microseconds] - 90 * 86400 * 1000000}]
             set batch {}
+            set rawPad [string repeat r [env BENCH_RAW [expr {[env BENCH_KEYED 0] ? 900 : 0}]]]
+            set h0 [clock milliseconds]
+            set keyed [env BENCH_KEYED 0]
+            set NC [env BENCH_CHATS [expr {$keyed ? 40 : 10}]]
+            set CH [env BENCH_CHUNK [expr {$keyed ? 25 : 500}]]
             for {set i 0} {$i < $H} {incr i} {
-                set chat peer[expr {$i % 10}]@test.example.com
+                set chat peer[expr {$keyed ? ($i / $CH) % $NC : $i % 10}]@test.example.com
                 lappend by($chat) [dict create timestamp [expr {$base + $i * 1000000}] \
                     chat_jid $chat from_jid $chat/phone body "history $i" \
-                    server_id hist$i own_id "" origin_id hist-o$i raw_xml ""]
-                if {[llength $by($chat)] >= 500} {
+                    server_id hist$i own_id "" origin_id hist-o$i \
+                    raw_xml [expr {$rawPad eq "" ? "" : "<message id='hist-o$i'>$rawPad</message>"}]]
+                if {[llength $by($chat)] >= $CH} {
                     $::_client message messagestore store $by($chat)
                     set by($chat) {}
                 }
             }
             foreach c [array names by] { if {[llength $by($c)]} { $::_client message messagestore store $by($c) } }
+            if {[env BENCH_READ 0]} {
+                for {set c 0} {$c < $NC} {incr c} {
+                    $::_client message messagestore markOwnRead peer$c@test.example.com [expr {$base + $H * 1000000}]
+                }
+            }
+            if {$keyed} {
+                set fh [open $keyedPath rb]; set hdr [read $fh 16]; close $fh
+                say "keyed store header plaintext? [string match {SQLite format 3*} $hdr]; client store [[$::_client store] db]: cache_size [[[$::_client store] db] onecolumn {PRAGMA cache_size}] cipher [catch {[[$::_client store] db] onecolumn {PRAGMA cipher_version}} cv] $cv"
+                say "keyed store: $H history rows in [expr {[clock milliseconds] - $h0}] ms, [file size $keyedPath] bytes"
+            }
             set us [expr {[clock microseconds] - 30 * 86400 * 1000000}]
             set rooms {}
             for {set r 0} {$r < $NR} {incr r} { lappend rooms room$r@muc.test.example.com }
