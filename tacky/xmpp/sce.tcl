@@ -188,7 +188,24 @@ proc ::tacky::xmpp::sce::parse {bytes} {
 
 # A XEP-0082 DateTime -> epoch seconds, or "" when it is not one.
 proc ::tacky::xmpp::sce::Stamp {s} {
-    if {![regexp {^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|([+-])(\d\d):(\d\d))$} \
+    # The form senders write, UTC with a Z and maybe a fraction, read by
+    # position: the general pattern below is some 8 us of the regexp
+    # engine's time, and every OMEMO 2 message has a <time/>.
+    if {[string length $s] >= 20 && [string index $s end] eq "Z"
+            && [string index $s 4] eq "-" && [string index $s 7] eq "-"
+            && [string index $s 10] eq "T" && [string index $s 13] eq ":"
+            && [string index $s 16] eq ":"
+            && [string is digit -strict [string range $s 0 3][string range $s 5 6][string range $s 8 9][string range $s 11 12][string range $s 14 15][string range $s 17 18]]
+            && ([string length $s] == 20 || ([string index $s 19] eq "."
+                && [string is digit -strict [string range $s 20 end-1]]))} {
+        set y [string range $s 0 3]
+        set mo [string range $s 5 6]
+        set d [string range $s 8 9]
+        set h [string range $s 11 12]
+        set mi [string range $s 14 15]
+        set sec [string range $s 17 18]
+        set zone Z
+    } elseif {![regexp {^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|([+-])(\d\d):(\d\d))$} \
               $s -> y mo d h mi sec zone sign zh zm]} {
         return ""
     }
