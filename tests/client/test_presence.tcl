@@ -474,6 +474,8 @@ test presence-own-photo-unchanged-sends-nothing-more \
         own_vcard_answer $photo
         c.conn clear
         c vcard set_nick -nick Me
+        # set_nick reads the vCard again first: the same photo.
+        own_vcard_answer $photo
         c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
         update idletasks
         own_photo

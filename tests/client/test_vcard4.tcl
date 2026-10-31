@@ -436,7 +436,10 @@ test vcard4-set-name-carries-into-our-item {the older set_name updates our vCard
     {*}$v4_common \
     -body {
         v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Old email {me@x.org}}]
+        c.conn clear
         c vcard set_name -fn New -given N -family F -command {}
+        # set_name reads the vcard-temp again before it writes (test_vcard.tcl).
+        v4_answer [v4_iq temp-get] result {j vCard -ns vcard-temp}
         v4_answer [v4_iq temp-set] result
         set pub [v4_iq v4-pub]
         v4_pick [::tacky::vcardmap::parse4 [lindex [xsearch $pub pubsub publish item vcard -ns $::NS4] 0]] {fn given family email}

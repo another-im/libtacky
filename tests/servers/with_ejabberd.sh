@@ -326,6 +326,14 @@ ${SCHEDULE_YAML}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).
   mod_auth_fast: {}
+  # XEP-0398 as anotherim-server runs it: mod_avatar converts between the
+  # XEP-0084 PEP avatar and the vcard-temp PHOTO both ways (a vcard-temp
+  # written without a PHOTO empties the XEP-0084 metadata), advertises
+  # urn:xmpp:pep-vcard-conversion:0, and mod_vcard_xupdate stamps the
+  # XEP-0153 hash of the stored PHOTO into every presence
+  # (integration/test_avatar.tcl's avatar-int-kept-after-*). libtacky's own
+  # vcard-temp mirror of a PEP avatar runs on Prosody's rig.
+  mod_avatar: {}
   # mod_blocking stores its list as a privacy list; ejabberd refuses to
   # start with the one and not the other.
   mod_blocking: {}
@@ -421,6 +429,7 @@ ${SCHEDULE_YAML}
   mod_stream_mgmt:
     max_ack_queue: ${SM_MAX_ACK_QUEUE}
   mod_vcard: {}
+  mod_vcard_xupdate: {}
 
 api_permissions:
   "console commands":
