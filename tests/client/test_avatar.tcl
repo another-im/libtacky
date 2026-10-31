@@ -657,7 +657,7 @@ test avatar-publish-mirrors-vcard-when-unsupported \
     } -result {get 1 set image/png}
 
 test avatar-publish-skips-vcard-mirror-when-supported \
-    {publish does not touch vcard-temp once the server confirmed the conversion feature} \
+    {publish writes no vcard-temp once the server confirmed the conversion feature, and reads back the PHOTO the server wrote, its hash in our presence} \
     {*}$avatar_ready_common \
     -body {
         set discoIq [avatar_disco_info_iq]
@@ -671,8 +671,24 @@ test avatar-publish-skips-vcard-mirror-when-supported \
         c.conn feed [j iq -type result \
             -id [xsearch [lindex [c.conn get_written] end] -get @id]]
         update idletasks
-        llength [c.conn get_written]
-    } -result 2
+        set read [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $read -get @id] {
+            j vCard -ns vcard-temp {
+                j PHOTO { j TYPE -body image/png; j BINVAL -body [binary encode base64 pngbytes] }
+            }
+        }]
+        update idletasks
+        set photo ""
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence"} {
+                set photo [xsearch $st x photo -get body]
+            }
+        }
+        list [llength [lmap iq [c.conn get_written] {
+                if {[xsearch $iq vCard -ns vcard-temp] eq ""} continue
+                xsearch $iq -get @type
+            }]] [xsearch $read -get @type] [expr {$photo eq [::sha1::sha1 -hex pngbytes]}]
+    } -result {1 get 1}
 
 # -- sizes: ints the schema promises, a cap, and bytes nobody names --------
 
@@ -792,7 +808,7 @@ test avatar-disable-clears-the-vcard-photo-when-the-server-does-not-convert \
     } -result {get vcard-temp set Me 0}
 
 test avatar-disable-leaves-the-vcard-when-the-server-converts \
-    {a confirmed disable on an account with pep-vcard-conversion writes no vCard} \
+    {a confirmed disable on an account with pep-vcard-conversion writes no vCard, it reads it again} \
     {*}$avatar_ready_common \
     -body {
         set discoIq [avatar_disco_info_iq]
@@ -803,5 +819,8 @@ test avatar-disable-leaves-the-vcard-when-the-server-converts \
         c avatar disable
         c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
         update idletasks
-        llength [c.conn get_written]
-    } -result 1
+        lmap iq [c.conn get_written] {
+            if {[xsearch $iq vCard -ns vcard-temp] eq ""} continue
+            xsearch $iq -get @type
+        }
+    } -result get

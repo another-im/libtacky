@@ -332,6 +332,9 @@ snit::type tacky_avatar {
         $client emit avatar <Update> -jid $jid -hash $hash
         if {!$ServerConvertsVCard} {
             $client vcard set_photo -type image/png -data $rawData
+        } else {
+            # The server has written the PHOTO: our copy and presence follow.
+            $client vcard reread
         }
         $self Answer $tag $command ""
     }
@@ -365,6 +368,8 @@ snit::type tacky_avatar {
         $self Forget [jid norm [jid bare [$client cget -jid]]]
         if {!$ServerConvertsVCard} {
             $client vcard clear_photo
+        } else {
+            $client vcard reread
         }
         $self Answer $tag $command ""
     }
