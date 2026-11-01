@@ -1192,7 +1192,13 @@ preserve)". On (unset is on): every correction and retraction (XEP-0308,
 XEP-0424 both ways, XEP-0425, pending ones, MAM catch-up, OTR) goes through
 messagestore `applyEditAt` / `applyRetractAt`, which `KeepRevision` first;
 the row stays with `retracted` 1 and is told as `<Retracted>`, never
-`<Removed>`, and its downloaded files stay. `clear_history` (and `otr
+`<Removed>`, and its downloaded files stay. A correction is applied once:
+one whose ids (stanza-id, origin-id, our own id) already alias its row
+(messagestore `aliasesRow`; `addAlias` files them as each is applied, and
+`message edit` files ours) is ignored, since the same correction comes
+again after a reconnect -- our own from the archive or as a carbon, the
+peer's replayed by a fresh session after its `<a/>` was lost -- and was
+kept as a second edit with the same words until 2026-11-02. `clear_history` (and `otr
 forget`, a declined room invite's chat, and a Telegram secret chat's
 clearing, FlushHistory, deleted history and `mtproto forget`) moves the rows to `message_archive`
 (messagestore `clearChat`/`archived`). Off (`0`): a correction overwrites, a

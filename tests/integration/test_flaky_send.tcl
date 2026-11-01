@@ -13,12 +13,25 @@
 # and the session gives the id up and binds afresh, replaying everything
 # the old stream never had acknowledged -- which the server may well have
 # delivered already. What is counted: the rows each side's store holds for
-# the message, by history.
+# the message, by history, and the copies the peer read off the wire.
+#
+# The cases: 1:1 in the clear and under OMEMO, resumed and fresh; the app
+# restarting while the send was out; a correction made while the link was
+# down, and one whose own <a/> was lost (each must leave one edit in the
+# message's history, on both ends -- until 2026-11-02 the sender kept its
+# own correction twice once the archive brought it back, and the peer a
+# replayed one twice); a room message whose reflection was lost; a burst of
+# twenty, half of it never off the dying link. FLAKY_MATCH (passed into the
+# image with LIBTACKY_RUN_ARGS="-e FLAKY_MATCH=...") runs some of them.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
+# FLAKY_MATCH runs only the tests it names (a tcltest -match pattern list).
+if {[info exists ::env(FLAKY_MATCH)] && $::env(FLAKY_MATCH) ne ""} {
+    ::tcltest::configure -match $::env(FLAKY_MATCH)
+}
 
 # A byte proxy with a fault per direction: `mode c2s|s2c pass|drop|hold`,
 # `release` (what a hold kept goes on), `kill` (both sides cut, as a drop
@@ -416,6 +429,239 @@ namespace eval ::test::flaky {
                 dumpRows $JULIET $ROMEO
                 list [count $JULIET $ROMEO $b] [wireId $JULIET in [oid $b]] [dict get $row server_status]
             } -result {1 1 {}}
+    }
+}
+
+namespace eval ::test::flaky {
+    proc revisions {acc chat body} {
+        set r [lindex [rows $acc $chat $body] 0]
+        if {$r eq ""} { return "" }
+        tacky message revisions -acc $acc -chat $chat -timestamp [dict get $r timestamp]
+    }
+
+    # Any row of $chat in $acc whose text starts with $prefix.
+    proc rowsLike {acc chat prefix} {
+        set v [namespace current]::_like[incr [namespace current]::Seq]
+        set ${v}_done 0
+        tacky message history -acc $acc -chat $chat -limit 200 \
+            -command [list apply {{dv rv result} { set $rv $result; set $dv 1 }} ${v}_done $v]
+        wait_var ${v}_done 10000
+        set out {}
+        foreach m [set $v] {
+            if {[string first $prefix [::test::helpers::msgText $m]] >= 0} {
+                lappend out [::test::helpers::msgText $m]
+            }
+        }
+        unset $v ${v}_done
+        return $out
+    }
+
+    foreach {omemo resumeTimeout} {0 1 0 5000 1 1 1 5000} {
+        set tag [expr {$omemo ? "omemo-" : ""}][expr {$resumeTimeout == 1 ? "fresh" : "resumed"}]
+        # E1 ($tag): the message's ack is lost, the user edits it while the link is
+        # down, then the link comes back.
+        test flaky-edit-while-down-$tag "edit while the link is down, after a send whose <a/> was lost ($tag): Juliet has one row, edited once" \
+            -constraints withServer -setup [list ::test::flaky::setup $omemo] \
+            -cleanup { ::test::flaky::cleanup } -body [string map [list @RT@ $resumeTimeout] {
+                variable ROMEO
+                variable JULIET
+                variable OmemoNow
+                if {$OmemoNow} { warmOmemo }
+                set tagb [body "e1 @RT@ $OmemoNow"]
+                set b "$tagb original"
+                set e "$tagb edited"
+                set c [tacky client $ROMEO]
+                sendIntoTheVoid $b {
+                    $c conn configure -resume-timeout @RT@
+                    $c conn ConfigureSession 0
+                }
+                # The link is down now (the proxy killed it); the edit goes
+                # into the session's queue.
+                set row [lindex [rows $ROMEO $JULIET $b] 0]
+                tacky message edit -acc $ROMEO -chat $JULIET -timestamp [dict get $row timestamp] -body $e
+                waitConnected $ROMEO
+                $c conn configure -resume-timeout 5000
+                $c conn ConfigureSession 0
+                sleep 2000
+                dumpRows $JULIET $ROMEO
+                puts stderr "juliet revisions: [revisions $JULIET $ROMEO $e]"
+                puts stderr "romeo revisions: [revisions $ROMEO $JULIET $e]"
+                set j [rowsLike $JULIET $ROMEO $tagb]
+                set r [rowsLike $ROMEO $JULIET $tagb]
+                list [llength $j] [llength [revisions $JULIET $ROMEO $e]] [expr {[llength $j] == 1 && [string match {*edited} [lindex $j 0]]}] \
+                    [llength $r] [llength [revisions $ROMEO $JULIET $e]] [expr {[llength $r] == 1 && [string match {*edited} [lindex $r 0]]}]
+            }] -result {1 2 1 1 2 1}
+    }
+}
+
+namespace eval ::test::flaky {
+    foreach {omemo resumeTimeout} {0 1 0 5000 1 1} {
+        set tag [expr {$omemo ? "omemo-" : ""}][expr {$resumeTimeout == 1 ? "fresh" : "resumed"}]
+        # E2 ($tag): the message goes out fine; its correction's <a/> is lost
+        # and the link dies.
+        test flaky-edit-ack-lost-$tag "a correction whose <a/> was lost ($tag): Juliet has one row, edited once" \
+            -constraints withServer -setup [list ::test::flaky::setup $omemo] \
+            -cleanup { ::test::flaky::cleanup } -body [string map [list @RT@ $resumeTimeout] {
+                variable ROMEO
+                variable JULIET
+                variable OmemoNow
+                variable proxy
+                if {$OmemoNow} { warmOmemo }
+                set tagb [body "e2 @RT@ $OmemoNow"]
+                set b "$tagb original"
+                set e "$tagb edited"
+                set c [tacky client $ROMEO]
+                set got [expect_events [list [list message <New> -acc $JULIET -jid $ROMEO]]]
+                tacky message send -acc $ROMEO -chat $JULIET -body $b
+                wait_expected $got 15000
+                sleep 500
+                $proxy mode s2c drop
+                set row [lindex [rows $ROMEO $JULIET $b] 0]
+                set got [expect_events [list [list message <Edited> -acc $JULIET -jid $ROMEO]]]
+                tacky message edit -acc $ROMEO -chat $JULIET -timestamp [dict get $row timestamp] -body $e
+                wait_expected $got 15000
+                sleep 300
+                $c conn configure -resume-timeout @RT@
+                $c conn ConfigureSession 0
+                $proxy kill
+                $proxy mode s2c pass
+                waitConnected $ROMEO
+                $c conn configure -resume-timeout 5000
+                $c conn ConfigureSession 0
+                sleep 2000
+                puts stderr "juliet revisions: [revisions $JULIET $ROMEO $e]"
+                puts stderr "romeo revisions: [revisions $ROMEO $JULIET $e]"
+                set j [rowsLike $JULIET $ROMEO $tagb]
+                set r [rowsLike $ROMEO $JULIET $tagb]
+                list [llength $j] [llength [revisions $JULIET $ROMEO $e]] [expr {[llength $j] == 1 && [string match {*edited} [lindex $j 0]]}] \
+                    [llength $r] [llength [revisions $ROMEO $JULIET $e]] [expr {[llength $r] == 1 && [string match {*edited} [lindex $r 0]]}]
+            }] -result {1 2 1 1 2 1}
+    }
+}
+
+namespace eval ::test::flaky {
+    variable ROOM ""
+    proc joinRoom {acc nick {create 0}} {
+        variable ROOM
+        set got [expect_events [list [list muc <Joined> -acc $acc -jid $ROOM]]]
+        [tacky client $acc] muc join -jid $ROOM -nick $nick
+        wait_expected $got 15000
+        if {$create} {
+            set done [namespace current]::_unlock[incr [namespace current]::Seq]
+            set $done 0
+            [tacky client $acc] muc create_instant -jid $ROOM \
+                -command [list apply {{dv args} { set $dv 1 }} $done]
+            wait_var $done 15000
+        }
+    }
+
+    proc roomSetup {} {
+        variable ROOM
+        variable ROMEO
+        variable JULIET
+        variable Run
+        setup 0
+        set ROOM flaky[incr [namespace current]::Seq]-$Run@conference.example.local
+        joinRoom $ROMEO romeo 1
+        joinRoom $JULIET juliet
+        # Bookmarked to join, as the app's rooms are: a fresh session joins
+        # it again (a room not bookmarked is left at a fresh <Ready>).
+        tacky bookmarks item -acc $ROMEO -jid $ROOM -autojoin 1 -nick romeo -name flaky
+        foreach acc [list $ROMEO $JULIET] {
+            catch {[tacky client $acc] omemo set_enabled -jid $ROOM -value 0}
+        }
+        sleep 1000
+    }
+
+    # Romeo's room send while the way back is lost: the room has it (Juliet
+    # gets it), Romeo hears neither the <a/> nor the room's reflection.
+    proc roomSendIntoTheVoid {body {before ""}} {
+        variable ROMEO
+        variable JULIET
+        variable ROOM
+        variable proxy
+        $proxy mode s2c drop
+        set got [expect_events [list [list message <New> -acc $JULIET -jid $ROOM?join]]]
+        tacky message send -acc $ROMEO -chat $ROOM?join -body $body
+        wait_expected $got 15000
+        sleep 300
+        uplevel 1 $before
+        $proxy kill
+        $proxy mode s2c pass
+    }
+
+    foreach rt {5000 1} {
+        set tag [expr {$rt == 1 ? "fresh" : "resumed"}]
+        test flaky-room-ack-lost-$tag "a room message whose <a/> and reflection were lost ($tag): the room shows it once, Romeo's row is confirmed and not failed" \
+            -constraints withServer -setup { ::test::flaky::roomSetup } \
+            -cleanup { ::test::flaky::cleanup } -body [string map [list @RT@ $rt] {
+                variable ROMEO
+                variable JULIET
+                variable ROOM
+                set b [body "room @RT@"]
+                set c [tacky client $ROMEO]
+                roomSendIntoTheVoid $b {
+                    $c conn configure -resume-timeout @RT@
+                    $c conn ConfigureSession 0
+                }
+                waitConnected $ROMEO
+                $c conn configure -resume-timeout 5000
+                $c conn ConfigureSession 0
+                until {[catch {$c muc is_joined -jid $ROOM} j] == 0 && $j} 20000 "romeo back in the room"
+                sleep 3000
+                set rr [rows $ROMEO $ROOM?join $b]
+                foreach m $rr { puts stderr "romeo room row: status=[dict get $m server_status] fail=[dict get $m fail_reason] ts=[dict get $m timestamp]" }
+                foreach m [rows $JULIET $ROOM?join $b] { puts stderr "juliet room row: from=[dict get $m from_jid]/[dict get $m from_resource] origin=[dict get $m origin_id] sid=[dict get $m server_id]" }
+                puts stderr "juliet wire copies: [wire $JULIET in $b]"
+                list [count $JULIET $ROOM?join $b] [llength $rr] [dict get [lindex $rr 0] server_status]
+            }] -result {1 1 {}}
+    }
+}
+
+namespace eval ::test::flaky {
+    foreach {omemo rt} {0 5000 0 1 1 1} {
+        set tag [expr {$omemo ? "omemo-" : ""}][expr {$rt == 1 ? "fresh" : "resumed"}]
+        test flaky-burst-$tag "a burst of twenty: ten reach the server unacknowledged, ten never leave the dying link ($tag): Juliet has each once, Romeo's all confirmed" \
+            -constraints withServer -setup [list ::test::flaky::setup $omemo] \
+            -cleanup { ::test::flaky::cleanup } -body [string map [list @RT@ $rt] {
+                variable ROMEO
+                variable JULIET
+                variable OmemoNow
+                variable proxy
+                if {$OmemoNow} { warmOmemo }
+                set c [tacky client $ROMEO]
+                set tagb [body "burst @RT@ $OmemoNow"]
+                $proxy mode s2c drop
+                set specs {}
+                for {set i 0} {$i < 10} {incr i} { lappend specs [list message <New> -acc $JULIET -jid $ROMEO] }
+                set got [expect_events $specs]
+                for {set i 0} {$i < 10} {incr i} {
+                    tacky message send -acc $ROMEO -chat $JULIET -body "$tagb #$i"
+                }
+                wait_expected $got 20000
+                $proxy mode c2s drop
+                for {set i 10} {$i < 20} {incr i} {
+                    tacky message send -acc $ROMEO -chat $JULIET -body "$tagb #$i"
+                }
+                sleep 300
+                $c conn configure -resume-timeout @RT@
+                $c conn ConfigureSession 0
+                $proxy kill
+                $proxy mode s2c pass
+                $proxy mode c2s pass
+                waitConnected $ROMEO
+                $c conn configure -resume-timeout 5000
+                $c conn ConfigureSession 0
+                sleep 3000
+                set j [lsort [rowsLike $JULIET $ROMEO $tagb]]
+                set r [lsort [rowsLike $ROMEO $JULIET $tagb]]
+                set dupJ [expr {[llength $j] - [llength [lsort -unique $j]]}]
+                set statuses {}
+                foreach i [lsort -unique $r] {
+                    foreach m [rows $ROMEO $JULIET $i] { lappend statuses [dict get $m server_status] }
+                }
+                list [llength [lsort -unique $j]] $dupJ [llength $r] [lsort -unique $statuses]
+            }] -result {20 0 20 {{}}}
     }
 }
 
