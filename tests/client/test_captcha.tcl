@@ -484,6 +484,28 @@ test captcha-pow-a-room-asking-again-supersedes-its-solve \
         list $iqs $::ch [captcha_answer pw10]
     } -result {pw11 {} {No such challenge (it expired or was answered)}}
 
+# The prefix is pinned to the room (from asxpi's PR #11): a hostile room
+# could hand us another server's registration proof of work, its `from`
+# field that server's JID, and relay our solution.
+test captcha-pow-a-foreign-prefix-is-not-solved \
+    {a room's proof of work whose from field names another entity (a victim server, another room) or is missing is not solved: the host hears the <Challenge>, with the field as -about, and nothing is sent; the room's own bare JID is solved} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        set out {}
+        set n 0
+        foreach about {victim.example other@conference.example.com/me {} room@conference.example.com} {
+            set ::ch {}
+            $::_client.conn clear
+            $::_client.conn feed [captcha_pow_msg room@conference.example.com pf[incr n] a 1 $about]
+            set iq [captcha_pow_iq 200]
+            lappend out [expr {$::ch eq "" ? "-" : [list [dict get $::ch -id] [dict get $::ch -about]]}] \
+                [expr {$iq ne ""}]
+        }
+        set out
+    } -result {{pf1 victim.example} 0 {pf2 other@conference.example.com/me} 0 {pf3 {}} 0 - 1}
+
 # Each digest hashes the whole prefix, the form's `from` field, which the
 # challenger writes (audit 2026-10-30 A1 H1: a 120 KB one held a single
 # 200000-digest slice ten seconds, every account and call frozen meanwhile).

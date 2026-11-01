@@ -38,7 +38,9 @@
 # room's join held meanwhile and completing when the room lets us in. The
 # host hears the <Challenge> as before only when there is no proof of work
 # to solve (an image-only CAPTCHA), the asker is not known or is a room we
-# are not joining (in already, or bookmarked only), the label or prefix is
+# are not joining (in already, or bookmarked only), a room's form names
+# another entity than the room in its `from` field (the prefix is pinned to
+# the room, PowPinned), the label or prefix is
 # refused (::tacky::hashcash::problem), the solve outlasts POW_DEADLINE_MS,
 # or the challenger refuses the answer; it then answers the other fields
 # (a CAPTCHA beside the proof) or cancels.
@@ -247,6 +249,10 @@ snit::type tacky_captcha {
         }
         if {$label eq ""} { return 0 }
         set prefix [expr {$about ne "" ? $about : $from}]
+        if {![$self PowPinned $from $about]} {
+            jlog warn "captcha from $from: the proof of work is for \"[string range $about 0 127]\", not the room asking; the host is asked"
+            return 0
+        }
         set why [::tacky::hashcash::problem $label $prefix]
         if {$why ne ""} {
             jlog warn "captcha from $from: the proof of work is $why; the host is asked"
@@ -264,6 +270,25 @@ snit::type tacky_captcha {
         dict set Pending($id) powform $form
         dict set Pending($id) solve [::tacky::hashcash::solve $prefix $label \
             $POW_DEADLINE_MS [mymethod PowSolved $id] [mymethod PowFailed $id]]
+        return 1
+    }
+
+    # Whether a proof of work from $from, prefixed by the form's `from`
+    # field $about, is pinned to the asker (from asxpi's PR #11). Our own
+    # server's is taken as it comes. A room's only when the field names
+    # that room (its bare JID, any resource: the occupant JID we joined
+    # with) and the room asks from its bare JID or our own occupant JID in
+    # it: the prefix is what the digest proves, so a hostile room could
+    # otherwise hand us someone else's proof of work to solve, a
+    # registration's whose prefix is a victim server's JID, and relay the
+    # answer.
+    method PowPinned {from about} {
+        set bare [jid norm [jid bare $from]]
+        set mine [jid norm [$client cget -jid]]
+        if {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]} { return 1 }
+        if {$about eq "" || ![jid valid $about]} { return 0 }
+        if {[jid norm [jid bare $about]] ne $bare} { return 0 }
+        if {[jid resource $from] ne "" && ![$self OurOccupant $from]} { return 0 }
         return 1
     }
 
