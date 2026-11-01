@@ -1988,7 +1988,7 @@ snit::type tacky_omemo {
 
     # Record a list and react: republish ours when this device is missing from
     # it, tell the senders a peer's list is known, and fetch the bundles of
-    # devices without a session. A device off the list keeps its row and
+    # devices without a session that we have not seen yet (WarmBundles). A device off the list keeps its row and
     # trust, and comes back as it was.
     method ApplyDevicelist {jid p devices} {
         if {$Keys eq ""} return
@@ -2075,11 +2075,17 @@ snit::type tacky_omemo {
         if {$gone} { $self EmitTrustList $jid }
     }
 
-    # Fetch the bundles of the listed devices we have no session with, so the
-    # trust list has fingerprints before any message and a send does not wait
-    # a round trip per device; not those the user refused. A peer's device on
-    # its :2 list is not fetched under 0.3, since :2 is what it gets (a chat
-    # set to 0.3 fetches it when it sends); our own are, under both, since a
+    # Fetch the bundles of the listed devices we have no session with and
+    # have never seen, so the trust list has a fingerprint for a new device
+    # before any message; not those the user refused. A peer's device whose
+    # key we hold (Known) is not fetched: bundles are not kept across
+    # connections, and refetching every contact's known devices at every
+    # connect was most of a reconnect's traffic (104 bundles, 946 KB of
+    # 1.36 MB, an Android log of 2026-11-01); a send fetches what it needs
+    # (Plan's missing_bundles), so its first send to such a device waits a
+    # round trip as for a new one. A peer's device on its :2 list is not
+    # fetched under 0.3, since :2 is what it gets (a chat set to 0.3 fetches
+    # it when it sends); our own are, under both and known or not, since a
     # profile whose bundle is gone leaves that list (OwnBundleGone).
     method WarmBundles {jid p devices} {
         foreach dev $devices {
@@ -2088,8 +2094,21 @@ snit::type tacky_omemo {
             if {$p eq "legacy" && $jid ne $accountJid
                     && $dev in [dict getdef $Lists [list $jid v2] {}]} continue
             if {[$self trustOf $jid $dev] in {untrusted compromised}} continue
+            if {$jid ne $accountJid && [$self Known $jid $dev $p]} continue
             $self FetchBundle $jid $dev $p
         }
+    }
+
+    # Whether $jid's device $dev needs no warm-up under $p: its key pinned,
+    # and shown to speak $p (a bundle verified or a message decrypted under
+    # it: its row's proven), under :2 with the key OMEMO 2 gave (key_v2,
+    # which its label is checked under). A device known under 0.3 alone that
+    # lists itself under :2 is fetched once under :2.
+    method Known {jid dev p} {
+        set row [$self Row $jid $dev]
+        if {$row eq "" || [dict get $row key] eq ""} { return 0 }
+        if {$p ni [dict get $row proven]} { return 0 }
+        expr {$p ne "v2" || [dict getdef $row key_v2 ""] ne ""}
     }
 
     # Take this device off our published lists, for a session whose identity

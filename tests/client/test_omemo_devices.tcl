@@ -450,6 +450,92 @@ test omemo-bundle-fetch-deadline-runs-from-the-send {a fetch queued behind a slo
         set ::got
     } -result {5001 1 5002 1 5003 1 5004 1 5005 1}
 
+# ---- warm-up fetches: only devices never seen -------------------------------------
+
+# Romeo's list under $p as a +notify, naming $devices; his list under the
+# other profile, empty.
+proc ::test::omdev::romeoNotifies {p devices} {
+    variable ROMEO
+    foreach q $::xmpp::client::omemo::PROFILES {
+        set ds [expr {$q eq $p ? $devices : {}}]
+        c feed [event $ROMEO [j items -node [dnode $q] {
+            j item -id current { j #as-is [::test::omdev::listNode $q $ds] }
+        }]]
+    }
+    settle
+}
+
+test omemo-warm-skips-known-devices {a device list arriving fetches the bundle of a device never seen, not that of one whose key we hold without a session, on this connection or the next} \
+    {*}$common -body {
+        ::test::omdev::up
+        ::test::omdev::romeoOffers legacy
+        set rdev $::test::omdev::RDEV
+        set bn [::xmpp::client::omemo::bundlesNode legacy $rdev]
+        set nn [::xmpp::client::omemo::bundlesNode legacy 4243]
+        ::test::omdev::romeoNotifies legacy [list $rdev]
+        set first [::test::omdev::fetchesOf $::test::omdev::ROMEO $bn]
+        set fp [expr {[c omemo Fingerprint $::test::omdev::ROMEO $rdev] ne ""}]
+        # The list again, with a device new to us.
+        c clear
+        ::test::omdev::romeoNotifies legacy [list $rdev 4243]
+        set again [list [::test::omdev::fetchesOf $::test::omdev::ROMEO $bn] \
+            [::test::omdev::fetchesOf $::test::omdev::ROMEO $nn]]
+        # A new connection: lists and bundles are not kept, rows are.
+        c disconnect
+        c clear
+        ::test::omdev::up
+        ::test::omdev::romeoNotifies legacy [list $rdev]
+        set next [::test::omdev::fetchesOf $::test::omdev::ROMEO $bn]
+        # A send still has its bundle fetched, and reaches the device.
+        c clear
+        set sent [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]
+        ::test::omdev::settle
+        list $first $fp $again $next $sent [::test::omdev::fetchesOf $::test::omdev::ROMEO $bn] \
+            [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]
+    } -result {1 1 {0 1} 0 TACKY_OMEMO_NOT_READY 1 OK}
+
+test omemo-warm-fetches-a-known-device-under-a-new-profile {a device known under 0.3 alone that lists itself under :2 has its :2 bundle fetched once: it has not shown it speaks :2} \
+    {*}$common -body {
+        ::test::omdev::up
+        ::test::omdev::romeoOffers legacy
+        ::test::omdev::romeoOffers v2
+        set rdev $::test::omdev::RDEV
+        ::test::omdev::romeoNotifies legacy [list $rdev]
+        set before [dict get [lindex [c omemo Devices $::test::omdev::ROMEO] 0] proven]
+        c clear
+        ::test::omdev::romeoNotifies v2 [list $rdev]
+        set v2n [::xmpp::client::omemo::bundlesNode v2 $rdev]
+        set fetched [::test::omdev::fetchesOf $::test::omdev::ROMEO $v2n]
+        c clear
+        ::test::omdev::romeoNotifies v2 [list $rdev]
+        list $before $fetched [lsort [dict get [lindex [c omemo Devices $::test::omdev::ROMEO] 0] proven]] \
+            [::test::omdev::fetchesOf $::test::omdev::ROMEO $v2n]
+    } -result {legacy 1 {legacy v2} 0}
+
+test omemo-warm-still-fetches-our-own-known-devices {our own other device is warmed though its key is held: its bundle gone is what takes it off our list (OwnBundleGone)} \
+    {*}$common -body {
+        set p legacy
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        set ::J2 [omemo_peer $::test::omdev::JBARE 777]
+        srv put $::test::omdev::JBARE [::xmpp::client::omemo::bundlesNode $p 777] current \
+            [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
+        set bn [::xmpp::client::omemo::bundlesNode $p 777]
+        set out {}
+        foreach round {1 2} {
+            c clear
+            srv put $::test::omdev::JBARE [::xmpp::client::omemo::devicesNode $p] current \
+                [::test::omdev::listNode $p [list $dev 777]]
+            c feed [::test::omdev::event $::test::omdev::JBARE [j items -node [::test::omdev::dnode $p] {
+                j item -id current { j #as-is [::test::omdev::listNode $p [list $dev 777]] }
+            }]]
+            ::test::omdev::settle
+            lappend out [::test::omdev::fetchesOf $::test::omdev::JBARE $bn] \
+                [expr {[c omemo Fingerprint $::test::omdev::JBARE 777] ne ""}]
+        }
+        set out
+    } -result {1 1 1 1}
+
 # ---- a peer's bundle that is not there yet ------------------------------------------
 
 # Romeo's list under the first profile names his device, whose bundle is not

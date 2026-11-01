@@ -477,6 +477,18 @@ of a room of ours or a JID whose list we asked for this connection
 (pubsub `handler -allowed`), and a list names at most MAX_LIST_DEVICES
 (128) ids (M1).
 
+**Warm-up fetches (2026-11-01).** A device list arriving (ApplyDevicelist,
+every contact at every connect) fetches the bundles of listed devices with
+no session (WarmBundles), but a peer's device whose key a row pins and that
+showed it speaks the profile (`proven`; under :2 with `key_v2`) is skipped
+(`Known`): bundles are not kept across connections, and refetching them was
+most of a reconnect's traffic. A send still fetches what Plan names in
+`missing_bundles`, urgently, so a first send to a known sessionless device
+waits one round trip; a changed key, a gone bundle (PeerBundleUnavailable)
+or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
+learnt at that send or its next message rather than at connect. Our own
+devices are warmed known or not (OwnBundleGone needs the fetch).
+
 **What OMEMO cannot read here (2026-10-10).** A message not encrypted for
 this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is
 not a placeholder row each any more (the user: hundreds of them after a
