@@ -2987,6 +2987,20 @@ snit::type tacky_message {
     # LinkPreviewReady sends it. Memory-only: after a restart it goes
     # without waiting.
     variable LinkWaits {}
+    # own_id -> {chat_jid timestamp} of a send of ours held off the wire in
+    # this process: parked for keys (NOT_READY), waiting on its link preview
+    # or its sticker's fallback, a forward's file going up again, or held
+    # behind one of those. A chat's sends leave in the order they were made
+    # (issue 13: a forward of several with a comment arrived last forward
+    # first when keys came in between them): a send to a chat with an
+    # earlier one held is held too, and the held ones go, oldest first, as
+    # each before them leaves or fails (FlushHeld). Memory-only, as
+    # WiredNow: after a restart RetryPending sends what is pending in
+    # order. Entries whose row is no longer waiting are pruned on sight.
+    variable Held {}
+    # chat_jid -> 1 while FlushHeld walks that chat (a send it makes
+    # flushes nothing again).
+    variable Flushing {}
     # Whether the current stream has SM (the session's sm_enabled, read at
     # each <Ready>/<Resumed>), and whether there is a current stream.
     variable SmHolds 0
@@ -2998,7 +3012,76 @@ snit::type tacky_message {
         catch {set SmHolds [string is true -strict [dict get [$client conn status] sm_enabled]]}
     }
 
-    method MarkWired {oid} { dict set WiredNow $oid [expr {$SmHolds || !$Live}] }
+    method MarkWired {oid} {
+        dict set WiredNow $oid [expr {$SmHolds || !$Live}]
+        dict unset Held $oid
+    }
+
+    # Hold our row $oid at $ts in $chatJid off the wire (Held).
+    method Hold {chatJid oid ts} {
+        if {$oid ne "" && $ts ne ""} { dict set Held $oid [list $chatJid $ts] }
+    }
+
+    # Whether a held row is still waiting to go: pending or uploading, and
+    # not on the wire.
+    method StillHeld {chatJid oid} {
+        if {[$self IsWired $oid]} { return 0 }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        expr {$row ne "" && [dict get $row server_status] in {pending uploading}}
+    }
+
+    # Whether a send of ours to $chatJid earlier than $ts (other than $oid)
+    # is held off the wire: one made after it must wait behind it.
+    method HeldBefore {chatJid ts {oid ""}} {
+        dict for {o v} $Held {
+            lassign $v c t
+            if {$c ne $chatJid || $o eq $oid || $t >= $ts} continue
+            if {![$self StillHeld $c $o]} {
+                dict unset Held $o
+                continue
+            }
+            return 1
+        }
+        return 0
+    }
+
+    # The held sends to $chatJid go, oldest first, while each can: one
+    # still waiting for something of its own (keys, a preview, an upload)
+    # keeps the rest behind it. Run when a held row left or failed, and
+    # before a fresh send, so a row whose wait ended another way (deleted,
+    # confirmed) holds nothing up.
+    method FlushHeld {chatJid} {
+        if {[dict exists $Flushing $chatJid]} return
+        set held {}
+        dict for {o v} $Held {
+            lassign $v c t
+            if {$c eq $chatJid} { lappend held [list $t $o] }
+        }
+        if {![llength $held]} return
+        dict set Flushing $chatJid 1
+        try {
+            foreach h [lsort -integer -index 0 $held] {
+                set o [lindex $h 1]
+                if {![dict exists $Held $o]} continue
+                if {![$self StillHeld $chatJid $o]} {
+                    dict unset Held $o
+                    continue
+                }
+                set row [$messagestore rowByOwnId $chatJid $o]
+                # A file still going up holds the rest; its upload sends it.
+                if {[dict get $row server_status] ne "pending"} break
+                $self RetrySend [dict create chat_jid $chatJid \
+                    body [dict get $row body] own_id $o \
+                    encryption [dict get $row encryption] \
+                    reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
+                    timestamp [dict get $row timestamp] \
+                    omemo_profiles [dict get $row omemo_profiles]]
+                if {[dict exists $Held $o]} break
+            }
+        } finally {
+            dict unset Flushing $chatJid
+        }
+    }
     # Whether a stanza written now is kept by the session for SM's ack or
     # replay (MarkWired's held).
     method WriteHeld {} { expr {$SmHolds || !$Live} }
@@ -3809,8 +3892,15 @@ snit::type tacky_message {
         set failText ""
         # An encrypted sticker is built later, by RetrySend once its
         # fallback's upload has answered (below), and so is a message whose
-        # link preview is still being fetched.
-        if {!$stickerLater && $linkLater eq ""} {
+        # link preview is still being fetched, and one behind an earlier
+        # send to the chat still held off the wire (Held): it goes after
+        # it (FlushHeld). Nothing is encrypted for it until then.
+        set behind 0
+        if {$at eq ""} {
+            $self FlushHeld $opts(-chat)
+            set behind [$self HeldBefore $opts(-chat) $ts]
+        }
+        if {!$stickerLater && $linkLater eq "" && !$behind} {
             try {
                 set stanza [$self BuildMessageStanza wire \
                     $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
@@ -3896,6 +3986,9 @@ snit::type tacky_message {
         # Writing here means we have read what was above.
         $self AdvanceOwnRead $opts(-chat) $newTs
 
+        if {$stanza eq "" && $status eq "pending"} {
+            $self Hold $opts(-chat) $oid $newTs
+        }
         if {$stanza ne ""} {
             $self MarkWired $oid
             $self WriteOrFail $opts(-chat) $oid $stanza
@@ -5095,6 +5188,11 @@ snit::type tacky_message {
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason upload {*}$extra
+        # A forward's file that was holding later sends (Held) failed.
+        if {[dict exists $Held $oid]} {
+            dict unset Held $oid
+            $self FlushHeld $chatJid
+        }
     }
 
     # An upload's end. One that failed because the server takes no upload
@@ -5764,6 +5862,14 @@ snit::type tacky_message {
             jlog debug "RetrySend $chatJid oid=$oid: on the wire already, not sent"
             return
         }
+        # Behind an earlier send to the chat still held off the wire: it
+        # goes once that one has (FlushHeld).
+        set rowTs [expr {$dbRow eq "" ? "" : [dict get $dbRow timestamp]}]
+        if {$rowTs ne "" && [$self HeldBefore $chatJid $rowTs $oid]} {
+            jlog debug "RetrySend $chatJid oid=$oid: an earlier send is held, waiting behind it"
+            $self Hold $chatJid $oid $rowTs
+            return
+        }
         set dbEnc [expr {$dbRow eq "" ? "" : [dict get $dbRow encryption]}]
         set dictEnc [expr {[dict exists $msg encryption] \
             ? [dict get $msg encryption] : ""}]
@@ -5800,7 +5906,11 @@ snit::type tacky_message {
                 -fail_reason "" -encryption ""
         }
         set parts [$self RowParts $chatJid $msg $dbRow $encMode]
-        if {$parts eq ""} return
+        if {$parts eq ""} {
+            # Waiting on its link preview or its sticker's fallback.
+            $self Hold $chatJid $oid $rowTs
+            return
+        }
         dict with parts {}
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
 
@@ -5833,6 +5943,7 @@ snit::type tacky_message {
             # archive-floor rule on the next connect - so there's no
             # attempt counter here.
             jlog debug "RetrySend $chatJid oid=$oid: still NOT_READY, staying pending"
+            $self Hold $chatJid $oid $rowTs
             return
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "RetrySend $chatJid oid=$oid: TERMINAL, marking failed"
@@ -5860,6 +5971,8 @@ snit::type tacky_message {
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
         $self AfterWrite $chatJid $oid
+        # What was held behind it follows.
+        $self FlushHeld $chatJid
     }
 
     # resend -chat X -timestamp T ?-plaintext 0|1?
@@ -5983,6 +6096,11 @@ snit::type tacky_message {
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
+        # A held one failed: what waited behind it goes now.
+        if {[dict exists $Held $oid]} {
+            dict unset Held $oid
+            $self FlushHeld $chatJid
+        }
     }
 
     # revisions -chat $chatJid -timestamp $ts
@@ -6602,9 +6720,13 @@ snit::type tacky_message {
                 body $origBody server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption "" attachments [ShareAttachments $att ""] \
                 server_status uploading forward $header]
+            $self FlushHeld $target
             set inserted [dict get [$messagestore store [list $msg]] inserted]
             set ts [lindex $inserted 0]
             $self HandleInsertion $target $inserted
+            # Later sends to the chat wait for it (Held), as it would for
+            # an earlier one held: it goes when its file is up.
+            $self Hold $target $oid $ts
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
                 $client file upload -id $ts -path $path -encrypt 0 \
@@ -6631,9 +6753,16 @@ snit::type tacky_message {
         set stanza ""
         set status pending
         set failReason ""
+        # Behind an earlier send to the chat still held off the wire (Held),
+        # it waits for it: forwards of several leave in their order, and a
+        # comment after them after them (issue 13).
+        $self FlushHeld $target
+        set behind [$self HeldBefore $target $oid]
         try {
-            set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
-                $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
+            if {!$behind} {
+                set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
+                    $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
+            }
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Parked like a send: RetrySend rebuilds the wrapper from the row.
             jlog debug "forward $target: OMEMO not ready ($emsg), parking pending oid=$oid"
@@ -6656,6 +6785,9 @@ snit::type tacky_message {
         }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         $self HandleInsertion $target $inserted
+        if {$stanza eq "" && $status eq "pending"} {
+            $self Hold $target $oid [lindex $inserted 0]
+        }
         if {$stanza ne ""} {
             $self MarkWired $oid
             $self WriteOrFail $target $oid $stanza
@@ -6727,8 +6859,16 @@ snit::type tacky_message {
             [ShareAttachments $att $url] ""
         $client emit message <Status> -jid $target \
             -timestamp $ts -server_status pending
+        # Behind an earlier send still held, it stays held (pending now,
+        # rebuilt by RetrySend from the row) and goes after it.
+        if {[$self HeldBefore $target $ts $oid]} {
+            $self Hold $target $oid $ts
+            $self FlushHeld $target
+            return
+        }
         $self MarkWired $oid
         $self WriteOrFail $target $oid $stanza
+        $self FlushHeld $target
     }
 
     # What a forward puts on the wire beyond what BuildMessageStanza adds for

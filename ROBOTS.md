@@ -1152,6 +1152,18 @@ Limit: a message missing between two stored ones (above our archive's start
 and below the newest row) is found only by a chat's first fill, and only
 within its 200 newest messages.
 
+**A chat's sends leave in order (issue 13, 2026-11-02).** message.tcl's
+`Held` keeps, in memory, our sends kept off the wire: parked for OMEMO keys
+(NOT_READY), waiting on a XEP-0511 preview or an encrypted sticker's
+fallback, a forward's file going up again in the clear. A send, a forward or
+a retry to a chat with an earlier one held is held too, without being
+encrypted, and `FlushHeld` sends the held ones oldest first as each before
+them leaves or fails; a fresh send to the chat nudges it as well, so a
+held row deleted or confirmed meanwhile holds nothing up. Before, keys
+arriving between the sends of a forward of several let the later ones
+overtake the parked earlier ones. Plain `send_file` uploads are not held
+and do not hold (a text after a big file still goes first).
+
 **A message is never deleted while `preserve_history` is on (since
 1.1.3).** The user's rule: "we are never deleting messages in any protocol.
 Any retracting is just editing to 'Message retracted', but we keeping its

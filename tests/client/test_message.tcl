@@ -8313,6 +8313,132 @@ test message-forward-aesgcm-reupload-completes \
         set res
     } -result {-1 https://dl.example/GET/fresh.png https://dl.example/GET/fresh.png 1 pending https://dl.example/GET/fresh.png}
 
+# Issue 13: several messages forwarded with a comment arrived out of order,
+# the last forward first, then the comment, then the rest. Into an OMEMO
+# chat the first sends park for keys (NOT_READY); the keys came in before
+# the last of them, which went out at once, ahead of the parked ones. A
+# chat's sends now leave in the order they were made: one made while an
+# earlier one is held waits behind it.
+proc fwd_order_stub {} {
+    set ::_fwd_ready 0
+    set ::_fwd_stuck ""
+    set ::_fwd_sealed {}
+    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        set words [lindex [split $plaintext \n] end]
+        if {!$::_fwd_ready || $words eq $::_fwd_stuck} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "keys being fetched"
+        }
+        lappend ::_fwd_sealed $words
+        return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+    }
+}
+proc fwd_order_unstub {} {
+    rename ::tacky_omemo::Snit_methodencrypt_message {}
+    rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+}
+
+test message-forward-order-omemo-keys-arrive-midway \
+    {forwards and a comment into an OMEMO chat leave in the order they were made when the keys come in between them} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 3000000 body one] \
+            [msg_msg timestamp 4000000 body two] \
+            [msg_msg timestamp 5000000 body three]]
+        fwd_order_stub
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 4000000 -to bob@example.com
+            # The keys are in: the last forward would have gone at once,
+            # ahead of the two parked; it takes them with it, first.
+            set ::_fwd_ready 1
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 5000000 -to bob@example.com
+            tacky message send -acc $acc -chat bob@example.com -body comment
+            set early $::_fwd_sealed
+            # The keys' own event finds nothing left to send.
+            $::_client message OnOmemoSessionReady -jid bob@example.com
+            set rows [lmap r [msg_store_latest bob@example.com] {dict get $r server_status}]
+            list $early $::_fwd_sealed [fwd_messages_written] $rows
+        } finally {
+            fwd_order_unstub
+        }
+    } -result {{one two three comment} {one two three comment} 4 {pending pending pending pending}}
+
+test message-forward-order-held-until-keys \
+    {a send behind a forward still waiting for keys waits too, and both go in order when they come} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 3000000 body one]]
+        fwd_order_stub
+        try {
+            $::_client conn clear
+            set ::_fwd_ready 1
+            set ::_fwd_stuck one
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            tacky message send -acc $acc -chat bob@example.com -body comment
+            set early [list $::_fwd_sealed [fwd_messages_written]]
+            set ::_fwd_stuck ""
+            $::_client message OnOmemoSessionReady -jid bob@example.com
+            list $early $::_fwd_sealed [fwd_messages_written]
+        } finally {
+            fwd_order_unstub
+        }
+    } -result {{{} 0} {one comment} 2}
+
+test message-forward-order-terminal-releases \
+    {a held send that fails for good lets the ones behind it go, in order} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        msg_store [list [msg_msg timestamp 3000000 body one] \
+            [msg_msg timestamp 4000000 body two]]
+        fwd_order_stub
+        try {
+            $::_client conn clear
+            set ::_fwd_ready 1
+            set ::_fwd_stuck one
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+            set first [dict get [fwd_row bob@example.com] own_id]
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 4000000 -to bob@example.com
+            tacky message send -acc $acc -chat bob@example.com -body comment
+            set early $::_fwd_sealed
+            $::_client message MarkOutgoingFailed bob@example.com $first encrypt
+            list $early $::_fwd_sealed [fwd_messages_written]
+        } finally {
+            fwd_order_unstub
+        }
+    } -result {{} {two comment} 2}
+
+test message-forward-order-behind-reupload \
+    {sends after a forward whose file goes up again wait for it, and leave after it in order} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set tmp /tmp/fwdorder_[pid].png
+        set f [open $tmp w]; puts -nonewline $f "data"; close $f
+        msg_store [list [msg_msg timestamp 2000000 body "" \
+            attachments [list [dict create url $fwd_aesgcm path $tmp type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]] \
+            [msg_msg timestamp 3000000 body two]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        set row [lindex [lmap r [msg_store_latest bob@example.com] {
+            if {[dict get $r server_status] ne "uploading"} continue; set r}] 0]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
+        tacky message send -acc $acc -chat bob@example.com -body comment
+        set early [fwd_messages_written]
+        set att [lindex [dict get $row content attachments] 0]
+        $::_client message OnForwardUploaded bob@example.com [dict get $row own_id] \
+            [dict get $row timestamp] $att \
+            [dict create name "" from alice@example.com date 2 peer "" id ""] "" \
+            https://dl.example/GET/fresh.png
+        set bodies [lmap s [$::_client conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            lindex [split [xsearch $s body -get body] \n] end
+        }]
+        file delete $tmp
+        list $early $bodies
+    } -result {0 {https://dl.example/GET/fresh.png two comment}}
+
 # Audit S33: the file module saying there is no plaintext copy after all
 # (the download gone from disk) fails the forward's row rather than leave it
 # `uploading` for good.
