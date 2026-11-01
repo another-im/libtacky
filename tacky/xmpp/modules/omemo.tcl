@@ -27,7 +27,9 @@
 # is encrypted to every device of every member (owner, admin and member
 # affiliations: `muc members` at the join, kept current by presences and
 # affiliation changes) and to ours. A member none of whose devices can be
-# encrypted to stops the send (<MembersUnreachable>), as in Conversations. A
+# encrypted to is left out and told (<MembersUnreachable> -sent 1, the row's
+# omemo_left_out); only a send that reaches no member but us fails (issue
+# 12; Conversations holds the whole send instead). A
 # room message is read with the key of its sender's real JID as the room gives
 # it (the occupant's presence, or for the archive the occupant-id the room
 # vouches for), never from the nick or anything the occupant wrote.
@@ -1175,10 +1177,13 @@ snit::type tacky_omemo {
     #                the three lists refused) or presence (all refused: the
     #                members seen in the room)
     #   profile      the profile the last message went out under
-    #   unreachable  {jid reason ...} of the last send that failed closed
+    #   unreachable  {jid reason ...}: whom the last send left out, or who
+    #                stopped it when it reached no one else
     #   serial       tells one member-list request from the next
     #   shown        the OmemoRoomStatus last emitted
     variable Rooms {}
+    # The bare JIDs the last encrypt_message left out (last_left_out).
+    variable LastLeftOut {}
     # While message.tcl files an archive page (its PageMemo): room JID ->
     # IsRoom's answer for PmRoom, once a page rather than once a result
     # (PmRoom asks for every 1:1 message from a full JID, a bookmark read
@@ -3834,6 +3839,7 @@ snit::type tacky_omemo {
     # body and `extra` (SceSeal). A room's chat (room@service?join) is planned
     # by PlanRoom, and its envelope addressed to the room.
     method encrypt_message {chatJid plaintext {extra {}}} {
+        set LastLeftOut {}
         if {[string match {*\?join} $chatJid]} {
             set to [roomOf $chatJid]
             set r [$self PlanRoom $to [$self ModeProfiles $to]]
@@ -3853,8 +3859,15 @@ snit::type tacky_omemo {
             }
             lappend out [$self Element $r $p [tacky::omemo::ratchet payload seal $payload {*}[popt $p]]]
         }
+        set LastLeftOut [dict getdef $r left_out {}]
         return $out
     }
+
+    # The members the last encrypt_message to a room left out (PlanRoom), as
+    # bare JIDs; empty after a chat's or one that reached every member.
+    # message.tcl reads it right after building a stanza, for the row's
+    # omemo_left_out.
+    method last_left_out {} { return $LastLeftOut }
 
     # The <encrypted/> under $p of what `payload seal` made, its key wrapped
     # for the plan's targets.
@@ -5473,12 +5486,19 @@ snit::type tacky_omemo {
     #   TACKY_OMEMO_NOT_READY           the member list, a device list or a
     #                                   bundle is being fetched
     #   {TACKY_OMEMO_TERMINAL ROOM}     the room is not eligible
-    #   {TACKY_OMEMO_TERMINAL MEMBERS}  a member cannot be encrypted to
-    #                                   (<MembersUnreachable> says who)
+    #   {TACKY_OMEMO_TERMINAL MEMBERS}  no member but us can be encrypted
+    #                                   to (<MembersUnreachable> says who)
     # A member with no device listed under $ps, or none that can be encrypted
-    # to (only 0.3 in a room set to :2, or held back by the downgrade rule),
-    # stops the send. Each member's devices get their own best profile, so a
-    # room of mixed members gets the double envelope.
+    # to (untrusted, undecided past blind trust, held back by the downgrade
+    # rule, no bundle to be had), is left out of the send and the others get
+    # it (issue 12: one member without a trusted key no longer stops the
+    # room); <MembersUnreachable> -sent 1 and the plan's `left_out` say who,
+    # and the row keeps them (Message omemo_left_out). Trust still decides
+    # whom a key goes to: nothing is sent to a device it would not be sent
+    # to in a chat, and nothing goes in the clear. Only a room where no
+    # member but us is reached fails, as before. Each member's devices get
+    # their own best profile, so a room of mixed members gets the double
+    # envelope.
     method PlanRoom {room ps} {
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
@@ -5514,15 +5534,33 @@ snit::type tacky_omemo {
                 "device lists of $room's members are being fetched"
         }
         set left [dict create]
+        set reach {}
         foreach m $members {
             set any 0
             foreach p $ps {
                 if {[llength [dict getdef $Lists [list $m $p] {}]]} { set any 1 }
             }
-            if {!$any} { dict set left $m no_devices }
+            if {$any} { lappend reach $m } else { dict set left $m no_devices }
         }
-        if {![dict size $left]} {
-            set r [$self Plan $members $ps]
+        # A room of us alone is planned as before: our own devices.
+        if {[llength $reach] || ![llength $members]} {
+            set r [$self Plan $reach $ps]
+            if {[dict get $r status] eq "no_recipients"} {
+                # As for a chat: a member reached by no device is asked once
+                # more; the send waits for that, and leaves out whom it
+                # still does not reach.
+                set wait 0
+                foreach m [dict get $r unreached] {
+                    if {[$self RefetchForSend $m $ps]} { set wait 1 }
+                    dict set left $m no_usable_device
+                }
+                if {$wait} {
+                    return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                        "fetching keys for $room's members again"
+                }
+                set reach [lmap m $reach { if {[dict exists $left $m]} continue; set m }]
+                if {[llength $reach]} { set r [$self Plan $reach $ps] }
+            }
             switch -- [dict get $r status] {
                 not_ready {
                     $self FetchMissing $r 0
@@ -5532,42 +5570,42 @@ snit::type tacky_omemo {
                         "fetching keys for $room's members"
                 }
                 ok {
-                    set used [lmap t [dict get $r targets] { lindex $t 2 }]
-                    jlog debug "OMEMO encrypt -> $room: [llength $members] member(s),\
-                        [llength [dict get $r targets]] device(s) ([join $used { }])"
-                    $self RoomSent $room [expr {"v2" in $used ? "v2" : "legacy"}]
-                    return $r
+                    if {[llength $reach] || ![llength $members]} {
+                        set used [lmap t [dict get $r targets] { lindex $t 2 }]
+                        jlog debug "OMEMO encrypt -> $room: [llength $reach] of\
+                            [llength $members] member(s), [llength [dict get $r targets]]\
+                            device(s) ([join $used { }])"
+                        $self RoomSent $room [expr {"v2" in $used ? "v2" : "legacy"}] $left
+                        dict set r left_out [lsort [dict keys $left]]
+                        return $r
+                    }
                 }
             }
-            # As for a chat: a member reached by no device is asked once more.
-            set wait 0
-            foreach m [dict get $r unreached] {
-                if {[$self RefetchForSend $m $ps]} { set wait 1 }
-                dict set left $m no_usable_device
-            }
-            if {$wait} {
-                return -code error -errorcode TACKY_OMEMO_NOT_READY \
-                    "fetching keys for $room's members again"
-            }
         }
-        $self RoomLeftOut $room $left
+        $self RoomLeftOut $room $left 0
         return -code error -errorcode {TACKY_OMEMO_TERMINAL MEMBERS} \
             "not sent to $room: no usable OMEMO device for [join [dict keys $left] {, }]"
     }
 
-    method RoomSent {room p} {
+    # A send that went out: under which profile, and whom it left out.
+    method RoomSent {room p {left {}}} {
         dict set Rooms $room profile $p
+        if {[dict size $left]} {
+            $self RoomLeftOut $room $left 1
+            return
+        }
         dict set Rooms $room unreachable {}
         $self EmitRoomStatus $room
     }
 
-    # A send that failed closed: who stopped it, told once.
-    method RoomLeftOut {room left} {
+    # Who a send left out ($sent 1: it went to the others) or who stopped it
+    # ($sent 0: no one else was reached), told once per send.
+    method RoomLeftOut {room left sent} {
         set list [$self UnreachableList $left]
         dict set Rooms $room unreachable $left
-        jlog warn "OMEMO $room: not sent; no usable device for\
+        jlog warn "OMEMO $room: [expr {$sent ? "sent, leaving out" : "not sent; no usable device for"}]\
             [join [lmap e $list {format %s:%s [dict get $e jid] [dict get $e reason]}] {, }]"
-        $client emit omemo <MembersUnreachable> -jid $room -members $list
+        $client emit omemo <MembersUnreachable> -jid $room -members $list -sent $sent
         $self EmitRoomStatus $room
     }
 
@@ -5610,8 +5648,9 @@ snit::type tacky_omemo {
 
     # A member's keys as a room message sees them: {jid keys trusted undecided
     # untrusted compromised attention reason}, counting devices still listed.
-    # reason: why they stopped the last send that failed, "" if they did not.
-    # attention: they stopped it, or no device of theirs would be encrypted
+    # reason: why the last send left them out (or, reaching no one else,
+    # failed), "" if it did not.
+    # attention: it did, or no device of theirs would be encrypted
     # to, or an undecided one would hold a send up, or a key of theirs is
     # compromised.
     method MemberKeys {room member} {

@@ -435,7 +435,10 @@ test omemo-muc-room-message-carries-the-fallback-body {an OMEMO room message goe
             [::t::bodies]
     } -result {1 {{1 OMEMO}} 1 -1 {{fair verona}}}
 
-test omemo-muc-member-without-devices-fails-closed {a member with no OMEMO device stops the send, and is named} \
+# Issue 12 (bmt, app 0.7.18): one member none of whose devices can be
+# encrypted to no longer stops the room; the others get it, the row names
+# whom it left out and <MembersUnreachable> says it went out (-sent 1).
+test omemo-muc-member-without-devices-is-left-out {a member with no OMEMO device is left out of the send, which goes to the others, and the row, the event and the room status name him} \
     {*}$::t::common -body {
         ::t::up
         ::t::device $::t::ROMEO 11
@@ -444,19 +447,55 @@ test omemo-muc-member-without-devices-fails-closed {a member with no OMEMO devic
         ::t::join $::t::PRIVATE {}
         set s [::t::say "anyone?"]
         set row [lindex [::t::rows] end]
-        list $s [dict get $row server_status] [::t::events <MembersUnreachable>] \
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        set msg [c message messagestore lastMessage $::t::ROOM?join]
+        list [lindex [::t::readAs $::t::H($::t::ROMEO,11) $s] 0] [dict get $row server_status] \
+            [dict get $row omemo_left_out] [dict get $msg omemo_left_out] \
+            [::t::events <MembersUnreachable>] \
             [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result [list {} failed \
-        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_devices]]]] \
+    } -result [list anyone? pending [list $::t::MERC] [list $::t::MERC] \
+        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_devices]] -sent 1]] \
         [list [list jid $::t::MERC reason no_devices]]]
 
+test omemo-muc-no-member-reachable-fails-closed {a send that reaches no member but us still fails, and names who stopped it} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::MERC member]
+        ::t::join $::t::PRIVATE {}
+        set s [::t::say "anyone?"]
+        set row [lindex [::t::rows] end]
+        list $s [dict get $row server_status] [dict get $row fail_reason] \
+            [dict get $row omemo_left_out] [::t::events <MembersUnreachable>] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+    } -result [list {} failed encrypt {} \
+        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_devices]] -sent 0]] \
+        [list [list jid $::t::MERC reason no_devices]]]
 
-test omemo-muc-untrusted-member-fails-closed {a member whose every device is untrusted is not reached, and the send fails} \
+test omemo-muc-everyone-reached-leaves-no-one-out {a send that reaches every member names no one on its row, and clears what the last one left out} \
     {*}$::t::common -body {
         ::t::privateRoom $::t::P
         c omemo trust -jid $::t::MERC -device 21 -state untrusted
-        list [::t::say "secret"] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result [list {} [list [list jid $::t::MERC reason no_usable_device]]]
+        ::t::say "first"
+        set before [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+        c omemo trust -jid $::t::MERC -device 21 -state trusted
+        set s [::t::say "second"]
+        set msg [c message messagestore lastMessage $::t::ROOM?join]
+        list $before [expr {21 in [::t::keyed $s]}] [dict get [lindex [::t::rows] end] omemo_left_out] \
+            [dict exists $msg omemo_left_out] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+    } -result [list [list [list jid $::t::MERC reason no_usable_device]] 1 {} 0 {}]
+
+
+
+test omemo-muc-untrusted-member-is-left-out {a member whose every device is untrusted gets no key, and the send goes to the others, naming him} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c omemo trust -jid $::t::MERC -device 21 -state untrusted
+        set s [::t::say "secret"]
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        list [::t::keyed $s] [lindex [::t::readAs $::t::H($::t::ROMEO,11) $s] 0] \
+            [dict get [lindex [::t::rows] end] omemo_left_out] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+    } -result [list {11 12} secret [list $::t::MERC] [list [list jid $::t::MERC reason no_usable_device]]]
 
 test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a member's device whose bundle was not there when its list was read, and is published just after, is fetched again by the send that finds the member unreachable, and the send goes out to it} \
     {*}$::t::common -body {
@@ -956,28 +995,55 @@ test omemo-muc-remembers-a-private-room {a room seen private is written encrypte
         list [c omemo is_enabled -jid $::t::ROOM] $during [dict get $row encryption] [dict get $row server_status]
     } -result {1 0 omemo pending}
 
+test omemo-muc-parked-send-names-whom-it-left-out {a room message written before the join, sent once the members are known, names on its row and in its <Status> the member it left out} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c omemo trust -jid $::t::MERC -device 21 -state untrusted
+        c muc leave -jid $::t::ROOM
+        c conn feed [::t::presence juliet $::t::JFULL owner occ-juliet 1 unavailable]
+        ::t::settle
+        c message send -chat $::t::ROOM?join -body "while away"
+        ::t::settle
+        set ts [dict get [lindex [::t::rows] end] timestamp]
+        set ::_emitted {}
+        c conn clear
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        set st [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {message <Status>}} continue
+            set a [lrange $e 2 end]
+            if {![dict exists $a -omemo_left_out]} continue
+            list [dict get $a -timestamp] [dict get $a -omemo_left_out]
+        }]
+        list [llength [::t::sent]] [dict get [lindex [::t::rows] end] omemo_left_out] \
+            [expr {$st eq [list [list $ts [list $::t::MERC]]]}]
+    } -result [list 1 [list $::t::MERC] 1]
+
 # -- The room's own profile, when it is 0.3 ------------------------------------
 
-test omemo-muc-withheld-v2-keys-are-no-downgrade-in-a-room {a member proven to speak OMEMO 2 whose :2 keys are withheld is not written in 0.3 beside a 0.3-only member: the send fails closed and names him; the room set to 0.3, the user's choice, reaches him} \
+test omemo-muc-withheld-v2-keys-are-no-downgrade-in-a-room {a member proven to speak OMEMO 2 whose :2 keys are withheld is not written in 0.3 beside a 0.3-only member: he is left out and named while the 0.3 member gets it; the room set to 0.3, the user's choice, reaches him} \
     {*}$::t::common -body {
         ::t::privateRoom v2 legacy
         ::t::withholdRomeoV2
-        set refused [::t::say "withheld"]
+        set w [::t::say "withheld"]
         set unreachable [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+        ::t::learnJuliet $::t::H($::t::MERC,21) legacy
+        set merc [::t::readAs $::t::H($::t::MERC,21) $w]
         c omemo set_mode -jid $::t::ROOM -mode legacy
         set s [::t::say "all in 0.3"]
         ::t::learnJuliet $::t::H($::t::ROMEO,12) legacy
-        list $refused $unreachable [lmap e [xsearch $s encrypted] {dict get $e ns}] \
+        list [::t::keyed $w] $merc $unreachable [lmap e [xsearch $s encrypted] {dict get $e ns}] \
             [::t::readAs $::t::H($::t::ROMEO,12) $s]
-    } -result [list {} [list [list jid $::t::ROMEO reason no_usable_device]] \
+    } -result [list 21 withheld [list [list jid $::t::ROMEO reason no_usable_device]] \
         eu.siacs.conversations.axolotl {{all in 0.3}}]
 
-test omemo-muc-modern-room-leaves-a-legacy-only-member-unreachable {a room set to modern does not reach a member whose devices speak only 0.3: the send fails closed and names him} \
+test omemo-muc-modern-room-leaves-a-legacy-only-member-unreachable {a room set to modern does not reach a member whose devices speak only 0.3: he is left out and named, the others get it under :2} \
     {*}$::t::common -body {
         ::t::privateRoom v2 legacy
         c omemo set_mode -jid $::t::ROOM -mode modern
-        list [::t::say "only :2"] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result [list {} [list [list jid $::t::MERC reason no_devices]]]
+        set s [::t::say "only :2"]
+        list [lmap e [xsearch $s encrypted] {dict get $e ns}] [::t::keyed $s] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+    } -result [list urn:xmpp:omemo:2 {11 12} [list [list jid $::t::MERC reason no_devices]]]
 
 # A room with an OMEMO 2-only member (Kaidan) and an OMEMO 0.3-only one
 # (Gajim): each reads the room, through its own element.

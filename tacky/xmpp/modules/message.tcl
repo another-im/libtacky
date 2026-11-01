@@ -68,6 +68,10 @@ snit::type tacky_message {
     component gwhistory -public gwhistory
 
     variable client
+    # The room members the last wire stanza BuildMessageStanza made leaves
+    # out (omemo last_left_out), read by the caller right after it for the
+    # row's omemo_left_out; {} for every other stanza.
+    variable BuiltLeftOut {}
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -3197,6 +3201,7 @@ snit::type tacky_message {
             {share {}} {extra {}} {thread ""} {threadParent ""} {more {}}} {
         set omemo   [expr {$encMode eq "omemo"}]
         set encWire [expr {$omemo && $mode eq "wire"}]
+        if {$mode eq "wire"} { set BuiltLeftOut {} }
         set foreign [ForeignExtra $extra]
         if {$foreign ne ""} {
             return -code error -errorcode {TACKY_MESSAGE BAD_EXTRA} \
@@ -3274,6 +3279,8 @@ snit::type tacky_message {
             }
             set encNodes [$client omemo encrypt_message $chatJid $body \
                 [list {*}$inside {*}$extra {*}$pointers]]
+            # Whom a room send leaves out, for the row (BuiltLeftOut).
+            set BuiltLeftOut [$client omemo last_left_out]
             set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
@@ -3887,6 +3894,7 @@ snit::type tacky_message {
         }
         lappend extra {*}[linkmeta::nodes $linkMeta]
         set stanza ""
+        set leftOut {}
         set status "pending"
         set failReason ""
         set failText ""
@@ -3905,6 +3913,7 @@ snit::type tacky_message {
                 set stanza [$self BuildMessageStanza wire \
                     $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]
+                set leftOut $BuiltLeftOut
             } trap TACKY_OMEMO_NOT_READY {emsg} {
                 # A scheduled message is built once, now: there is no row
                 # to park (the warming the encrypt started lets the next
@@ -3947,6 +3956,7 @@ snit::type tacky_message {
             server_status $status \
             encryption $encMode \
             omemo_profiles [StanzaProfiles $stanza] \
+            omemo_left_out $leftOut \
             fail_reason $failReason \
             fail_text $failText \
             location $location \
@@ -5960,12 +5970,16 @@ snit::type tacky_message {
         $messagestore setRawXml $chatJid $oid $xml
         # The versions it goes out in this time: a first send parked for keys
         # had none, and a device list may have changed since.
+        # So may whom a room send leaves out (omemo_left_out).
+        set leftOut $BuiltLeftOut
         set profiles [StanzaProfiles $stanza]
-        if {$dbRow ne "" && $profiles ne [dict getdef $dbRow omemo_profiles ""]} {
+        if {$dbRow ne "" && ($profiles ne [dict getdef $dbRow omemo_profiles ""]
+                || $leftOut ne [dict getdef $dbRow omemo_left_out ""])} {
             $messagestore setOmemoProfiles $chatJid [dict get $dbRow timestamp] $profiles
+            $messagestore setOmemoLeftOut $chatJid [dict get $dbRow timestamp] $leftOut
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $dbRow timestamp] -server_status pending \
-                -omemo_profiles $profiles
+                -omemo_profiles $profiles -omemo_left_out $leftOut
         }
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
@@ -6751,6 +6765,7 @@ snit::type tacky_message {
         set oobUrl [expr {[dict size $share] > 0 && $encMode eq "" \
             ? [dict get $share url] : ""}]
         set stanza ""
+        set leftOut {}
         set status pending
         set failReason ""
         # Behind an earlier send to the chat still held off the wire (Held),
@@ -6762,6 +6777,7 @@ snit::type tacky_message {
             if {!$behind} {
                 set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
                     $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
+                set leftOut $BuiltLeftOut
             }
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Parked like a send: RetrySend rebuilds the wrapper from the row.
@@ -6779,7 +6795,8 @@ snit::type tacky_message {
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
                     $share $extra]]}] \
             server_status $status encryption $encMode fail_reason $failReason \
-            omemo_profiles [StanzaProfiles $stanza] forward $header]
+            omemo_profiles [StanzaProfiles $stanza] omemo_left_out $leftOut \
+            forward $header]
         if {[dict size $share] > 0} {
             dict set msg attachments [list $share]
         }

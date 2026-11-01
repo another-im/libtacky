@@ -269,6 +269,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- The OMEMO versions of the row (OMEMO_COLUMNS): a Tcl list of
         -- `v2` and `legacy`, '' when unknown.
         omemo_profiles TEXT   NOT NULL DEFAULT '',
+        -- The room members an OMEMO send of ours left out (OMEMO_COLUMNS):
+        -- a Tcl list of bare JIDs, '' when it left out no one.
+        omemo_left_out TEXT   NOT NULL DEFAULT '',
         fail_reason   TEXT    NOT NULL DEFAULT '',
         mentions_me   INTEGER NOT NULL DEFAULT 0 CHECK (mentions_me IN (0,1)),
         -- Tcl list of attachment dicts; '' for a plain text message.
@@ -544,8 +547,12 @@ set ::tacky::core::storage::INVITE_COLUMNS {
 # step: test builds wrote it in place into v3 files and v4 files exist
 # without it, so it is added after the steps, whatever version a file came
 # up from, when the file does not have it yet.
+# omemo_left_out (since 1.1.19): the room members none of whose devices a
+# room send of ours could be encrypted to, left out of it while the others
+# got it (omemo.tcl PlanRoom), as bare JIDs; '' for no one.
 set ::tacky::core::storage::OMEMO_COLUMNS {
     omemo_profiles {TEXT NOT NULL DEFAULT ''}
+    omemo_left_out {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's notice (HISTORY_SQL), added in place the same way, after
 # the steps, whatever version a file came up from (1.0.0-beta4): a row

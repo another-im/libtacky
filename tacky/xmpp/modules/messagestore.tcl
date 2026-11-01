@@ -124,7 +124,7 @@ snit::type tacky_messagestore {
                 origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
-                invite invite_room invite_id invite_state omemo_profiles
+                invite invite_room invite_id invite_state omemo_profiles omemo_left_out
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires}
@@ -366,7 +366,7 @@ snit::type tacky_messagestore {
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
-                            unreadable, notice, location, sticker, sticker_pack,
+                            omemo_left_out, unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
                             eph_ttl, eph_expires)
@@ -376,7 +376,7 @@ snit::type tacky_messagestore {
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
-                            $omemo_profiles, $unreadable, $notice, $location,
+                            $omemo_profiles, $omemo_left_out, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
@@ -465,7 +465,7 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state omemo_profiles unreadable notice location
+                   invite invite_state omemo_profiles omemo_left_out unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
                    contact spans link_metadata quick} {
             dict set row $k [dict getdef $m $k ""]
@@ -2415,7 +2415,7 @@ snit::type tacky_messagestore {
             : "$n encrypted messages cannot be read on this device"}]
         set d $row
         foreach k {body attachments kind call forward invite invite_room
-                   invite_id invite_state unreadable_run mentions notice location
+                   invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires} { dict unset d $k }
         dict set d mentions_me 0
@@ -3114,6 +3114,15 @@ snit::type tacky_messagestore {
         return
     }
 
+    # The room members a row of ours left out (omemo.tcl last_left_out), as
+    # its stanza was built again: bare JIDs, {} for no one.
+    method setOmemoLeftOut {chatJid ts leftOut} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET omemo_left_out=$leftOut
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
     # Back to pending with the failure cleared, for a retry.
     method retryPending {chatJid ts} {
         set ts [Int $ts]
@@ -3182,6 +3191,9 @@ snit::type tacky_messagestore {
         # when nothing said.
         set failText [dict getdef $d fail_text ""]
         dict unset d fail_text
+        # Whom a room send of ours left out (omemo.tcl PlanRoom): named only
+        # when it left out someone.
+        if {[dict getdef $d omemo_left_out ""] eq ""} { dict unset d omemo_left_out }
         if {$failText ne "" && [dict getdef $d server_status ""] eq "failed"} {
             dict set d error $failText
         }

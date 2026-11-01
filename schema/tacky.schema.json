@@ -937,6 +937,7 @@
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
+        "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. A room message of ours encrypted with OMEMO: the bare JIDs of the members it was not encrypted to, since none of their devices could be (OmemoUnreachableMember says why, as <MembersUnreachable> -sent 1 told), while every other member got it. Recorded when its stanza is built and again when a retry builds it anew (then `message <Status>` carries it). Absent when it left out no one, for every other row, and for a row stored before 1.1.19."},
         "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The OMEMO versions of an `omemo` row, best first: `v2` (OMEMO 2) or `legacy` (OMEMO 0.3). A message received has the one that decrypted it; one of ours the ones it went out in -- one, or both when the chat's devices are mixed (the double envelope) -- recorded when its stanza is built and again when a retry or a finished upload builds it anew (then `message <Status>` carries it), and a correction's on the message it corrected. Empty or absent when unknown: a row stored before it was recorded, one still waiting for keys, a placeholder for a message that did not open, or a row of no OMEMO."},
         "origin_id": {"type": "string"},
         "own_id": {"type": "string"},
@@ -1365,11 +1366,11 @@
       "doc": "One member's keys as a room message sees them (OmemoRoomStatus.members, MucPerson.keys): the keys of the devices still on their device list, counted by trust, and whether they need the user's attention.",
       "kind": "object",
       "fields": {
-        "attention": {"type": "bool", "required": true, "doc": "They stop a send or would hold one up, or a key of theirs changed: they stopped the last one (`reason`), none of their devices would be encrypted to (no key known, all distrusted, or undecided ones that blind trust does not cover), an undecided key would not be encrypted to (blind trust off, or beside a verified one), or a key is compromised."},
+        "attention": {"type": "bool", "required": true, "doc": "A send leaves them out, or a key of theirs changed: the last one left them out (`reason`), none of their devices would be encrypted to (no key known, all distrusted, or undecided ones that blind trust does not cover), an undecided key would not be encrypted to (blind trust off, or beside a verified one), or a key is compromised."},
         "compromised": {"type": "int", "required": true, "doc": "How many of the keys are compromised."},
         "jid": {"type": "jid", "required": true, "doc": "The member's bare JID."},
         "keys": {"type": "int", "required": true, "doc": "How many keys: devices on their list whose key is known."},
-        "reason": {"type": "string", "required": true, "doc": "Why they stopped the last send that failed closed (OmemoUnreachableMember.reason), \"\" when they did not."},
+        "reason": {"type": "string", "required": true, "doc": "Why the last send left them out (OmemoUnreachableMember.reason), or, when it reached no other member, why they stopped it; \"\" when it did not."},
         "trusted": {"type": "int", "required": true, "doc": "How many of the keys are trusted."},
         "undecided": {"type": "int", "required": true, "doc": "How many of the keys are undecided."},
         "untrusted": {"type": "int", "required": true, "doc": "How many of the keys are untrusted."}
@@ -1395,7 +1396,7 @@
       }
     },
     "OmemoRoomStatus": {
-      "doc": "What OMEMO can do in one room, and what it did last (omemo room_status, <RoomStatus>). A room can use OMEMO when it is members-only and non-anonymous (XEP-0384 §5.7): only then does the room tell us every reader's real JID. A message to it is encrypted to every device of every member and to our own devices, under one profile every member lists a device under, `v2` first; a member none of whose devices can be encrypted to stops the send (it fails closed, as Conversations does) rather than being left out of it.",
+      "doc": "What OMEMO can do in one room, and what it did last (omemo room_status, <RoomStatus>). A room can use OMEMO when it is members-only and non-anonymous (XEP-0384 §5.7): only then does the room tell us every reader's real JID. A message to it is encrypted to every device of every member and to our own devices, under one profile every member lists a device under, `v2` first; a member none of whose devices can be encrypted to is left out of it and the others get it (since 1.1.19; before, such a member stopped the send, as Conversations does), the row naming them (Message `omemo_left_out`); only a send that reaches no member but us fails.",
       "kind": "object",
       "fields": {
         "attention": {"type": "int", "required": true, "doc": "How many of `members` need attention (OmemoMemberKeys.attention)."},
@@ -1407,7 +1408,7 @@
         "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off."},
         "profile": {"type": "string", "required": true, "doc": "The OMEMO version the last message went out under, `v2` or `legacy`; empty before one has."},
         "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
-        "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members who stopped the last send that failed closed (as <MembersUnreachable> told), empty once a message has gone out."}
+        "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members the last send left out, or who stopped it when it reached no other member (as <MembersUnreachable> told); empty once a message has gone out to every member."}
       }
     },
     "OmemoTrust": {
@@ -1431,7 +1432,7 @@
       }
     },
     "OmemoUnreachableMember": {
-      "doc": "A member of a room a message could not be encrypted to, and why.",
+      "doc": "A member of a room a message could not be encrypted to, and why: left out of it, or, when no other member was reached, one who stopped it.",
       "kind": "object",
       "fields": {
         "jid": {"type": "jid", "required": true, "doc": "The member's bare JID."},
@@ -6745,6 +6746,7 @@
             "error": {"type": "string", "doc": "Since 1.1. When it fails: why, in the words of whatever refused it (the upload's, the server's error text, the encryption's), as the row's `error` (Message) from then on; absent when nothing said."},
             "fail_reason": {"type": "string", "doc": "The row's new fail_reason (Message), when it changed: set when it fails, '' when an upload starts again."},
             "jid": {"type": "jid"},
+            "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. The row's new `omemo_left_out` (Message), with `omemo_profiles`, when a retry built it anew; empty when it now leaves out no one."},
             "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
             "remote_status": {"type": "string"},
             "server_status": {"type": "string"},
@@ -8920,12 +8922,13 @@
           }
         },
         "MembersUnreachable": {
-          "doc": "A message to a room was not sent: these members have no device it could be encrypted to (the send fails closed; the row is failed with reason `encrypt`, and can be resent once they are reachable, or in the clear with OMEMO switched off for the room).",
+          "doc": "A message to a room left out these members, none of whose devices it could be encrypted to. Since 1.1.19 it went to every other member (`sent` true) and its row names them (Message `omemo_left_out`); only when no member but us could be reached was it not sent (`sent` false: the row is failed with reason `encrypt`, and can be resent once they are reachable, or in the clear with OMEMO switched off for the room). Before 1.1.19 every such send failed.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "doc": "The room's bare JID."},
-            "members": {"type": "list<OmemoUnreachableMember>", "doc": "Who stopped it, and why."}
+            "members": {"type": "list<OmemoUnreachableMember>", "doc": "Who was left out, and why."},
+            "sent": {"type": "bool", "doc": "Since 1.1.19. Whether the message went to the other members; false when it was not sent."}
           }
         },
         "NewDevice": {

@@ -489,6 +489,21 @@ or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 devices are warmed known or not (OwnBundleGone needs the fetch).
 
+**A room member no key reaches is left out (2026-11-02, issue 12).** A
+room message no longer fails closed when one member cannot be encrypted to
+(no device listed, every device untrusted or undecided past blind trust,
+held back by the downgrade rule, no bundle to be had): PlanRoom plans the
+others, leaves that member out and says so, `<MembersUnreachable> -sent 1`,
+OmemoRoomStatus `unreachable`, and the row's `omemo_left_out` (column of
+OMEMO_COLUMNS, recorded from `omemo last_left_out` right after
+BuildMessageStanza wire, by send, RetrySend and forward; a retry's
+`<Status>` carries it). Only a send that reaches no member but us fails, as
+before (`-sent 0`). Conversations holds the whole send behind its trust
+screen instead; the tester's ask (bmt, app 0.7.18) was delivery to the
+members with usable keys. Trust still decides what is sent: no key goes
+to a device a chat would not send to, a downgraded device is still not
+written in 0.3, and nothing goes in the clear. 1:1 sends are unchanged.
+
 **What OMEMO cannot read here (2026-10-10).** A message not encrypted for
 this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is
 not a placeholder row each any more (the user: hundreds of them after a

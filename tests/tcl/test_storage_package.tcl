@@ -425,6 +425,23 @@ check "a store without the index of unread sends gains it on opening" \
         WHERE type = 'index' AND name = 'chat_message_own_unread'}] == 1}
 F destroy
 
+# ---- omemo_left_out (issue 12): a store from before it gains it in place ----
+
+set vl [file join $dir v5-omemo-left-out.db]
+file delete -force $vl
+tacky_store create F -path $vl
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, encryption)
+             VALUES ($fa, 'room@x?join', 8, 'kept', 'omemo')}
+F destroy
+sqlite3 mk $vl
+mk eval {ALTER TABLE chat_message DROP COLUMN omemo_left_out}
+mk close
+tacky_store create F -path $vl
+check "a store from before omemo_left_out gains it on opening, its rows leaving out no one" \
+    {[[F db] eval {SELECT body, omemo_left_out FROM chat_message WHERE chat_jid = 'room@x?join'}] eq {kept {}}}
+F destroy
+
 # ---- omemo_profiles: added after the version steps, whatever the file came from ----
 
 # A v3 file from before omemo_profiles: the v3 -> v4 step, then the column.
