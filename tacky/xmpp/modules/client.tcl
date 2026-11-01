@@ -1136,6 +1136,12 @@ snit::type tacky_client {
                 -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
                 -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id]
         }
+        # The person read or wrote a chat on another device of theirs (our
+        # own send's carbon, a <displayed/> marker's, a XEP-0490 read
+        # position): a host withdraws what it told of that chat.
+        foreach chat [::tacky::callinbox::read_by_us $stanza $options(-jid) $CarbonKind] {
+            $self emit notify <SealedRead> -chat $chat -timestamp $at
+        }
         return ""
     }
 

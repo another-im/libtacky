@@ -610,6 +610,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool}}
         notify/<Settings>       {dict {muted bool mentions bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
+        notify/<SealedRead>     {dict {chat string timestamp int}}
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int}}
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}

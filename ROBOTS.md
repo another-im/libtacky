@@ -1096,7 +1096,10 @@ inbox key, whose public half is in accounts.db and private half in the
 ack; the next full client opens the rows after its <Ready> (the archive
 walk's anchor taken first), feeds them through HandleStanza with a
 <delay/> of their arrival from our domain, commits a done mark with the
-batch and then deletes them; `notify <Sealed>` tells who wrote, never what.
+batch and then deletes them; `notify <Sealed>` tells who wrote, never
+what, and `notify <SealedRead>` that a chat was read or written on another
+device (`callinbox::read_by_us`: a sent carbon with content or
+`<displayed/>`, a XEP-0490 event of ours).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).

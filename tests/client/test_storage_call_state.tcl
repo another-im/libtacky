@@ -582,6 +582,93 @@ test closemain-our-own-sent-carbon-is-kept-but-tells-nothing \
             [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }]
     } -result {1 {} {{from my laptop}}}
 
+test closemain-a-chat-read-on-another-device-is-told \
+    {the call tier tells notify <SealedRead> for a chat our other device wrote in (a sent carbon), marked displayed (a sent carbon's <displayed/>) or set a XEP-0490 read position for, so a host withdraws what it told of it; the stanzas are kept all the same} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone m1 "hi"]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to Peer@example.com/phone -type chat -id d1 {
+                        j displayed -ns urn:xmpp:chat-markers:0 -id m1
+                    }
+                }
+            }
+        }]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to peer@example.com -type chat -id cs1 {
+                        j body -body "answered"
+                    }
+                }
+            }
+        }]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id room@muc.example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0
+                    }
+                }
+            }
+        }]
+        list [closetest_inbox alice@example.com] \
+            [lmap e [closetest_events notify <SealedRead>] { dict get $e -chat }] \
+            [llength [closetest_events notify <Sealed>]]
+    } -result {4 {peer@example.com peer@example.com room@muc.example.com} 1}
+
+test closemain-what-says-a-chat-was-read \
+    {read_by_us: our own send's carbon with a body, a payload or a <displayed/> marker names its chat, a XEP-0490 event from our account the chats its items name; a receipt, a chat state, a received carbon, a note to ourselves and anyone else's read position name none} \
+    -body {
+        set own alice@example.com/res
+        set cases [list \
+            [j message -from alice@example.com/laptop -to bob@example.com -type chat { j body -body hi }] sent \
+            [j message -from alice@example.com/laptop -to room@muc.example.com/Ann -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl { j header -sid 1; j payload -body AAAA }
+            }] sent \
+            [j message -from alice@example.com/laptop -to bob@example.com -type chat {
+                j displayed -ns urn:xmpp:chat-markers:0 -id x
+            }] sent \
+            [j message -from alice@example.com/laptop -to bob@example.com -type chat {
+                j received -ns urn:xmpp:receipts -id x
+            }] sent \
+            [j message -from alice@example.com/laptop -to bob@example.com -type chat {
+                j active -ns http://jabber.org/protocol/chatstates
+            }] sent \
+            [j message -from alice@example.com/laptop -to alice@example.com -type chat { j body -body note }] sent \
+            [j message -from bob@example.com/phone -to alice@example.com -type chat { j body -body hi }] received \
+            [j message -from alice@example.com -type headline {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:mds:displayed:0 {
+                        j item -id Bob@Example.com
+                        j item -id room@muc.example.com
+                        j item -id bob@example.com
+                    }
+                }
+            }] {} \
+            [j message -from mallory@example.com -type headline {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:mds:displayed:0 { j item -id bob@example.com }
+                }
+            }] {} \
+            [j message -from alice@example.com -type headline {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:bookmarks:1 { j item -id room@muc.example.com }
+                }
+            }] {} \
+            [j message -from bob@example.com/phone -type chat {
+                j displayed -ns urn:xmpp:chat-markers:0 -id x
+            }] {}]
+        lmap {m carbon} $cases { ::tacky::callinbox::read_by_us $m $own $carbon }
+    } -result [list bob@example.com room@muc.example.com bob@example.com {} {} {} {} \
+        {bob@example.com room@muc.example.com} {} {} {}]
+
 test closemain-close-and-open-again-and-again \
     {close_main and unlock -mainKey cycle: each spell's message is kept and filed, in order} \
     {*}$tiers_env -body {

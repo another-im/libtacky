@@ -361,3 +361,56 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     }
     dict create chat $bare nick "" kind chat encrypted $encrypted silent $silent {*}$ids
 }
+
+# The chats a stanza says the person read or wrote in on another device of
+# theirs, from the stanza as the chain sees it (a carbon unwrapped; CARBON
+# its kind), for notify <SealedRead>: a host that told of sealed messages
+# (notify <Sealed>) withdraws that chat's notice, as a full client's
+# message <OwnRead> withdraws one. The call tier cannot move the read
+# watermark (it is in the shut main tier, and so is the message the read
+# names), only say that the person was there. A list of bare JIDs, often
+# empty:
+#
+# - a copy of our own send (a `sent` carbon) to a chat, with a body, an
+#   encrypted payload or a XEP-0333 <displayed/> marker: its `to`, bare
+#   (a room's private message names the room, as notify <Sealed> does);
+# - a XEP-0490 read position of ours (a PEP event of
+#   urn:xmpp:mds:displayed:0 from our own account): the chats its items
+#   name, rooms included.
+#
+# Never a receipt, a chat state, a room's echo (whose nick the call tier
+# does not know) or a message from anyone else.
+proc ::tacky::callinbox::read_by_us {stanza ownJid carbon} {
+    set own [jid norm [jid bare $ownJid]]
+    if {$carbon eq "sent"} {
+        set type [xsearch $stanza -get @type]
+        if {$type ni {chat normal ""}} { return {} }
+        set to [xsearch $stanza -get @to]
+        if {$to eq "" || ![jid valid $to]} { return {} }
+        set chat [jid norm [jid bare $to]]
+        if {$chat eq $own} { return {} }
+        set wrote [expr {[string trim [xsearch $stanza body -get body]] ne ""}]
+        foreach ns {eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {
+            set enc [xsearch $stanza encrypted -ns $ns -get node]
+            if {$enc ne "" && [xsearch $enc payload -get node] ne ""} { set wrote 1 }
+        }
+        set read [expr {[xsearch $stanza displayed -ns urn:xmpp:chat-markers:0 -get node] ne ""}]
+        return [expr {$wrote || $read ? [list $chat] : {}}]
+    }
+    if {$carbon ne ""} { return {} }
+    set from [xsearch $stanza -get @from]
+    if {$from ne "" && (![jid valid $from] || [jid norm $from] ne $own)} { return {} }
+    set chats {}
+    foreach event [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] {
+        foreach items [xsearch $event items] {
+            if {[xsearch $items -get @node] ne "urn:xmpp:mds:displayed:0"} continue
+            foreach item [xsearch $items item] {
+                set id [xsearch $item -get @id]
+                if {$id eq "" || ![jid valid $id]} continue
+                set chat [jid norm [jid bare $id]]
+                if {$chat ne $own && $chat ni $chats} { lappend chats $chat }
+            }
+        }
+    }
+    return $chats
+}
