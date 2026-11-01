@@ -358,6 +358,18 @@ proc captcha_pow_fields {iq} {
     return $out
 }
 
+# Runs $script with a room's proof of work allowed $n hex digits, for the
+# tests that need a solve still turning (16 digits: never found in time).
+proc captcha_room_digits {n script} {
+    set saved $::tacky_captcha::ROOM_POW_MAX_DIGITS
+    set ::tacky_captcha::ROOM_POW_MAX_DIGITS $n
+    try {
+        uplevel 1 $script
+    } finally {
+        set ::tacky_captcha::ROOM_POW_MAX_DIGITS $saved
+    }
+}
+
 test captcha-pow-a-rooms-proof-of-work-is-solved-and-the-join-completes \
     {a room answering the join with a proof of work (beside an image) is answered by the library: no <Challenge>, an IQ set to the room carrying the hidden fields and a SHA-256 solution prefixed by the form's from whose digest ends with the label, no ocr, and the room's presence then completes the join} \
     {*}$captcha_common \
@@ -404,7 +416,7 @@ test captcha-pow-an-image-only-challenge-still-reaches-the-host \
     } -result {pw3 {}}
 
 test captcha-pow-a-label-refused-is-not-attempted \
-    {a label that is not hex, or past 20 digits, is not solved: the host hears the <Challenge> with the form and nothing is sent} \
+    {a label that is not hex, or past 20 digits (past the room's 6 too), is not solved: the host hears the <Challenge> with the form and nothing is sent} \
     {*}$captcha_common \
     -body {
         $::_client muc join -jid room@conference.example.com -nick me
@@ -415,6 +427,36 @@ test captcha-pow-a-label-refused-is-not-attempted \
         $::_client.conn feed [captcha_pow_msg room@conference.example.com pw5 [string repeat 0 21]]
         lappend a [dict get $::ch -id] [captcha_pow_iq 100]
     } -result {pw4 {} pw5 {}}
+
+# A room's proof of work is capped lower than a registration's (from
+# asxpi's PR #11): 6 hex digits and 60 s, against hashcash.tcl's 20 and
+# register.tcl's 90 s, which our own server's challenge keeps too.
+test captcha-pow-a-room-asks-at-most-six-digits \
+    {a room's label of 7 hex digits is not solved (the host hears the <Challenge>, nothing is sent) while hashcash still accepts up to 20 for a registration; a room's solve has 60 s, our server's 90 s and a registration's 90 s} \
+    {*}$captcha_common \
+    -body {
+        $::_client muc join -jid room@conference.example.com -nick me
+        $::_client.conn clear
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pd1 [string repeat 0 7]]
+        set out [list [dict get $::ch -id] [captcha_pow_iq 100] \
+            [::tacky::hashcash::problem [string repeat 0 7] example.com] \
+            [::tacky::hashcash::problem [string repeat 0 20] example.com] \
+            [string match "too hard*" [::tacky::hashcash::problem [string repeat 0 21] example.com]]]
+        set ::ch {}
+        # Labels no digest of a short solve ends with soon: the solves are
+        # looked at while they turn, then stopped.
+        $::_client.conn feed [captcha_pow_msg room@conference.example.com pd2 ffffff]
+        set room [lmap t [array names ::tacky::hashcash::Solves] {
+            dict get $::tacky::hashcash::Solves($t) seconds
+        }]
+        $::_client bus publish <Disconnect>
+        $::_client.conn feed [captcha_pow_msg example.com pd3 [string repeat f 16] 0 example.com]
+        set server [lmap t [array names ::tacky::hashcash::Solves] {
+            dict get $::tacky::hashcash::Solves($t) seconds
+        }]
+        $::_client bus publish <Disconnect>
+        lappend out $room $server $::tacky_register_session::PowDeadlineMs $::ch
+    } -result {pd1 {} {} {} 1 60 90 90000 {}}
 
 test captcha-pow-from-an-unknown-asker-is-the-hosts \
     {an admitted stranger's proof of work is not solved for them: <Challenge>, marked known 0, and nothing is sent} \
@@ -473,7 +515,9 @@ test captcha-pow-a-room-asking-again-supersedes-its-solve \
     -body {
         $::_client muc join -jid room@conference.example.com -nick me
         $::_client.conn clear
-        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw10 0123456789abcdef]
+        captcha_room_digits 16 {
+            $::_client.conn feed [captcha_pow_msg room@conference.example.com pw10 0123456789abcdef]
+        }
         $::_client.conn feed [captcha_pow_msg room@conference.example.com pw11 c]
         set iq [captcha_pow_iq]
         captcha_wait 100
@@ -588,7 +632,9 @@ test captcha-pow-leaving-the-room-stops-the-solve \
     -body {
         $::_client muc join -jid room@conference.example.com -nick me
         $::_client.conn clear
-        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw15 0123456789abcdef]
+        captcha_room_digits 16 {
+            $::_client.conn feed [captcha_pow_msg room@conference.example.com pw15 0123456789abcdef]
+        }
         $::_client muc leave -jid room@conference.example.com
         captcha_wait 100
         list $::ch [captcha_pow_iq 10] [captcha_answer pw15] [array size ::tacky::hashcash::Solves]
@@ -600,7 +646,9 @@ test captcha-pow-a-refused-join-stops-the-solve \
     -body {
         $::_client muc join -jid room@conference.example.com -nick me
         $::_client.conn clear
-        $::_client.conn feed [captcha_pow_msg room@conference.example.com pw16 0123456789abcdef]
+        captcha_room_digits 16 {
+            $::_client.conn feed [captcha_pow_msg room@conference.example.com pw16 0123456789abcdef]
+        }
         $::_client.conn feed [j presence -from room@conference.example.com/me -type error {
             j error -type auth { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]

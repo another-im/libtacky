@@ -41,7 +41,8 @@
 # are not joining (in already, or bookmarked only), a room's form names
 # another entity than the room in its `from` field (the prefix is pinned to
 # the room, PowPinned), the label or prefix is
-# refused (::tacky::hashcash::problem), the solve outlasts POW_DEADLINE_MS,
+# refused (::tacky::hashcash::problem; a room's past ROOM_POW_MAX_DIGITS),
+# the solve outlasts POW_DEADLINE_MS (a room's ROOM_POW_DEADLINE_MS),
 # or the challenger refuses the answer; it then answers the other fields
 # (a CAPTCHA beside the proof) or cancels.
 #
@@ -81,8 +82,15 @@ snit::type tacky_captcha {
     typevariable MAX_PER_SENDER 4
     typevariable EXPIRE_MS 900000
     # A proof of work not found by then is the host's (register.tcl's
-    # PowDeadlineMs; well inside a challenger's minutes).
+    # PowDeadlineMs; well inside a challenger's minutes): our own server's.
     typevariable POW_DEADLINE_MS 90000
+    # A room's is solved on a join the user waits for, and the room is not
+    # ours to trust with a core (from asxpi's PR #11): at most this many
+    # hex digits of label (16^n digests expected; ejabberd's captcha_pow
+    # is 4 to 6), given up for the host after this long. Our server's, and
+    # a registration's, keep hashcash.tcl's cap (MaxDifficulty).
+    typevariable ROOM_POW_MAX_DIGITS 6
+    typevariable ROOM_POW_DEADLINE_MS 60000
 
     option -client -readonly yes
 
@@ -254,10 +262,15 @@ snit::type tacky_captcha {
             return 0
         }
         set why [::tacky::hashcash::problem $label $prefix]
+        set room [expr {![$self OwnServer $from]}]
+        if {$why eq "" && $room && [string length $label] > $ROOM_POW_MAX_DIGITS} {
+            set why "too hard: [string length $label] hex digits, at most $ROOM_POW_MAX_DIGITS are accepted from a room"
+        }
         if {$why ne ""} {
             jlog warn "captcha from $from: the proof of work is $why; the host is asked"
             return 0
         }
+        set deadline [expr {$room ? $ROOM_POW_DEADLINE_MS : $POW_DEADLINE_MS}]
         # One solve per asker: a room that asks again supersedes its
         # earlier challenge (the newest is the live one, as in MakeRoom),
         # so a room cannot keep several solves turning at once.
@@ -269,7 +282,7 @@ snit::type tacky_captcha {
         dict set Pending($id) tell $tell
         dict set Pending($id) powform $form
         dict set Pending($id) solve [::tacky::hashcash::solve $prefix $label \
-            $POW_DEADLINE_MS [mymethod PowSolved $id] [mymethod PowFailed $id]]
+            $deadline [mymethod PowSolved $id] [mymethod PowFailed $id]]
         return 1
     }
 
@@ -283,13 +296,19 @@ snit::type tacky_captcha {
     # registration's whose prefix is a victim server's JID, and relay the
     # answer.
     method PowPinned {from about} {
+        if {[$self OwnServer $from]} { return 1 }
         set bare [jid norm [jid bare $from]]
-        set mine [jid norm [$client cget -jid]]
-        if {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]} { return 1 }
         if {$about eq "" || ![jid valid $about]} { return 0 }
         if {[jid norm [jid bare $about]] ne $bare} { return 0 }
         if {[jid resource $from] ne "" && ![$self OurOccupant $from]} { return 0 }
         return 1
+    }
+
+    # Our own server, or our own account, which only it speaks for.
+    method OwnServer {from} {
+        set bare [jid norm [jid bare $from]]
+        set mine [jid norm [$client cget -jid]]
+        expr {$bare eq [jid norm [jid domain $mine]] || $bare eq [jid bare $mine]}
     }
 
     # The solution: the form goes back with its hidden fields (FORM_TYPE,

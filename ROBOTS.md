@@ -1323,7 +1323,8 @@ else a hostile room could have us solve another server's registration) with no
 `captcha <Challenge>`, the join held meanwhile and the solve stopped when
 the join ends (muc <Joined>/<Left>/<Error>, or `leave`'s internal
 muc:<Leaving>); an image-only challenge, an unknown asker, a room we are
-in already or have only bookmarked, a room's form naming someone else in `from`, a refused label or prefix, a solve past 90 s or a refused answer is
+in already or have only bookmarked, a room's form naming someone else in `from`, a refused label or prefix (a room's past 6 hex digits, our server's past
+hashcash's 20, as a registration's), a solve past 90 s (a room's past 60 s) or a refused answer is
 the host's `<Challenge>`, without `SHA-256` when a field for a person sits
 beside it. ejabberd 26.09's own rooms never send the proof of work
 (mod_muc_room uses create_captcha, image only; captcha_pow reaches only
