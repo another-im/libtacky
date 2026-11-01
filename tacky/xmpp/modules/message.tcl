@@ -5840,6 +5840,11 @@ snit::type tacky_message {
     # BuildMessageStanza does (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL).
     # An encrypted sticker goes with its name as the body: no fallback copy
     # is uploaded for it.
+    # Whom the last wire stanza BuildMessageStanza made leaves out
+    # (BuiltLeftOut), for a caller outside this module that built it through
+    # ScheduledWire (schedule.tcl): the row's omemo_left_out.
+    method lastLeftOut {} { return $BuiltLeftOut }
+
     method ScheduledWire {chatJid row} {
         set encMode [expr {[dict getdef $row encryption ""] eq "omemo" ? "omemo" : ""}]
         lassign [$self DeriveAddressing $chatJid] msgType toJid

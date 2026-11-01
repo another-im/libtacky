@@ -995,7 +995,7 @@ test omemo-muc-remembers-a-private-room {a room seen private is written encrypte
         list [c omemo is_enabled -jid $::t::ROOM] $during [dict get $row encryption] [dict get $row server_status]
     } -result {1 0 omemo pending}
 
-test omemo-muc-parked-send-names-whom-it-left-out {a room message written before the join, sent once the members are known, names on its row and in its <Status> the member it left out} \
+test omemo-muc-parked-send-names-whom-it-left-out {a room message written before the join, sent once the members are known, names on its row and in its <Status> the member it left out; so does one held behind it (FlushHeld)} \
     {*}$::t::common -body {
         ::t::privateRoom $::t::P
         c omemo trust -jid $::t::MERC -device 21 -state untrusted
@@ -1005,6 +1005,9 @@ test omemo-muc-parked-send-names-whom-it-left-out {a room message written before
         c message send -chat $::t::ROOM?join -body "while away"
         ::t::settle
         set ts [dict get [lindex [::t::rows] end] timestamp]
+        c message send -chat $::t::ROOM?join -body "and after"
+        ::t::settle
+        set ts2 [dict get [lindex [::t::rows] end] timestamp]
         set ::_emitted {}
         c conn clear
         ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
@@ -1014,9 +1017,25 @@ test omemo-muc-parked-send-names-whom-it-left-out {a room message written before
             if {![dict exists $a -omemo_left_out]} continue
             list [dict get $a -timestamp] [dict get $a -omemo_left_out]
         }]
-        list [llength [::t::sent]] [dict get [lindex [::t::rows] end] omemo_left_out] \
-            [expr {$st eq [list [list $ts [list $::t::MERC]]]}]
-    } -result [list 1 [list $::t::MERC] 1]
+        list [::t::bodies] [llength [::t::sent]] [lmap r [::t::rows] { dict get $r omemo_left_out }] \
+            [expr {$st eq [list [list $ts [list $::t::MERC]] [list $ts2 [list $::t::MERC]]]}]
+    } -result [list {{while away} {and after}} 2 [list [list $::t::MERC] [list $::t::MERC]] 1]
+
+test omemo-muc-scheduled-send-keeps-whom-it-left-out {a room message scheduled for later keeps on its row whom it left out, and an edit built anew once the member is trusted names no one} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c mucsub Put $::t::ROOM juliet {}
+        c omemo trust -jid $::t::MERC -device 21 -state untrusted
+        set ts [c message send -chat $::t::ROOM?join -body "later" \
+            -at [expr {[clock microseconds] + 3600 * 1000000}]]
+        ::t::settle
+        set before [dict get [dict get [c schedule Named -chat $::t::ROOM?join -timestamp $ts] msg] omemo_left_out]
+        c omemo trust -jid $::t::MERC -device 21 -state trusted
+        c schedule edit -chat $::t::ROOM?join -timestamp $ts -body "later still"
+        ::t::settle
+        set r [c schedule Named -chat $::t::ROOM?join -timestamp $ts]
+        list $before [dict get [dict get $r msg] body] [dict get [dict get $r msg] omemo_left_out]
+    } -result [list [list $::t::MERC] {later still} {}]
 
 # -- The room's own profile, when it is 0.3 ------------------------------------
 

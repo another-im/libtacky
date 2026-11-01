@@ -496,8 +496,9 @@ held back by the downgrade rule, no bundle to be had): PlanRoom plans the
 others, leaves that member out and says so, `<MembersUnreachable> -sent 1`,
 OmemoRoomStatus `unreachable`, and the row's `omemo_left_out` (column of
 OMEMO_COLUMNS, recorded from `omemo last_left_out` right after
-BuildMessageStanza wire, by send, RetrySend and forward; a retry's
-`<Status>` carries it). Only a send that reaches no member but us fails, as
+BuildMessageStanza wire, by send, RetrySend (so FlushHeld's rows too)
+and forward, and by schedule.tcl's Prepared and edit through `message
+lastLeftOut`; a retry's `<Status>` carries it). Only a send that reaches no member but us fails, as
 before (`-sent 0`). Conversations holds the whole send behind its trust
 screen instead; the tester's ask (bmt, app 0.7.18) was delivery to the
 members with usable keys. Trust still decides what is sent: no key goes

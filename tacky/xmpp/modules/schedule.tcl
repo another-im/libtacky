@@ -386,6 +386,9 @@ snit::type tacky_schedule {
         }
         try {
             set stanza [$client message ScheduledWire $chatJid $row]
+            # Whom a room send leaves out goes with the row into the
+            # history (Message omemo_left_out).
+            dict set row omemo_left_out [$client message lastLeftOut]
         } trap TACKY_OMEMO_NOT_READY {} {
             $self SetRow $chatJid $oid $row
             $self Fail $chatJid $oid encrypt "the chat's encryption was not ready"
@@ -1100,6 +1103,7 @@ snit::type tacky_schedule {
             dict set row mentions ""
             try {
                 set stanza [$client message ScheduledWire $chat $row]
+                dict set row omemo_left_out [$client message lastLeftOut]
             } on error {emsg} {
                 Refuse $onerror "the message could not be built: $emsg"
                 return
