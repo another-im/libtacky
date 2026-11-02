@@ -190,7 +190,10 @@ Review
   and a host-meta's WebSocket endpoint on another host is refused.
 - Performance: every store keeps 100 prepared statements (the sqlite3
   package's default was 10); `chatlist get` reads each installation setting
-  once and counts unread rows by a seek per chat.
+  once and counts unread rows by a seek per chat; `setting get_many` asks
+  several settings in one request; the stream reader, the wire's JSON
+  converter and the client's start are faster; the browser build stages a
+  smaller Tcl library (every single-byte encoding kept).
 
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
