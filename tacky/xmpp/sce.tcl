@@ -39,7 +39,9 @@
 #          groupchat. -allowed keeps only content children of those
 #          namespaces. With -stamp (the stanza's send time: its delay, or
 #          when it arrived) a <time> more than -skew seconds (default 3600)
-#          away is refused.
+#          after it, or more than -behind seconds before it (default -skew;
+#          a negative -behind sets no bound that way), is refused: XEP-0420
+#          has a receiver check the stamp against the stanza's time.
 #
 # Affixes (XEP-0384's SCE Profile: rpad MUST, time MAY, from SHOULD, to MUST
 # in a group chat). wrap writes all four, as QXmpp (Kaidan) does. unwrap
@@ -230,14 +232,15 @@ proc ::tacky::xmpp::sce::Stamp {s} {
 
 proc ::tacky::xmpp::sce::unwrap {envelope args} {
     variable NS
-    set o [Options unwrap $args {-from -to -groupchat -allowed -stamp -skew} \
-               {-from "" -to "" -groupchat 0 -allowed "" -stamp "" -skew 3600}]
+    set o [Options unwrap $args {-from -to -groupchat -allowed -stamp -skew -behind} \
+               {-from "" -to "" -groupchat 0 -allowed "" -stamp "" -skew 3600 -behind ""}]
     set wantFrom [Bare [dict get $o -from]]
     set wantTo [Bare [dict get $o -to]]
     if {$wantFrom eq ""} { Fail BAD_JID "unwrap: -from \"[dict get $o -from]\" is not a JID" }
     if {$wantTo eq ""} { Fail BAD_JID "unwrap: -to \"[dict get $o -to]\" is not a JID" }
 
-    foreach k {-stamp -skew} {
+    if {[dict get $o -behind] eq ""} { dict set o -behind [dict get $o -skew] }
+    foreach k {-stamp -skew -behind} {
         set v [dict get $o $k]
         if {$v ne "" && ![string is wide -strict $v]} { Fail USAGE "unwrap: $k \"$v\" is not seconds" }
     }
@@ -298,7 +301,8 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
         if {$time eq ""} { Fail BAD_TIME "unwrap: <time stamp='$s'/> is not a XEP-0082 DateTime" }
         set ref [dict get $o -stamp]
         if {$ref ne ""} {
-            if {abs($time - $ref) > [dict get $o -skew]} {
+            set behind [dict get $o -behind]
+            if {$time - $ref > [dict get $o -skew] || ($behind >= 0 && $ref - $time > $behind)} {
                 Fail TIME_SKEW "unwrap: <time> is [expr {$time - $ref}] s off the stanza's time"
             }
         }

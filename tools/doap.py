@@ -4,15 +4,25 @@
 
     python3 tools/doap.py [--check] [ROOT]
         rewrite schema/tacky.doap; --check writes nothing and fails when
-        the file is not what the table makes now
+        the file is not what the table makes now, or when a XEP row of the
+        table has no version (neither its own nor tools/xep-versions.tsv's)
+    python3 tools/doap.py --refresh XEPLIST [ROOT]
+        rewrite tools/xep-versions.tsv from xmpp.org's xeplist.xml (saved
+        as XEPLIST: https://xmpp.org/extensions/xeplist.xml), one line per
+        XEP of the table: its number, the version current there and the
+        date of that revision
 
 The project block is the XSF template's (xmpp.org's data/doap_template.xml):
 name, descriptions, homepage, bug database, licence, languages, systems and
 the repository. One xmpp:SupportedXep per XEP row of the table, its status
 mapped (DONE and MOSTLY: complete, WIP: partial, TODO: planned, NOT
 SUPPORTED: wontfix), the version
-when the row names one ("version 1.2", "v1.2", or the title followed by a
-number, as in "**OMEMO.** OMEMO 0.3"), and the row's bold title as the note.
+the row names (its own number followed by one, as in "XEP-0384 0.9.1",
+then "version 1.2", "v1.2", or the title followed by a number, as in
+"**Hats.** Hats 0.3.1"), else the one tools/xep-versions.tsv pins (the
+version on xmpp.org when the table was last checked against it, since
+1.2.0), and the row's bold title as the note. The project's release is the
+README's "Version X." line.
 RFC rows, namespaced rows (urn:...) and libtacky's own rows are not XEPs and
 are left out. Standard library only, like tools/stats.py; `make doap` runs
 it.
@@ -25,6 +35,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOAP_PATH = os.path.join('schema', 'tacky.doap')
+VERSIONS_PATH = os.path.join('tools', 'xep-versions.tsv')
 
 PROJECT = {
     'name': 'libtacky',
@@ -83,8 +94,12 @@ def split_row(line):
     return cells
 
 
-def row_version(desc, title):
+def row_version(desc, title, num=None):
     """The XEP version the row's description names, or ""."""
+    if num is not None:
+        m = re.search(r'\bXEP-' + num + r' (\d+\.\d+(?:\.\d+)?)\b', desc)
+        if m:
+            return m.group(1)
     m = _VERSION_WORD.search(desc)
     if m:
         return m.group(1)
@@ -128,13 +143,67 @@ def xep_rows(features):
             raise ValueError('%s: no bold title' % cells[0])
         title = t.group(1)
         note = plain(title).rstrip('.')
-        rows.append((m.group(1), row_status(cells[-1]), row_version(desc, title), note))
+        rows.append((m.group(1), row_status(cells[-1]),
+                     row_version(desc, title, m.group(1)), note))
     if not rows:
         raise ValueError('no XEP rows in the feature table')
     return rows
 
 
-def render(features, readme):
+def read_versions(text):
+    """{number: version} from xep-versions.tsv's lines (number, version,
+    date; '#' starts a comment)."""
+    out = {}
+    for line in text.split('\n'):
+        line = line.split('#', 1)[0].strip()
+        if not line:
+            continue
+        cells = line.split('\t')
+        if len(cells) < 2 or not re.match(r'^\d{4}$', cells[0]):
+            raise ValueError('xep-versions.tsv: bad line %r' % line)
+        out[cells[0]] = cells[1]
+    return out
+
+
+def refresh_versions(features, xeplist_path):
+    """xep-versions.tsv's text for the table's XEPs from a saved
+    xeplist.xml."""
+    import xml.etree.ElementTree as ET
+    info = {}
+    for e in ET.parse(xeplist_path).getroot():
+        n = (e.findtext('number') or '').strip()
+        if not n.isdigit():
+            continue
+        info['%04d' % int(n)] = ((e.findtext('last-revision/version') or '').strip(),
+                                 (e.findtext('last-revision/date') or '').strip())
+    out = ['# The version of each XEP of docs/features.md\'s table that xmpp.org',
+           '# listed when the table was checked against it (tools/doap.py',
+           '# --refresh XEPLIST): number, version, date of that revision. A row',
+           '# that names its own version wins over this. Tab-separated.']
+    missing = []
+    for num, _status, _version, _note in xep_rows(features):
+        if num not in info or not info[num][0]:
+            missing.append(num)
+            continue
+        out.append('%s\t%s\t%s' % (num, info[num][0], info[num][1]))
+    if missing:
+        raise ValueError('not in %s: XEP-%s' % (xeplist_path, ', XEP-'.join(missing)))
+    return '\n'.join(out) + '\n'
+
+
+def readme_version(readme):
+    """The README's "Version X." line's X, or ""."""
+    m = re.search(r'^Version (\S+?)\.(?:\s|$)', readme, re.M)
+    return m.group(1) if m else ''
+
+
+def unversioned(features, versions):
+    return ['XEP-' + num for num, _s, version, _n in xep_rows(features)
+            if not version and num not in versions]
+
+
+def render(features, readme, versions=None):
+    versions = versions or {}
     p = PROJECT
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -164,7 +233,17 @@ def render(features, readme):
         '      </GitRepository>',
         '    </repository>',
     ]
+    release = readme_version(readme)
+    if release:
+        out += [
+            '    <release>',
+            '      <Version>',
+            '        <revision>%s</revision>' % xml_escape(release),
+            '      </Version>',
+            '    </release>',
+        ]
     for num, status, version, note in xep_rows(features):
+        version = version or versions.get(num, '')
         out += [
             '    <implements>',
             '      <xmpp:SupportedXep>',
@@ -184,10 +263,15 @@ def render(features, readme):
 
 def main(argv):
     check = False
+    refresh = None
     root = os.path.dirname(HERE)
-    for a in argv:
+    args = list(argv)
+    while args:
+        a = args.pop(0)
         if a == '--check':
             check = True
+        elif a == '--refresh' and args:
+            refresh = args.pop(0)
         elif a.startswith('-'):
             print(__doc__, file=sys.stderr)
             return 2
@@ -197,7 +281,22 @@ def main(argv):
         readme = f.read()
     with open(os.path.join(root, 'docs', 'features.md'), encoding='utf-8') as f:
         features = f.read()
-    doap = render(features, readme)
+    vpath = os.path.join(root, VERSIONS_PATH)
+    if refresh is not None:
+        with open(vpath, 'w', encoding='utf-8') as f:
+            f.write(refresh_versions(features, refresh))
+    try:
+        with open(vpath, encoding='utf-8') as f:
+            versions = read_versions(f.read())
+    except OSError:
+        versions = {}
+    if check:
+        missing = unversioned(features, versions)
+        if missing:
+            print('doap.py: no version for %s; run tools/doap.py --refresh XEPLIST'
+                  % ', '.join(missing), file=sys.stderr)
+            return 1
+    doap = render(features, readme, versions)
     path = os.path.join(root, DOAP_PATH)
     try:
         with open(path, encoding='utf-8') as f:

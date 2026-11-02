@@ -1197,6 +1197,10 @@ snit::type tacky_omemo {
     # MAX_ROOM_OCCUPANT_IDS.
     variable OccupantCount {}
     typevariable MAX_ROOM_OCCUPANT_IDS 2000
+    # How far an OMEMO 2 envelope's <time/> may be after the stanza's time,
+    # and before a stamp we vouch for (OpenEnvelope; XEP-0420), in seconds.
+    typevariable SCE_AHEAD 86400
+    typevariable SCE_BEHIND 2592000
 
     constructor args {
         $self configurelist $args
@@ -4670,14 +4674,14 @@ snit::type tacky_omemo {
                 $self Heal $peerJid $dev $p
             }
         }
-        set r [$self Outcome $d $p $hasPayload $peerJid $sceTo $sceGroup]
+        set r [$self Outcome $d $p $hasPayload $peerJid $sceTo $sceGroup $when]
         if {$r eq ""} { return {} }
         return [dict replace $r status $status]
     }
 
     # What Unwrap's answer $d means (DoDecrypt), with no side effect but the
     # envelope's log line.
-    method Outcome {d p hasPayload peerJid sceTo sceGroup} {
+    method Outcome {d p hasPayload peerJid sceTo sceGroup {when 0}} {
         set dev [dict get $d sender_device]
         set fp [dict get $d sender_fingerprint]
         set status [dict get $d status]
@@ -4692,7 +4696,7 @@ snit::type tacky_omemo {
                 if {[dict get $d is_key_transport]} {
                     return [Result keytransport [dict get $d key] $fp $p $dev]
                 }
-                if {[prof $p envelope]} { return [$self OpenEnvelope $d $peerJid $sceTo $sceGroup] }
+                if {[prof $p envelope]} { return [$self OpenEnvelope $d $peerJid $sceTo $sceGroup $when] }
                 # 0.3's privacy padding is trailing whitespace.
                 if {[catch {encoding convertfrom -profile strict utf-8 [dict get $d plaintext]} body]} {
                     return [Failed malformed $fp $p $dev]
@@ -4720,7 +4724,18 @@ snit::type tacky_omemo {
     # 1) into a plaintext result, the <body/> its text and the rest of
     # <content/> its `content`. Affixes that do not check are the `sce`
     # placeholder, no envelope at all the `malformed` one.
-    method OpenEnvelope {d peerJid sceTo {group 0}} {
+    #
+    # The <time/> affix is checked against the stanza's time, as XEP-0420
+    # has a receiver do (since 1.2.0): $when, the stamp DoDecrypt was given
+    # (SentAt: one we can vouch for, 0 for none, when now stands in). A
+    # <time/> more than SCE_AHEAD after it is refused -- no sender encrypts
+    # after it sends, so that is a clock gone wrong or a stamp made up -- and,
+    # against a vouched stamp, one more than SCE_BEHIND before it: an
+    # archive's or offline store's stamp is when the server took the stanza,
+    # and a message encrypted that long before it was sent is a replay. With
+    # no stamp to vouch for, the past is not bounded: a message may wait in
+    # offline storage for as long as its reader stays away.
+    method OpenEnvelope {d peerJid sceTo {group 0} {when 0}} {
         set dev [dict get $d sender_device]
         set fp [dict get $d sender_fingerprint]
         if {$sceTo eq ""} { set sceTo $accountJid }
@@ -4733,8 +4748,13 @@ snit::type tacky_omemo {
                 if {$to ne ""} { set sceTo $to }
             }
         }
+        if {[string is wide -strict $when] && $when > 0} {
+            set timeCheck [list -stamp $when -skew $SCE_AHEAD -behind $SCE_BEHIND]
+        } else {
+            set timeCheck [list -stamp [clock seconds] -skew $SCE_AHEAD -behind -1]
+        }
         if {[catch {::tacky::xmpp::sce::unwrap [dict get $d plaintext] \
-                -from $peerJid -to $sceTo -groupchat $group} env opts]} {
+                -from $peerJid -to $sceTo -groupchat $group {*}$timeCheck} env opts]} {
             set ec [dict getdef $opts -errorcode ""]
             jlog warn "OMEMO v2 from $peerJid/$dev: envelope refused ($ec): $env"
             if {[lindex $ec 0] eq "TACKY_SCE" && [lindex $ec 1] in {

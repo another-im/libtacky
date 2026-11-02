@@ -78,6 +78,9 @@
 #   $E disco remove identity CATEGORY TYPE ?-node NODE?
 #   $E disco remove feature VAR ?-node NODE?
 #   $E disco remove listing ?-node NODE?    one registration at a time
+#   $E disco remove form FORM_TYPE ?-node NODE?
+#                                           the forms whose FORM_TYPE field
+#                                           names FORM_TYPE (since 1.2.0)
 #   $E disco alias NODE | unalias NODE      NODE answers disco#info as the
 #                                           entity itself does (caps' node#ver);
 #                                           disco#items on it is item-not-found
@@ -467,6 +470,29 @@ snit::type tacky_disco {
         set nd [$self NodeOf $node]
         dict set nd features [lsearch -all -inline -not -exact [List $nd features] $var]
         $self Store $node $nd
+    }
+
+    # Drops every form of the node whose hidden FORM_TYPE field's value is
+    # $formType.
+    method {remove form} {formType args} {
+        set node [dict getdef [Opts "remove form FORM_TYPE ?-node NODE?" {-node} $args] -node ""]
+        if {![dict exists $Nodes $node]} return
+        set nd [$self NodeOf $node]
+        dict set nd forms [lmap f [List $nd forms] {
+            if {[FormTypeOf $f] eq $formType} continue
+            set f
+        }]
+        $self Store $node $nd
+    }
+
+    # The value of a form dict's FORM_TYPE field, "" for none.
+    proc FormTypeOf {formdict} {
+        foreach field [dict getdef $formdict fields {}] {
+            if {[dict getdef $field var ""] eq "FORM_TYPE"} {
+                return [lindex [dict getdef $field value ""] 0]
+            }
+        }
+        return ""
     }
 
     method {remove listing} {args} {

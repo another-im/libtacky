@@ -67,6 +67,12 @@ test file-aesgcm-parse-any-case-scheme {an AESGCM:// URL parses to its https:// 
     lindex [aesgcm_parse "AESGCM://h/x.png#$frag"] 0
 } -result https://h/x.png
 
+test file-aesgcm-parse-takes-a-16-byte-key-after-a-12-byte-iv {a 56-digit fragment is a 12-byte iv and a 16-byte key (XEP-0448 aes-128-gcm); 64 digits stay refused} -body {
+    lassign [aesgcm_parse "aesgcm://h/x.png#[string repeat 11 12][string repeat 22 16]"] http iv key
+    list $http [string length $iv] [string length $key] \
+        [aesgcm_parse "aesgcm://h/x.png#[string repeat 11 16][string repeat 22 16]"]
+} -result {https://h/x.png 12 16 {}}
+
 test file-aesgcm-parse-rejects-short-fragment {a fragment shorter than a key is rejected} -body {
     aesgcm_parse "aesgcm://h/x.png#deadbeef"
 } -result {}
@@ -609,6 +615,25 @@ test file-keep-runs-the-command {keep sends the storage service's `keep` command
     list [xsearch $iq -get @to] [xsearch $cmd -get @node] $sent $::_kept
 } -result [list storage.test.example.com keep https://dl.test.example.com:5446/upload/s1/pic.png \
     "aesgcm://dl.test.example.com:5446/storage/h/s2/pic.png#[string repeat "0a" 12][string repeat "ab" 32]"]
+
+test file-keep-of-an-aesgcm-url-refuses-a-plain-http-answer {XEP-0454: a kept aesgcm:// file whose new url is plain http is refused, never turned into an aesgcm:// link} {*}$file_env -body {
+    file_seed_two_services
+    $::_client conn clear
+    set frag [string repeat "0a" 12][string repeat "ab" 32]
+    set ::_kept NONE
+    set ::_why NONE
+    $::_client file keep -url "aesgcm://dl.test.example.com:5446/upload/s1/pic.png#$frag" \
+        -command [list apply {{u} {set ::_kept $u}}] -onerror [list apply {{w} {set ::_why $w}}]
+    set iq [lindex [$::_client conn get_written] end]
+    $::_client iq feed [j iq -type result -id [xsearch $iq -get @id] -from storage.test.example.com {
+        j command -ns http://jabber.org/protocol/commands -node keep -status completed {
+            j x -ns jabber:x:data -type result {
+                j field -var url { j value -body http://dl.test.example.com:5280/storage/h/s2/pic.png }
+            }
+        }
+    }]
+    list $::_kept $::_why
+} -result {NONE {keep answered with a url that is not https}}
 
 test file-keep-without-storage-fails {keep against a server with no storage service reports it} {*}$file_env -body {
     $::_client conn clear
@@ -2797,6 +2822,29 @@ test sfs-encrypted-16-byte-iv-is-accepted {an older sender's 16-byte iv still pa
         -encrypted [esfs_node -iv [binary encode base64 $iv16]]] ""] 0]
     string length [lindex [aesgcm_parse [dict get $a url]] 1]
 } -result 16
+
+test sfs-encrypted-aes-128-gcm-is-an-aesgcm-url {a XEP-0448 aes-128-gcm source becomes an aesgcm:// url with a 16-byte key, which parses back and opens} -body {
+    set key16 [binary decode hex [string repeat cd 16]]
+    set a [lindex [ExtractAttachments [sfs_message -encrypted [esfs_node \
+        -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 -key [binary encode base64 $key16]]] ""] 0]
+    lassign [aesgcm_parse [dict get $a url]] http iv key
+    set sealed [::tacky::omemo::media_encrypt_with $key $iv "aes-128 bytes"]
+    list $http [string length $iv] [expr {$key eq $key16}] \
+        [::tacky::omemo::media_decrypt $key $iv $sealed]
+} -result {https://dl.example/GET/pic.png.enc 12 1 {aes-128 bytes}}
+
+test sfs-encrypted-aes-128-gcm-needs-its-own-sizes {an aes-128-gcm source with a 32-byte key or a 16-byte iv, or an aes-256-gcm one with a 16-byte key, is no attachment} -body {
+    set key16 [binary encode base64 [string repeat \x01 16]]
+    list [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0]] ""] \
+        [ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+            -key $key16 -iv [binary encode base64 [string repeat \x02 16]]]] ""] \
+        [ExtractAttachments [sfs_message -encrypted [esfs_node -key $key16]] ""]
+} -result {{} {} {}}
+
+test sfs-encrypted-cbc-is-not-read {an aes-256-cbc-pkcs7 source is not read, leaving nothing to fetch} -body {
+    ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:aes-256-cbc-pkcs7:0 \
+        -iv [binary encode base64 [string repeat \x02 16]]]] ""
+} -result {}
 
 test sfs-encrypted-other-cipher-is-not-an-attachment {a cipher we do not have leaves nothing to fetch} -body {
     ExtractAttachments [sfs_message -encrypted [esfs_node -cipher urn:xmpp:ciphers:chacha20:0]] ""

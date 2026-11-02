@@ -2191,6 +2191,12 @@ snit::type tacky_file {
             return
         }
         if {[is_aesgcm_url $url]} {
+            # XEP-0454: no url but an https one becomes aesgcm:// (it is
+            # fetched as https://), as for an upload slot's (RequestSlot).
+            if {![string match -nocase https://* $newUrl]} {
+                $self SlotFailed $ecb "keep answered with a url that is not https"
+                return
+            }
             lassign [aesgcm_parse $url] _ iv key
             set newUrl [aesgcm_url $newUrl $iv $key]
         }
@@ -2664,20 +2670,22 @@ proc aesgcm_url {httpsUrl iv key} {
 # Parse an aesgcm:// URL into {httpsUrl iv key} (raw bytes), or "" if it isn't
 # one or the fragment is malformed: the fragment is hex, the key its last 64
 # digits (32 bytes), the iv the 24 (12 bytes, XEP-0454) or 32 (16 bytes,
-# older senders) before them, and anything else -- another length, a digit
-# that is not hex -- is not an aesgcm url. The url is a peer's: the check is
-# here so no caller decodes it first.
+# older senders) before them; or, 56 digits in all, a 12-byte iv and a
+# 16-byte key, the form a XEP-0448 aes-128-gcm source takes here (esfs_url;
+# since 1.2.0). Anything else -- another length, a digit that is not hex --
+# is not an aesgcm url. The url is a peer's: the check is here so no caller
+# decodes it first.
 proc aesgcm_parse {url} {
     if {![is_aesgcm_url $url]} { return "" }
     set hash [string first "#" $url]
     if {$hash < 0} { return "" }
     set base [string range $url 0 [expr {$hash - 1}]]
     set frag [string range $url [expr {$hash + 1}] end]
-    if {[string length $frag] ni {88 96} || ![regexp {^[0-9a-fA-F]+$} $frag]} {
+    if {[string length $frag] ni {56 88 96} || ![regexp {^[0-9a-fA-F]+$} $frag]} {
         return ""
     }
     regsub -nocase {^aesgcm://} $base {https://} httpsUrl
-    set split [expr {[string length $frag] - 64}]
+    set split [expr {[string length $frag] == 56 ? 24 : [string length $frag] - 64}]
     set ivHex  [string range $frag 0 [expr {$split - 1}]]
     set keyHex [string range $frag $split end]
     return [list $httpsUrl [binary decode hex $ivHex] [binary decode hex $keyHex]]
@@ -2688,10 +2696,20 @@ proc aesgcm_parse {url} {
 # decrypts. It is the same cipher -- AES-256-GCM, the tag after the
 # ciphertext, a 12-byte iv (16 accepted) -- under a different envelope: the
 # key and iv are base64 children here and a hex fragment there, so the one
-# conversion is all that separates them. "" when the cipher is another, the
-# key or iv has the wrong size, or no http(s) source is named.
+# conversion is all that separates them. AES-128-GCM (a 16-byte key and a
+# 12-byte iv, since 1.2.0) is the same with a shorter key, which the
+# aesgcm:// form carries as its 56-digit fragment (aesgcm_parse). "" when the
+# cipher is another (aes-256-cbc-pkcs7 is not read), the key or iv has the
+# wrong size, or no https source is named.
 proc esfs_url {encNode} {
-    if {[xsearch $encNode -get @cipher] ne "urn:xmpp:ciphers:aes-256-gcm-nopadding:0"} {
+    set cipher [xsearch $encNode -get @cipher]
+    if {$cipher eq "urn:xmpp:ciphers:aes-256-gcm-nopadding:0"} {
+        set keyLen 32
+        set ivLens {12 16}
+    } elseif {$cipher eq "urn:xmpp:ciphers:aes-128-gcm-nopadding:0"} {
+        set keyLen 16
+        set ivLens {12}
+    } else {
         return ""
     }
     if {[catch {
@@ -2700,7 +2718,7 @@ proc esfs_url {encNode} {
     }]} {
         return ""
     }
-    if {[string length $key] != 32 || [string length $iv] ni {12 16}} { return "" }
+    if {[string length $key] != $keyLen || [string length $iv] ni $ivLens} { return "" }
     # https only: the aesgcm:// form is fetched as https://, so an http
     # source would become a TLS fetch against a plain port that never works.
     foreach target [xsearch $encNode sources url-data -gather @target] {

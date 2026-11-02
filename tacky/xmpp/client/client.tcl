@@ -1068,7 +1068,8 @@ snit::type tacky_type {
     # the messages' kept history, `otr_enabled` turned to 0 ends the secret
     # chats' sessions, `mtproto_enabled` advertises MTProto secret chats or
     # withdraws them, and the sessions take a new
-    # `xml_console_backlog` -- the clients that exist; one built later
+    # `xml_console_backlog`, `software_info_public` publishes our XEP-0232
+    # form or withdraws it -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
         # `offline`: every session held or let go (OfflineChanged).
@@ -1090,6 +1091,13 @@ snit::type tacky_type {
         if {$key eq "mtproto_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client mtproto OnSetting $key $value}
+            }
+        }
+        # `software_info_public`: our XEP-0232 form published or withdrawn
+        # (caps.tcl).
+        if {$key eq "software_info_public"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client caps OnSetting $key $value}
             }
         }
         if {$key eq "xml_console_backlog"} {

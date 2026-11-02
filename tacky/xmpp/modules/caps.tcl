@@ -179,6 +179,53 @@ snit::type tacky_caps {
         $disco serve ping
         $disco serve version -name $name -allow [mymethod MayTellVersion]
         $disco serve time -allow [mymethod MayKnowVersion]
+        if {[$self SoftwareInfoPublic]} { $self PublishSoftwareInfo $disco }
+    }
+
+    # -- XEP-0232 software information, our XEP-0128 form ------------------
+    #
+    # With the installation setting `software_info_public` at 1 (0, unset,
+    # by default: since 1.2.0) the client's disco#info carries a XEP-0128
+    # extended form, FORM_TYPE urn:xmpp:dataforms:softwareinfo (XEP-0232),
+    # naming the software and its version as XEP-0092 would (the client's
+    # name, the library's version), never the OS. Unlike XEP-0092's answer
+    # it is public: anyone may ask a client's disco#info, and the caps ver
+    # (which hashes the form with the rest) changes with it. Turned on or off
+    # at once (client.tcl's SettingChanged, `OnSetting`); peers learn the
+    # new ver from our next presence.
+    typevariable NS_SOFTWAREINFO urn:xmpp:dataforms:softwareinfo
+
+    method SoftwareInfoPublic {} {
+        string is true -strict [tacky_setting_get $client software_info_public 0]
+    }
+
+    method SoftwareInfoForm {} {
+        # The version XEP-0092's answer gives (disco.tcl's SoftwareVersion).
+        set version ""
+        catch {set version [::tacky_disco::SoftwareVersion]}
+        set fields [list \
+            [dict create var FORM_TYPE type hidden value [list $NS_SOFTWAREINFO]] \
+            [dict create var software value [list [dict get $Identity name]]]]
+        if {$version ne ""} {
+            lappend fields [dict create var software_version value [list $version]]
+        }
+        return [dict create type result fields $fields]
+    }
+
+    method PublishSoftwareInfo {{disco ""}} {
+        if {$disco eq ""} { set disco [list $client disco] }
+        {*}$disco remove form $NS_SOFTWAREINFO
+        {*}$disco form [$self SoftwareInfoForm]
+    }
+
+    # An installation setting was written (client.tcl's SettingChanged).
+    method OnSetting {key value} {
+        if {$key ne "software_info_public" || $Identity eq "" || !$DiscoUp} return
+        if {[$self SoftwareInfoPublic]} {
+            $self PublishSoftwareInfo
+        } else {
+            $client disco remove form $NS_SOFTWAREINFO
+        }
     }
 
     # The entity's own answer changed: the ver is stale, and the old node#ver
