@@ -136,4 +136,140 @@ test matrix-audit-b9-an-answer-the-gateway-could-not-refresh-keeps-the-devices-a
             [lmap e [::mxg::events matrix <KeyChanged>] { dict get $e -device }]
     } -result {2 verified 1 0 blocked BOBPHONEAA}
 
+# ---- B2, B4, B13, B25: decryption in place, session bindings ------------------
+
+# The rows of CHAT a page shows (a handled placeholder is kept, hidden).
+proc ::mxg::shown {cl chat} {
+    lmap r [::mxg::rows $cl $chat] { if {[dict get $r attached_ts] != 0} continue; set r }
+}
+proc ::mxg::shownBodies {cl chat} { lmap r [::mxg::shown $cl $chat] { dict get $r body } }
+
+# Another Matrix user, USER with one device DEV (an Olm account of its own,
+# its keys on the gateway); the account.
+proc ::mxg::stranger {user dev} {
+    set acc [::mxg::newDevice $user $dev]
+    set ::mxg::Strangers($user) [list $dev $acc]
+    return $acc
+}
+
+# Olm from the stranger USER to our device ODEV: TYPE CONTENT.
+proc ::mxg::olmFrom {user odev type content} {
+    lassign $::mxg::Strangers($user) dev acc
+    lassign [dict get [::mxg::peer::ours] $odev] curve ed
+    if {![info exists ::mxg::StrangerSess($user,$curve)]} {
+        lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+        set ::mxg::StrangerSess($user,$curve) [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+    }
+    set h $::mxg::StrangerSess($user,$curve)
+    set me [::tacky::olm account identity $acc]
+    set plain [::mxg::M olm_wrap $user [dict get $me ed25519] $::mxg::ME $ed $type $content]
+    set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+    ::mxg::toDevice $odev m.room.encrypted $user \
+        [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+}
+
+proc ::mxg::replace {evid text} {
+    list {m.new_content} [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr $text]] \
+        {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $evid]]
+}
+
+test matrix-audit-b2-an-edit-opened-in-place-is-checked-against-its-target \
+    {bob's m.replace of OUR message and of his own, both before their key: when the key comes, our message keeps its words (his "edit" shows as his own message, as on the live path) and his own message takes his correction, its placeholder put away (B2, B13)} \
+    {*}$::mxg::common -body {
+        unset -nocomplain ::mxg::Strangers ::mxg::StrangerSess
+        ::mxg::up c
+        set room [::mxg::dm]
+        c message send -chat $::mxg::BOBJID -body "mine"
+        ::mxg::pump
+        set ours [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        set his [::mxg::peer::say BOBPHONEAA $room "typo"]
+        ::mxg::pump
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::outbound BOBPHONEAA $room 0
+        ::mxg::peer::say BOBPHONEAA $room "* hacked" [::mxg::replace $ours "hacked"] 0
+        ::mxg::peer::say BOBPHONEAA $room "* typo fixed" [::mxg::replace $his "typo fixed"] 0
+        ::mxg::pump
+        set out [list [llength [::mxg::shown c $::mxg::BOBJID]]]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        set rows [::mxg::shown c $::mxg::BOBJID]
+        lappend out [::mxg::shownBodies c $::mxg::BOBJID] [lmap r $rows { dict get $r unreadable }] \
+            [llength [::mxg::rows c $::mxg::BOBJID]] \
+            [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp [dict get [lindex $rows 0] timestamp]] { dict get $r body }]
+    } -result {4 {mine {typo fixed} hacked} {{} {} {}} 4 {}}
+
+test matrix-audit-b4-a-room-key-from-another-device-does-not-rebind-the-session \
+    {mallory re-sends bob's room key over her own Olm channel: bob's next event still opens as his (his phone's key on the row); mallory's copy first and bob's later: the placeholder waits, then opens as bob's (B4)} \
+    {*}$::mxg::common -body {
+        unset -nocomplain ::mxg::Strangers ::mxg::StrangerSess
+        ::mxg::up c
+        set room [::mxg::dm]
+        set mallory @mallory:evil.example
+        ::mxg::stranger $mallory MALLORYDEV
+        set ed [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::peer::say BOBPHONEAA $room "one"
+        ::mxg::pump
+        set key0 [dict get $::mxg::peer::Out "BOBPHONEAA $room" key0]
+        ::mxg::olmFrom $mallory [::mxg::devOf c] m.room_key [::mxg::M room_key $room [::tacky::olm group id $g] $key0]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "two"
+        ::mxg::pump
+        set rows [::mxg::shown c $::mxg::BOBJID]
+        set out [list [::mxg::shownBodies c $::mxg::BOBJID] [expr {[dict get [lindex $rows end] sender_fp] eq $ed}]]
+        # Mallory first.
+        ::mxg::peer::rotate BOBPHONEAA $room
+        set g2 [::mxg::peer::outbound BOBPHONEAA $room 0]
+        set ev [::mxg::peer::say BOBPHONEAA $room "three" {} 0]
+        ::mxg::pump
+        ::mxg::olmFrom $mallory [::mxg::devOf c] m.room_key [::mxg::M room_key $room [::tacky::olm group id $g2] \
+            [dict get $::mxg::peer::Out "BOBPHONEAA $room" key0]]
+        ::mxg::pump
+        set row [c message messagestore rowByTarget $::mxg::BOBJID $ev]
+        lappend out [dict get $row unreadable] [dict get $row body]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        set row [c message messagestore rowByTarget $::mxg::BOBJID $ev]
+        lappend out [dict get $row unreadable] [dict get $row body] [expr {[dict get $row sender_fp] eq $ed}]
+    } -result {{one two} 1 matrix_key {A message claimed another sender than its key's.} {} three 1}
+
+test matrix-audit-b13-a-reaction-and-a-call-event-before-their-key \
+    {bob's reaction and an m.call.hangup, both before their key: when it comes the reaction is on the message (no row of its own shown) and the call event's placeholder is put away (B13)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "react to me"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [::mxg::M jobj m.relates_to [::mxg::M jobj \
+            rel_type [::mxg::M jstr m.annotation] event_id [::mxg::M jstr $ev] key [::mxg::M jstr 👍]]] $g
+        ::mxg::peer::sayContent BOBPHONEAA $room m.call.hangup [::mxg::M jobj call_id [::mxg::M jstr c1] \
+            party_id [::mxg::M jstr p1] version [::mxg::M jstr 1] reason [::mxg::M jstr user_hangup]] $g
+        ::mxg::pump
+        set out [list [llength [::mxg::shown c $::mxg::BOBJID]]]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        lappend out [::mxg::shownBodies c $::mxg::BOBJID] \
+            [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r unreadable }]
+    } -result {3 {{react to me}} 👍 {{} {} {}}}
+
+test matrix-audit-b25-an-index-opened-in-place-is-not-taken-again-under-another-id \
+    {a placeholder decrypted in place records its Megolm index: the same ciphertext again under another event id is a replay and dropped (B25)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::outbound BOBPHONEAA $room 0
+        ::mxg::peer::say BOBPHONEAA $room "only once" {} 0
+        ::mxg::pump
+        set json [xsearch $::mxg::LastStanza event -get body]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        ::mxg::fromBob $room m.room.encrypted [::mxg::M jparse $json]
+        ::mxg::pump
+        list [::mxg::shownBodies c $::mxg::BOBJID] [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {{{only once}} 1}
+
 cleanupTests
