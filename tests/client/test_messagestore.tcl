@@ -2206,3 +2206,32 @@ test messagestore-scrub-waits-out-a-burst {the store does not checkpoint inside 
     ms_file destroy
     list $in $out
 } -result {0 1}
+
+# =============================================================================
+# Matrix placeholders taken off the chat (matrixHide, since 1.2.0)
+# =============================================================================
+
+test messagestore-matrix-hide-takes-a-placeholder-off-the-chat \
+    {matrixHide takes an unreadable matrix_key placeholder (its late key showed a reaction) off pages, unread counts, the chat list's last row, its activity, lastUnreadable and search, keeps the row (rowAt, rowByTarget by its event id; a host's get ids draws it no more than a folded caption), answers its stamp once and "" after (one <Removed> for the caller), and touches no other row (audit F2 M-MX4)} \
+    {*}$ms_common -body {
+        ms_batch [list \
+            [ms_msg timestamp 1000 body "first words" server_id s1] \
+            [ms_msg timestamp 2000 body "Waiting for the key to this message." server_id ev2 \
+                unreadable matrix_key encryption matrix]]
+        set before [list [llength [ms_msgs [store get latest alice@example.com]]] \
+            [store lastUnreadable alice@example.com]]
+        set first [store matrixHide alice@example.com 2000]
+        set again [store matrixHide alice@example.com 2000]
+        set other [store matrixHide alice@example.com 1000]
+        list $before $first $again $other \
+            [lmap m [ms_msgs [store get latest alice@example.com]] { dict get $m timestamp }] \
+            [lmap m [ms_msgs [store get before alice@example.com 3000]] { dict get $m timestamp }] \
+            [dict get [store unreadTally alice@example.com] unread] \
+            [dict get [store unreadTallies] alice@example.com unread] \
+            [dict get [store tailRow alice@example.com] timestamp] \
+            [dict get [store lastMessage alice@example.com] timestamp] \
+            [store activity] [store lastUnreadable alice@example.com] \
+            [ms_search_ts alice@example.com Waiting] [ms_search_ts alice@example.com first] \
+            [llength [store get ids alice@example.com {2000}]] [dict get [store rowAt alice@example.com 2000] server_id] \
+            [dict get [store rowByTarget alice@example.com ev2] timestamp]
+    } -result {{2 2000} 2000 {} {} 1000 1000 1 1 1000 1000 {alice@example.com 1000} {} {} 1000 0 ev2 2000}
