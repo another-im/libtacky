@@ -20,7 +20,7 @@ name = "tacky-omemo"
 description = "The OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA and the wire framing of XEP-0384, with a C ABI"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.91"
 license = "GPL-3.0-or-later"
 repository = "https://dev.another.im/another-im/libtacky"
 

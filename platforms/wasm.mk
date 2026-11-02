@@ -56,8 +56,11 @@
 # with their checksums; a caller names those trees the way it names them for
 # the native build, and one copy serves both.
 #
-# Needs emcc (3.1.69 is what the build images carry), node for nothing, and
-# a Rust with the wasm32-unknown-emscripten std: WASM_CARGO / WASM_RUSTC, or
+# Needs emcc (emsdk's 6.0.13 is what the build images carry since 1.2.0;
+# Debian's 3.1.69 before), node for nothing, and a Rust with the
+# wasm32-unknown-emscripten std (1.99.1 in the images, the crates' floor
+# 1.91; with Debian's 3.1.69 only up to 1.85.1, whose std still links
+# against its binaryen 120): WASM_CARGO / WASM_RUSTC, or
 # ANOTHER_IM_WASM_CARGO / ANOTHER_IM_WASM_RUSTC in the environment, which is
 # how the build images name theirs (a distribution rustc has no such std).
 
@@ -172,14 +175,14 @@ OUT_FS   := $(WASM_OUT)/fs/.stamp
 STAGED_SRCS := $(shell find $(TACKY_DIR)/tacky -type f 2>/dev/null)
 
 # Emscripten's cache, where its sysroot and ports live (zlib, for Tcl).
-# Debian's emscripten keeps a prebuilt, read-only and frozen one under
-# /usr/share (FROZEN_CACHE), so `-sUSE_ZLIB=1` dies fetching the port into
-# it, and a user's own cache elsewhere starts empty. Unless the caller has
-# set them (the build images set EM_CONFIG, docker/in-image-linux.sh
-# EM_CACHE), a cache that is not writable, or empty where a seed exists, is
-# replaced by a copy under WASM_BUILD seeded from the distribution's, and a
-# frozen config by the same config thawed. (anotherim-js's worker does the
-# same for its own emcc runs.)
+# The build images carry emsdk's, writable with the zlib port prebuilt, and
+# set EM_CONFIG, so nothing below applies there. It is for a host with
+# Debian's emscripten, which keeps a prebuilt, read-only and frozen cache
+# under /usr/share (FROZEN_CACHE), so `-sUSE_ZLIB=1` dies fetching the port
+# into it, and a user's own cache elsewhere starts empty: unless the caller
+# has set them, a cache that is not writable, or empty where a seed exists,
+# is replaced by a copy under WASM_BUILD seeded from the distribution's, and
+# a frozen config by the same config thawed.
 EM_SEED     ?= /usr/share/emscripten/cache
 EM_DEB_CONF ?= /usr/share/emscripten/.emscripten
 EM_READY    :=

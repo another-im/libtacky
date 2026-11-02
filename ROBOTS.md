@@ -388,7 +388,7 @@ chats with Matrix users through a gateway that holds no key, is the crate
 not part of tacky-omemo (the OMEMO ratchet over tacky-crypto alone, a
 publication candidate) nor of tacky-crypto (stateless primitives): one
 native part, one binding. vodozemac is pinned at 0.10.0 because 0.11
-needs Rust 1.89 and the floor is Debian's 1.85; move with the floor. Its
+needed Rust 1.89 where the floor was 1.85; the floor is 1.91 since 1.2.0, so 0.11 is within it, its API changes a port of its own. Its
 `Ed25519PublicKey::from_base64` panics on 44 characters of unpadded base64,
 so `tacky_olm_verify` decodes keys itself (the fuzz target `olm` found
 it). Pickles are vodozemac's JSON with no pickle key: secrets at rest are
@@ -1130,8 +1130,8 @@ them. Line numbers drift.
   (`GATE_AUDIT=0` leaves it out). An `audit.toml` entry needs id, reason and
   date. Since 2026-10-27 it passes: rustls 0.23.46, rustls-webpki 0.103.16,
   webpki-roots 1.0.10 and tokio 1.53.3 taken. Since 1.2.0 (the Rust bump:
-  image Rust 1.99.1 from rustup, 1.85.1 kept for wasm, crates'
-  rust-version still 1.85, every lock file `cargo update`d within it, the
+  image Rust 1.99.1 from rustup, wasm included on emsdk 6.0.13, crates'
+  rust-version 1.91, every lock file `cargo update`d within it, the
   dev-only time and rcgen taken past it) time is 0.3.55 and its -0009 is gone; two advisories stay
   allowed in audit.toml because their fixes are no mechanical lift:
   hickory-proto -0119 (0.26: an async-only resolver, and system-config
