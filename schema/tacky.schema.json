@@ -212,7 +212,7 @@
       "open": true,
       "fields": {
         "audio_muted": {"type": "bool", "required": true, "doc": "We muted our audio (set_mute)."},
-        "category": {"type": "ContentCategory", "doc": "What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen; absent on a call without video. Reserved at 0.9.9-alpha6: never set yet."},
+        "category": {"type": "ContentCategory", "doc": "Since 1.2.0. What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen (its video's category slides); absent on a call without video."},
         "encryption": {"type": "string", "doc": "`none`, or `omemo` once the peer's DTLS fingerprint was opened with OMEMO."},
         "group": {"type": "jid", "doc": "For one leg of a group call (see `groupcall`) the call's room; `\"\"` for a one-to-one call. A leg never rings: it has no <Outgoing> or <Incoming>, and its <Active>, <Ended>, <Failed>, <Warning>, <VideoTrack>, <VideoPreview> and <VideoEnded> are the group call's, by the sid `groupcall <PeerJoined>` gave. Leave legs out of one-to-one call screens."},
         "held": {"type": "bool", "required": true, "doc": "We put the call on hold (set_hold)."},
@@ -435,7 +435,7 @@
       "values": ["disconnected", "connecting", "authenticating", "binding", "connected", "waiting", "suspended", "offline"]
     },
     "ContentCategory": {
-      "doc": "What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Reserved at 0.9.9-alpha6; nothing sets it yet.",
+      "doc": "What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Since 1.2.0 (reserved at 0.9.9-alpha6).",
       "kind": "enum",
       "values": ["camera", "screen"]
     },
@@ -3459,15 +3459,14 @@
         },
         "set_screen_share": {
           "kind": "request",
-          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera: the video content is marked with its XEP-0507 category (screen or camera) so the peer lays it out as a screen; <ScreenShare> reports either side's change.",
+          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; <ScreenShare> reports it. The pixels are the host's to switch: Tacky's media backends capture no screen, so the host feeds its screen capture into the call's video (a host or remote backend's own track). An error on a call with no video or no session yet.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "enabled": {"type": "bool", "required": true, "doc": "Share the screen (1) or the camera (0)."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: calls set_screen_share (XEP-0507; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "set_video": {
           "kind": "request",
@@ -3637,16 +3636,14 @@
           }
         },
         "ScreenShare": {
-          "doc": "A side of a call started or stopped sharing its screen (XEP-0507 content category screen or camera).",
+          "doc": "A side of a call started or stopped sharing its screen (XEP-0507 content category): ours after set_screen_share, the peer's from its session-initiate, session-accept or description-info.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "enabled": {"type": "bool", "required": true, "doc": "Sharing the screen (1) or back to the camera (0)."},
             "jid": {"type": "jid", "required": true, "doc": "Who shares: the peer, or the account itself after set_screen_share."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "Security": {
           "doc": "A call's security: fingerprints and the SAS words.",

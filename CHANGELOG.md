@@ -20,3 +20,6 @@ Apps, payments and meetings
   and `retract` send XEP-0482 invitations and answers; `<Invited>`,
   `<Answered>` and `<Retracted>`; a meeting invitation's OOB link is no
   file attachment; `urn:xmpp:http:online-meetings:invite:0` is advertised.
+- XEP-0507 Jingle Content Category (WIP): `calls set_screen_share` marks
+  the video slides or speaker in a description-info and tells
+  `<ScreenShare>`; the peer's categories are `CallRow.category`.

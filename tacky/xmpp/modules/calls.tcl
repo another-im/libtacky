@@ -19,7 +19,7 @@
 #   ;# -> one dict per live call: sid peer direction state peer_ringing
 #
 # tacky calls set_screen_share -acc $jid -sid $sid -enabled 0|1
-#   ;# reserved (XEP-0507): answers "not implemented"
+#   ;# XEP-0507 (since 1.2.0): the video contents' category told the peer
 # tacky calls conference_info  -acc $jid -sid $sid
 #   ;# reserved since 1.1.6 (XEP-0298 Coin): answers "not implemented"
 #
@@ -461,6 +461,7 @@ snit::type tacky_calls {
             pending_fingerprints "" \
             held 0 audio_muted 0 video_muted 0 \
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
+            screen 0 peer_category "" \
             video_local $wantVideo video_remote 0 \
             vtrack -1 vsend 0 vrecv 0 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
@@ -757,6 +758,7 @@ snit::type tacky_calls {
                 peer_video_muted [dict get $call peer_video_muted] \
                 encryption   [dict get $call encryption] \
                 omemo_trust  [dict get $call omemo_trust] \
+                {*}[$self CategoryField $sid $call] \
                 {*}[$self SasFields $call]]
         }
         return $out
@@ -2548,6 +2550,7 @@ snit::type tacky_calls {
         }
         if {$action eq "session-initiate"} {
             $self HandleSessionInitiate $stanza $jingle $sid $from
+            $self NotePeerCategory $sid $jingle $from
             return
         }
         if {$action ni $JINGLE_ACTIONS} {
@@ -2563,7 +2566,10 @@ snit::type tacky_calls {
             return
         }
         switch -- $action {
-            session-accept    { $self HandleSessionAccept   $stanza $jingle $sid $from }
+            session-accept    {
+                $self HandleSessionAccept $stanza $jingle $sid $from
+                $self NotePeerCategory $sid $jingle $from
+            }
             session-terminate { $self HandleSessionTerminate $stanza $jingle $sid $from }
             transport-info    { $self HandleTransportInfo   $stanza $jingle $sid $from }
             default           { $self HandleMidSession $stanza $jingle $action $sid $from }
@@ -2604,7 +2610,9 @@ snit::type tacky_calls {
                 $self SendContentAction $sid transport-reject \
                     [$self ContentRefs $jingle 1] failed-transport
             }
-            description-info -
+            description-info {
+                $self HandleDescriptionInfo $stanza $jingle $sid $from
+            }
             security-info {
                 # Nothing a call does is carried in either, so the payload
                 # is not understood (§7.2.5, §7.2.13).
@@ -3561,25 +3569,111 @@ snit::type tacky_calls {
         return "tk-$hex"
     }
 
-    # -- reserved: XEP-0507 Jingle Content Category (0.9.9-alpha6) --------
+    # -- XEP-0507 Jingle Content Category (since 1.2.0) -------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): answers
-    # "not implemented: calls set_screen_share (XEP-0507; ...)", sends
-    # nothing and advertises nothing. What it will do: switch the call's
-    # video between the camera and a shared screen, marking the Jingle
-    # content with its XEP-0507 category (camera|screen) so the peer lays
-    # it out as a screen, and emit <ScreenShare> for either side; the
-    # peer's category will be CallRow.category.
+    # set_screen_share marks the call's video contents with their category
+    # (modules/jinglecategory.tcl: slides for a shared screen, speaker for
+    # the camera) in a description-info naming each content, its RTP
+    # <description media='video'/> carrying only the <category/> (XEP-0166
+    # 7.2.5's informational payload; XEP-0507 defines no exchange of its
+    # own, and our session-initiate and session-accept carry none, a video
+    # with no category being the camera), and tells <ScreenShare> for us.
+    # The pixels are the host's to switch (its capture into the same
+    # track): the backends here capture no screen. The peer's categories,
+    # in its session-initiate or session-accept (NotePeerCategory) or a
+    # description-info (HandleDescriptionInfo), are CallRow.category and a
+    # change of them <ScreenShare> for the peer. Nothing is advertised:
+    # XEP-0507 defines no feature.
     tackymethod set_screen_share {args} {
-        tacky_not_implemented "calls set_screen_share" XEP-0507
+        set sid [$self SessionFor set_screen_share [dict get $args -sid]]
+        set on [expr {[string is true -strict [dict get $args -enabled]] ? 1 : 0}]
+        set refs [$self ContentsOf $sid video]
+        if {![llength $refs]} { error "set_screen_share: call $sid has no video" }
+        if {[dict get $Calls $sid screen] == $on} return
+        dict set Calls $sid screen $on
+        set names [jinglecategory::for_content [expr {$on ? "screen" : "camera"}]]
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            foreach {name creator} $refs {
+                j content -creator $creator -name $name {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+                        foreach n [jinglecategory::nodes $names] { j #as-is $n }
+                    }
+                }
+            }
+        }]
+        dict set jingle attrs action description-info
+        dict set jingle attrs sid $sid
+        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+        $client emit calls <ScreenShare> -sid $sid -jid [jid bare [$client cget -jid]] -enabled $on
+        return
     }
 
-    # The skeleton since 1.1.6 (modules/jinglecategory.tcl): the content's
-    # <category/> children and the camera|screen mapping, pure procs. The
-    # hook below is where a session-initiate's, a content-add's and a
-    # session-accept's description will be read; nothing calls it, so a
-    # peer's <category/> is ignored as before.
-    method OnContentCategory {sid from descriptionNode} {}
+    # CallRow.category: what the peer's video shows, on a call with video.
+    method CategoryField {sid call} {
+        set video 0
+        dict for {name c} [dict get $call contents] {
+            if {[dict get $c media] eq "video" && ![dict get $c removed]} { set video 1; break }
+        }
+        if {!$video} { return {} }
+        list category [expr {[dict get $call peer_category] eq "screen" ? "screen" : "camera"}]
+    }
+
+    # The categories the peer's video descriptions in $jingle carry: screen
+    # when one is slides, camera for speaker or main, "" when none says.
+    proc PeerVideoCategory {jingle} {
+        set out ""
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            foreach d [xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1] {
+                if {[xsearch $d -get @media] ne "video"} continue
+                set k [jinglecategory::content [jinglecategory::parse $d]]
+                if {$k eq "screen"} { return screen }
+                if {$k ne ""} { set out $k }
+            }
+        }
+        return $out
+    }
+
+    method NotePeerCategory {sid jingle from} {
+        if {![dict exists $Calls $sid]} return
+        set k [PeerVideoCategory $jingle]
+        if {$k eq ""} return
+        $self SetPeerCategory $sid $k
+    }
+
+    method SetPeerCategory {sid k} {
+        set was [expr {[dict get $Calls $sid peer_category] eq "screen"}]
+        dict set Calls $sid peer_category $k
+        set now [expr {$k eq "screen"}]
+        if {$now != $was} {
+            $client emit calls <ScreenShare> -sid $sid \
+                -jid [jid bare [dict get $Calls $sid peer]] -enabled $now
+        }
+    }
+
+    # A description-info: the peer's categories, when that is all it says
+    # (every content's description a video one carrying nothing but
+    # <category/>); anything else is not understood (XEP-0166 7.2.5).
+    method HandleDescriptionInfo {stanza jingle sid from} {
+        set ok 0
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set d [lindex [xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1] 0]
+            if {$d eq "" || [xsearch $d -get @media] ne "video"} { set ok 0; break }
+            set others [lmap k [dict get $d children] {
+                if {[dict get $k ns] eq $::jinglecategory::NS} continue
+                set k
+            }]
+            if {[llength $others] || ![llength [jinglecategory::parse $d]]} { set ok 0; break }
+            set ok 1
+        }
+        if {!$ok} {
+            $self IqError $stanza unsupported-info
+            return
+        }
+        $self AckIq $stanza
+        $self SetPeerCategory $sid [PeerVideoCategory $jingle]
+    }
 
     # -- reserved: XEP-0298 Coin (since 1.1.6) -----------------------------
     #

@@ -164,7 +164,6 @@ test stubs-social-the-modules-and-hooks-are-installed-and-silent \
         $::_client.stories OnEvent bob@example.com $node
         $::_client.calls OnConferenceInfo tk-1 bob@example.com/x $node
         $::_client.calls OnFocus tk-1 bob@example.com/x $node
-        $::_client.calls OnContentCategory tk-1 bob@example.com/x $node
         list [expr {[info commands $::_client.meetings] ne ""}] \
             [expr {[llength [$::_client.conn get_written]] - $before}]
     } -result {1 0}

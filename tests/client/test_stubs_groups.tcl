@@ -1,8 +1,9 @@
 # The group, account and call level features reserved in the wire API at
 # 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0488 MUC token
 # invites, XEP-0401 account invitations, XEP-0450 automatic trust management, XEP-0501 stories,
-# XEP-0503 spaces and XEP-0507 screen sharing (XEP-0012 last activity, once
-# here, is asked since 1.1.5: test_content.tcl). Each
+# XEP-0503 spaces (XEP-0012 last activity, once here, is asked since
+# 1.1.5: test_content.tcl; XEP-0507 screen sharing is live since 1.2.0:
+# test_calls_category.tcl). Each
 # method is on the wire and answers one error through the ordinary error
 # path; none sends a stanza or advertises a disco feature.
 package require tcltest
@@ -28,7 +29,6 @@ set stubs {
     spaces   create              {name Friends}                              XEP-0503
     spaces   join                {jid space@example.com}                     XEP-0503
     spaces   leave               {jid space@example.com}                     XEP-0503
-    calls    set_screen_share    {sid tk-1 enabled 1}                        XEP-0507
 }
 
 proc reserved_error {module method ref} {
