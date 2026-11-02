@@ -1,0 +1,181 @@
+# XEP-0501 Pubsub Stories (stories.tcl, since 1.2.0; its entry procs read
+# the XEP's example in test_stubs_social): our own story published after
+# its upload and retracted when it expires, a contact's told and kept until
+# it expires, listing, viewed state and deleting.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::core::wire
+
+set acc user@test.example.com
+set SN urn:xmpp:pubsub-social-feed:stories:0
+set PS http://jabber.org/protocol/pubsub
+set PSE http://jabber.org/protocol/pubsub#event
+
+set common [tacky_env -mock conn -account $acc -capture-emit 1 -extra-setup {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    $::_client conn clear
+    $::_client roster StoreItem [j item -jid alice@test.example.com -subscription both]
+}]
+
+proc st_last {} { lindex [$::_client conn get_written] end }
+proc st_answer {{type result} {script {}}} {
+    set iq [st_last]
+    set from [xsearch $iq -get @to]
+    $::_client conn feed [uplevel 1 [list j iq -type $type -id [xsearch $iq -get @id] -from $from $script]]
+    update
+}
+proc st_refuse {condition} {
+    st_answer error [list j error -type cancel [list j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas]]
+}
+proc st_call {method args} {
+    set ::st_r NONE
+    if {[catch {$::_client stories $method {*}$args \
+            -command {apply {{r} { set ::st_r [list ok $r] }}} \
+            -onerror {apply {{m} { set ::st_r [list error $m] }}}} e]} {
+        set ::st_r [list error $e]
+    }
+    update
+    return $::st_r
+}
+proc st_events {name} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne "stories" || [lindex $e 1] ne $name} continue
+        dict remove [lrange $e 2 end] -acc
+    }
+}
+proc st_wire {node} {
+    set wrap [j stream -ns jabber:client { j #as-is $node }]
+    lindex [dict get [::tacky::core::xml::parse [::tacky::core::xml::write $wrap]] children] 0
+}
+# A story item as a node holds it, published $ago seconds ago.
+proc st_item {id ago {caption Beach} {links 1}} {
+    set stamp [clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    set entry [stories::entry_node [dict create url https://up.example/$id.jpg mime image/jpeg \
+        caption $caption published $stamp updated $stamp]]
+    if {$links == 2} {
+        dict lappend entry children [j link -rel enclosure -href https://up.example/two.jpg]
+    }
+    st_wire [j item -id $id { j #as-is $entry }]
+}
+proc st_notify {from script} {
+    $::_client conn feed [st_wire [j message -from $from {
+        j event -ns $::PSE { j items -node $::SN $script }
+    }]]
+    update
+}
+
+test stories-the-node-and-its-notify-are-advertised \
+    {our caps name the stories namespace and its +notify (XEP-0501 §3), so contacts' stories come} \
+    {*}$common -body {
+        set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
+        list [expr {$::SN in $vars}] [expr {"$::SN+notify" in $vars}]
+    } -result {1 1}
+
+test stories-publish-refuses-what-it-cannot-send \
+    {no file, or an -expires outside a minute to a week, is refused before anything is written} \
+    {*}$common -body {
+        set f [file join [::tcltest::temporaryDirectory] story-[pid].jpg]
+        set h [open $f w]; puts $h x; close $h
+        set n [llength [$::_client conn get_written]]
+        set out [list [lindex [st_call publish -acc $acc -path /nonexistent.jpg] 0] \
+            [lindex [st_call publish -acc $acc -path $f -expires 10] 0] \
+            [lindex [st_call publish -acc $acc -path $f -expires 999999999] 0]]
+        file delete $f
+        list $out [expr {[llength [$::_client conn get_written]] == $n}]
+    } -result {{error error error} 1}
+
+test stories-an-uploaded-story-is-published-and-its-expiry-kept \
+    {once uploaded, the story is an entry with one enclosure on our stories node, published with publish-options; its id is answered and its expiry kept in the store} \
+    {*}$common -body {
+        set ::st_r NONE
+        $::_client stories OnUploaded /tmp/beach.jpg {At the beach} 3600 \
+            {apply {{r} { set ::st_r [list ok $r] }}} {apply {{m} { set ::st_r [list error $m] }}} \
+            https://up.example/beach.jpg
+        set pub [st_wire [st_last]]
+        st_answer
+        set s [stories::parse_entry [lindex [xsearch $pub pubsub publish item entry] 0]]
+        set own [[$::_client store] module_get_text [$::_client account_id] stories own]
+        set id [lindex $::st_r 1]
+        list [xsearch $pub pubsub publish -get @node] [dict get $s url] [dict get $s mime] [dict get $s caption] \
+            [lmap f [xsearch $pub pubsub publish-options x field] { xsearch $f -get @var }] \
+            [lindex $::st_r 0] [expr {[xsearch $pub pubsub publish item -get @id] eq $id}] \
+            [expr {abs([dict get $own $id] - [clock seconds] - 3600) < 5}]
+    } -result {urn:xmpp:pubsub-social-feed:stories:0 https://up.example/beach.jpg image/jpeg {At the beach} {FORM_TYPE pubsub#access_model pubsub#persist_items pubsub#max_items} ok 1 1}
+
+test stories-our-story-is-retracted-when-it-expires \
+    {a story of ours is retracted (notify) once its expiry passes, here one published long enough ago, and forgotten in the store} \
+    {*}$common -body {
+        $::_client stories OnPublished [expr {[clock seconds] - 100}] 60 "" old1
+        after 50 { set ::st_tick 1 }; vwait ::st_tick
+        set ret [st_last]
+        st_answer
+        list [xsearch $ret pubsub retract -get @node] [xsearch $ret pubsub retract -get @notify] \
+            [xsearch $ret pubsub retract item -get @id] \
+            [[$::_client store] module_get_text [$::_client account_id] stories own]
+    } -result {urn:xmpp:pubsub-social-feed:stories:0 true old1 {}}
+
+test stories-a-contacts-story-is-told-and-kept \
+    {a contact's story notification is <Published> with the story; a stranger's, one with two enclosures and one already expired are not told} \
+    {*}$common -body {
+        st_notify alice@test.example.com {
+            j #as-is [st_item a1 60]
+            j #as-is [st_item a2 60 Two 2]
+            j #as-is [st_item a3 [expr {2 * 86400}]]
+        }
+        st_notify mallory@evil.example { j #as-is [st_item m1 60] }
+        set ev [st_events <Published>]
+        set s [dict get [lindex $ev 0] -story]
+        list [llength $ev] [dict get [lindex $ev 0] -jid] [dict get $s id] [dict get $s url] \
+            [dict get $s caption] [dict get $s viewed] \
+            [expr {[dict get $s expires] - [dict get $s published]}]
+    } -result {1 alice@test.example.com a1 https://up.example/a1.jpg Beach 0 86400}
+
+test stories-list-answers-the-kept-and-our-own-and-a-retract-drops-one \
+    {list without -jid answers the contacts' stories kept and ours read from our node, newest first; a retract notification is <Retracted> and drops it; mark_viewed marks it} \
+    {*}$common -body {
+        st_notify alice@test.example.com { j #as-is [st_item a1 120]; j #as-is [st_item a2 60] }
+        st_call mark_viewed -acc $acc -jid alice@test.example.com -id a1
+        st_call list -acc $acc
+        set get [st_last]
+        st_answer result [list j pubsub -ns $::PS [list j items -node $::SN [list j #as-is [st_item o1 30]]]]
+        set first $::st_r
+        st_notify alice@test.example.com { j retract -id a2 }
+        st_call list -acc $acc
+        st_answer
+        list [xsearch $get -get @to] [lmap s [lindex $first 1] { list [dict get $s jid] [dict get $s id] [dict get $s viewed] }] \
+            [st_events <Retracted>] [lmap s [lindex $::st_r 1] { dict get $s id }]
+    } -result {user@test.example.com {{user@test.example.com o1 0} {alice@test.example.com a2 0} {alice@test.example.com a1 1}} {{-jid alice@test.example.com -id a2}} a1}
+
+test stories-list-of-one-person-reads-their-node \
+    {list -jid reads that person's stories node, leaves out the expired, and a node not there is none} \
+    {*}$common -body {
+        st_call list -acc $acc -jid alice@test.example.com
+        set get [st_last]
+        st_answer result [list j pubsub -ns $::PS [list j items -node $::SN [string cat \
+            [list j #as-is [st_item a1 60]] \n [list j #as-is [st_item a0 [expr {3 * 86400}]]]]]]
+        set r $::st_r
+        st_call list -acc $acc -jid bob@test.example.com
+        st_refuse item-not-found
+        list [xsearch $get -get @to] [xsearch $get pubsub items -get @node] \
+            [lmap s [lindex $r 1] { dict get $s id }] $::st_r
+    } -result {alice@test.example.com urn:xmpp:pubsub-social-feed:stories:0 a1 {ok {}}}
+
+test stories-delete-retracts-and-a-story-gone-already-is-done \
+    {delete retracts our story with notify; one the server no longer has (item-not-found) is done all the same} \
+    {*}$common -body {
+        st_call delete -acc $acc -id s1
+        set ret [st_last]
+        st_answer
+        set r1 $::st_r
+        st_call delete -acc $acc -id s2
+        st_refuse item-not-found
+        list [xsearch $ret pubsub retract item -get @id] [xsearch $ret pubsub retract -get @notify] $r1 $::st_r
+    } -result {s1 true {ok {}} {ok {}}}
+
+test stories-replies-and-events-are-typed-on-the-wire \
+    {list answers a list of Story and <Published> carries one, so tacky::core::wire types them} \
+    -body {
+        lmap key {stories/list stories/<Published>} { ::tacky::core::wire::jsonify has_schema $key }
+    } -result {1 1}

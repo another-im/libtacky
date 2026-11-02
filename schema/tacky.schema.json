@@ -2016,18 +2016,18 @@
       "values": ["locked", "plaintext", "call", "unlocked", "pending-encrypt", "pending-decrypt"]
     },
     "Story": {
-      "doc": "A XEP-0501 story: an Atom entry (XEP-0472) on a stories PEP node, with one media enclosure. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A XEP-0501 story: an Atom entry (XEP-0472) on a stories PEP node, with one media enclosure. Returned by stories list and carried by <Published> since 1.2.0.",
       "kind": "object",
       "open": true,
       "fields": {
         "caption": {"type": "string", "doc": "The caption, empty when none."},
-        "expires": {"type": "timestamp_s", "required": true, "doc": "When it is retracted; a story is shown only before then."},
+        "expires": {"type": "timestamp_s", "required": true, "doc": "When it expires: a day after it was published (the publisher's node may say otherwise; that is not read), or for the account's own, when publish's -expires said."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what delete and mark_viewed take."},
         "jid": {"type": "jid", "required": true, "doc": "Whose story it is (the bare JID of the node's owner)."},
         "mime": {"type": "string", "required": true, "doc": "The media's type."},
         "published": {"type": "timestamp_s", "required": true, "doc": "When it was published."},
         "url": {"type": "string", "required": true, "doc": "The media's URL (the enclosure's href)."},
-        "viewed": {"type": "bool", "required": true, "doc": "Whether this account has viewed it (mark_viewed), on any of its devices."}
+        "viewed": {"type": "bool", "required": true, "doc": "Whether it was marked viewed on this device (mark_viewed)."}
       }
     },
     "StyledBlock": {
@@ -11099,80 +11099,72 @@
       }
     },
     "stories": {
-      "doc": "XEP-0501 Pubsub Stories over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP stories node, uploaded with XEP-0363, received from contacts with +notify, and retracted when they expire. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: stories <method> (XEP-0501; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature (no +notify) is advertised.",
+      "doc": "XEP-0501 Pubsub Stories (0.2.0) over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP node urn:xmpp:pubsub-social-feed:stories:0, each an Atom entry with one enclosure uploaded with XEP-0363, received from contacts through the node's +notify (advertised) and kept until they expire. Reserved at 0.9.9-alpha6; implemented since 1.2.0. The account's own stories are retracted by libtacky when they expire (their expiry kept, so a restart retracts what expired meanwhile); viewed state is this device's.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/stories.tcl"],
       "methods": {
         "delete": {
           "kind": "request",
-          "doc": "Retract one of the account's own stories before it expires.",
+          "doc": "Retract one of the account's own stories before it expires (notify, so contacts drop it).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories delete (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "list": {
           "kind": "request",
-          "doc": "The stories not yet expired: one contact's, or every contact's and the account's own when -jid is left out, newest first.",
+          "doc": "The stories not yet expired, newest first: one person's, read from their node, or, when -jid is left out, every contact's kept here (from notifications and earlier reads) and the account's own, read from its node.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": false, "doc": "Whose stories; everyone's when left out."}
           },
-          "reply": "list<Story>",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories list (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "list<Story>"
         },
         "mark_viewed": {
           "kind": "request",
-          "doc": "Mark a story viewed, on every device of the account.",
+          "doc": "Mark a story viewed on this device (Story.viewed); the account's other devices are not told.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "id": {"type": "string", "required": true, "doc": "The story's id."},
             "jid": {"type": "jid", "required": true, "doc": "Whose story it is."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories mark_viewed (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "publish": {
           "kind": "request",
-          "doc": "Upload a file and publish it as a story. Answers the story's id.",
+          "doc": "Upload a file (XEP-0363) and publish it as a story on the account's stories node (publish-options: access model presence, persist_items, max_items max). It is retracted when it expires. Answers the story's id.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "caption": {"type": "string", "required": false, "doc": "A caption."},
-            "expires": {"type": "int", "required": false, "doc": "Seconds until it is retracted; 86400 (a day) when left out."},
+            "expires": {"type": "int", "required": false, "doc": "Seconds until it is retracted, 60 to 604800; 86400 (a day) when left out."},
             "path": {"type": "string", "required": true, "doc": "The local file to upload."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: stories publish (XEP-0501; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         }
       },
       "events": {
         "Published": {
-          "doc": "A story was published, by a contact or by the account (here or on another device).",
+          "doc": "A story was published, by a contact (through +notify) or a person followed, or by the account on another device; kept until it expires.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "Whose story it is."},
             "story": {"type": "Story", "required": true, "doc": "The story."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "Retracted": {
-          "doc": "A story was retracted by its publisher or expired; a host drops it.",
+          "doc": "A story was retracted by its publisher; a host drops it. An expired story is not told: its Story.expires says when to drop it.",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."},
             "jid": {"type": "jid", "required": true, "doc": "Whose story it was."}
-          },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         }
       }
     },

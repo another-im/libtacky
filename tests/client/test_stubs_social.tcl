@@ -137,11 +137,11 @@ test stubs-social-the-new-events-are-reserved \
     {the events added in 1.1.6 are in the schema marked dead: a host may subscribe, nothing emits them} \
     -body {
         set mods [dict get [ss_schema] modules]
-        lmap {m e} {stories Retracted webxdc Realtime calls ConferenceInfo
+        lmap {m e} {webxdc Realtime calls ConferenceInfo
                     meetings Invited meetings Answered meetings Retracted} {
             list $m $e [dict get $mods $m events $e dead] [dict get $mods $m events $e since]
         }
-    } -result {{stories Retracted true 1.1.6} {webxdc Realtime true 1.1.6} {calls ConferenceInfo true 1.1.6} {meetings Invited true 1.1.6} {meetings Answered true 1.1.6} {meetings Retracted true 1.1.6}}
+    } -result {{webxdc Realtime true 1.1.6} {calls ConferenceInfo true 1.1.6} {meetings Invited true 1.1.6} {meetings Answered true 1.1.6} {meetings Retracted true 1.1.6}}
 
 test stubs-social-replies-and-events-are-typed-on-the-wire \
     {conference_info, services and create answer objects or lists, and the new events carry them or bytes, so tacky::core::wire types each rather than sending a Tcl value as text} \
@@ -153,11 +153,11 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of stories, WebXDC, content category, Coin or online meetings (XEP-0482's call-invites, live for Muji, stays as it was; microblog and the social feed are implemented since 1.2.0, test_microblog's): a peer is told nothing we do not do} \
+    {our caps name none of WebXDC, content category, Coin or online meetings (XEP-0482's call-invites, live for Muji, stays as it was; microblog, the social feed and stories are implemented since 1.2.0, test_microblog's and test_stories'): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {stor(y|ies)|webxdc|category|coin|conference-info|online-meetings} $v]} {
+            if {[regexp {webxdc|category|coin|conference-info|online-meetings} $v]} {
                 set v
             } else continue
         }]
@@ -165,12 +165,11 @@ test stubs-social-nothing-of-the-area-is-advertised \
     } -result {1 {}}
 
 test stubs-social-the-modules-and-hooks-are-installed-and-silent \
-    {meetings is a module of every account's client; its hooks, and stories', webxdc's and calls', exist and do nothing when called} \
+    {meetings is a module of every account's client; its hooks, and webxdc's and calls', exist and do nothing when called} \
     {*}$ssEnv -body {
         set before [llength [$::_client.conn get_written]]
         set node [j message -from bob@example.com]
         $::_client.meetings OnMessage bob@example.com $node
-        $::_client.stories OnEvent bob@example.com $node
         $::_client.webxdc OnMessage bob@example.com bob@example.com $node
         $::_client.calls OnConferenceInfo tk-1 bob@example.com/x $node
         $::_client.calls OnFocus tk-1 bob@example.com/x $node
