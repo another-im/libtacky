@@ -203,6 +203,57 @@ test meetings-accept-answers-with-the-meeting-and-a-retract-is-told \
             [lrange $::mt_events 1 end]
     } -result [list juliet@capulet.example invite_01 $URL jitsi {{Retracted -jid juliet@capulet.example -id invite_01}}]
 
+proc mt_join_room {} {
+    $::_client muc join -jid room@muc.example.com -nick me
+    set q ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    $::_client conn feed [j iq -type result -from room@muc.example.com -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Room
+            foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} { j feature -var $f }
+        }
+    }]
+    foreach {nick occ self} {bob occ-bob 0 eve occ-eve 0 me occ-me 1} {
+        $::_client conn feed [j presence -from room@muc.example.com/$nick {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                if {$self} { j status -code 110 }
+            }
+        }]
+    }
+    update
+    $::_client conn clear
+}
+
+test meetings-in-a-room-only-the-inviter-retracts \
+    {a room occupant's invitation is <Invited>; another occupant's retract of it is not <Retracted>, the inviter's is (audit 2026-11-02 W3-7)} \
+    {*}$mt_common -body {
+        mt_join_room
+        $::_client conn feed [j message -type groupchat -id rinv1 -from room@muc.example.com/bob {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi
+            }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id s1 -by room@muc.example.com
+        }]
+        foreach {nick occ sid} {eve occ-eve s2 bob occ-bob s3} {
+            $::_client conn feed [j message -type groupchat -id r-$nick -from room@muc.example.com/$nick {
+                j retract -ns $::NS_CI -id rinv1
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+                j stanza-id -ns urn:xmpp:sid:0 -id $sid -by room@muc.example.com
+            }]
+            update
+            lappend out [lmap e $::mt_events { lindex $e 0 }]
+        }
+        set out
+    } -result {Invited {Invited Retracted}}
+
 test meetings-reject-leave-and-retract-send-their-answers \
     {reject, leave and retract send <reject/>, <left/> and <retract/> naming the invitation} \
     {*}$mt_common -body {
