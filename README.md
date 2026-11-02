@@ -15,7 +15,7 @@ Version 1.1.20. Licence GPL-3.0.
 - Tcl packages under `tacky::*`: session, client, component, HTTP.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
-  tacky-omemo, tacky-media.
+  tacky-omemo, tacky-olm, tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`. The handbook
 (`make handbook`) and the host bindings are generated from it.
@@ -66,6 +66,7 @@ status. Our own extensions (`urn:tacky:*`) are specified under
    ├── tacky/core/storage   SQLCipher store per account
    ├── tacky::core::keyring tacky-keyring (Rust): the key vault
    ├── tacky::omemo         tacky-omemo (Rust): the OMEMO ratchet
+   ├── tacky::olm           tacky-olm (Rust, vodozemac): Olm and Megolm
    ├── tacky/http           HTTP/1.1 in Tcl
    └── tacky::media         calls: webrtc | datachannel | host | remote
 

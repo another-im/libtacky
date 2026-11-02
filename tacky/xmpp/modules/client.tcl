@@ -10,8 +10,8 @@ snit::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto payment microblog schedule mix linkmeta
-        meetings
+        stickers stories spaces otr mtproto matrix payment microblog schedule mix
+        linkmeta meetings
     }
     variable _modules $mods
     foreach mod $mods {
@@ -1049,6 +1049,8 @@ snit::type tacky_client {
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   otr:     an OTR body (secret chats, otr.tcl) → its session
         #   mtproto: an MTProto secret chat's nudge (mtproto.tcl) → <Nudge>
+        #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
+        #            handed to message; its <sent/>
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -1106,6 +1108,9 @@ snit::type tacky_client {
         # An MTProto secret chat's offline nudge (mtproto.tcl): an event,
         # never a text row.
         if {$mtproto ne "" && [$mtproto OnMessage $stanza]} return
+        # A Matrix gateway's room event or <sent/> (matrix.tcl): opened and
+        # handed to message, before OMEMO, whose EME notice it would be.
+        if {$matrix ne "" && [$matrix OnMessage $stanza]} return
         if {[$omemo OnMessage $stanza]} return
 
         $message OnMessage $stanza

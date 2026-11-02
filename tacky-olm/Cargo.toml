@@ -1,0 +1,85 @@
+# Olm and Megolm, Matrix's end-to-end encryption, for a device that takes
+# part in Matrix rooms through a gateway: a C ABI over vodozemac
+# (matrix-org, Apache-2.0, audited by Least Authority), the Rust
+# implementation Element's clients use. Nothing of the protocol above the
+# ratchets is here -- device lists, key sharing, the to-device envelopes,
+# trust and what is kept on disk are the caller's; this crate holds the
+# handles and turns base64 and bytes into calls on them.
+#
+# Licensing: this crate is GPL-3.0-or-later like the rest of the
+# repository; vodozemac is Apache-2.0, which the GPL version 3 accepts one
+# way (Apache-2.0 code may be combined into a GPLv3 work, not the other
+# way round). NOTICE beside this file carries vodozemac's attribution, which
+# every distribution of a build with this crate in it carries too.
+#
+# Its own workspace root, like the other crates of this repository: there is
+# no Cargo workspace here since the restructure of 2026-10-07, and deps.mk
+# builds this one by its own manifest into the shared CARGO_TARGET_DIR.
+#
+# vodozemac 0.10.0, not the 0.11 line: 0.11 raised its minimum Rust to 1.89
+# for the aes 0.9 crate, and the build images carry Debian's rustc 1.85, the
+# floor every crate here claims. What 0.11 added (HPKE, a skip-3DH session
+# constructor, a `precomputed-tables` switch, a libolm-pickle import fix) is
+# nothing this crate calls: libolm-compat is off and there are no libolm
+# pickles to read. Move to 0.11 with the floor.
+[workspace]
+
+[package]
+name = "tacky-olm"
+description = "Olm and Megolm (Matrix end-to-end encryption) over vodozemac, with a C ABI"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://dev.another.im/another-im/libtacky"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+# `capi`: the C ABI (src/ffi.rs), every `#[no_mangle]` function of this
+# crate. On by default, for libtacky_olm.a and the crate's own tests; off
+# where another crate of ours depends on this one (none does today), so a
+# staticlib rolling both up never carries two copies of a symbol (the
+# duplicate-symbol failure tacky-crypto's Cargo.toml tells of).
+[features]
+default = ["capi"]
+capi = []
+
+[dependencies]
+# Without libolm-compat (its default): no libolm pickles to import, and
+# not the old SAS MAC with the broken base64, which this ABI does not offer.
+vodozemac = { version = "=0.10.0", default-features = false }
+# The pickles: vodozemac's pickle structs as JSON (serde for the trait
+# bounds; both already in the tree through vodozemac).
+serde = "1"
+serde_json = "1"
+# Already in the tree through vodozemac; named to wipe the pickles, the
+# plaintexts and the session keys this crate hands out.
+zeroize = "1"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+indexing_slicing = "warn"
+
+# The tests read libolm's pickles of tests/fixtures (gen.py's, python-olm's)
+# with vodozemac's own importer: libolm-compat in the test build only, never
+# in the library (a dev-dependency's features reach the tests' build alone).
+[dev-dependencies]
+vodozemac = { version = "=0.10.0", default-features = false, features = ["libolm-compat"] }
+# The SAS of the spec, written out in tests/fixtures.rs to hold ours against
+# libolm's: the same RustCrypto crates vodozemac already pulls in, no new
+# entries in Cargo.lock.
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"

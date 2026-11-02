@@ -16,6 +16,8 @@
  *                    Tackykeyring until 2026-10-07) and tacky::core::tls
  *                    (TLS as a stacked channel) (ext/core)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/omemo)
+ *   X(Tackyolm)      the package tacky::olm, Olm and Megolm (Matrix's end-to-end
+ *                    encryption) over tacky-olm (ext/olm)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
@@ -34,5 +36,6 @@
     X(Sqlite3)              \
     X(Tackycore)            \
     X(Tackyomemo)           \
+    X(Tackyolm)             \
     X(Tackycrypto)            \
     TACKY_EXTENSIONS_AV(X)

@@ -39,6 +39,8 @@ Dates are when a decision was made; check `git log` for what landed since.
    │             in (default tacky::core::net::tls::import)
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
+   ├── tacky::olm ─ tacky-olm (Rust, over vodozemac): Olm, Megolm, the SAS
+   │             and Ed25519 for Matrix chats through a gateway
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
 
@@ -179,7 +181,9 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   OTR's keys, DSA and SMP (`src/otr/`) the secret chats run on.
   `tacky-omemo`: OMEMO 0.3's and OMEMO 2's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
-- `ext/*`: four stubs-linked Tcl extensions over one shared header layer
+  `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
+  end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
+- `ext/*`: five stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
   or `make floor` for all of them); nothing under `_build/` is checked in
   and nothing prebuilt is dropped there -- what does not build from source
@@ -192,6 +196,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `crypto/` | `tacky::crypto` | `make crypto` | `tacky-crypto`, its static library linked in |
   | `media/` | `tacky::media::rtc` (and `::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI: on `datachannel`, linked against libtackymedia; on `webrtc`, opened by path at `dist/libtackymedia_webrtc.so` (built with `-DTACKYMEDIA_NO_LINKED`; the Android and Windows archives carry it so too, Windows opening the DLL through `media.c`'s LoadLibraryW shim and polling from a timer, since 2026-10-24); `media.c` is the binding, `view.c` the Tk viewer of a frame stream |
   | `omemo/` | `tacky::omemo` | `make omemo` | the OMEMO ratchet of `tacky-omemo`, one command per ABI function |
+  | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (not in the browser build) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
   `test_sqlite3_provider.c`, `fixtures/`; `make test-sqlite3`, against
@@ -298,7 +303,7 @@ all in `tacky/xmpp/modules/message.tcl`, and their tests are in
 
 **The shape (2026-10-05 to 10-07).** The Rust crates and C libraries sit at
 the repository's root, one directory per part (`tacky-core`, `tacky-crypto`,
-`tacky-keyring`, `tacky-media`, `tacky-omemo`), each its own standalone
+`tacky-keyring`, `tacky-media`, `tacky-omemo`, `tacky-olm`), each its own standalone
 crate with its own `Cargo.toml` and `Cargo.lock` and no workspace tying them
 together, building into one shared target tree; none of them knows Tcl, not
 even in comments (`make check-native-neutral` enforces it, today's
@@ -375,6 +380,22 @@ component to its server domain, so the session's liveness probes a
 component stream under `-ping-interval` exactly like a client one's,
 through `-ping-to` (the component's `-server`, by default its domain minus
 its leftmost label); a component with no `-ping-to` is not probed.
+
+**Olm and Megolm (2026-10-25).** Matrix's end-to-end encryption, for
+chats with Matrix users through a gateway that holds no key, is the crate
+`tacky-olm`: a C ABI over vodozemac (matrix-org's, Apache-2.0, audited;
+`tacky-olm/NOTICE`), bound by `ext/olm` as `tacky::olm`. A crate of its own,
+not part of tacky-omemo (the OMEMO ratchet over tacky-crypto alone, a
+publication candidate) nor of tacky-crypto (stateless primitives): one
+native part, one binding. vodozemac is pinned at 0.10.0 because 0.11
+needs Rust 1.89 and the floor is Debian's 1.85; move with the floor. Its
+`Ed25519PublicKey::from_base64` panics on 44 characters of unpadded base64,
+so `tacky_olm_verify` decodes keys itself (the fuzz target `olm` found
+it). Pickles are vodozemac's JSON with no pickle key: secrets at rest are
+the store's encryption, as OMEMO's. The ABI is frozen with the Matrix
+design (its section 3.1, plus the cross-signing `keypair` commands); the
+browser build has no `tacky::olm`. Everything above the ratchets (JSON,
+devices, key sharing, trust) is Tcl.
 
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
@@ -664,6 +685,44 @@ rows taken only from the chat's own JID. XEP-0394 marks share the spans
 column and are drawn by styling::marked_blocks. urn:tacky:push-hint:0's
 `<no-push/>` (anotherim-server's mod_apush) goes beside the envelope.
 Suites: test_album.tcl, test_caption.tcl, test_content.tcl.
+
+**Matrix end-to-end encryption (2026-10-25, since 1.2.0).** The user: "let's
+start the Matrix plan which involves fork of mod_matrix_gw, olm/megolm rust
+library include", then "just go" (every recommendation of the design taken:
+DMs and rooms together, own devices verified through the OMEMO device link
+and sealed seeds, new DMs encrypted, keys shared with unverified devices as
+Element does, no key backup in v1, text, replies, edits and redactions only).
+Three layers: `tacky-olm` (`tacky::olm`, above), `tacky/xmpp/matrix.tcl`
+(`tacky::xmpp::matrix`: its own typed JSON reader and canonical writer --
+a value keeps its JSON type, which signatures need --, signing, device keys,
+cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
+the SAS machine for both roles and both transports; no XMPP, no clock) and
+`tacky/xmpp/modules/matrix.tcl`, the chats: the wire is
+`urn:tacky:matrix-e2e:0` (docs/protocol/matrix-e2e-0.md) with a gateway
+whose disco#info has the feature and `gateway/matrix`. Unlike OTR and
+MTProto a Matrix chat is no private chat (`client privateChat` answers ""):
+room events ride on messages, so carbons and the archive serve our other
+devices, which get every room key. The opened event becomes an ordinary
+plaintext node (`matrix_decrypted`, its event id as origin-id) handed to
+message.tcl from the message chain (before OMEMO), from muc.tcl's room path
+and from Classify for the archive, so replies, XEP-0308 corrections and
+dedup are the store's own; omemo.tcl leaves such a node alone. A missing
+room key makes a placeholder (`unreadable` `matrix_key`, the event kept in
+raw_xml) decrypted in place by `messagestore matrixOpened` when the key
+comes; nothing is deleted (redactions retract). A Matrix event id is never
+taken for a duplicate by content (messagestore IsDuplicate). State is
+module_state rows of module `matrix` (the main tier), loaded at start and
+written through; gateway items are stored before their iq is answered and
+worked through at once. The cross-signing seeds and the verified users are
+two pte_seal lists (`urn:tacky:matrix-secrets:0`,
+`urn:tacky:matrix-verified:0`, `-signer verified`) instead of the design's
+one node with two items: the list machinery is what pte_seal offers. Inert
+without `tacky::olm` (the browser build). `tests/client/test_matrix.tcl`
+runs two devices against a fake gateway whose Matrix user is scripted over
+`tacky::olm` and the protocol package; `test_matrix_protocol.tcl` holds the
+libolm vectors (which caught the SAS emoji read six bits low);
+`tests/client/matrix_olm_standin.tcl` stands in for `tacky::olm` when no
+binding loads.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

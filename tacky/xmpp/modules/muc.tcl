@@ -2669,6 +2669,11 @@ snit::type tacky_muc {
         if {[info exists Hidden($roomJid)]} return
         # OMEMO (XEP-0384 §5.7): the message is read as its sender's, whom
         # the room names; what is taken in is the plaintext, or nothing.
+        # A Matrix room's event (matrix.tcl): opened, or nothing.
+        if {[$client has matrix]} {
+            set stanza [$client matrix decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} return
+        }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
         if {$stanza eq ""} return
         # Only an occupant-id the room vouches for is one (TrustsOccupantId);

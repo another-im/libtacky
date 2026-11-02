@@ -314,6 +314,7 @@
         "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), `mtproto` (since 1.1.3) for an MTProto secret chat (module `mtproto`, jid <peer>@<gateway>/e2e-<id>, the same shape otherwise: peer, its own history, mute and pin, this device's alone; `mtproto_state`, `mtproto_owner`, `mtproto_ttl`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is the peer's full JID, its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here) and goes away (<Remove>) with `otr forget` or `otr decline`."},
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
+        "matrix": {"type": "MatrixChatEntry", "doc": "Since 1.2.0. On a Matrix chat (a 1:1 or a room on a gateway with urn:tacky:matrix-e2e:0): whether it is encrypted and its trust in a word; absent on any other row."},
         "mtproto_capable": {"type": "bool", "doc": "Since 1.1.3. A 1:1 contact who is a gateway's user and whose caps or gateway carry urn:tacky:mtproto-e2e:0: a front end offers \"Start secret chat\" (`mtproto start`)."},
         "mtproto_owner": {"type": "string", "doc": "Since 1.1.3. A kind `mtproto` row: the resource of the device that owns the chat (this one)."},
         "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
@@ -857,6 +858,94 @@
         "messages": {"type": "list<string>"}
       }
     },
+    "MatrixChatEntry": {
+      "doc": "A Matrix chat's row facts (ChatEntry.matrix).",
+      "kind": "object",
+      "fields": {
+        "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
+        "trust": {"type": "MatrixChatTrust", "required": true, "doc": "The members' devices in one word."}
+      }
+    },
+    "MatrixChatState": {
+      "doc": "A Matrix chat's encryption (`matrix state`).",
+      "kind": "object",
+      "fields": {
+        "algorithm": {"type": "string", "required": true, "doc": "The room's algorithm, m.megolm.v1.aes-sha2; \"\" when not encrypted."},
+        "attention": {"type": "int", "required": true, "doc": "Devices waiting for the user: a changed key, a new device of a verified user."},
+        "direct": {"type": "bool", "required": true, "doc": "A DM."},
+        "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
+        "jid": {"type": "jid", "required": true, "doc": "The chat."},
+        "members": {"type": "list<MatrixMember>", "required": true, "doc": "The members and their devices."},
+        "own_device": {"type": "string", "required": true, "doc": "This device's Matrix device id."},
+        "own_verified": {"type": "bool", "required": true, "doc": "This device is cross-signed by the account's self-signing key."},
+        "room_id": {"type": "string", "required": true, "doc": "The Matrix room id, \"\" before the room exists (a DM not yet created)."}
+      }
+    },
+    "MatrixChatTrust": {
+      "doc": "A Matrix chat's trust in one word: `verified` (every device of every member verified), `unverified` (none verified), `mixed`, or `none` (not encrypted).",
+      "kind": "enum",
+      "values": ["verified", "unverified", "mixed", "none"]
+    },
+    "MatrixDevice": {
+      "doc": "One Matrix device (`matrix devices`).",
+      "kind": "object",
+      "fields": {
+        "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key, unpadded base64."},
+        "device_id": {"type": "string", "required": true, "doc": "The Matrix device id."},
+        "ed25519": {"type": "string", "required": true, "doc": "Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages)."},
+        "first_seen": {"type": "timestamp_ms", "required": true, "doc": "When this device first saw it."},
+        "last_used": {"type": "timestamp_ms", "required": true, "doc": "When a message last came from or went to it, 0 for never."},
+        "mxid": {"type": "string", "required": true, "doc": "The owner."},
+        "name": {"type": "string", "required": true, "doc": "Its display name, \"\" for none."},
+        "signed_by_ssk": {"type": "bool", "required": true, "doc": "Its keys carry its owner's self-signing signature (cross-signed)."},
+        "trust": {"type": "MatrixTrust", "required": true, "doc": "How it is trusted."}
+      }
+    },
+    "MatrixMember": {
+      "doc": "A member of a Matrix chat and their devices (`matrix members`).",
+      "kind": "object",
+      "fields": {
+        "devices": {"type": "list<MatrixDevice>", "required": true, "doc": "Their devices."},
+        "mxid": {"type": "string", "required": true, "doc": "The member's Matrix id."},
+        "name": {"type": "string", "required": true, "doc": "Their display name, \"\" for none."},
+        "verified": {"type": "bool", "required": true, "doc": "Their master key is verified here."}
+      }
+    },
+    "MatrixOwnKeys": {
+      "doc": "This device's Matrix identity (`matrix own_keys`).",
+      "kind": "object",
+      "fields": {
+        "cross_signing_ready": {"type": "bool", "required": true, "doc": "The account's cross-signing keys are here and this device is signed."},
+        "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key."},
+        "device_id": {"type": "string", "required": true, "doc": "This device's id."},
+        "ed25519": {"type": "string", "required": true, "doc": "Its Ed25519 key."},
+        "master_key": {"type": "string", "required": true, "doc": "The master key, \"\" before cross-signing."},
+        "mxid": {"type": "string", "required": true, "doc": "The account's Matrix id."}
+      }
+    },
+    "MatrixSas": {
+      "doc": "An emoji verification (`matrix verify_user`; matrix <Sas> carries the same).",
+      "kind": "object",
+      "fields": {
+        "decimal": {"type": "list<int>", "required": true, "doc": "The three numbers from stage `keys` on; empty before."},
+        "device": {"type": "string", "required": true, "doc": "Their device, \"\" until known (an in-room request)."},
+        "emoji": {"type": "list<SasEmoji>", "required": true, "doc": "The seven emoji from stage `keys` on; empty before."},
+        "mxid": {"type": "string", "required": true, "doc": "The other user."},
+        "reason": {"type": "string", "required": true, "doc": "Why it was cancelled (the m.key.verification.cancel code), \"\" otherwise."},
+        "stage": {"type": "MatrixSasStage", "required": true, "doc": "Where it stands."},
+        "txn": {"type": "string", "required": true, "doc": "The transaction id."}
+      }
+    },
+    "MatrixSasStage": {
+      "doc": "Where an emoji verification stands.",
+      "kind": "enum",
+      "values": ["requested", "ready", "started", "keys", "mac", "done", "cancelled"]
+    },
+    "MatrixTrust": {
+      "doc": "How a Matrix device is trusted here: `verified` (by emoji, by hand, or through a verified master key), `unverified` (keys shared to it and its messages read: Element's grey shield) or `blocked` (withheld m.blacklisted; its messages marked untrusted_sender; also a device whose key changed under its id, until the user decides).",
+      "kind": "enum",
+      "values": ["verified", "unverified", "blocked"]
+    },
     "MediaEngine": {
       "doc": "Which side holds the peer connection (`audio engine`).",
       "kind": "enum",
@@ -914,7 +1003,7 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key)."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "When the row's time ends and it is deleted. Since 1.1.3, on a row of an MTProto secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: it starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Since 1.1.9, on a row sent or received under a XEP-0466 timer (module `ephemeral`): ours from when it was sent, a received one from when it was displayed (absent until then; the row comes again as `<Edited>` when its countdown starts). At its end, while the installation setting `preserve_history` is on (the default), the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and it keeps `ttl` and this field, by which a host words it as disappeared rather than retracted; while the setting is off it is deleted (`message <Expired>`). Under a timer another party set below 60 seconds our own rows' end is 60 seconds after the send (`ttl` the timer they went with). Absent otherwise."},
         "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
@@ -967,7 +1056,7 @@
         "thread_root_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta7. On a row in a thread: the stamp of the message the thread was opened from, the one of this chat whose stanza-id, origin-id or own id the thread id is. Absent when the chat holds no such message -- a thread another client started under an id of its own, as Cheogram does for every reply it sends in a room -- and such a row is then on the chat's timeline too (`message history -thread \"\"` pages it there, and `message <Tail>` names its scope `\"\"`), since there is no row on the timeline to open its thread from."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds, and also the row's key within a chat."},
         "ttl": {"type": "int", "doc": "Since 1.1.3, on a row of an MTProto secret chat: the message's self-destruct timer in seconds, absent when it has none; `expires_at` says when it ends once it runs. Since 1.1.9 also on a row sent or received under a XEP-0466 timer (module `ephemeral`): the timer in seconds it came or went with."},
-        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row."},
+        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row. Since 1.2.0 also `matrix_key`: a Matrix placeholder waiting for its room key, decrypted in place (<Edited>) when the key comes; its body says why when the key was withheld."},
         "untrusted_sender": {"type": "bool", "doc": "Since 1.0.0-beta4. True on an `omemo` row whose sending device (the one holding `sender_fp` as its key) is one the user does not trust now: `untrusted`, `compromised` (a message under the key pinned before the change; one under the key it now claims is never read), or `undecided` while blind trust does not decide for its JID (off, or a device of that JID verified) -- a device a send would not be encrypted to. Such messages are decrypted and stored like any other (as Conversations does); draw them marked, e.g. \"not trusted\" by the sender. Read when the row is served, so a trust decision made since counts: after omemo <TrustList> or <TrustChanged> a host reloading its rows gets the current value. Absent otherwise, and on a row whose key no device holds any more (forgotten, or replaced by accept_identity)."}
       }
     },
@@ -1673,6 +1762,14 @@
         "last_seen": {"type": "timestamp_s", "doc": "When the contact was last online as its server says (a XEP-0012 Last Activity answer to roster last_activity, a value that exists while the contact is offline); not the live presence's idle time (XEP-0319, presence idle_since). Absent when unknown. Reserved at 0.9.9-alpha6: never set yet."},
         "name": {"type": "string"},
         "subscription": {"type": "string"}
+      }
+    },
+    "SasEmoji": {
+      "doc": "One emoji of a short authentication string and its English name (the Matrix SAS table, sas.tcl SAS_EMOJI).",
+      "kind": "object",
+      "fields": {
+        "emoji": {"type": "string", "required": true, "doc": "The emoji."},
+        "name": {"type": "string", "required": true, "doc": "Its name in the spec's table."}
       }
     },
     "ScheduleSupport": {
@@ -5830,6 +5927,226 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string"}
+          }
+        }
+      }
+    },
+    "matrix": {
+      "doc": "Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS emoji verification) for the chats with Matrix users and rooms through a gateway whose disco#info carries urn:tacky:matrix-e2e:0 and the identity gateway/matrix (docs/protocol/matrix-e2e-0.md). One Matrix device per installation, registered with the gateway at the first connect; every private key (the Olm account and sessions, the Megolm sessions, the cross-signing seeds) stays on the device, in the account's store; the gateway holds the public keys and relays ciphertext. A Matrix chat is an ordinary chat: `message send`, `edit` and `retract` go through Megolm when its room is encrypted (a new DM is created encrypted unless the installation setting `matrix_encrypt_dms` is 0), replies and edits name Matrix event ids, a redaction from either side retracts the row and keeps what it said as a revision (never a delete). Its rows carry Message.encryption `matrix` and sender_fp the sending device's Ed25519 key; a message whose room key has not come is a placeholder (Message.unreadable `matrix_key`) decrypted in place (message <Edited>) when it comes, or asked of our own verified devices (`request_keys`). Our own devices are cross-signed with one master key whose seeds are synced sealed among them (the OMEMO device link verifies them). Files, reactions, forwards and key backup are not in this version: `send_file`, `react` and `forward` into an encrypted Matrix chat are refused with errorcode {MATRIX REFUSED file|reaction|forward}, never sent in clear. With the installation setting `matrix_e2e_enabled` at 0 nothing is advertised or registered and the gateway is refused. The module is inert in a build without tacky::olm.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/matrix.tcl"],
+      "methods": {
+        "devices": {
+          "kind": "request",
+          "doc": "A Matrix user's devices.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."}
+          },
+          "reply": "list<MatrixDevice>"
+        },
+        "members": {
+          "kind": "request",
+          "doc": "The chat's members and their devices.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
+          },
+          "reply": "list<MatrixMember>"
+        },
+        "own_keys": {
+          "kind": "request",
+          "doc": "This device's Matrix identity.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "MatrixOwnKeys"
+        },
+        "pull": {
+          "kind": "request",
+          "doc": "Re-emit an event.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "event": {"type": "string", "required": true, "doc": "State, Sas or Members."},
+            "jid": {"type": "jid", "doc": "The chat, for State and Members."}
+          },
+          "reply": "string"
+        },
+        "request_keys": {
+          "kind": "request",
+          "doc": "Send m.room_key_request again for every pending session of the chat (to our own verified devices; the placeholders decrypt in place when one answers).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MATRIX NO_CHAT} for a chat that is no Matrix chat."
+        },
+        "reset_cross_signing": {
+          "kind": "request",
+          "doc": "New master, self-signing and user-signing keys, re-signed, re-uploaded, re-sealed.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "sas_accept": {
+          "kind": "request",
+          "doc": "Accept an incoming verification request.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "txn": {"type": "string", "required": true, "doc": "The verification's transaction id (MatrixSas.txn)."}
+          },
+          "reply": "string"
+        },
+        "sas_cancel": {
+          "kind": "request",
+          "doc": "Cancel a verification (m.user).",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "txn": {"type": "string", "required": true, "doc": "The verification's transaction id (MatrixSas.txn)."}
+          },
+          "reply": "string"
+        },
+        "sas_match": {
+          "kind": "request",
+          "doc": "The user says the emoji match.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "txn": {"type": "string", "required": true, "doc": "The verification's transaction id (MatrixSas.txn)."}
+          },
+          "reply": "string"
+        },
+        "sas_mismatch": {
+          "kind": "request",
+          "doc": "The user says the emoji differ: cancelled m.mismatched_sas.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "txn": {"type": "string", "required": true, "doc": "The verification's transaction id (MatrixSas.txn)."}
+          },
+          "reply": "string"
+        },
+        "set_encrypted": {
+          "kind": "request",
+          "doc": "Turn on encryption in the chat (m.room.encryption); a new DM is created encrypted.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {MATRIX FORBIDDEN} when our power level is below the room's."
+        },
+        "state": {
+          "kind": "request",
+          "doc": "A Matrix chat's encryption.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
+          },
+          "reply": "MatrixChatState"
+        },
+        "trust": {
+          "kind": "notify",
+          "doc": "Set a device's trust by hand: `verified` after comparing its Ed25519 key, `blocked` to withhold room keys from it (the sessions it had rotate), `unverified` to accept a changed key.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "device": {"type": "string", "required": true, "doc": "The device id."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."},
+            "trust": {"type": "MatrixTrust", "required": true, "doc": "verified, unverified or blocked."}
+          }
+        },
+        "verify_user": {
+          "kind": "request",
+          "doc": "Start an emoji verification: to-device to one device, or in-room in the DM when -device is absent. The rest is told as matrix <Sas>.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "device": {"type": "string", "doc": "One device of theirs."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."}
+          },
+          "reply": "MatrixSas",
+          "notes": "Errorcode {MATRIX NO_CHAT} when -device is absent and there is no DM with them."
+        }
+      },
+      "events": {
+        "DecryptFailed": {
+          "doc": "A Matrix message could not be read.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."},
+            "reason": {"type": "string", "required": true, "doc": "no_key, crypto, check or withheld."},
+            "text": {"type": "string", "required": true, "doc": "Why, for the user."}
+          }
+        },
+        "KeyChanged": {
+          "doc": "A device's Ed25519 key changed under its id: it is blocked until the user decides.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "string", "required": true, "doc": "The device id."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."}
+          }
+        },
+        "Members": {
+          "doc": "A chat's members or their devices changed: ask `matrix members` again.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
+          }
+        },
+        "NewDevice": {
+          "doc": "A device seen for the first time on a verified user.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "string", "required": true, "doc": "The device id."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."}
+          }
+        },
+        "OwnKeysReady": {
+          "doc": "This device's Matrix keys are registered and cross-signed.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
+          }
+        },
+        "Sas": {
+          "doc": "An emoji verification moved.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "decimal": {"type": "list<int>", "required": true, "doc": "The three numbers from `keys` on."},
+            "device": {"type": "string", "required": true, "doc": "Their device, \"\" until known."},
+            "emoji": {"type": "list<SasEmoji>", "required": true, "doc": "The seven emoji from `keys` on."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."},
+            "reason": {"type": "string", "required": true, "doc": "Why it was cancelled."},
+            "stage": {"type": "MatrixSasStage", "required": true, "doc": "Where it stands."},
+            "txn": {"type": "string", "required": true, "doc": "The verification's transaction id (MatrixSas.txn)."}
+          }
+        },
+        "State": {
+          "doc": "A Matrix chat's encryption changed.",
+          "since": "1.1.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "attention": {"type": "int", "required": true, "doc": "Devices waiting for the user."},
+            "encrypted": {"type": "bool", "required": true, "doc": "Whether the room is encrypted."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
           }
         }
       }
@@ -10068,7 +10385,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, call propose, file offer, captcha, mediated invite) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies. The archive catch-up applies the same rule. `offline` (`0` or `1`, unset is `0`, since 1.1.5): the installation touches no network. Written `1`, every account with a stream up first disables its declared push targets on the server (`push set_target`'s, XEP-0357 `disable`, waiting at most 2 s for the answers; the targets stay declared and the device's token is untouched, and the first fresh session after going back online enables them again, an account's that was down at the time included), then ends what it has going (calls hang up, transfers fail, requests still out are answered `offline`) and closes its stream, its row left enabled and its outbox kept for the next connect; while it stays `1` no account dials (an account enabled meanwhile, `conn resume`, `network_changed`, `set_online`, the connect at unlock included), `register connect` and `account link_device` fail `offline` and every HTTP exchange of the backend (`http`, `file` downloads and uploads, an avatar or a sticker by url) fails `offline` before it starts. Written `0`, every enabled account whose stream is down dials. Kept in the store, so a process started later holds it from its first connect. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `matrix_e2e_enabled` (`0` or `1`, unset is `1`, since 1.2.0): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, call propose, file offer, captcha, mediated invite) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies. The archive catch-up applies the same rule. `offline` (`0` or `1`, unset is `0`, since 1.1.5): the installation touches no network. Written `1`, every account with a stream up first disables its declared push targets on the server (`push set_target`'s, XEP-0357 `disable`, waiting at most 2 s for the answers; the targets stay declared and the device's token is untouched, and the first fresh session after going back online enables them again, an account's that was down at the time included), then ends what it has going (calls hang up, transfers fail, requests still out are answered `offline`) and closes its stream, its row left enabled and its outbox kept for the next connect; while it stays `1` no account dials (an account enabled meanwhile, `conn resume`, `network_changed`, `set_online`, the connect at unlock included), `register connect` and `account link_device` fail `offline` and every HTTP exchange of the backend (`http`, `file` downloads and uploads, an avatar or a sticker by url) fails `offline` before it starts. Written `0`, every enabled account whose stream is down dials. Kept in the store, so a process started later holds it from its first connect. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
       "methods": {

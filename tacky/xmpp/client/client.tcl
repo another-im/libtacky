@@ -1092,6 +1092,12 @@ snit::type tacky_type {
                 catch {$client mtproto OnSetting $key $value}
             }
         }
+        # `matrix_e2e_enabled`: the feature advertised or withdrawn (matrix.tcl).
+        if {$key eq "matrix_e2e_enabled"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client matrix OnSetting $key $value}
+            }
+        }
         if {$key eq "xml_console_backlog"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client serverinfo backlog $value}
