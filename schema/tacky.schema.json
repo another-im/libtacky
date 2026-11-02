@@ -704,7 +704,7 @@
       }
     },
     "Hat": {
-      "doc": "A XEP-0317 hat: a named role beyond MUC's own (a meeting's host, a class's teacher) that a room puts on occupants, shown as a badge. Since 1.1.6, reserved: nothing returns it yet.",
+      "doc": "A XEP-0317 hat: a named role beyond MUC's own (a meeting's host, a class's teacher) that a room puts on occupants, shown as a badge. Read from occupants' presence since 1.2.0 (Occupant.hats) and listed by muc hats and assigned_hats.",
       "kind": "object",
       "fields": {
         "hue": {"type": "double", "doc": "Its colour as a XEP-0392 hue angle, 0 to 360; absent when the room gives none."},
@@ -1326,7 +1326,7 @@
       "fields": {
         "affiliation": {"type": "string"},
         "caps": {"type": "OccupantCaps", "required": true},
-        "hats": {"type": "list<Hat>", "doc": "The XEP-0317 hats the occupant wears, as their presence says. Since 1.1.6, reserved: never set yet."},
+        "hats": {"type": "list<Hat>", "doc": "The XEP-0317 hats the occupant wears, as their presence says, only where the room advertises urn:xmpp:hats:0 (anywhere else a <hats/> is the occupant's own word and is dropped); absent when they wear none. Since 1.2.0 (reserved at 1.1.6)."},
         "jid": {"type": "jid"},
         "nick": {"type": "string", "required": true},
         "occupant_id": {"type": "string", "doc": "Their XEP-0421 occupant id, stable across nick changes; \"\" unless the room vouches for occupant ids (MucRoomInfo.occupant_id)."},
@@ -7504,7 +7504,7 @@
             "user": {"type": "jid", "required": true, "doc": "The bare JID of the person who wears it."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc assign_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:assign command with hats#jid and hats#uri; answers the room's note, \"\" when it gives none. ejabberd 26.09 lets the room's owners and admins."
         },
         "assigned_hats": {
           "kind": "request",
@@ -7515,7 +7515,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "list<Hat>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc assigned_hats (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:list-assigned command; a refusal reaches the error in words."
         },
         "cancel_config": {
           "kind": "request",
@@ -7539,7 +7539,7 @@
             "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc create_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:create command with hats#uri, hats#title and hats#hue; answers the room's note, \"\" when it gives none."
         },
         "create_instant": {
           "kind": "request",
@@ -7597,7 +7597,7 @@
             "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc destroy_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:destroy command with hats#uri; answers the room's note, \"\" when it gives none."
         },
         "destroy_room": {
           "kind": "request",
@@ -7696,7 +7696,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "list<Hat>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc hats (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:list command (XEP-0050, executed and, where the room answers with a form, submitted); a refusal (the room has no hats, or keeps the list to its admins) reaches the error in words."
         },
         "invite": {
           "kind": "notify",
@@ -8029,7 +8029,7 @@
             "user": {"type": "jid", "required": true, "doc": "The bare JID of the person who wears it."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc unassign_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:unassign command with hats#jid and hats#uri; answers the room's note, \"\" when it gives none."
         }
       },
       "events": {

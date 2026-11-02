@@ -17,12 +17,6 @@ set acc user@example.com
 # module method {wire arguments besides acc} reference
 set stubs {
     muc    invite_links   {jid room@muc.example.com}                         XEP-0488
-    muc    hats           {jid room@muc.example.com}                         XEP-0317
-    muc    assigned_hats  {jid room@muc.example.com}                         XEP-0317
-    muc    create_hat     {jid room@muc.example.com uri http://h.example/#a title A hue 12.5} XEP-0317
-    muc    destroy_hat    {jid room@muc.example.com uri http://h.example/#a} XEP-0317
-    muc    assign_hat     {jid room@muc.example.com user bob@example.com uri http://h.example/#a} XEP-0317
-    muc    unassign_hat   {jid room@muc.example.com user bob@example.com uri http://h.example/#a} XEP-0317
     spaces delete         {jid space@example.com}                            XEP-0503
     spaces add_room       {jid space@example.com room room@muc.example.com name R} XEP-0503
     spaces remove_room    {jid space@example.com room room@muc.example.com}  XEP-0503

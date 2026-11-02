@@ -3109,7 +3109,8 @@ snit::type tacky_muc {
             affiliation $affiliation \
             show $show \
             status $statusText \
-            occupant_id [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]]
+            occupant_id [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id] \
+            hats [::tacky::hats::parse $stanza]]
     }
 
     # An occupant as it leaves the module: its occupant_id only where the
@@ -3118,7 +3119,20 @@ snit::type tacky_muc {
         if {![$self TrustsOccupantId $roomJid]} {
             dict set occupant occupant_id ""
         }
+        # XEP-0317: hats only from a room that has them; anywhere else a
+        # <hats/> is what the occupant put in their own presence.
+        set hats [dict getdef $occupant hats {}]
+        dict unset occupant hats
+        if {[llength $hats] && [$self HasHats $roomJid]} {
+            dict set occupant hats [::tacky::hats::wire $hats]
+        }
         return $occupant
+    }
+
+    # Whether the room advertises XEP-0317 hats (its disco#info answered).
+    method HasHats {roomJid} {
+        set info [$self InfoOf [jid norm $roomJid]]
+        expr {[dict get $info fetched] && "urn:xmpp:hats:0" in [dict get $info features]}
     }
 
     method ParseStatusCodes {mucX} {
@@ -3323,37 +3337,107 @@ snit::type tacky_muc {
         tacky_not_implemented "muc invite_links" XEP-0488 1.1.6
     }
 
-    # -- reserved: XEP-0317 Hats (1.1.6) -----------------------------------
+    # -- XEP-0317 Hats (since 1.2.0) ---------------------------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): each answers
-    # "not implemented: muc <method> (XEP-0317; ...)", sends nothing and
-    # advertises nothing. What they will do, each through the room's
-    # XEP-0050 command urn:xmpp:hats:commands:<name> (hats.tcl's skeleton):
-    # hats lists the hats the room has (`list`), assigned_hats who wears
-    # which (`list-assigned`), create_hat makes or updates one (`create`),
-    # destroy_hat removes one from the room and everyone (`destroy`),
-    # assign_hat and unassign_hat put one on a JID or take it off.
-    tackymethod hats {args} {
-        tacky_not_implemented "muc hats" XEP-0317 1.1.6
+    # Each runs one of the room's XEP-0050 commands
+    # urn:xmpp:hats:commands:<name> through the adhoc module (hats.tcl
+    # builds and reads the forms): hats lists the hats the room has
+    # (`list`), assigned_hats who wears which (`list-assigned`), create_hat
+    # makes or updates one (`create`), destroy_hat removes one from the
+    # room and everyone (`destroy`), assign_hat and unassign_hat put one on
+    # a JID or take it off. A command is executed bare first; a room that
+    # answers with a form (ejabberd's two-stage commands) gets it back
+    # filled, with the session id it gave. The four that change something
+    # answer the room's note, "" when it gives none. A refusal (not an
+    # admin or owner, a room without hats) reaches -onerror in words.
+
+    method hats {args} {
+        $self HatsCommand $args list {}
     }
 
-    tackymethod assigned_hats {args} {
-        tacky_not_implemented "muc assigned_hats" XEP-0317 1.1.6
+    method assigned_hats {args} {
+        $self HatsCommand $args list-assigned {}
     }
 
-    tackymethod create_hat {args} {
-        tacky_not_implemented "muc create_hat" XEP-0317 1.1.6
+    method create_hat {args} {
+        set values [list hats#uri [dict get $args -uri] hats#title [dict get $args -title]]
+        if {[dict exists $args -hue] && [dict get $args -hue] ne ""} {
+            set hue [::tacky::hats::Hue [dict get $args -hue]]
+            if {$hue eq ""} { error "muc create_hat: -hue is a hue angle, 0 to 360" }
+            lappend values hats#hue $hue
+        }
+        $self HatsCommand $args create $values
     }
 
-    tackymethod destroy_hat {args} {
-        tacky_not_implemented "muc destroy_hat" XEP-0317 1.1.6
+    method destroy_hat {args} {
+        $self HatsCommand $args destroy [list hats#uri [dict get $args -uri]]
     }
 
-    tackymethod assign_hat {args} {
-        tacky_not_implemented "muc assign_hat" XEP-0317 1.1.6
+    method assign_hat {args} {
+        $self HatsCommand $args assign [list hats#jid [jid norm [jid bare [dict get $args -user]]] \
+            hats#uri [dict get $args -uri]]
     }
 
-    tackymethod unassign_hat {args} {
-        tacky_not_implemented "muc unassign_hat" XEP-0317 1.1.6
+    method unassign_hat {args} {
+        $self HatsCommand $args unassign [list hats#jid [jid norm [jid bare [dict get $args -user]]] \
+            hats#uri [dict get $args -uri]]
+    }
+
+    method HatsCommand {argv name values} {
+        array set opts {-command "" -onerror ""}
+        array set opts $argv
+        set room [jid norm $opts(-jid)]
+        if {![jid valid $room] || [jid resource $room] ne ""} {
+            error "muc: -jid is a room's bare JID"
+        }
+        $client adhoc execute -jid $room -node [::tacky::hats::node $name] -action execute \
+            -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $opts(-onerror)] \
+            -onerror [mymethod HatsRefused $opts(-onerror)]
+    }
+
+    method OnHatsStage {room name values submitted command onerror stage} {
+        set status [dict get $stage status]
+        # A listing shown while the session is still open is the answer.
+        if {$status eq "executing" && $name in {list list-assigned}
+                && [dict get $stage form] ne ""
+                && [dict get $stage form type] eq "result"} {
+            set status completed
+        }
+        if {$status eq "executing" && !$submitted} {
+            # The room's form for this command: filled and sent back.
+            set action [expr {"complete" in [dict get $stage actions] ? "complete"
+                : [dict get $stage default]}]
+            set ex [list -jid $room -node [::tacky::hats::node $name] \
+                -sessionid [dict get $stage sessionid] -action $action]
+            if {[dict get $stage form] ne ""} {
+                lappend ex -form [::tacky::hats::fill [dict get $stage form] $values]
+            } else {
+                lappend ex -values $values
+            }
+            $client adhoc execute {*}$ex \
+                -command [mymethod OnHatsStage $room $name $values 1 $command $onerror] \
+                -onerror [mymethod HatsRefused $onerror]
+            return
+        }
+        if {$status ne "completed"} {
+            $self HatsRefused $onerror "The room did not complete the hats command ($status)"
+            return
+        }
+        foreach n [dict get $stage notes] {
+            if {[dict get $n type] eq "error"} {
+                $self HatsRefused $onerror [dict get $n text]
+                return
+            }
+        }
+        if {$name in {list list-assigned}} {
+            set out [::tacky::hats::wire [::tacky::hats::parse_form [dict get $stage form]]]
+        } else {
+            set out [join [lmap n [dict get $stage notes] {dict get $n text}] "\n"]
+        }
+        if {$command ne ""} { {*}$command $out }
+    }
+
+    method HatsRefused {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc hats: $text" }
     }
 }
