@@ -1,8 +1,9 @@
 # The group, account and call level features reserved in the wire API at
 # 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0488 MUC token
-# invites, XEP-0401 account invitations, XEP-0450 automatic trust management, XEP-0501 stories,
-# XEP-0503 spaces and XEP-0507 screen sharing (XEP-0012 last activity, once
-# here, is asked since 1.1.5: test_content.tcl). Each
+# invites, XEP-0401 account invitations, XEP-0501 stories, XEP-0503 spaces
+# and XEP-0507 screen sharing (XEP-0012 last activity, once here, is asked
+# since 1.1.5: test_content.tcl; XEP-0450 automatic trust management is
+# spoken since 1.2.0: test_omemo_atm.tcl). Each
 # method is on the wire and answers one error through the ordinary error
 # path; none sends a stanza or advertises a disco feature.
 package require tcltest
@@ -18,8 +19,6 @@ set stubs {
     muc      revoke_invite_link  {jid room@muc.example.com token t0k}        XEP-0488
     muc      join_by_link        {uri xmpp:room@muc.example.com?join;token=t0k nick me} XEP-0488
     register invite              {}                                          XEP-0401
-    omemo    set_auto_trust      {enabled 1}                                 XEP-0450
-    omemo    auto_trust          {}                                          XEP-0450
     stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501
     stories  delete              {id s1}                                     XEP-0501
     stories  list                {jid bob@example.com}                       XEP-0501
