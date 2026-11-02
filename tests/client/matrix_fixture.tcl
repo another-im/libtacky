@@ -408,6 +408,11 @@ proc ::mxg::gw::room-info {cl s q to} {
     ::mxg::answer $cl $s result [::mxg::roomInfo $id]
 }
 
+# disco#info of a room JID (what a client asks around a MUC join): none here.
+proc ::mxg::gw::query {cl s q to} {
+    ::mxg::refuse $cl $s service-unavailable
+}
+
 proc ::mxg::newRoom {jid direct encrypted members} {
     set id "!r[incr ::mxg::EvSeq]:matrix.org"
     dict set ::mxg::Rooms $id [dict create jid $jid direct $direct encrypted $encrypted \

@@ -207,6 +207,7 @@ snit::type tacky_matrix {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self search:<Services> [mymethod OnServices]
+        $client bus subscribe $self muc:<Joined> [mymethod OnRoomJoined]
         if {[$self Enabled]} { $client caps addFeature $ns }
         catch {
             set SecretsList [$client pte_seal sync matrix-secrets \
@@ -406,6 +407,24 @@ snit::type tacky_matrix {
             }
         }
         if {[info exists found]} { $self Start }
+    }
+
+    # A Matrix room joined that this device has not heard of: its
+    # <room-info/> asked now, so the first message sent into it is Megolm
+    # when the room is encrypted (Routes knows a room only from its facts or
+    # its events, and an unknown room's message would go the plain way,
+    # which the gateway refuses with <not-encrypted/>).
+    method OnRoomJoined {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || ![$self Enabled] || ![$self IsMatrix $jid]} return
+        if {[dict exists $JidRoom [Bare $jid]]} return
+        $self RoomInfo $jid [mymethod OnJoinedRoomInfo $jid]
+    }
+
+    method OnJoinedRoomInfo {jid verdict {room ""}} {
+        if {$verdict ne "ok"} return
+        dict set Fresh $room [clock milliseconds]
+        $self EmitState [Bare $jid]
     }
 
     method OnDisconnect {args} {

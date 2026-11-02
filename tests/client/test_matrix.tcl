@@ -619,6 +619,23 @@ test matrix-an-encrypted-event-marks-its-room-encrypted \
             [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] encryption]
     } -result {1 1 m.room.encrypted matrix}
 
+test matrix-a-joined-room-is-asked-its-room-info \
+    {a Matrix room joined that the device has not heard of is asked its <room-info/> at once, so the first message into an encrypted one is Megolm; an unencrypted one stays plain} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set rjid !enc%matrix.org@mx.example
+        set room [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set pjid !plain%matrix.org@mx.example
+        ::mxg::newRoom $pjid 0 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        set out [list [c matrix Routes $rjid]]
+        c emit muc <Joined> -jid $rjid -nick juliet
+        c emit muc <Joined> -jid $pjid -nick juliet
+        ::mxg::pump
+        lappend out [c matrix Routes $rjid] [dict get [c matrix state -jid $rjid] room_id] \
+            [c matrix Routes $pjid] [dict get [c matrix state -jid $pjid] encrypted]
+        string map [list $room ROOM] $out
+    } -result {0 1 ROOM 0 0}
+
 test matrix-a-device-list-change-reaches-the-new-device \
     {bob adds a device: <devices-changed/> makes the device ask his keys again, the outbound session rotates, and the new device gets the next room key} \
     {*}$::mxg::common -body {
