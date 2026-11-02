@@ -52,7 +52,49 @@ proc ::tacky::redact::url {text} {
         $text {\1#<redacted>}]
     set text [regsub -all -nocase {((?:aesgcm|mxc)%3A%2F%2F(?:[^\s#%"'<>{}\\&]|%(?!23)[0-9a-f]{2})*)(%23|#)[^\s"'<>{}\\&]+} \
         $text {\1\2<redacted>}]
-    oauthParams $text
+    uriParams [oauthParams $text]
+}
+
+# The invitation credentials an xmpp: URI carries (XEP-0147 query
+# components, XEP-0401's `?roster;preauth=T;ibr=y` and `?register;preauth=T`,
+# a room's `?join;password=T`, an `ibr-token=`): each value becomes
+# `<redacted>`, up to the next `;`, `#`, `&`, space, quote or angle
+# bracket; the rest of the URI stays (audit 2026-11-02 W2-3).
+proc ::tacky::redact::uriParams {text} {
+    regsub -all -nocase {([?;](?:preauth|password|ibr-token)=)(?!<redacted>)[^;#&\s'"<>{}\\]+} \
+        $text {\1<redacted>}
+}
+
+# The typed-dict and plain word pairs a Matrix key travels in through a
+# callback's arguments into errorInfo (matrix.tcl: a room key's
+# `session_key {s <base64>}`, a file key's JWK `k {s <base64>}`, or the
+# same with the value bare): the base64 becomes `<redacted>`, the shape
+# stays. A key word counts only as a whole list word (at the start, or
+# after a space or an opening brace) and only before a value of
+# MIN_KEY_WORD base64 characters or more, so `foreach k $list` or a `k`
+# inside another word is left as it is (audit 2026-11-02, F2's
+# "For other owners").
+namespace eval ::tacky::redact {
+    variable keyWords {session_key|k}
+    variable MIN_KEY_WORD 16
+}
+proc ::tacky::redact::keyWords {text} {
+    variable keyWords
+    variable MIN_KEY_WORD
+    set b64 "\[A-Za-z0-9+/=_-\]{$MIN_KEY_WORD,}"
+    set typed [string map [list @K $keyWords @V $b64] {(^|[\s\{])(@K)(\s+\{s\s+)@V(\})}]
+    set text [regsub -all -- $typed $text {\1\2\3<redacted>\4}]
+    set plain [string map [list @K $keyWords @V $b64] {(^|[\s\{])(@K)(\s+)@V(?=[\s\}]|$)}]
+    regsub -all -- $plain $text {\1\2\3<redacted>}
+}
+
+# The values keyWords blanks, for trace's recurrence pass.
+proc ::tacky::redact::keyWordValues {text} {
+    variable keyWords
+    variable MIN_KEY_WORD
+    set b64 "(\[A-Za-z0-9+/=_-\]{$MIN_KEY_WORD,})"
+    set re [string map [list @K $keyWords @V $b64] {(?:^|[\s\{])(?:@K)\s+(?:\{s\s+)?@V(?=[\s\}]|$)}]
+    lmap {- v} [regexp -all -inline -- $re $text] { set v }
 }
 
 # The OAuth credentials a redirect URL carries (RFC 6749 §4.1.2, §4.2.2):
@@ -79,6 +121,7 @@ proc ::tacky::redact::trace {text args} {
     set json [string map [list @K $secretKeys] {("(?:@K)"\s*:\s*)"(?:[^"\\]|\\.)*"}]
     set text [options $text $secretKeys {<redacted>}]
     set text [regsub -all -nocase -- $json $text {\1"<redacted>"}]
+    set text [keyWords $text]
     set text [url $text]
     if {[llength $vals]} {
         set text [string map [concat {*}[lmap v $vals {list $v {[redacted]}}]] $text]
@@ -188,6 +231,11 @@ proc ::tacky::redact::values {text} {
     }
     foreach {- v} [regexp -all -inline -nocase \
             {(?:aesgcm|mxc)(?::(?://|\\/\\/)|%3A%2F%2F)[^\s#"'<>{}\\]*?(?:#|%23)([^\s"'<>{}\\&]+)} $text] {
+        lappend found $v
+    }
+    lappend found {*}[keyWordValues $text]
+    foreach {- v} [regexp -all -inline -nocase \
+            {[?;](?:preauth|password|ibr-token)=([^;#&\s'"<>{}\\]+)} $text] {
         lappend found $v
     }
     set out {}

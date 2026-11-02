@@ -16,6 +16,7 @@ package require tacky::media
 # SDP, a media event or a method's arguments thus writes none of them.
 proc log_redact {text} {
     set text [::tacky::redact::url $text]
+    set text [::tacky::redact::keyWords $text]
     set text [::tacky::redact::options $text $::tacky::redact::secretKeys <redacted>]
     ::tacky::media::redact $text
 }
@@ -51,6 +52,16 @@ proc log_redact_node {node} {
     set tag [dict getdef $node tag ""]
     if {$tag in {password secret}} {
         return [log_blank_node $node 1]
+    }
+    # Invitation tokens are capabilities (room membership, an account on
+    # the server): XEP-0488's <token/> and <revoke/> text, XEP-0445's
+    # <preauth token/> (audit 2026-11-02 W2-3).
+    set ns [dict getdef $node ns ""]
+    if {$ns eq "urn:xmpp:muc-token-invite:0" && $tag in {token revoke}} {
+        return [log_blank_node $node 1]
+    }
+    if {$ns eq "urn:xmpp:pars:0" && $tag eq "preauth" && [dict exists $node attrs token]} {
+        dict set node attrs token {[redacted]}
     }
     if {$tag eq "field" && [log_private_field $node]} {
         dict set node children [lmap c [dict getdef $node children {}] {
