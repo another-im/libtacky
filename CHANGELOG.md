@@ -166,6 +166,9 @@ Accounts
   longer read, and `account disable` is the offline mode, per account; it
   disables the account's declared push targets on the server (XEP-0357)
   before the stream closes.
+- `setting get_many -keys {..}`: several settings in one request, a map of
+  each key to what `setting get` answers for it, for a host that reads
+  dozens at start.
 
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned

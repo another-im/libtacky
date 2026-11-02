@@ -91,6 +91,18 @@ snit::type tacky_setting {
         $self Get [dict get $args -key]
     }
 
+    # get_many -keys {K ..} ?-acc A?: each key's value as `get` answers it
+    # ("" when unset), one round trip for a host that reads many at start.
+    tackymethod get_many {args} {
+        set other [$self ForAccount {*}$args]
+        set from [expr {$other ne "" ? $other : $self}]
+        set out [dict create]
+        foreach key [dict get $args -keys] {
+            dict set out $key [$from Get $key]
+        }
+        return $out
+    }
+
     method set {args} {
         set other [$self ForAccount {*}$args]
         if {$other ne ""} {

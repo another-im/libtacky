@@ -10865,6 +10865,16 @@
           },
           "reply": "string"
         },
+        "get_many": {
+          "kind": "request",
+          "doc": "Since 1.2.0. Several settings' values at once, keyed by the setting key as given: each the value `get` answers for that key (empty when unset), so a host reading many at start makes one round trip.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": false, "doc": "The account's bare JID."},
+            "keys": {"type": "list<string>", "required": true, "doc": "The setting keys."}
+          },
+          "reply": "map<string>"
+        },
         "ignore_certificate_errors": {
           "kind": "request",
           "doc": "Accept any certificate on the host that fails verification for seven days in the requests of no account, answering the end (seconds since the epoch).",
