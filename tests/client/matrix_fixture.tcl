@@ -66,6 +66,8 @@ proc ::mxg::reset {} {
     set ::mxg::Stale {}
     # Queries the gateway leaves unanswered (their tags).
     set ::mxg::Silent {}
+    # Iqs to domains other than the gateway's, the server's and the store's.
+    set ::mxg::Others {}
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -231,6 +233,7 @@ proc ::mxg::iq {cl s} {
     }
     set domain [lindex [split [lindex [split $to /] 0] @] end]
     if {$domain ne $::mxg::GW} {
+        lappend ::mxg::Others [list $cl $to [dict getdef [lindex [dict get $s children] 0] ns ""]]
         answer $cl $s error [j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
         return
     }

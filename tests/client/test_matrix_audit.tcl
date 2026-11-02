@@ -272,4 +272,57 @@ test matrix-audit-b25-an-index-opened-in-place-is-not-taken-again-under-another-
         list [::mxg::shownBodies c $::mxg::BOBJID] [llength [::mxg::rows c $::mxg::BOBJID]]
     } -result {{{only once}} 1}
 
+# ---- B3, B8: who may send an <event/>, what is a gateway ---------------------
+
+proc ::mxg::eventFrom {cl from type content attrs {mtype chat}} {
+    $cl conn feed [j message -type $mtype -from $from -to juliet@capulet.lit -id s[incr ::mxg::EvSeq] {
+        j body -body "Encrypted message (Matrix)"
+        j event -ns $::mxg::NS -type $type {*}$attrs -body [::mxg::M jtext $content]
+    }]
+}
+
+test matrix-audit-b3-an-event-from-a-stranger-or-a-plain-room-is-not-opened \
+    {an m.room.member leave of bob in the DM's room from mallory@evil.example, the same from an occupant of a plain MUC (decryptRoom), and bob's Megolm event copied by mallory with no sender: the DM's members stay, nothing is opened, the copy is mallory's plain message with no Matrix key on it, and evil.example is never asked its disco#info (B3, B8)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "hi"]
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body "hello"
+        ::mxg::pump
+        set members [dict get [c matrix Get room/$room] members]
+        set leave [::mxg::M jobj membership [::mxg::M jstr leave] state_key [::mxg::M jstr $::mxg::BOB]]
+        ::mxg::eventFrom c mallory@evil.example m.room.member $leave [list -room $room -sender @mallory:evil.example]
+        set muc [j message -type groupchat -from room@conference.capulet.lit/mallory -to [::mxg::full c] {
+            j event -ns $::mxg::NS -type m.room.member -room $room -sender @mallory:evil.example \
+                -body [::mxg::M jtext $leave]
+        }]
+        set opened [expr {[c matrix decryptRoom room@conference.capulet.lit $muc] eq $muc}]
+        set json [::mxg::M jparse [xsearch $::mxg::LastStanza event -get body]]
+        ::mxg::eventFrom c mallory@evil.example m.room.encrypted $json [list -id $ev -room $room -sender ""]
+        ::mxg::pump
+        set mrow [lindex [::mxg::rows c mallory@evil.example] end]
+        list [expr {[dict get [c matrix Get room/$room] members] eq $members}] $opened \
+            [dict getdef $mrow encryption ""] [dict getdef $mrow sender_fp ""] [c matrix IsMatrix mallory@evil.example] \
+            [llength [lsearch -all -index 1 $::mxg::Others evil.example]] [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {1 1 {} {} 0 0 2}
+
+test matrix-audit-b8-registration-goes-to-our-own-gateway-and-a-room-info-cannot-move-a-room \
+    {an <event/> from evil.example that lands before the device's first registration is not asked about and not registered with: the device registers with the server's gateway; a <room-info/> from another chat naming the DM's room id is refused, the room staying bob's (B8)} \
+    {*}$::mxg::common -body {
+        ::mxg::eventFrom c x@evil.example m.room.message [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr x]] \
+            [list -id {$x1} -room !evil:evil.example -sender @x:evil.example]
+        ::mxg::up c
+        set reg [lindex [::mxg::sent c device] 0]
+        set room [::mxg::dm]
+        c message send -chat $::mxg::BOBJID -body "hello"
+        ::mxg::pump
+        set ri [j room-info -ns $::mxg::NS -id $room -version 9 -direct 1 -encryption m.megolm.v1.aes-sha2 {
+            j member -id @mallory:matrix.org -membership join
+        }]
+        set taken [c matrix TakeRoomInfo carol%matrix.org@mx.example $ri]
+        list [xsearch $reg -get @to] [c matrix A gw] [llength [lsearch -all -index 1 $::mxg::Others evil.example]] \
+            $taken [dict get [c matrix Get room/$room] jid] [lsort [dict keys [dict get [c matrix Get room/$room] members]]]
+    } -result {mx.example mx.example 0 {} bob%matrix.org@mx.example {@bob:matrix.org @juliet:capulet.lit}}
+
 cleanupTests

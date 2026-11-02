@@ -347,6 +347,15 @@ snit::type tacky_matrix {
         expr {[string index $bare 0] in {! #}}
     }
 
+    # Whether room ROOM may be CHAT's: unknown yet, or known as this chat's
+    # (a room's !id and #alias JIDs on one gateway are one room's).
+    method RoomIsChats {room chat} {
+        set jid [dict getdef [$self Get room/$room] jid ""]
+        set b [Bare $chat]
+        if {$jid eq "" || $jid eq $b} { return 1 }
+        expr {[RoomShaped $jid] && [RoomShaped $b] && [jid domain $jid] eq [jid domain $b]}
+    }
+
     method OwnMxid {} { $self A mxid }
     method OwnDevice {} { $self A device_id }
 
@@ -379,13 +388,15 @@ snit::type tacky_matrix {
         set SendBusy [dict create]
         set Fresh [dict create]
         if {![$self Enabled]} return
-        # The domains to ask: the gateway we registered with, the roster's
-        # transports, the domains of the chats we keep, and our server's
-        # items.
+        # The domains to ask: the gateway we registered with and the
+        # roster's transports (our server's items come as <Services>). A
+        # gateway is only one of these whose disco#info says so, never a
+        # domain merely seen in an <event/> or named by a chat we keep
+        # (AUDIT-B B8: a stranger's domain could be registered with, and its
+        # <room-info/> answers rewrote real rooms).
         set ask {}
         if {[$self A gw] ne ""} { lappend ask [$self A gw] }
         foreach d [$self Transports] { lappend ask $d }
-        dict for {j r} $JidRoom { lappend ask [jid domain $j] }
         foreach d [lsort -unique $ask] {
             if {[dict getdef $Gw $d ""] ne "1"} { $self Disco $d }
         }
@@ -1634,6 +1645,10 @@ snit::type tacky_matrix {
     method TakeRoomInfo {chat ri} {
         set id [xsearch $ri -get @id]
         if {$id eq ""} { return "" }
+        if {![$self IsMatrix $chat] || ![$self RoomIsChats $id $chat]} {
+            jlog inform "matrix: a <room-info/> of $chat naming the room of another chat refused"
+            return ""
+        }
         set old [$self Get room/$id]
         set members [dict create]
         xsearch $ri member -script m {
@@ -1900,20 +1915,20 @@ snit::type tacky_matrix {
         set kids [Kept $stanza]
         set attrs [dict get $stanza attrs]
         set ns [StanzaNs $stanza]
-        $self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd
+        $self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd [Bare $chat]
         set n [$self ReactionsNode $target $mxid $attrs $kids $ns $senderEd]
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
     }
 
-    method NoteReaction {target mxid key evid attrs kids ns fp} {
+    method NoteReaction {target mxid key evid attrs kids ns fp {chat ""}} {
         set r [$self Get react/$target]
         set mine [dict getdef $r $mxid {}]
         if {![dict exists $mine $key]} { dict set mine $key $evid }
         dict set r $mxid $mine
         $store commit [list [$self PutOp react/$target $r] \
             [$self PutOp reactev/$evid [dict create target $target mxid $mxid key $key \
-                attrs $attrs kids $kids ns $ns fp $fp]]]
+                attrs $attrs kids $kids ns $ns fp $fp chat $chat]]]
     }
 
     # MXID's set on TARGET as a message.tcl node: <reactions id=TARGET/>
@@ -1991,7 +2006,7 @@ snit::type tacky_matrix {
     method OwnReactionSent {chat target key evid} {
         lassign [$self Addressing $chat] mtype to
         set attrs [dict create from [$client cget -jid] to $to type $mtype]
-        $self NoteReaction $target [$self OwnMxid] $key $evid $attrs {} jabber:client ""
+        $self NoteReaction $target [$self OwnMxid] $key $evid $attrs {} jabber:client "" [Bare $chat]
     }
 
     method OnReactionRedacted {chat evid verdict answer} {
@@ -2734,7 +2749,7 @@ snit::type tacky_matrix {
     # treats it as sealed: its patches are read off what it opens to).
     method Sealed {node} {
         set ev [EventNode $node]
-        expr {$ev ne "" && [string trim [xsearch $ev -get body]] ne ""}
+        expr {$ev ne "" && [string trim [xsearch $ev -get body]] ne "" && [$self FromGateway $node]}
     }
 
     # From the message chain: the gateway's <sent/>, and every message with
@@ -2750,9 +2765,14 @@ snit::type tacky_matrix {
             return 1
         }
         set ev [EventNode $stanza]
-        if {$ev eq ""} { return 0 }
-        $self NoteGateway $stanza
-        if {![$self Enabled]} { return 0 }
+        if {$ev eq "" || ![$self Enabled]} { return 0 }
+        # An <event/> from anyone but a gateway of ours is no Matrix event:
+        # message.tcl takes the stanza as any other (the stranger rule and
+        # all), its <event/> unopened (AUDIT-B B3).
+        if {![$self FromGateway $stanza]} {
+            jlog debug "matrix: an <event/> from [xsearch $stanza -get @from], no gateway of ours, left unopened"
+            return 0
+        }
         set node [$self Open $stanza live]
         if {$node ne ""} { $client message OnMessage $node }
         return 1
@@ -2760,27 +2780,28 @@ snit::type tacky_matrix {
 
     # A room's groupchat stanza (muc.tcl, before OMEMO's): opened, or "".
     method decryptRoom {room stanza} {
-        if {[EventNode $stanza] eq "" || ![$self Enabled]} { return $stanza }
-        $self NoteGateway $stanza
+        if {[EventNode $stanza] eq "" || ![$self Enabled] || ![$self FromGateway $stanza]} { return $stanza }
         $self Open $stanza room
     }
 
     # An archived stanza (message.tcl Classify): opened, or "" to drop.
     method decryptForwarded {node {ts ""}} {
-        if {[EventNode $node] eq "" || ![$self Enabled]} { return $node }
+        if {[EventNode $node] eq "" || ![$self Enabled] || ![$self FromGateway $node]} { return $node }
         if {[xsearch $node -get @type] eq "error"} { return $node }
         $self Open $node archive
     }
 
-    # A domain whose events we see is asked once.
-    method NoteGateway {stanza} {
+    # Whether a stanza with an <event/> is a gateway's of ours: its sender's
+    # domain (for our own copy, a carbon or the archive's, its addressee's)
+    # is the gateway we registered with or a domain whose disco#info says
+    # gateway/matrix, asked of our server's items and the roster's
+    # transports only (AUDIT-B B3, B8).
+    method FromGateway {stanza} {
         set peer [xsearch $stanza -get @from]
-        if {[catch {jid domain $peer} d] || $d eq ""} return
-        if {[jid norm [jid bare $peer]] eq [jid norm [jid bare [$client cget -jid]]]} {
-            set peer [xsearch $stanza -get @to]
-            if {[catch {jid domain $peer} d] || $d eq ""} return
-        }
-        if {![dict exists $Gw $d]} { $self Disco $d }
+        if {[$self OwnStanza $stanza]} { set peer [xsearch $stanza -get @to] }
+        if {$peer eq "" || [catch {jid domain $peer} d] || $d eq ""} { return 0 }
+        set d [jid norm $d]
+        expr {[dict getdef $Gw $d 0] eq "1" || ([$self A gw] ne "" && $d eq [jid norm [$self A gw]])}
     }
 
     # The chat a room event belongs to: a room's ?join chat, else the
@@ -2848,6 +2869,13 @@ snit::type tacky_matrix {
         }
         set chat [$self ChatOfStanza $stanza]
         set room [dict get $f room]
+        # A room id is the chat's own: an event naming a room another chat
+        # holds changes nothing (AUDIT-B B3: room state was keyed by the id
+        # alone).
+        if {$room ne "" && ![$self RoomIsChats $room $chat]} {
+            jlog inform "matrix: an event in $chat names a room of another chat; dropped"
+            return ""
+        }
         if {$room ne "" && ![dict exists $JidRoom [Bare $chat]]} {
             dict set JidRoom [Bare $chat] $room
             if {![$self Has room/$room]} {
@@ -3318,6 +3346,10 @@ snit::type tacky_matrix {
         }
         if {$target eq ""} return
         if {[$self Has reactev/$target]} {
+            # A reaction event of this chat's only (the id was looked up
+            # across every chat, AUDIT-B B3).
+            set rc [dict getdef [$self Get reactev/$target] chat ""]
+            if {$rc ne "" && $rc ne [Bare $chat]} return
             $self Unreact $chat $target
             return
         }
