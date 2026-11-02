@@ -4444,6 +4444,9 @@ proc jingle_terminate_payload {sid reason {text ""}} {
 # deleted one goes, a partial user keeps its endpoints merged the same way,
 # anything else replaces or joins the list.
 proc coin_merge_list {cur upd kind} {
+    # The bounds of one document (coin::parse_info) hold for the merge
+    # too: a new entity past them is not taken.
+    set max [expr {$kind eq "user" ? $::coin::MaxUsers : $::coin::MaxEndpoints}]
     foreach u $upd {
         set e [dict get $u entity]
         set i -1
@@ -4466,7 +4469,7 @@ proc coin_merge_list {cur upd kind} {
             lset cur $i $m
         } elseif {$i >= 0} {
             lset cur $i $u
-        } else {
+        } elseif {[llength $cur] < $max} {
             lappend cur $u
         }
     }

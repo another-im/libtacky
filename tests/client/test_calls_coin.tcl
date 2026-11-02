@@ -192,6 +192,25 @@ test coin-older-versions-are-ignored-and-partial-ones-merge \
         list $after1 [coin_users tk-k5] [dict get [c.calls conference_info -sid tk-k5] version] [llength [coin_events]]
     } -result {3 {{xmpp:romeo@montague.lit Romeo disconnected} {xmpp:juliet@capulet.lit Juliet disconnected} {xmpp:bob@example.com Bob {}}} 3 2}
 
+test coin-partial-documents-do-not-grow-the-conference-past-its-bound \
+    {partial documents adding new users each time (and endpoints to one user) keep the conference at coin::MaxUsers users and coin::MaxEndpoints endpoints a user, as one document is (audit 2026-11-02 W3-6)} \
+    {*}$coin_env -body {
+        coin_callee tk-k9
+        c.conn feed [coin_doc tk-k9 1 full {<user entity="xmpp:u0@x" state="full"/>}]
+        for {set v 2} {$v < 6} {incr v} {
+            set users ""
+            for {set i 0} {$i < 200} {incr i} {
+                append users "<user entity='xmpp:u$v-$i@x' state='full'/>"
+            }
+            set eps ""
+            for {set i 0} {$i < 16} {incr i} { append eps "<endpoint entity='xmpp:u0@x/$v-$i'/>" }
+            append users "<user entity='xmpp:u0@x' state='partial'>$eps</user>"
+            c.conn feed [coin_doc tk-k9 $v partial $users]
+        }
+        set u [dict get [c.calls conference_info -sid tk-k9] users]
+        list [llength $u] [llength [dict get [lindex $u 0] endpoints]] [dict get [lindex $u 0] entity]
+    } -result [list $::coin::MaxUsers $::coin::MaxEndpoints xmpp:u0@x]
+
 test coin-a-deleted-document-empties-the-conference \
     {a document of state deleted leaves no users} \
     {*}$coin_env -body {
