@@ -243,6 +243,16 @@ test polls-tally-custom-and-duplicate-emojis \
         list [pl_counts $a] [dict get $a my_choices] [pl_counts $b] [pl_counts $c]
     } -result {{1 1} 1 {0 1 0} {1 1 0}}
 
+test polls-tally-a-vote-withdrawn-after-the-creators-answer-ends-the-answer \
+    {the creator's <poll-results/> answer counts while no reaction came after it: a voter withdrawing (a set with no option emoji left) after the answer is such a reaction, so the counts are the reactions' again (audit W1-5)} \
+    -body {
+        set poll {question Q options {a b} emojis {1️⃣ 2️⃣} multiple 0
+            answer {at 10 closed 0 tallies {{emoji 1️⃣ label a count 5} {emoji 2️⃣ label b count 0}}}}
+        set before [pl_view $poll [dict create bob [pl_set bob {1️⃣} 0 5]]]
+        set after [pl_view $poll [dict create bob [pl_set bob {} 0 20]]]
+        list [dict get $before results] [pl_counts $before] [dict get $after results] [pl_counts $after]
+    } -result {1 {5 0} 0 {0 0}}
+
 test polls-tally-a-1-1-poll-of-1-1-x-gets-numbered-emojis \
     {a urn:tacky:poll:0 poll stored before 1.2.0 (no emojis) is tallied with the numbered set, its closed results read} \
     -body {

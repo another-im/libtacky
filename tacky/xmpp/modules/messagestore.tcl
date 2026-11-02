@@ -3612,9 +3612,11 @@ proc poll_view {row sets} {
         for {set i 0} {$i < $n} {incr i} {
             if {[lindex $emojis $i] ne "" && [lindex $emojis $i] in $set} { lappend chosen $i }
         }
+        # Any set newer than the creator's answer ends it, one that
+        # withdraws a vote (no option emoji left) too.
+        if {$rts > $newest} { set newest $rts }
         if {![llength $chosen]} continue
         if {!$multiple} { set chosen [list [lindex $chosen end]] }
-        if {$rts > $newest} { set newest $rts }
         dict set votes $who $chosen
         if {$own} { set mine $chosen }
         foreach i $chosen {
