@@ -784,11 +784,11 @@ snit::type tacky_microblog {
             Fail $onerror "microblog $who: the post $id has no comments node"
             return
         }
-        # The link is the post's word: one naming a node of our own PEP
-        # service that is no comments node (our OMEMO device list, our
-        # bookmarks) would have us publish, retract and subscribe there.
-        if {$cjid eq [$self Own]
-                && ![string match $::microblog::NS_COMMENTS_PREFIX* [dict get $c node]]} {
+        # The link is the post's word: one naming a node that is no
+        # comments node (our OMEMO device list, a feed or space node we
+        # own on a pubsub service) would have us publish, retract and
+        # subscribe there. XEP-0277's comments nodes carry the prefix.
+        if {![string match $::microblog::NS_COMMENTS_PREFIX* [dict get $c node]]} {
             Fail $onerror "microblog $who: the post $id names a node of ours as its comments node"
             return
         }

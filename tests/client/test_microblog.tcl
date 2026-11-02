@@ -311,6 +311,17 @@ test microblog-a-comments-link-to-one-of-our-own-nodes-is-refused \
         list [lindex $a 0] [lindex $b 0] [expr {[llength [mb_written]] - $n}]
     } -result {error error 1}
 
+test microblog-a-comments-link-to-a-node-that-is-no-comments-node-is-refused-anywhere \
+    {a contact's post whose comments link names a node on pubsub.<domain> without the urn:xmpp:microblog:0:comments/ prefix (a community feed or space node we may own) is refused as one on our own PEP service is: comment answers the error and no IQ goes out (audit W1-2)} \
+    {*}$common -body {
+        set evil "xmpp:pubsub.test.example.com?;node=community"
+        mb_call comment -acc $acc -jid alice@test.example.com -id p1 -content Hi
+        set n [llength [mb_written]]
+        set a [mb_answer result [mb_items $::MB [list [mb_item p1 Post comments $evil]]]]
+        list [lindex $a 0] [string match "*names a node of ours as its comments node" [lindex $a 1]] \
+            [expr {[llength [mb_written]] - $n}]
+    } -result {error 1 0}
+
 test microblog-comments-are-read-oldest-first-and-a-post-without-a-node-is-the-error \
     {comments reads the comments node the post links, oldest first; a post with no comments link is the error} \
     {*}$common -body {
