@@ -917,3 +917,14 @@ test matrix-a-media-event-in-the-clear-and-a-late-key-make-shares \
             [expr {[::mxg::fetchBytes e [dict get $att url]] eq "late bytes"}]
     } -result {shot.png image 1 matrix_key 0 {} late.txt 1}
 
+
+test matrix-state-keys-by-pattern {the module's rows by a glob pattern come sorted, the pattern matched as string match does (Keys, filtered by dict keys since 1.2.0-beta1)} \
+    {*}$::mxg::common -body {
+        set ops {}
+        foreach k {device/@b:m.org/D2 device/@b:m.org/D1 device/@bb:m.org/D3 room/!r:m.org olm/K\[1\]/s1 olm/K1/s2} {
+            lappend ops [c matrix PutOp $k [dict create x 1]]
+        }
+        [c store] commit $ops
+        list [c matrix Keys device/@b:m.org/*] [c matrix Keys room/!r:m.org] [c matrix Keys olm/K\\\[1\\\]/*] \
+            [c matrix Keys olm/K?/*] [c matrix Keys nothing/*] [llength [c matrix Keys *]]
+    } -result {{device/@b:m.org/D1 device/@b:m.org/D2} room/!r:m.org {{olm/K[1]/s1}} olm/K1/s2 {} 6}
