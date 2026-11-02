@@ -231,8 +231,11 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   by the first device that finds no master key on the gateway, which
   uploads master and self-signing (`<signing-keys/>`). The seeds travel to
   the account's other devices sealed (pte_seal's `urn:tacky:sealed:1`),
-  as one item of the private node `urn:tacky:matrix-secrets:0` read only
-  when signed by an own device the user verified; a device that reads them
+  as one item of the private node `urn:tacky:matrix-secrets:0`, sealed
+  only to the own devices the user verified (never to one blind trust
+  takes: a device the server adds would be one, so a single device keeps
+  the seeds alone until the user verifies another) and read only when
+  signed by one; a device that reads them
   signs its own device keys and uploads them again, so a Matrix peer sees
   every device of ours cross-signed under one master key without a
   verification between our own devices. The master keys we verified, with

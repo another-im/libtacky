@@ -156,8 +156,10 @@
 # 1.1.5; its node is no longer read or written.
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
-#   $client pte_seal sealFor $what $node $itemId $ts $text -> PTE node or ""
-#   $client pte_seal seal $node $itemId $ts $text  -> PTE node or "", silently
+#   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|verified?
+#       -> PTE node or ""
+#   $client pte_seal seal $node $itemId $ts $text ?usable|verified?
+#       -> PTE node or "", silently
 #   $client pte_seal pteEnvelope $encNode   -> the <sealed/>, or an error
 #   $client pte_seal openPte $node $itemId $encNode -> {ts text}, or an error
 #   $client pte_seal openSealed $context $ts $node ?usable|verified? -> text,
@@ -165,7 +167,7 @@
 #   $client pte_seal sync $name -node NS ... -> a tacky_pte_list
 #   $client pte_seal publish $name          (the list $name to its node)
 #   $client pte_seal nodeTs $name           (the newest stamp its node showed)
-#   $client pte_seal resealable $node $maxItems ?usable|verified?
+#   $client pte_seal resealable $node $maxItems ?signer? ?recipients?
 #       (its items sealed again for a new recipient; `sync` declares its own)
 
 snit::type tacky_pte_seal {
@@ -257,7 +259,7 @@ snit::type tacky_pte_seal {
         set list [tacky_pte_list ${selfns}::list_[string map {- _} $name] \
             -client $client {*}$args]
         dict set Lists $name $list
-        $self resealable [$list cget -node] 1 [$list cget -signer]
+        $self resealable [$list cget -node] 1 [$list cget -signer] [$list cget -recipients]
         return $list
     }
 
@@ -279,8 +281,8 @@ snit::type tacky_pte_seal {
     # $ts (microseconds), with {$node $itemId} as its context so it opens only
     # there; "" when there is no OMEMO identity to seal with (logged once a
     # connection, by the caller's name $what).
-    method sealFor {what node itemId ts text} {
-        set sealed [$self seal $node $itemId $ts $text]
+    method sealFor {what node itemId ts text {recipients usable}} {
+        set sealed [$self seal $node $itemId $ts $text $recipients]
         if {$sealed eq "" && !$NoSealLogged} {
             set NoSealLogged 1
             jlog inform "pte_seal: $what stay on this device: no OMEMO identity to seal them with"
@@ -289,8 +291,10 @@ snit::type tacky_pte_seal {
     }
 
     # sealFor without the word: "" for no identity, the caller says why.
-    method seal {node itemId ts text} {
-        set recipients [$self SealRecipients]
+    # $rule `verified` seals to this device and the own devices the user
+    # verified alone (SealRecipients).
+    method seal {node itemId ts text {rule usable}} {
+        set recipients [$self SealRecipients $rule]
         if {![llength $recipients]} { return "" }
         set h [$self OmemoHandle]
         return [::xmpp::client::pte::wrap [jid bare [$h account_jid]] $NS_SEALED1 \
@@ -394,8 +398,13 @@ snit::type tacky_pte_seal {
     # {device pub} for every device an item is sealed to now: this one, and
     # each own device whose published key carries a valid signature by the
     # identity OMEMO holds for it and that OMEMO would encrypt to. Empty
-    # without an OMEMO identity.
-    method SealRecipients {} {
+    # without an OMEMO identity. Under $rule `verified` (a list declared
+    # with -recipients verified: the Matrix cross-signing seeds) only the
+    # own devices the user verified, never one blind trust takes: a device
+    # the server adds to our list would be one (the Matrix audit of
+    # 2026-11-02, B7), so with no other device verified the item stays
+    # sealed to this one alone.
+    method SealRecipients {{rule usable}} {
         set h [$self OmemoHandle]
         if {$h eq ""} { return {} }
         set acc [$h account_jid]
@@ -403,7 +412,7 @@ snit::type tacky_pte_seal {
         set out [list [list $own [lindex [$self DraftKeypair] 1]]]
         dict for {dev entry} $DraftKeys {
             if {$dev == $own || [$self VerifiedKey $h $dev] eq ""} continue
-            if {![OwnDeviceTrusted $h $acc $dev]} continue
+            if {$rule eq "verified" ? ![OwnDeviceVerified $h $acc $dev] : ![OwnDeviceTrusted $h $acc $dev]} continue
             lappend out [list $dev [dict get $entry pub]]
         }
         return $out
@@ -613,8 +622,8 @@ snit::type tacky_pte_seal {
     # sealed again, as they are, when an own device becomes a recipient;
     # read under $signer (openSealed's). The synced lists are declared by
     # `sync`, chatsync.tcl declares its nodes.
-    method resealable {node maxItems {signer usable}} {
-        dict set Resealable $node [dict create max $maxItems signer $signer]
+    method resealable {node maxItems {signer usable} {recipients usable}} {
+        dict set Resealable $node [dict create max $maxItems signer $signer recipients $recipients]
     }
 
     method OnResumed {args} {
@@ -661,26 +670,33 @@ snit::type tacky_pte_seal {
         set now [$self RecipientIds]
         if {![llength $now]} return
         set covered [$self Covered]
-        if {![llength [lmap d $now { if {$d in $covered} continue; set d }]]} {
+        # The verified ones apart: a device blind trust covered already that
+        # the user now verifies is a new recipient of a -recipients verified
+        # list.
+        set nowV [$self RecipientIds verified]
+        set coveredV [$self Covered reseal_covered_verified]
+        if {![llength [lmap d $now { if {$d in $covered} continue; set d }]]
+                && ![llength [lmap d $nowV { if {$d in $coveredV} continue; set d }]]} {
             if {$now ne $covered} { $self SaveCovered $now }
+            if {$nowV ne $coveredV} { $self SaveCovered $nowV reseal_covered_verified }
             return
         }
         lassign $::xmpp::client::pte_seal::RESEAL_JITTER_MS lo hi
         set ResealToken [after [expr {$lo + int(rand() * ($hi - $lo + 1))}] [mymethod Reseal]]
     }
 
-    method RecipientIds {} {
-        lsort -integer -unique [lmap r [$self SealRecipients] { lindex $r 0 }]
+    method RecipientIds {{rule usable}} {
+        lsort -integer -unique [lmap r [$self SealRecipients $rule] { lindex $r 0 }]
     }
 
-    method Covered {} {
-        set raw [[$client store] module_get_text [$client account_id] $STORE reseal_covered]
+    method Covered {{key reseal_covered}} {
+        set raw [[$client store] module_get_text [$client account_id] $STORE $key]
         lmap d $raw { if {![::xmpp::client::pte_seal::isDeviceId $d]} continue; set d }
     }
 
-    method SaveCovered {devs} {
+    method SaveCovered {devs {key reseal_covered}} {
         [$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] $STORE reseal_covered $devs]]
+            [$client account_id] $STORE $key $devs]]
     }
 
     # Every resealable node is read, and each item this device can open
@@ -698,7 +714,8 @@ snit::type tacky_pte_seal {
         if {![llength $target]} return
         if {[catch {$client pubsub pep} pep] || $pep eq "unsupported"} return
         set serial [incr PassSerial]
-        set Pass [dict create serial $serial target $target pending [dict size $Resealable] ok 1 count 0]
+        set Pass [dict create serial $serial target $target targetV [$self RecipientIds verified] \
+            pending [dict size $Resealable] ok 1 count 0]
         dict for {node spec} $Resealable {
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $node
@@ -715,7 +732,7 @@ snit::type tacky_pte_seal {
             }
         } else {
             xsearch $stanza pubsub items item -script itemNode {
-                if {[$self ResealItem $node $spec $itemNode [dict get $Pass target]]} {
+                if {[$self ResealItem $node $spec $itemNode [dict get $Pass target] [dict get $Pass targetV]]} {
                     dict incr Pass count
                 }
             }
@@ -729,7 +746,10 @@ snit::type tacky_pte_seal {
                 [join [dict get $done target] {, }]"
         }
         # A node that could not be read is tried again at the next check.
-        if {[dict get $done ok]} { $self SaveCovered [dict get $done target] }
+        if {[dict get $done ok]} {
+            $self SaveCovered [dict get $done target]
+            $self SaveCovered [dict get $done targetV] reseal_covered_verified
+        }
         if {$Again} {
             set Again 0
             $self ScheduleCheck
@@ -737,7 +757,9 @@ snit::type tacky_pte_seal {
     }
 
     # 1 when the item went up sealed again.
-    method ResealItem {node spec itemNode target} {
+    method ResealItem {node spec itemNode target {targetV {}}} {
+        set rule [dict getdef $spec recipients usable]
+        if {$rule eq "verified"} { set target $targetV }
         set id [xsearch $itemNode -get @id]
         set enc [::xmpp::client::pte::find $itemNode]
         if {$id eq "" || $enc eq "" || [catch {$self pteEnvelope $enc} sealed]} { return 0 }
@@ -752,10 +774,11 @@ snit::type tacky_pte_seal {
         }
         set h [$self OmemoHandle]
         set acc [$h account_jid]
-        set recipients [$self SealRecipients]
+        set recipients [$self SealRecipients $rule]
         set ids [lmap r $recipients { lindex $r 0 }]
         foreach dev [lsort -unique $have] {
             if {$dev in $ids || [$h trustOf $acc $dev] in {untrusted compromised}} continue
+            if {$rule eq "verified" && ![OwnDeviceVerified $h $acc $dev]} continue
             set pub [$self VerifiedKey $h $dev]
             if {$pub ne ""} { lappend recipients [list $dev $pub] }
         }
@@ -808,6 +831,9 @@ snit::type tacky_pte_seal {
 #   -what WORDS       what the list holds, plural ("pinned chats")
 #   -list WORDS       the list itself in a log line ("a pinned chats list")
 #   -signer usable|verified   the signer openSealed asks for
+#   -recipients usable|verified  who the item is sealed to: every own device
+#                             OMEMO would encrypt to (usable), or only those
+#                             the user verified (pte_seal SealRecipients)
 #   -stamp CMD        -> the list's stamp here, 0 for none
 #   -snapshot CMD     -> {ts xml} to publish; nothing for a ts of 0
 #   -apply CMD ts xml from -> the owner applies a newer list ($from this
@@ -824,6 +850,7 @@ snit::type tacky_pte_list {
     option -what -readonly yes
     option -list -readonly yes
     option -signer -readonly yes -default usable
+    option -recipients -readonly yes -default usable
     option -stamp -readonly yes
     option -snapshot -readonly yes
     option -apply -readonly yes
@@ -1009,7 +1036,7 @@ snit::type tacky_pte_list {
         if {!$Ready} return
         lassign [{*}$options(-snapshot)] ts xml
         if {![string is entier -strict $ts] || $ts <= 0} return
-        set sealed [$client pte_seal sealFor $options(-what) $node $ITEM $ts $xml]
+        set sealed [$client pte_seal sealFor $options(-what) $node $ITEM $ts $xml $options(-recipients)]
         if {$sealed eq ""} return
         $self SawStamp $ts
         if {$options(-published) ne ""} { {*}$options(-published) $ts }

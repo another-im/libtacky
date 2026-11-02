@@ -220,11 +220,14 @@ snit::type tacky_matrix {
             $client bus subscribe $self muc:$ev [mymethod OnRoomPresence $ev]
         }
         if {[$self Enabled]} { $client caps addFeature $ns }
+        # The seeds are the account's Matrix identity: sealed to our own
+        # devices the user verified alone, never to one blind trust takes
+        # (AUDIT-B B7); a single device keeps them until another is verified.
         catch {
             set SecretsList [$client pte_seal sync matrix-secrets \
                 -node $::tacky::xmpp::client::matrix::NS_SECRETS \
                 -what "Matrix cross-signing keys" -list "the Matrix cross-signing keys" \
-                -signer verified -stamp [mymethod SecretsTs] -snapshot [mymethod SecretsItem] \
+                -signer verified -recipients verified -stamp [mymethod SecretsTs] -snapshot [mymethod SecretsItem] \
                 -apply [mymethod ApplySecrets] -ahead [mymethod SecretsAhead]]
             set VerifiedList [$client pte_seal sync matrix-verified \
                 -node $::tacky::xmpp::client::matrix::NS_VERIFIED \

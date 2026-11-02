@@ -386,4 +386,14 @@ test matrix-audit-b6-devices-whose-key-the-gateway-refused-get-it-at-the-next-se
             [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
     } -result {0 2 second}
 
+# ---- B7: who the cross-signing seeds are sealed to ------------------------------
+
+test matrix-audit-b7-the-seeds-list-is-sealed-to-verified-own-devices-only \
+    {the synced list of the cross-signing seeds (urn:tacky:matrix-secrets:0) is declared -recipients verified, so blind trust never makes a device the server adds a reader of it; the verified users list stays usable (B7; pte_seal's rule is test_pte_reseal.tcl's)} \
+    {*}$::mxg::common -body {
+        list [[set [lindex [c.matrix info vars SecretsList] 0]] cget -recipients] \
+            [[set [lindex [c.matrix info vars SecretsList] 0]] cget -signer] \
+            [[set [lindex [c.matrix info vars VerifiedList] 0]] cget -recipients]
+    } -result {verified verified usable}
+
 cleanupTests
