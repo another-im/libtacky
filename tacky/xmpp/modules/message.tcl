@@ -256,8 +256,9 @@ snit::type tacky_message {
     # skipUnreadable).
     variable FirstWalkLive 0
     # 1 while ingestLive classifies a stanza that arrived undelayed (a
-    # WebXDC app's realtime data is told then only: webxdc.tcl Observe).
-    variable WebxdcLive 0
+    # WebXDC app's realtime data is told then only, webxdc.tcl Observe, and
+    # a meeting invitation rings then only, meetings.tcl Observe).
+    variable LiveUndelayed 0
     # Whether the account run under way has already retried an errored
     # page: one retry, then the run settles and the next connect walks
     # again from the same anchor.
@@ -2086,11 +2087,12 @@ snit::type tacky_message {
             set idArgs [list -own_id $ownId]
         }
         set ids [$self ExtractEnvelopeIds $stanza $chatJid {*}$idArgs]
-        # Realtime data of a WebXDC app is told only as it arrives, never
-        # from a stanza the server held (any <delay/>).
-        set WebxdcLive [expr {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]}]
+        # Realtime data of a WebXDC app and a meeting invitation are told
+        # only as they arrive, never from a stanza the server held (any
+        # <delay/>).
+        set LiveUndelayed [expr {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
-        set WebxdcLive 0
+        set LiveUndelayed 0
         # History a room replays on join, or what the server kept while we
         # were away, is not news: no call invite rings for it. Only a stamp
         # TrustedStamp believes says so; a <delay/> is the sender's to
@@ -8388,6 +8390,17 @@ snit::type tacky_message {
         }
         set marker [$self ParseMarker $chatJid $msgNode $ts]
         if {$marker ne ""} { return $marker }
+        # XEP-0483 (meetings.tcl): an invitation to an online meeting (an
+        # XEP-0482 <invite/> with an <external/>, stored below as its body
+        # fallback) or an answer naming one is told to the meetings module
+        # too.
+        if {[$client has meetings] && [llength [xsearch $msgNode * -ns urn:xmpp:call-invites:0]]} {
+            set sender [$self resolveSender $chatJid $msgNode]
+            if {[catch {$client meetings Observe $chatJid $msgNode \
+                    [dict get $sender is_own] $LiveUndelayed} err]} {
+                jlog warn "meetings: $err"
+            }
+        }
         # XEP-0482 answers to a call invite patch that invite's row, and are
         # never stored themselves; one naming no invite is dropped.
         foreach tag {accept reject retract left} {
@@ -8479,7 +8492,7 @@ snit::type tacky_message {
         # XEP-0491 (webxdc.tcl): an app's state update or realtime data,
         # read as it was opened, is the instance's and never a row.
         if {[$client has webxdc]
-                && [$client webxdc Observe $chatJid $msgNode $ts $ids $WebxdcLive]} {
+                && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed]} {
             return [dict create verdict drop timestamp $ts]
         }
         set why [dict getdef $msgNode omemo_unreadable ""]
@@ -10829,8 +10842,13 @@ proc ExtractAttachments {msgNode body} {
     # thumbnail we can draw without fetching anything.
     set atts [ExtractSimsAttachments $msgNode $body]
     if {[llength $atts] > 0} { return $atts }
+    # An XEP-0483 meeting invitation's OOB fallback is the meeting's link,
+    # no file (since 1.2.0): its row keeps the body.
+    set meetingUris [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
+        external -ns urn:xmpp:call-invites:0 -gather @uri]
     xsearch $msgNode x -ns jabber:x:oob url -script u {
         set url [dict get $u body]
+        if {[string trim $url] in $meetingUris} continue
         if {[is_remote_attachment_url $url]} {
             lappend atts [attachment_dict $url]
         }

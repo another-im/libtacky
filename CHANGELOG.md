@@ -15,3 +15,8 @@ Apps, payments and meetings
   `payment-required`); `pay` retries the refused stanza with the proof,
   `get_invoice` asks ahead; `<PaymentPending>` and `<Receipt>`;
   `urn:xmpp:payment:0` is advertised.
+- XEP-0483 HTTP Online Meetings (WIP): `meetings services` and `create`
+  ask the server for a meeting link; `invite`, `accept`, `reject`, `leave`
+  and `retract` send XEP-0482 invitations and answers; `<Invited>`,
+  `<Answered>` and `<Retracted>`; a meeting invitation's OOB link is no
+  file attachment; `urn:xmpp:http:online-meetings:invite:0` is advertised.
