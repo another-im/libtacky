@@ -301,6 +301,12 @@ fn no_host_meta_or_none_in_time_is_the_conventional_url() {
     on_fetched(ud(), fetch, Err(0));
     let evs = drain(&mut s);
     assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("status 0"))), "{evs:?}");
+    // The JSON document is asked next (since 1.2.0); refused as well.
+    let (json, url) = page(|p| p.fetches.last().unwrap().clone());
+    assert_eq!(url, "https://example.org/.well-known/host-meta.json");
+    assert!(sockets().is_empty());
+    on_fetched(ud(), json, Err(0));
+    drain(&mut s);
     assert_eq!(sockets()[0].1, "wss://example.org/xmpp-websocket");
 
     // No answer: the deadline; an early timer changes nothing.
@@ -640,9 +646,37 @@ fn a_host_meta_naming_no_websocket_is_the_conventional_url() {
     s.connect(cfg).unwrap();
     let fetch = page(|p| p.fetches[0].0);
     on_fetched(ud(), fetch, Ok(b"<XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'/>".to_vec()));
-    let evs = drain(&mut s);
+    let mut evs = drain(&mut s);
+    let json = page(|p| p.fetches.last().unwrap().0);
+    on_fetched(ud(), json, Err(404));
+    evs.extend(drain(&mut s));
     assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("names no wss://"))), "{evs:?}");
+    assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("no host-meta.json"))), "{evs:?}");
     assert_eq!(sockets()[0].1, "wss://example.org/xmpp-websocket");
+}
+
+/// XEP-0156's JSON host-meta (since 1.2.0): a domain whose XML document is
+/// not there names its endpoint in host-meta.json, which is dialled first;
+/// one whose XML document was too long is not asked again.
+#[test]
+fn the_json_host_meta_is_asked_when_the_xml_one_names_nothing() {
+    let (mut s, _) = stream();
+    let mut cfg = Config::new("example.org", Endpoint::Srv, TlsPolicy::Required);
+    cfg.discover_websocket = true;
+    s.connect(cfg.clone()).unwrap();
+    let fetch = page(|p| p.fetches.last().unwrap().0);
+    on_fetched(ud(), fetch, Err(404));
+    drain(&mut s);
+    let (json, url) = page(|p| p.fetches.last().unwrap().clone());
+    assert_eq!(url, "https://example.org/.well-known/host-meta.json");
+    let jrd = r#"{"links":[{"rel":"urn:xmpp:alt-connections:websocket","href":"wss://ws.example.org/json"}]}"#;
+    on_fetched(ud(), json, Ok(jrd.as_bytes().to_vec()));
+    let evs = drain(&mut s);
+    assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("host-meta.json names wss://ws.example.org/json"))), "{evs:?}");
+    assert_eq!(sockets()[0].1, "wss://ws.example.org/json");
+    on_open(ud(), last_socket());
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(&evs[0], Event::Open(l) if l.endpoint_source == "host-meta"), "{evs:?}");
 }
 
 #[test]

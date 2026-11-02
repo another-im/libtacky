@@ -8,6 +8,11 @@
 //! (`transport::discover_websocket`), the page's XMLHttpRequest in the
 //! browser. No I/O here.
 //!
+//! XEP-0156 §3 publishes the same links as JSON (a JRD, RFC 6415 §A) at
+//! `/.well-known/host-meta.json`, which a domain serving web clients often
+//! has and which the shells ask for when the XML one names nothing (since
+//! 1.2.0): [`websocket_from_jrd`], [`websocket_from_document`].
+//!
 //! Only `wss://` is taken: the document is fetched over HTTPS so that the
 //! answer is the domain's own, and a `ws://` endpoint would hand the whole
 //! stream, the password included, to whoever is on the path.
@@ -16,6 +21,10 @@ use minidom::Element;
 
 /// The path of the XML host-meta document (RFC 6415 §2).
 pub const PATH: &str = "/.well-known/host-meta";
+
+/// The path of the JSON host-meta document (XEP-0156 §3, RFC 6415 §A),
+/// asked when the XML one names no endpoint (since 1.2.0).
+pub const JSON_PATH: &str = "/.well-known/host-meta.json";
 
 /// The `rel` of the WebSocket link (XEP-0156 §3).
 pub const REL_WEBSOCKET: &str = "urn:xmpp:alt-connections:websocket";
@@ -39,6 +48,27 @@ pub fn websocket_from_xrd(xml: &str) -> Option<String> {
         .map(str::trim)
         .find(|h| is_wss(h))
         .map(str::to_owned)
+}
+
+/// The first `wss://` WebSocket endpoint a JRD document (the JSON
+/// host-meta) names in its `links`, in the document's order; `None` when it
+/// names none, or is no JSON object.
+pub fn websocket_from_jrd(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.get("links")?
+        .as_array()?
+        .iter()
+        .filter(|l| l.get("rel").and_then(serde_json::Value::as_str) == Some(REL_WEBSOCKET))
+        .filter_map(|l| l.get("href").and_then(serde_json::Value::as_str))
+        .map(str::trim)
+        .find(|h| is_wss(h))
+        .map(str::to_owned)
+}
+
+/// The endpoint a host-meta document names, read as JSON when it opens with
+/// `{` and as an XRD otherwise.
+pub fn websocket_from_document(body: &str) -> Option<String> {
+    if body.trim_start().starts_with('{') { websocket_from_jrd(body) } else { websocket_from_xrd(body) }
 }
 
 /// Whether `url` is a `wss://` URL with a host and nothing a request line
@@ -102,8 +132,14 @@ impl WebSocketChoice {
 
 /// The request a shell writes for the document on `domain`.
 pub fn request(domain: &str) -> String {
+    request_for(domain, PATH)
+}
+
+/// The request for the document at `path` ([`PATH`] or [`JSON_PATH`]).
+pub fn request_for(domain: &str, path: &str) -> String {
+    let accept = if path == JSON_PATH { "application/json" } else { "application/xrd+xml" };
     format!(
-        "GET {PATH} HTTP/1.1\r\nHost: {domain}\r\nAccept: application/xrd+xml\r\n\
+        "GET {path} HTTP/1.1\r\nHost: {domain}\r\nAccept: {accept}\r\n\
          User-Agent: tacky\r\nConnection: close\r\n\r\n"
     )
 }
@@ -216,6 +252,25 @@ mod tests {
         <Link rel='urn:xmpp:alt-connections:websocket' href='ws://example.test/insecure'/>\
         <Link rel='urn:xmpp:alt-connections:websocket' href='wss://ws.example.test:5281/xmpp-websocket'/>\
         </XRD>";
+
+    /// XEP-0156 §3's JSON example's shape: the first wss:// link of the
+    /// WebSocket rel, a ws:// one and a BOSH one passed over.
+    #[test]
+    fn the_json_host_meta_names_its_first_wss_link() {
+        let jrd = r#"{"links": [
+            {"rel": "urn:xmpp:alt-connections:xbosh", "href": "https://example.test/http-bind"},
+            {"rel": "urn:xmpp:alt-connections:websocket", "href": "ws://example.test/insecure"},
+            {"rel": "urn:xmpp:alt-connections:websocket", "href": "wss://ws.example.test:5281/xmpp-websocket"}
+        ]}"#;
+        assert_eq!(websocket_from_jrd(jrd).as_deref(), Some("wss://ws.example.test:5281/xmpp-websocket"));
+        assert_eq!(websocket_from_document(&format!("\n  {jrd}")).as_deref(), Some("wss://ws.example.test:5281/xmpp-websocket"));
+        assert_eq!(websocket_from_document(XRD).as_deref(), Some("wss://ws.example.test:5281/xmpp-websocket"));
+        for doc in ["{}", "[]", "{\"links\": 3}", "{\"links\": [{\"rel\": 1}]}", "not json", "{\"links\": [{\"rel\": \"urn:xmpp:alt-connections:websocket\", \"href\": \"wss:///x\"}]}"] {
+            assert_eq!(websocket_from_jrd(doc), None, "{doc}");
+        }
+        assert!(request_for("example.test", JSON_PATH).starts_with("GET /.well-known/host-meta.json HTTP/1.1\r\nHost: example.test\r\nAccept: application/json\r\n"));
+        assert_eq!(request("example.test"), request_for("example.test", PATH));
+    }
 
     #[test]
     fn the_first_wss_websocket_link_is_the_endpoint() {

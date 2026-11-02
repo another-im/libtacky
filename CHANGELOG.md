@@ -7,3 +7,4 @@
 - XEP-0509 Initial Authentication Pipelining: with the setting `iap` "1" a redial sends its SASL2 authentication with the stream open where an earlier stream advertised a config version, and authenticates again on a mismatch.
 - XEP-0450 Automatic Trust Management over XEP-0434 trust messages (per account, off by default): `omemo set_auto_trust`, `auto_trust`, `trust_uri`, `apply_trust_uri` and `<TrustSynced>` are no longer stubs; trust messages are sent on a manual verification and applied from authenticated devices.
 - XEP-0147: `account parse_uri` reads every query type of the registry (message, join, invite, subscribe, command, disco, pubsub, trust-message and the rest) with its registered keys in the new XmppLink `params`.
+- XEP-0156: the JSON host-meta (`/.well-known/host-meta.json`) is asked, native and in the browser, when the XML one is not there or names no wss:// endpoint.

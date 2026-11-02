@@ -253,7 +253,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0156.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Alternative Connection Methods</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

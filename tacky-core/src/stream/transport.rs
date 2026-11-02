@@ -1189,12 +1189,33 @@ pub fn discover_websocket_bounded(
     let deadline = std::time::Instant::now() + within;
     let left = || deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
     let addrs = resolve(host, port, within, stop, trace)?;
-    let mut tcp = try_each(host, port, &addrs, left(), stop, trace)?;
-    dialled(&tcp);
-    let fetched = fetch_host_meta(&mut tcp, domain, &trust, within, deadline, stop);
-    // Done with either way, and the driver may hold a clone of it.
-    let _ = tcp.shutdown(std::net::Shutdown::Both);
-    fetched
+    // The XML document, then (since 1.2.0) the JSON one when the XML one
+    // named nothing or was not there, within the one deadline; a refused
+    // certificate or a given-up fetch is not asked again.
+    let mut first: Option<Error> = None;
+    for path in [super::hostmeta::PATH, super::hostmeta::JSON_PATH] {
+        if first.is_some() && (std::time::Instant::now() >= deadline || stop()) {
+            break;
+        }
+        let mut tcp = match try_each(host, port, &addrs, left(), stop, trace) {
+            Ok(t) => t,
+            Err(e) => return Err(first.unwrap_or(e)),
+        };
+        dialled(&tcp);
+        let fetched = fetch_host_meta(&mut tcp, domain, path, &trust, within, deadline, stop);
+        // Done with either way, and the driver may hold a clone of it.
+        let _ = tcp.shutdown(std::net::Shutdown::Both);
+        match fetched {
+            Ok(url) => return Ok(url),
+            Err(e) if matches!(e, Error::Io(Kind::Tls | Kind::TimedOut, _)) => return Err(e),
+            Err(e) if e.to_string().contains("given up") => return Err(e),
+            Err(e) => {
+                trace(format!("XEP-0156: {path}: {e}"));
+                first.get_or_insert(e);
+            }
+        }
+    }
+    Err(first.unwrap_or_else(|| Error::io("host-meta: nothing fetched")))
 }
 
 /// The exchange of [`discover_websocket_bounded`] over its connected
@@ -1202,6 +1223,7 @@ pub fn discover_websocket_bounded(
 fn fetch_host_meta(
     tcp: &mut TcpStream,
     domain: &str,
+    path: &str,
     trust: &TlsTrust,
     within: Duration,
     deadline: std::time::Instant,
@@ -1242,7 +1264,7 @@ fn fetch_host_meta(
         None if stop() => given_up(),
         None => Error::Io(kind_of(&e), format!("host-meta: {e}")),
     };
-    tls.write_all(super::hostmeta::request(domain).as_bytes()).map_err(&failed)?;
+    tls.write_all(super::hostmeta::request_for(domain, path).as_bytes()).map_err(&failed)?;
     // Read until the response's own framing says it is whole, or the
     // server closes: a keep-alive front end that ignores `Connection:
     // close` holds the socket open after a complete answer, and waiting for
@@ -1280,7 +1302,7 @@ fn fetch_host_meta(
         return Err(Error::tls("host-meta: the certificate passed only by an exception, so its answer is not taken"));
     }
     let body = super::hostmeta::response_body(&raw).map_err(|e| Error::io(format!("host-meta: {e}")))?;
-    super::hostmeta::websocket_from_xrd(&body)
+    super::hostmeta::websocket_from_document(&body)
         .ok_or_else(|| Error::io(format!("host-meta: {domain} names no wss:// WebSocket endpoint")))
 }
 

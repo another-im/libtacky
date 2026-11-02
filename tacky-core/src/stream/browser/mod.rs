@@ -345,6 +345,9 @@ pub struct Stream {
     socket: Option<sys::Socket>,
     current: Option<Candidate>,
     fetch: Option<sys::Fetch>,
+    /// The host-meta fetch under way is the JSON one (asked once the XML
+    /// one named nothing; since 1.2.0).
+    fetch_json: bool,
     timer: Option<sys::Timer>,
     deadline: Option<(Instant, Deadline)>,
     /// The last candidate's failure, for the CLOSED that ends the walk.
@@ -415,6 +418,7 @@ impl Stream {
             socket: None,
             current: None,
             fetch: None,
+            fetch_json: false,
             timer: None,
             deadline: None,
             failure: None,
@@ -491,6 +495,7 @@ impl Stream {
         }
         self.cfg = Some(cfg);
         if srv {
+            self.fetch_json = false;
             let at = format!("https://{domain}{}", hostmeta::PATH);
             match sys::Fetch::get(&at, self.ud()) {
                 Ok(fetch) => {
@@ -698,18 +703,32 @@ impl Stream {
                 // document past it is no answer here either.
                 let too_long = matches!(&result, Ok(body) if body.len() > hostmeta::MAX_BYTES);
                 let named = match &result {
-                    Ok(body) if !too_long => hostmeta::websocket_from_xrd(&String::from_utf8_lossy(body)),
+                    Ok(body) if !too_long => hostmeta::websocket_from_document(&String::from_utf8_lossy(body)),
                     _ => None,
                 };
+                let json = self.fetch_json;
+                let which = if json { "host-meta.json" } else { "host-meta" };
                 let line = match (&named, &result) {
-                    (Some(u), _) => format!("XEP-0156: {domain}'s host-meta names {u}"),
+                    (Some(u), _) => format!("XEP-0156: {domain}'s {which} names {u}"),
                     (None, Ok(_)) if too_long => {
-                        format!("XEP-0156: {domain}'s host-meta is a document of more than {} bytes", hostmeta::MAX_BYTES)
+                        format!("XEP-0156: {domain}'s {which} is a document of more than {} bytes", hostmeta::MAX_BYTES)
                     }
-                    (None, Ok(_)) => format!("XEP-0156: {domain}'s host-meta names no wss:// endpoint"),
-                    (None, Err(status)) => format!("XEP-0156: no host-meta from {domain} (status {status})"),
+                    (None, Ok(_)) => format!("XEP-0156: {domain}'s {which} names no wss:// endpoint"),
+                    (None, Err(status)) => format!("XEP-0156: no {which} from {domain} (status {status})"),
                 };
                 self.ready.push_back(Event::Log(LogLevel::Debug, line));
+                // The XML document named nothing (or was not given, CORS
+                // included, which a domain may set for its JSON alone): the
+                // JSON one, within the same deadline. Not after one too long.
+                if named.is_none() && !json && !too_long {
+                    let at = format!("https://{domain}{}", hostmeta::JSON_PATH);
+                    if let Ok(fetch) = sys::Fetch::get(&at, self.ud()) {
+                        self.ready.push_back(Event::Log(LogLevel::Debug, format!("XEP-0156: asking {at}")));
+                        self.fetch_json = true;
+                        self.fetch = Some(fetch);
+                        return None;
+                    }
+                }
                 self.discovered(named);
             }
             Item::Timer => self.timer_fired(),
