@@ -324,8 +324,11 @@ test signal-out-of-order-duplicates-and-forgeries \
         set q [::sg::courier::take b 1]
         # reversed, the second twice, and a forged copy of the third first.
         set third [lindex $q 2]
+        # Byte 10 flipped, not set: one envelope in 256 already had 0xAA there.
+        set raw [binary decode base64 [dict get $third body]]
+        binary scan [string index $raw 10] cu byte
         set forged [dict replace $third body [binary encode base64 \
-            [string replace [binary decode base64 [dict get $third body]] 10 10 \xAA]]]
+            [string replace $raw 10 10 [binary format c [expr {$byte ^ 0xFF}]]]]]
         set ::sg::courier::Queue(b,1) [list $forged [lindex $q 2] [lindex $q 1] [lindex $q 0] [lindex $q 1]]
         ::sg::bodies [::sg::receive bob]
     } -result {{a/1 ciphertext CRYPTO} {a/1 ciphertext m3} {a/1 ciphertext m2} {a/1 ciphertext m1} {a/1 ciphertext STATE}}

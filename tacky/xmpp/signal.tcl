@@ -582,5 +582,8 @@ proc ::tacky::xmpp::signal::Half {id key} {
 proc ::tacky::xmpp::signal::safety_number {localId localKey remoteId remoteKey} {
     set l [Half $localId $localKey]
     set r [Half $remoteId $remoteKey]
-    expr {[string compare $l $r] <= 0 ? "$l$r" : "$r$l"}
+    # Not through expr: its result is a number when it reads as one, and the
+    # sixty digits would lose a leading zero.
+    if {[string compare $l $r] <= 0} { return $l$r }
+    return $r$l
 }
