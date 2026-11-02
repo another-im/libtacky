@@ -22,6 +22,8 @@ namespace eval ::test::mtd_int {
     variable N 0
     variable START ""
 
+    ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
+
     # Run SCRIPT and wait for one event of `module event` matching the
     # -key value pairs given; the event's arguments.
     proc await {module event match script} {
@@ -64,6 +66,8 @@ namespace eval ::test::mtd_int {
         set START [clock format [expr {[clock seconds] - 2}] \
             -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
         server_tacky
+        # The ejabberd rig's upload service has https slots on the loopback.
+        tacky setting set -key tls_ca_file -value [server_tls_ca]
         foreach {user pass} {romeo romeopass juliet julietpass} {
             tacky account add -acc $user@$HOST -password $pass -domain $HOST -username $user
         }
@@ -238,6 +242,33 @@ namespace eval ::test::mtd_int {
                 [::test::helpers::msgText [dict get $got -message]] \
                 [::test::helpers::msgText [dict get $back -message]]
         } -result {pending 1 {while you were out} back}
+
+    test mtdirect-int-a-file-through-the-upload-service \
+        {juliet sends romeo a file (the ejabberd rig: its XEP-0363 service has https slots): the ciphertext on juliet's server's upload service, its url beside the seal; romeo's row carries an mtproto: url and the file, fetched when opened, decrypts to the same bytes} \
+        {*}$common -constraints {withServer httpsUpload} -body {
+            variable ROMEO
+            variable JULIET
+            lassign [ready] jchat rchat
+            set bytes [string repeat "a rose by any other name " 200]
+            set path [file join [::tcltest::temporaryDirectory] mtd-int-[pid].txt]
+            set f [open $path wb]; puts -nonewline $f $bytes; close $f
+            set got [await message <New> [list -acc $ROMEO -jid $rchat] {
+                tacky message send_file -acc $JULIET -chat $jchat -path $path -mime text/plain
+            }]
+            file delete $path
+            set att [lindex [dict get $got -message content attachments] 0]
+            set url [dict get $att url]
+            set ::test::mtd_int::dl ""
+            tacky file download -acc $ROMEO -url $url \
+                -command [list apply {{args} { set ::test::mtd_int::dl ok }}] \
+                -onerror [list apply {{m} { set ::test::mtd_int::dl [list error $m] }}]
+            wait_var ::test::mtd_int::dl $::test::mtd_int::TIMEOUT
+            set back [[tacky client $ROMEO] file read -url $url]
+            set rc [tacky client $ROMEO]
+            set src [dict get [[$rc store] mtproto_file [$rc account_id] $url] source]
+            list [regexp {^mtproto:-?[0-9]+/[0-9a-f]{16}/mtd-int-[0-9]+[.]txt$} $url] [dict get $att size] \
+                $::test::mtd_int::dl [expr {$back eq $bytes}] [regexp {^https?://} $src]
+        } -result {1 5000 ok 1 1}
 
     test mtdirect-int-end-reaches-the-peer \
         {juliet ends the chat; romeo's side ends with reason peer, its rows kept} \

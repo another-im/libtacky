@@ -53,8 +53,8 @@ gateway, and stronger than any hint:
 - Routing by full JID is what Telegram's "one device owns the chat" means
   here: the chat lives on one device at each end.
 
-A message's iq is under 2 KiB (one sealed text). Files are not carried yet
-(below).
+A message's iq is under 2 KiB (one sealed text); a file's ciphertext is
+never in it, only its url (below).
 
 ## Addresses
 
@@ -103,7 +103,7 @@ integers decimal (int64 as decimal strings).
 |---|---|---|---|---|
 | `<request chat='C' g_a='base64'/>` | creator → the chosen device | a new chat; the receiver shows a pending request (mtproto `<Request>`), never accepts by itself | empty | `forbidden` (not a contact, a gateway's user, or a room), `not-acceptable` + `<disabled/>` (mtproto_enabled 0), `conflict` (that chat id exists), `bad-request` (g_a out of range) |
 | `<accept chat='C' g_b='base64' key_fingerprint='int64'/>` | recipient → creator's device | the user accepted: the creator computes the key and checks the fingerprint | empty: the chat is ready at the creator, on disk | `item-not-found` (no such request: ended or declined), `not-acceptable` + `<key-mismatch/>` (the key does not match the fingerprint, or g_b is refused: the creator ended the chat, reason `key`) |
-| `<message chat='C' date='unix seconds' service='true'?><data>base64</data></message>` | either → the other | a sealed `decryptedMessageLayer`: `data` is exactly Telegram's (`key_fingerprint ‖ msg_key ‖ ciphertext`); `service` for a `decryptedMessageService` (Resend, NotifyLayer, the re-keying actions, SetMessageTTL, DeleteMessages, FlushHistory, ReadMessages, Typing, Noop) | `<sent date='D'/>`, D the date the receiver took for it (the iq's `date`, or its own clock when that is missing or more than a day off) | `item-not-found` (no such chat: the sender ends it, reason `lost`), `service-unavailable` (ask again later: the store is not readable yet) |
+| `<message chat='C' date='unix seconds' service='true'?><data>base64</data><file url='…' size='N' key_fingerprint='int32'/>?</message>` | either → the other | a sealed `decryptedMessageLayer`: `data` is exactly Telegram's (`key_fingerprint ‖ msg_key ‖ ciphertext`); `<file/>` for a sealed media message, below; `service` for a `decryptedMessageService` (Resend, NotifyLayer, the re-keying actions, SetMessageTTL, DeleteMessages, FlushHistory, ReadMessages, Typing, Noop) | `<sent date='D'/>`, D the date the receiver took for it (the iq's `date`, or its own clock when that is missing or more than a day off) | `item-not-found` (no such chat: the sender ends it, reason `lost`), `service-unavailable` (ask again later: the store is not readable yet) |
 | `<read chat='C' max_date='…'/>` | either → the other | the user displayed the peer's messages up to `max_date` (the dates of the peer's own `<message>` iqs): their self-destruct timers start on both ends | empty | `item-not-found` |
 | `<typing chat='C' on='true\|false'/>` | either → the other | composing started or stopped | empty | `item-not-found` |
 | `<end chat='C' delete_history='true\|false'/>` | either → the other | the chat ended (Telegram's discardEncryption); on a pending request it is the decline; with `delete_history` the peer's rows leave the chat for its message archive as on Telegram's FlushHistory | empty, also for a chat the receiver does not know | |
@@ -168,13 +168,34 @@ until the user marks it verified after the comparison (`mtproto verify
 MtprotoState `verified`). Sending is allowed while it is unverified, and
 the front end shows that it is.
 
+## Files
+
+Files, stickers and GIFs go as Telegram's encrypted files do, with the
+sender's own XEP-0363 upload service as the store both ends reach:
+
+- The sender encrypts the file whole with AES-256-IGE under a fresh 32-byte
+  key and 32-byte iv (padded with random bytes to 16), uploads the
+  ciphertext to its account's upload service and seals a
+  `decryptedMessageMediaDocument` (or `…Photo`) carrying key, iv, the
+  plaintext size, mime type, name and attributes, exactly as in the gateway
+  mode. Beside the seal, in the clear, the `<message/>` iq carries
+  `<file url size key_fingerprint/>`: the ciphertext's GET url, its size,
+  and Telegram's key fingerprint of key and iv. No mime type or name is in
+  the clear.
+- The receiver checks that the url is http(s) and that the sealed key and
+  iv give the named fingerprint; anything else is "unsupported
+  attachment" and no reference is kept. The row's attachment is an
+  `mtproto:<random_id>/<chat tag>/<name>` url; nothing is fetched until the
+  user opens it (`file download`), then the ciphertext is fetched from the
+  url and decrypted in memory (`OpenFile`), kept at rest as the account's
+  attachment mode says.
+- The sender's own row takes the same kind of url once the peer took the
+  message, so its other copy can be fetched again.
+- What the upload service and anyone with the url see: the ciphertext's
+  size (to 16 bytes) and when it was uploaded.
+
 ## What is not carried (yet)
 
-- Files, stickers and GIFs: `send_file` and `stickers send` to a direct
-  chat are refused {MTPROTO REFUSED file}. (Telegram's encrypted file
-  needs a store both ends reach; the account's own XEP-0363 service could
-  hold the ciphertext as the gateway mode does, a later step.) An incoming
-  media message shows "unsupported attachment".
 - Edits, reactions, forwards, albums, locations: refused as in the gateway
   mode ({MTPROTO REFUSED <what>}).
 - Offline delivery: both devices must be online at the same time, as with

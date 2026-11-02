@@ -25,6 +25,9 @@ namespace eval ::mtd {
     # Answers to iqs this file sent itself: id -> stanza.
     variable Answers
     variable NextIq 0
+    # The upload services' blobs, by GET url, and the transfers handled.
+    variable Blobs
+    variable Handled {}
 }
 
 proc ::mtd::full {cl} { dict get $::mtd::Dev $cl }
@@ -46,6 +49,9 @@ proc ::mtd::reset {} {
     set ::mtd::Wrote {}
     array unset ::mtd::Answers
     array set ::mtd::Answers {}
+    array unset ::mtd::Blobs
+    array set ::mtd::Blobs {}
+    set ::mtd::Handled {}
 }
 
 proc ::mtd::with_from {s from} {
@@ -69,7 +75,69 @@ proc ::mtd::pump {{rounds 60}} {
             }
         }
         update
+        if {[::mtd::transfers]} { set moved 1 }
     }
+}
+
+# The host's HTTP transfers (-transfer host): a PUT kept as the blob of its
+# GET url, a GET answered from the blobs (404 for none).
+proc ::mtd::transfers {} {
+    set moved 0
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+        set d [lrange $e 2 end]
+        set tok [dict get $d -id]
+        if {$tok in $::mtd::Handled} continue
+        lappend ::mtd::Handled $tok
+        set moved 1
+        if {[dict get $d -method] eq "PUT"} {
+            set f [open [dict get $d -path] rb]; set bytes [read $f]; close $f
+            set ::mtd::Blobs([string map {/put/ /get/} [dict get $d -url]]) $bytes
+            tacky file transfer_done -id $tok -status 201 -error ""
+        } else {
+            set url [dict get $d -url]
+            if {![info exists ::mtd::Blobs($url)]} {
+                tacky file transfer_done -id $tok -status 404 -error ""
+                continue
+            }
+            set f [open [dict get $d -path] wb]; puts -nonewline $f $::mtd::Blobs($url); close $f
+            tacky file transfer_done -id $tok -status 200 -error ""
+        }
+    }
+    return $moved
+}
+
+# An iq to a device's own server: its XEP-0363 upload service.
+proc ::mtd::server {cl s} {
+    set server [lindex [split [full $cl] @/] 1]
+    set q [lindex [dict get $s children] 0]
+    set id [xsearch $s -get @id]
+    set to [xsearch $s -get @to]
+    switch -- [dict getdef $q ns ""] {
+        http://jabber.org/protocol/disco#items {
+            set p [j query -ns http://jabber.org/protocol/disco#items { j item -jid upload.$server }]
+        }
+        http://jabber.org/protocol/disco#info {
+            set p [j query -ns http://jabber.org/protocol/disco#info {
+                j feature -var urn:xmpp:http:upload:0
+            }]
+        }
+        urn:xmpp:http:upload:0 {
+            set name [xsearch $q -get @filename]
+            set n [incr ::mtd::NextIq]
+            set p [j slot -ns urn:xmpp:http:upload:0 {
+                j put -url https://upload.$server/put/$n/$name
+                j get -url https://upload.$server/get/$n/$name
+            }]
+        }
+        default {
+            $cl conn feed [j iq -type error -id $id -from $to -to [full $cl] {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            return
+        }
+    }
+    $cl conn feed [j iq -type result -id $id -from $to -to [full $cl] { j #as-is $p }]
 }
 
 # An iq one device wrote: to another device (forwarded with its from, or
@@ -83,6 +151,11 @@ proc ::mtd::route {cl s} {
         set ::mtd::Answers([xsearch $s -get @id]) $s
         return
     }
+    set server [lindex [split [full $cl] @/] 1]
+    if {$type in {get set} && $to in [list $server upload.$server]} {
+        ::mtd::server $cl $s
+        return
+    }
     if {$to eq "" || [string first / $to] < 0 || $target eq ""} return
     if {$target in $::mtd::Offline || $cl in $::mtd::Offline} {
         if {$type in {get set}} {
@@ -92,7 +165,31 @@ proc ::mtd::route {cl s} {
         }
         return
     }
+    if {[info exists ::mtd::Tweak] && [xsearch $s message file -get node] ne ""} {
+        set s [::mtd::tweak $s $::mtd::Tweak]
+    }
     $target conn feed [with_from $s [full $cl]]
+}
+
+# A <message> iq's <file/> spoilt: its key_fingerprint off by one (fp) or a
+# url not http(s) (url).
+proc ::mtd::tweak {s how} {
+    set iq $s
+    set m [lindex [dict get $iq children] 0]
+    set kids {}
+    foreach k [dict get $m children] {
+        if {[dict get $k tag] eq "file"} {
+            if {$how eq "fp"} {
+                dict set k attrs key_fingerprint [expr {[dict get $k attrs key_fingerprint] + 1}]
+            } else {
+                dict set k attrs url file:///etc/passwd
+            }
+        }
+        lappend kids $k
+    }
+    dict set m children $kids
+    dict set iq children [list $m]
+    return $iq
 }
 
 # An iq from FROM (no client of ours) to a client; its answer lands in
@@ -184,8 +281,9 @@ proc ::mtd::ready {} {
 proc ::mtd::owner {args} { [info object namespace ::tacky]::backend {*}$args }
 
 set ::mtd::common [tacky_env -mock conn -capture-emit 1 -backend-args {-transfer host} \
-    -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
-        -owner ::mtd::owner} \
+    -backend-client [list -host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
+        -owner ::mtd::owner -data-dir [file join [temporaryDirectory] mtdirect-c data] \
+        -cache-dir [file join [temporaryDirectory] mtdirect-c cache]] \
     -extra-setup {
         set ::mtd::dir [makeDirectory mtdirect]
         foreach cl {d e} {
@@ -212,6 +310,7 @@ set ::mtd::common [tacky_env -mock conn -capture-emit 1 -backend-args {-transfer
         catch {e destroy}
         catch {[c cget -owner] setting set -key mtproto_enabled -value ""}
         removeDirectory mtdirect
+        file delete -force [file join [temporaryDirectory] mtdirect-c]
     }]
 
 # ---- discovery and start ---------------------------------------------------
@@ -410,18 +509,88 @@ test mtdirect-a-chat-the-peer-lost-ends \
     } -result {ended lost {before after} failed}
 
 test mtdirect-what-a-direct-chat-cannot-carry-is-refused \
-    {send_file and a sticker are refused {MTPROTO REFUSED file}, an edit {MTPROTO REFUSED edit}; nothing is written in clear to the chat's JID} \
+    {an edit is refused {MTPROTO REFUSED edit}, a location {MTPROTO REFUSED location}; nothing is written in clear to the chat's JID} \
     {*}$::mtd::common -body {
         lassign [::mtd::ready] cjid djid
-        set f [makeFile hello mtd.txt]
         set ts [c message send -chat $cjid -body "x"]
         ::mtd::pump
-        list [::mtd::code {c message send_file -chat $cjid -path $f}] \
-            [::mtd::code {c message send -chat $cjid -sticker {attachment {url https://x/y.webp}}}] \
-            [::mtd::code {c message edit -chat $cjid -timestamp $ts -body "y"}] \
+        list [::mtd::code {c message edit -chat $cjid -timestamp $ts -body "y"}] \
+            [::mtd::code {c message send -chat $cjid -location {lat 1 lon 2}}] \
             [::mtd::code {c write [j message -to $cjid -type chat { j body -body clear }]}] \
             [llength [::mtd::wrote c message]]
-    } -result {{MTPROTO REFUSED file} {MTPROTO REFUSED file} {MTPROTO REFUSED edit} {MTPROTO REFUSED clear} 0}
+    } -result {{MTPROTO REFUSED edit} {MTPROTO REFUSED location} {MTPROTO REFUSED clear} 0}
+
+# ---- files (since 1.2.0) ----------------------------------------------------
+
+proc ::mtd::mkfile {name bytes} {
+    set path [file join $::mtd::dir $name]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    return $path
+}
+
+test mtdirect-a-file-goes-encrypted-and-is-fetched-when-opened \
+    {send_file in a direct chat: the ciphertext (not the bytes) on the sender's upload service, <file url size key_fingerprint/> beside the seal in the <message> iq, no mime; the peer's row carries an mtproto: url, nothing fetched until asked, then the url downloaded and decrypted to the same bytes; the sender's own row takes an mtproto: url it can open too} \
+    {*}$::mtd::common -body {
+        lassign [::mtd::ready] cjid djid
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        c message send_file -chat $cjid -path [::mtd::mkfile letter.txt $bytes] -mime text/plain
+        ::mtd::pump
+        set m [lindex [::mtd::wrote c iq message] end]
+        set f [xsearch [xsearch $m message -get node] file -get node]
+        set url [xsearch $f -get @url]
+        set out [list [string match https://upload.capulet.lit/get/* $url] \
+            [expr {$::mtd::Blobs($url) ne $bytes}] [expr {[string length $::mtd::Blobs($url)] % 16}] \
+            [xsearch $f -get @mime] [expr {[xsearch $f -get @size] == [string length $::mtd::Blobs($url)]}] \
+            [dict get [lindex [::mtd::rows c $cjid] 0] server_status]]
+        set in [lindex [::mtd::rows d $djid] 0]
+        set att [lindex [dict get $in attachments] 0]
+        lappend out [regexp {^mtproto:-?[0-9]+/[0-9a-f]{16}/letter.txt$} [dict get $att url]] \
+            [dict get $att size] [dict get $att mime] [dict get $in encryption]
+        set ::mtd::got ""
+        d file download -url [dict get $att url] -command {set ::mtd::got}
+        ::mtd::pump
+        lappend out [expr {[d file read -url [dict get $att url]] eq $bytes}]
+        set own [lindex [dict get [lindex [::mtd::rows c $cjid] 0] attachments] 0]
+        lappend out [regexp {^mtproto:-?[0-9]+/[0-9a-f]{16}/letter.txt$} [dict get $own url]]
+        # The sender's other copy: fetched from the same url, the same bytes.
+        set ::mtd::got ""
+        c file download -url [dict get $own url] -command {set ::mtd::got}
+        ::mtd::pump
+        lappend out [expr {[c file read -url [dict get $own url]] eq $bytes}]
+    } -result {1 1 0 {} 1 {} 1 4200 text/plain mtproto 1 1 1}
+
+test mtdirect-a-sticker-goes-as-a-file \
+    {stickers send in a direct chat: the sticker's bytes fetched, then sent as an encrypted document with documentAttributeSticker; the peer's row is a sticker whose file decrypts to the same bytes} \
+    {*}$::mtd::common -body {
+        lassign [::mtd::ready] cjid djid
+        set ::mtd::Blobs(https://x.example/y.webp) [string repeat W 80]
+        c message send -chat $cjid -sticker {attachment {url https://x.example/y.webp mime image/webp width 512 height 512}}
+        ::mtd::pump
+        set in [lindex [::mtd::rows d $djid] 0]
+        set att [lindex [dict get $in attachments] 0]
+        set ::mtd::got ""
+        d file download -url [dict get $att url] -command {set ::mtd::got}
+        ::mtd::pump
+        list [dict get $in sticker] [dict get $att mime] [dict get $att width] \
+            [expr {[d file read -url [dict get $att url]] eq [string repeat W 80]}]
+    } -result {1 image/webp 512 1}
+
+test mtdirect-a-file-reference-that-does-not-match-is-refused \
+    {a <file/> whose key_fingerprint is not the sealed key's, or whose url is not http(s), makes no file: the row says "unsupported attachment" and keeps no reference} \
+    {*}$::mtd::common -body {
+        lassign [::mtd::ready] cjid djid
+        set out {}
+        foreach tweak {fp url} {
+            # c's next <message> iq rewritten on its way to d.
+            set ::mtd::Tweak $tweak
+            c message send_file -chat $cjid -path [::mtd::mkfile $tweak.bin [string repeat z 50]]
+            ::mtd::pump
+            set in [lindex [::mtd::rows d $djid] end]
+            lappend out [dict get $in body] [llength [dict getdef $in attachments {}]]
+        }
+        unset ::mtd::Tweak
+        lappend out [llength [[d store] mtproto_files [d account_id] $djid]]
+    } -result {{unsupported attachment} 0 {unsupported attachment} 0 0}
 
 # ---- reads, typing, timers, history ------------------------------------------
 
