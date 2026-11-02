@@ -958,3 +958,32 @@ test matrix-a-master-key-left-out-does-not-carry-the-verification-to-another \
         ::tacky::olm account free $acc
         lappend out [dict get [c matrix MemberView $::mxg::ME] verified]
     } -result {1 0 unverified 1}
+
+test matrix-a-known-encrypted-chat-never-goes-in-the-clear \
+    {W2-2: bob's DM is known encrypted; the gateway then answers its room-info item-not-found (matrix_encrypt_dms 0), or with another room id of no encryption: the message fails and nothing goes in the clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hi juliet"
+        ::mxg::pump
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        dict unset ::mxg::Rooms $room
+        set ts [c message send -chat $::mxg::BOBJID -body "secret one"]
+        ::mxg::pump
+        set clear [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message" || [lindex $x 3] ne ""} continue
+            lindex $x 5
+        }]
+        set out [list $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]]
+        [c cget -owner] setting set -key matrix_encrypt_dms -value ""
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        # The room's facts five minutes old: asked again at the send.
+        set [lsearch -inline [c matrix info vars] *Fresh] {}
+        set ts [c message send -chat $::mxg::BOBJID -body "secret two"]
+        ::mxg::pump
+        set clear [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message" || [lindex $x 3] ne ""} continue
+            lindex $x 5
+        }]
+        lappend out $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]
+    } -result {{} failed {} failed}

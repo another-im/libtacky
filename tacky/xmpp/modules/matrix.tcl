@@ -2370,6 +2370,13 @@ snit::type tacky_matrix {
     method Plain {chat job} {
         lassign [$self Addressing $chat] etype to
         set oid [dict get $job oid]
+        # A chat this device knew encrypted never goes in the clear on the
+        # gateway's word (a room-info item-not-found, or a room id of no
+        # encryption): the job fails and nothing is written.
+        if {[$self ChatWasEncrypted $chat]} {
+            $self Done $chat $job "the gateway names this encrypted chat's room unencrypted or unknown; not sent in the clear"
+            return
+        }
         if {[dict get $job kind] eq "event"} {
             # A verification event in an unencrypted DM goes as it is.
             dict set Outstanding $oid [list $chat event [dict getdef $job sas ""]]
@@ -2403,6 +2410,17 @@ snit::type tacky_matrix {
                 -server_status pending -fail_reason "" -encryption ""
         }
         $self Done $chat $job
+    }
+
+    # 1 when a room row of CHAT was ever encrypted (a room's encryption
+    # never goes off: TakeRoomInfo and Open keep it).
+    method ChatWasEncrypted {chat} {
+        set b [Bare $chat]
+        foreach k [$self Keys room/*] {
+            set r [$self Get $k]
+            if {[dict getdef $r jid ""] eq $b && [dict getdef $r encrypted 0]} { return 1 }
+        }
+        return 0
     }
 
     proc Members {r} {
