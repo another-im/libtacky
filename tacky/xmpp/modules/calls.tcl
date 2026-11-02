@@ -3735,7 +3735,9 @@ snit::type tacky_calls {
         }]
         dict set jingle attrs action description-info
         dict set jingle attrs sid $sid
-        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+        # Through the seam: a Matrix call's driver has no form for it, and
+        # the gateway's JID is no Jingle peer.
+        $self SendJingle $sid $jingle
         $client emit calls <ScreenShare> -sid $sid -jid [jid bare [$client cget -jid]] -enabled $on
         return
     }
@@ -3766,8 +3768,10 @@ snit::type tacky_calls {
         return $out
     }
 
+    # Only the call's peer's: a session-initiate is read here after its
+    # handler, which may have refused it (a third party naming our sid).
     method NotePeerCategory {sid jingle from} {
-        if {![dict exists $Calls $sid]} return
+        if {![$self PeerMatches $sid $from]} return
         set k [PeerVideoCategory $jingle]
         if {$k eq ""} return
         $self SetPeerCategory $sid $k
@@ -3823,7 +3827,7 @@ snit::type tacky_calls {
     # mixer's words and not verified. urn:xmpp:coin:1 is advertised; we mix
     # nothing ourselves (group calls are XEP-0272 Muji).
     method OnFocus {sid from jingleNode} {
-        if {![dict exists $Calls $sid]} return
+        if {![$self PeerMatches $sid $from]} return
         set f [coin::parse_focus $jingleNode]
         if {$f eq ""} return
         if {[dict get $Calls $sid focus] == $f} return
@@ -4440,6 +4444,9 @@ proc jingle_terminate_payload {sid reason {text ""}} {
 # deleted one goes, a partial user keeps its endpoints merged the same way,
 # anything else replaces or joins the list.
 proc coin_merge_list {cur upd kind} {
+    # The bounds of one document (coin::parse_info) hold for the merge
+    # too: a new entity past them is not taken.
+    set max [expr {$kind eq "user" ? $::coin::MaxUsers : $::coin::MaxEndpoints}]
     foreach u $upd {
         set e [dict get $u entity]
         set i -1
@@ -4462,7 +4469,7 @@ proc coin_merge_list {cur upd kind} {
             lset cur $i $m
         } elseif {$i >= 0} {
             lset cur $i $u
-        } else {
+        } elseif {[llength $cur] < $max} {
             lappend cur $u
         }
     }

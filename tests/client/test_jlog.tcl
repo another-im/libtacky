@@ -285,6 +285,66 @@ test jlog-stanza-dump-blanks-an-esfs-key-and-iv \
             [string match {*cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'*target='https://up.example/x.png'*} $line]
     } -result {0 1 1 1}
 
+# Matrix key words in a trace (audit 2026-11-02, F2's "For other owners"):
+# a typed dict `session_key {s VALUE}` or `k {s VALUE}`, or the word pair
+# with the value bare, has its value blanked where it stands and where it
+# recurs; a `k` that is no key word is left alone.
+test jlog-trace-blanks-typed-dict-key-words \
+    {session_key {s ..} and k {s ..} in a trace are blanked, and so is each value where it recurs} \
+    -body {
+        set v1 [string repeat AAAA 11]
+        set v2 [string repeat BBBB 11]
+        set t "while executing\n\"OnKey !r session_key {s $v1} k {s $v2}\"\n(value $v1)"
+        set out [::tacky::redact::trace $t]
+        list [regexp {AAAA|BBBB} $out] \
+            [string match {*session_key {s <redacted>} k {s <redacted>}*} $out]
+    } -result {0 1}
+
+test jlog-trace-blanks-plain-key-word-pairs \
+    {session_key VALUE and k VALUE as bare word pairs are blanked; a loop's k, a short value and kk are kept} \
+    -body {
+        set v1 [string repeat CCCC 11]
+        set v2 [string repeat DDDD 11]
+        set t "x session_key $v1 y\n{k $v2}\nforeach k \$list\nk short\nkk [string repeat EEEE 5]"
+        set out [::tacky::redact::trace $t]
+        list [regexp {CCCC|DDDD} $out] [regexp {EEEE} $out] \
+            [string match {*foreach k $list*} $out] [string match {*k short*} $out]
+    } -result {0 1 1 1}
+
+# Invitation tokens (audit 2026-11-02 W2-3): XEP-0488's <token/> and
+# <revoke/>, XEP-0445's <preauth token/>, and the preauth, password and
+# ibr-token parameters of an xmpp: URI.
+test jlog-stanza-dump-blanks-invitation-tokens \
+    {a muc-token-invite <token/> and <revoke/>, and a pars <preauth token/>, are blanked in a dumped stanza} \
+    {*}$probe -body {
+        set stanza [j iq -type result -from room@muc.example -id t1 {
+            j tokens -ns urn:xmpp:muc-token-invite:0 {
+                j token -ns urn:xmpp:muc-token-invite:0 -body TOKENFFFF1
+                j revoke -ns urn:xmpp:muc-token-invite:0 -body TOKENFFFF2
+            }
+            j preauth -ns urn:xmpp:pars:0 -token TOKENFFFF3
+        }]
+        jprobe setLevel ::c verbose
+        jprobe log debug "stanza in" -obj ::c -stanza $stanza
+        set line [jprobe FormatLine [lindex $::jlog_seen 0]]
+        list [regexp {TOKENFFFF} $line] [regexp {token='\[redacted\]'} $line]
+    } -result {0 1}
+
+test jlog-uri-invitation-parameters-are-blanked \
+    {preauth, password and ibr-token in an xmpp: URI are blanked in a log line and a trace, the rest of the URI kept} \
+    {*}$probe -body {
+        set uris {xmpp:juliet@example.lit?roster;preauth=GGGG1234;ibr=y
+            xmpp:room@muc.example.lit?join;password=GGGG5678
+            xmpp:example.lit?register;ibr-token=GGGG9012}
+        jprobe setLevel ::c verbose
+        jprobe log debug "link [join $uris { }]" -obj ::c
+        set line [jprobe FormatLine [lindex $::jlog_seen 0]]
+        set tr [::tacky::redact::trace "parse_uri -uri [lindex $uris 0]"]
+        list [regexp {GGGG} $line] [regexp {GGGG} $tr] \
+            [string match {*?roster;preauth=<redacted>;ibr=y*} $line] \
+            [string match {*?join;password=<redacted>*} $line]
+    } -result {0 0 1 1}
+
 test jlog-set_file-redirects {set_file points later records at the new file} \
     {*}$probe -body {
         set path [makeFile {} jlog-set_file.log]

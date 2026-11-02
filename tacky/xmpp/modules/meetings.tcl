@@ -24,7 +24,9 @@ if 0 {
     naming an invitation we sent, from the one it went to (in a room, from
     the room), is <Answered>, and a retract naming one we received, from
     its sender, <Retracted>. Invitations are remembered in memory, the
-    newest MAX_INVITES, keyed by their message id. A call invite to a Muji
+    newest MAX_INVITES, keyed by their message id; a received one's
+    retract is believed from its sender only (in a room, the occupant by
+    its occupant id, else its nick). A call invite to a Muji
     room (XEP-0272) is groupcall's, never ours. We advertise
     urn:xmpp:http:online-meetings:invite:0.
 
@@ -282,8 +284,19 @@ snit::type tacky_meetings {
         $client write $m
     }
 
-    method Remember {id chat direction meeting} {
-        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting]
+    # Who sent a message of $chat: the chat itself for a contact's (any of
+    # its resources), in a room the occupant (its occupant id, else
+    # room/nick).
+    method Sender {chat msgNode} {
+        if {![string match {*\?join} $chat]} { return $chat }
+        set who ""
+        catch {set who [dict get [$client message resolveSender $chat $msgNode] sender_id]}
+        if {$who eq ""} { set who [xsearch $msgNode -get @from] }
+        return $who
+    }
+
+    method Remember {id chat direction meeting {from ""}} {
+        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting from $from]
         while {[dict size $Invites] > $MAX_INVITES} {
             set Invites [dict remove $Invites [lindex [dict keys $Invites] 0]]
         }
@@ -385,7 +398,8 @@ snit::type tacky_meetings {
             set id [dict get $inv id]
             if {$id eq "" || ![ValidUrl [dict get $inv meeting url]]} return
             if {[dict exists $Invites $id]} return
-            $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting]
+            $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
+                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}]
             if {!$isOwn && $live} {
                 $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
             }
@@ -402,6 +416,8 @@ snit::type tacky_meetings {
         set kind [dict get $a kind]
         if {$kind eq "retract"} {
             if {[dict get $known direction] ne "in"} return
+            # In a room, the occupant who invited, not any other.
+            if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             dict unset Invites $id
             $client emit meetings <Retracted> -jid $chat -id $id
             return

@@ -289,6 +289,23 @@ test matrix-calls-bobs-call-in-a-plain-dm \
             [llength [::mxc::sentPlain m.call.hangup]]
     } -result {{<Incoming> -sid bobcall1 -from bob%matrix.org@mx.example -video 1} 0 1 offer 2 0 1 bobcall1 1 answer 8 <Active> {<Ended> -sid bobcall1 -outcome ended -direction in -video 1} {ended in 1 bobcall1} 0}
 
+test matrix-calls-screen-share-writes-no-jingle-to-the-gateway \
+    {set_screen_share on a Matrix video call goes through the driver (which has no Matrix form for a description-info) and writes no Jingle iq to the gateway's JID; <ScreenShare> is told as on any call (audit 2026-11-02 W3-5)} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room bobcall1 $::mxc::BOB_VIDEO_OFFER
+        ::mxc::takeIn bobcall1
+        c conn clear
+        c calls set_screen_share -sid bobcall1 -enabled 1
+        ::mxg::pump
+        set jingles [lmap w [c conn get_written] {
+            if {[dict get $w tag] ne "iq" || [xsearch $w jingle -ns urn:xmpp:jingle:1] eq ""} continue
+            xsearch $w -get @to
+        }]
+        list $jingles [lindex [::mxc::lastEvent <ScreenShare>] 0]
+    } -result {{} <ScreenShare>}
+
 test matrix-calls-declined-busy-and-rung-out \
     {our decline is m.call.reject; a second invite while one rings is answered m.call.hangup user_busy and missed; a ring that times out sends nothing (bob's other devices keep ringing); bob's hangup while we ring is a missed call} \
     {*}$::mxc::env -body {

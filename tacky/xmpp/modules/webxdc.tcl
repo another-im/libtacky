@@ -32,9 +32,16 @@ if 0 {
     else room/nick; ours is our bare JID everywhere. Updates are bounded: MAX_PAYLOAD bytes of payload and
     MAX_UPDATES per instance; past either an update is dropped.
 
-    Missing (WIP): our updates and realtime data go in the clear, in an
-    OMEMO chat too (OMEMO 0.3 has no envelope for them); no disco feature
-    (the XEP defines none); the host renders and sandboxes the app.
+    Our updates and realtime data cannot be encrypted (OMEMO 0.3 seals a
+    <body/> alone): in a chat whose OMEMO is on, send_update and
+    send_realtime refuse ({WEBXDC ENCRYPTED}) rather than put the app's
+    state in the clear beside the chat's sealed messages, and in an OTR or
+    MTProto secret chat or an encrypted Matrix chat they are refused with
+    that module's error (message RefuseSecret).
+
+    Missing (WIP): updates in an OMEMO chat (an envelope for them); no
+    disco feature (the XEP defines none); the host renders and sandboxes
+    the app.
 
     Tacky API:
         tacky webxdc send_app    -acc $acc -jid $chat -path $xdcFile
@@ -229,6 +236,21 @@ snit::type tacky_webxdc {
         return wx-$id
     }
 
+    # An update or realtime data goes in the clear: never into a secret
+    # chat (an OTR or MTProto one, an encrypted Matrix chat: message.tcl
+    # RefuseSecret, whose module's own error is raised) nor a chat whose
+    # messages OMEMO seals (message.tcl OutgoingEncMode's test), where the
+    # user takes everything said for encrypted.
+    method RefuseEncrypted {what chat} {
+        if {[$client has message]} {
+            $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
+        }
+        if {![$client has omemo]} return
+        if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
+        return -code error -errorcode {WEBXDC ENCRYPTED} \
+            "webxdc $what: $chat is encrypted, and an app's updates would go in the clear"
+    }
+
     # The stanza's to and type for a chat: a room's groupchat, else $other
     # (chat for an update, headline for realtime data) to the peer.
     method Address {chat other} {
@@ -258,6 +280,7 @@ snit::type tacky_webxdc {
         set chat [$self Chat [dict get $opts -jid]]
         set appId [string trim [dict get $opts -app_id]]
         if {$appId eq ""} { error "webxdc send_update: -app_id is required" }
+        $self RefuseEncrypted send_update $chat
         set payload [dict get $opts -payload]
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_update: the payload is over $::webxdc::MAX_PAYLOAD bytes"
@@ -298,6 +321,7 @@ snit::type tacky_webxdc {
         set chat [$self Chat [dict get $args -jid]]
         set appId [string trim [dict get $args -app_id]]
         if {$appId eq ""} { error "webxdc send_realtime: -app_id is required" }
+        $self RefuseEncrypted send_realtime $chat
         set data [dict get $args -data]
         if {[string length $data] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_realtime: the data is over $::webxdc::MAX_PAYLOAD bytes"
