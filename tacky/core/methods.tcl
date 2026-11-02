@@ -732,7 +732,7 @@ namespace eval ::tacky::core::wire {
         video/set_preferred_camera {id}
         webxdc/send_app {acc jid path}
         webxdc/send_realtime {acc app_id data jid}
-        webxdc/send_update {acc app_id jid payload}
+        webxdc/send_update {acc app_id jid}
         webxdc/updates {acc app_id jid}
     }
     variable argtypes {

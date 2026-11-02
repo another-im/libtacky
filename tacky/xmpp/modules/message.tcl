@@ -255,6 +255,9 @@ snit::type tacky_message {
     # else, with no session repair (Classify, omemo decryptForwarded's
     # skipUnreadable).
     variable FirstWalkLive 0
+    # 1 while ingestLive classifies a stanza that arrived undelayed (a
+    # WebXDC app's realtime data is told then only: webxdc.tcl Observe).
+    variable WebxdcLive 0
     # Whether the account run under way has already retried an errored
     # page: one retry, then the run settles and the next connect walks
     # again from the same anchor.
@@ -1516,6 +1519,9 @@ snit::type tacky_message {
             if {$id ne ""} {
                 set serr [stanza_error $stanza]
                 set condition [dict get $serr condition]
+                # XEP-0518: refused until paid (payment.tcl holds the
+                # invoice and retries the row once `payment pay` is called).
+                if {[payreq::required $stanza] ne ""} { set condition payment-required }
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
@@ -2080,7 +2086,11 @@ snit::type tacky_message {
             set idArgs [list -own_id $ownId]
         }
         set ids [$self ExtractEnvelopeIds $stanza $chatJid {*}$idArgs]
+        # Realtime data of a WebXDC app is told only as it arrives, never
+        # from a stanza the server held (any <delay/>).
+        set WebxdcLive [expr {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
+        set WebxdcLive 0
         # History a room replays on join, or what the server kept while we
         # were away, is not news: no call invite rings for it. Only a stamp
         # TrustedStamp believes says so; a <delay/> is the sender's to
@@ -7812,7 +7822,7 @@ snit::type tacky_message {
     # The media browser's page (MEDIA.md §4): the chat's rows carrying media
     # (-chat "" spans the account), newest first, -limit at a time, paged
     # back by -before (a stamp, exclusive). -kind "" for any, `media` for
-    # image or video, else one of image video audio file link. Each
+    # image or video, else one of image video audio file webxdc link. Each
     # attachment is enriched with what the file module knows without a
     # transfer -- hash, downloaded, localpath, encrypted, verified -- so a grid draws
     # what is on disk and fetches only what is not; the body's links ride as
@@ -8465,6 +8475,12 @@ snit::type tacky_message {
                     return [dict create verdict drop timestamp $ts]
                 }
             }
+        }
+        # XEP-0491 (webxdc.tcl): an app's state update or realtime data,
+        # read as it was opened, is the instance's and never a row.
+        if {[$client has webxdc]
+                && [$client webxdc Observe $chatJid $msgNode $ts $ids $WebxdcLive]} {
+            return [dict create verdict drop timestamp $ts]
         }
         set why [dict getdef $msgNode omemo_unreadable ""]
         if {$why ne ""} {
@@ -11208,10 +11224,11 @@ proc attachment_caption {body attachments} {
 
 # The media-kinds set a message row carries (MEDIA.md §3, schema v12's
 # `media` column): a space-separated, ordered set of `image video audio
-# file link`. Each attachment contributes one kind, read from its
+# file webxdc link`. Each attachment contributes one kind, read from its
 # mime first (image/*, video/*, audio/*), then its `kind` (a video note is
 # video, a voice note audio), then its `type`, and `file` for
-# anything else; the body contributes `link` when it names an http(s) URL
+# anything else; a XEP-0491 app (application/webxdc+zip, or a .xdc) is a
+# `file` and a `webxdc` both (since 1.2.0); the body contributes `link` when it names an http(s) URL
 # that is not one of the message's own attachment URLs (an OOB-duplicated
 # body is the share, not a link). '' for a text-only message.
 proc media_kinds {attachments body} {
@@ -11235,12 +11252,14 @@ proc media_kinds {attachments body} {
             set k file
         }
         dict set found $k 1
+        if {$k eq "file" && [llength [info commands ::webxdc::is_app_attachment]]
+                && [::webxdc::is_app_attachment $att]} { dict set found webxdc 1 }
     }
     foreach link [body_links $body] {
         if {$link ni $urls} { dict set found link 1; break }
     }
     set out {}
-    foreach k {image video audio file link} {
+    foreach k {image video audio file webxdc link} {
         if {[dict exists $found $k]} { lappend out $k }
     }
     return [join $out " "]

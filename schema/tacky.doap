@@ -1076,7 +1076,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0491.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:note>WebXDC</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1170,7 +1170,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0518.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Payment Required</xmpp:note>
       </xmpp:SupportedXep>

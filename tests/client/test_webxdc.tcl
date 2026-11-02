@@ -1,0 +1,319 @@
+# Tests for XEP-0491 WebXDC (webxdc.tcl, with message.tcl Classify and
+# media_kinds and muc.tcl's bodyless filter): an app sent and received as a
+# file share of a thread, its state updates sent, filed per instance in
+# serial order and told as <Update> (the XEP's own examples), never a chat
+# row, deduplicated on their id and sender; realtime data sent as a
+# no-store headline and told live only; the same in a room, where the
+# sender is the occupant id.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::core::wire
+
+set acc user@test.example.com
+set NS_WX urn:xmpp:webxdc:0
+set APP 018fe972-ea89-7f4b-90f8-729b85b7f32d
+
+set wx_common [tacky_env -mock conn -account $acc -extra-setup {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    $::_client roster StoreItem [j item -jid juliet@capulet.lit -subscription both]
+    $::_client omemo set_enabled -jid juliet@capulet.lit -value 0
+    $::_client conn clear
+    set ::wx_events {}
+    tacky listen -tag wx1 webxdc <Update> {apply {{ev} {
+        lappend ::wx_events [list update [dict get $ev -jid] [dict get $ev -app_id] [dict get $ev -serial]]
+    }}}
+    tacky listen -tag wx2 webxdc <Realtime> {apply {{ev} {
+        lappend ::wx_events [list realtime [dict get $ev -jid] [dict get $ev -app_id] \
+            [dict get $ev -from] [dict get $ev -data]]
+    }}}
+}]
+
+proc wx_written {} {
+    lmap s [$::_client conn get_written] { if {[dict get $s tag] ne "message"} continue; set s }
+}
+proc wx_rows {chat} {
+    dict get [$::_client message messagestore get latest $chat] messages
+}
+proc wx_updates {chat {since 0}} {
+    lmap u [tacky webxdc updates -acc $::acc -jid $chat -app_id $::APP -since $since] {
+        list [dict get $u serial] [dict get $u sender] [dict get $u is_own] [dict get $u info] \
+            [dict get $u document] [dict get $u summary] [dict get $u payload]
+    }
+}
+proc wx_instance {chat} {
+    [[$::_client store] db] eval {SELECT document, summary, max_serial FROM webxdc_instance
+        WHERE chat_jid = $chat}
+}
+
+# One of XEP-0491's examples (an update or realtime data), from juliet's
+# phone to us, with the id $id and the children inside the example's
+# message; $extra more children (a <delay/>).
+proc wx_from_juliet {id type kids {extra {}}} {
+    set m [j message -type $type -id $id -from juliet@capulet.lit/phone -to user@test.example.com/res]
+    dict set m children [list [j thread -body $::APP] {*}$kids {*}$extra]
+    $::_client conn feed $m
+    update
+}
+proc wx_example_info {} {
+    list [j x -ns $::NS_WX] [j body -body "Juliet has added an event."]
+}
+proc wx_example_doc {} {
+    list [j x -ns $::NS_WX {
+        j document -ns $::NS_WX -body "Our Calendar"
+        j summary -ns $::NS_WX -body "12 events"
+    }]
+}
+proc wx_example_payload {} {
+    list [j x -ns $::NS_WX { j json -ns urn:xmpp:json:0 -body "{}" }]
+}
+proc wx_example_realtime {} {
+    list [j no-store -ns urn:xmpp:hints] [j data -ns $::NS_WX -body aGVsbG8K]
+}
+
+test webxdc-the-xeps-updates-are-filed-in-serial-order-and-told \
+    {the info, document-and-summary and payload examples from a contact are three updates of the thread's instance, serials 1 to 3, each an <Update>, none of them a chat row} \
+    {*}$wx_common -body {
+        wx_from_juliet u1 chat [wx_example_info]
+        wx_from_juliet u2 chat [wx_example_doc]
+        wx_from_juliet u3 chat [wx_example_payload]
+        list [wx_updates juliet@capulet.lit] [wx_instance juliet@capulet.lit] \
+            [llength [wx_rows juliet@capulet.lit]] $::wx_events
+    } -result [list [list \
+        {1 juliet@capulet.lit 0 {Juliet has added an event.} {} {} {}} \
+        {2 juliet@capulet.lit 0 {} {Our Calendar} {12 events} {}} \
+        {3 juliet@capulet.lit 0 {} {} {} {{}}}] \
+        {{Our Calendar} {12 events} 3} 0 \
+        [list [list update juliet@capulet.lit $APP 1] [list update juliet@capulet.lit $APP 2] \
+            [list update juliet@capulet.lit $APP 3]]]
+
+test webxdc-updates-since-a-serial-are-the-later-ones \
+    {updates -since 2 answers the third alone; an instance nobody wrote to answers none} \
+    {*}$wx_common -body {
+        wx_from_juliet u1 chat [wx_example_info]
+        wx_from_juliet u2 chat [wx_example_doc]
+        wx_from_juliet u3 chat [wx_example_payload]
+        list [lmap u [wx_updates juliet@capulet.lit 2] { lindex $u 0 }] \
+            [tacky webxdc updates -acc $acc -jid juliet@capulet.lit -app_id nothing-here]
+    } -result {3 {}}
+
+test webxdc-the-same-update-twice-is-filed-once \
+    {an update coming again with its id (the offline copy, the archive's) is not filed a second time and not told again} \
+    {*}$wx_common -body {
+        wx_from_juliet u1 chat [wx_example_payload]
+        wx_from_juliet u1 chat [wx_example_payload]
+        list [llength [wx_updates juliet@capulet.lit]] [llength $::wx_events]
+    } -result {1 1}
+
+test webxdc-send-update-sends-the-xeps-message-and-files-it-as-ours \
+    {send_update writes a chat message of the thread with <x/> (document, summary, the JSON payload), the info as body, an origin-id and <store/>, answers its id and files it as ours} \
+    {*}$wx_common -body {
+        set id [tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP \
+            -payload {{"n":1}} -info "Romeo added an event." -document "Our Calendar" -summary "13 events"]
+        set m [lindex [wx_written] end]
+        dict set m ns jabber:client
+        set m [::tacky::core::xml::parse [::tacky::core::xml::write $m]]
+        list [xsearch $m -get @to] [xsearch $m -get @type] [xsearch $m thread -get body] \
+            [xsearch $m x -ns $NS_WX document -ns $NS_WX -get body] [xsearch $m x -ns $NS_WX summary -ns $NS_WX -get body] \
+            [xsearch $m x -ns $NS_WX json -ns urn:xmpp:json:0 -get body] [xsearch $m body -get body] \
+            [expr {[xsearch $m origin-id -ns urn:xmpp:sid:0 -get @id] eq $id}] \
+            [llength [xsearch $m store -ns urn:xmpp:hints]] \
+            [wx_updates juliet@capulet.lit] [llength $::wx_events]
+    } -result {juliet@capulet.lit chat 018fe972-ea89-7f4b-90f8-729b85b7f32d {Our Calendar} {13 events} {{"n":1}} {Romeo added an event.} 1 1 {{1 user@test.example.com 1 {Romeo added an event.} {Our Calendar} {13 events} {{"n":1}}}} 1}
+
+test webxdc-our-update-coming-back-is-not-filed-again \
+    {the carbon of our own update (another device's echo of the same id) finds the row send_update filed} \
+    {*}$wx_common -body {
+        set id [tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload {{}}]
+        set m [lindex [wx_written] end]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id $id -from user@test.example.com/res -to juliet@capulet.lit {
+                        foreach k [dict get $m children] { j #as-is $k }
+                    }
+                }
+            }
+        }]
+        update
+        list [llength [wx_updates juliet@capulet.lit]] [llength [wx_rows juliet@capulet.lit]]
+    } -result {1 0}
+
+test webxdc-an-update-past-the-payload-bound-is-dropped \
+    {a peer's update whose payload is over MAX_PAYLOAD bytes is not filed, and send_update refuses one before sending anything} \
+    {*}$wx_common -body {
+        set big [string repeat x [expr {$::webxdc::MAX_PAYLOAD + 1}]]
+        wx_from_juliet u1 chat [list [j x -ns $NS_WX { j json -ns urn:xmpp:json:0 -body $big }]]
+        set before [llength [wx_written]]
+        set code [catch {tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload $big} err]
+        list [llength [wx_updates juliet@capulet.lit]] $code \
+            [expr {[llength [wx_written]] - $before}] $::wx_events
+    } -result {0 1 0 {}}
+
+test webxdc-realtime-data-is-told-live-and-never-stored \
+    {the XEP's realtime example from a contact is told as <Realtime> with its bytes; the same with a <delay/> (held offline) is not; neither is a row or an update} \
+    {*}$wx_common -body {
+        wx_from_juliet r1 headline [wx_example_realtime]
+        wx_from_juliet r2 headline [wx_example_realtime] \
+            [list [j delay -ns urn:xmpp:delay -from capulet.lit -stamp 2026-11-01T10:00:00Z]]
+        list $::wx_events [llength [wx_updates juliet@capulet.lit]] [llength [wx_rows juliet@capulet.lit]]
+    } -result [list [list [list realtime juliet@capulet.lit $APP juliet@capulet.lit "hello\n"]] 0 0]
+
+test webxdc-send-realtime-is-a-no-store-headline \
+    {send_realtime writes a headline of the thread with <no-store/> and the bytes in base64, and files nothing} \
+    {*}$wx_common -body {
+        set id [tacky webxdc send_realtime -acc $acc -jid juliet@capulet.lit -app_id $APP -data "hello\n"]
+        set m [lindex [wx_written] end]
+        list [xsearch $m -get @type] [xsearch $m -get @to] [xsearch $m thread -get body] \
+            [llength [xsearch $m no-store -ns urn:xmpp:hints]] [xsearch $m data -ns $NS_WX -get body] \
+            [expr {[xsearch $m -get @id] eq $id}] [llength [wx_updates juliet@capulet.lit]]
+    } -result {headline juliet@capulet.lit 018fe972-ea89-7f4b-90f8-729b85b7f32d 1 aGVsbG8K 1 0}
+
+test webxdc-a-received-app-is-a-file-row-of-media-webxdc \
+    {the XEP's widget message is a row whose attachment is the .xdc, its media `file webxdc` and its thread the app_id} \
+    {*}$wx_common -body {
+        $::_client conn feed [j message -type chat -id w1 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j thread -body $::APP
+            j media-sharing -ns urn:xmpp:sims:1 {
+                j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
+                    j media-type -body application/webxdc+zip
+                    j name -body Calendar
+                    j size -body 3032449
+                }
+                j sources {
+                    j reference -ns urn:xmpp:reference:0 -type data \
+                        -uri https://download.montague.lit/4a771ac1/calendar.xdc
+                }
+            }
+            j x -ns jabber:x:oob { j url -body https://download.montague.lit/4a771ac1/calendar.xdc }
+        }]
+        update
+        set row [lindex [wx_rows juliet@capulet.lit] end]
+        list [dict get $row media] [dict get $row thread] \
+            [dict get [lindex [dict get $row content attachments] 0] mime]
+    } -result {{file webxdc} 018fe972-ea89-7f4b-90f8-729b85b7f32d application/webxdc+zip}
+
+test webxdc-media-kinds-know-an-app-by-mime-or-name \
+    {media_kinds names webxdc beside file for an attachment of the app media type, a .xdc name or a .xdc url; a zip is only a file} \
+    -body {
+        list [media_kinds [list [dict create mime application/webxdc+zip url https://x/a]] ""] \
+            [media_kinds [list [dict create mime application/zip name game.XDC url https://x/a]] ""] \
+            [media_kinds [list [dict create url https://x/chess.xdc?v=1]] ""] \
+            [media_kinds [list [dict create mime application/zip url https://x/a.zip]] ""]
+    } -result {{file webxdc} {file webxdc} {file webxdc} file}
+
+test webxdc-send-app-sends-the-file-under-a-fresh-thread \
+    {send_app hands the .xdc to send_file with the app media type and a new UUID thread, and answers that thread: the row carries both} \
+    {*}$wx_common -body {
+        set path [file join [::tcltest::temporaryDirectory] wx-[pid]-chess.xdc]
+        set fd [open $path wb]; puts -nonewline $fd PK-not-really; close $fd
+        set app [tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path $path]
+        file delete $path
+        set row [lindex [wx_rows juliet@capulet.lit] end]
+        set att [lindex [dict get $row content attachments] 0]
+        list [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$} $app] \
+            [expr {[dict get $row thread] eq $app}] [dict get $att mime] [dict get $att name] \
+            [dict get $row media]
+    } -result [list 1 1 application/webxdc+zip wx-[pid]-chess.xdc {file webxdc}]
+
+test webxdc-send-app-refuses-a-missing-file \
+    {send_app with a path that is no file, or a file that is no .xdc, is an error and sends nothing} \
+    {*}$wx_common -body {
+        set code [catch {tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path /nonexistent/x.xdc} err]
+        set path [file join [::tcltest::temporaryDirectory] wx-[pid]-notes.zip]
+        set fd [open $path wb]; puts -nonewline $fd PK; close $fd
+        set code2 [catch {tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path $path} err2]
+        file delete $path
+        list $code $err $code2 $err2 [llength [wx_written]] [llength [wx_rows juliet@capulet.lit]]
+    } -result [list 1 {webxdc send_app: no such file: /nonexistent/x.xdc} 1 "webxdc send_app: not a .xdc file: wx-[pid]-notes.zip" 0 0]
+
+# Join room@muc.example.com as "me", the room vouching for occupant ids.
+proc wx_join_room {} {
+    $::_client muc join -jid room@muc.example.com -nick me
+    set q ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    $::_client conn feed [j iq -type result -from room@muc.example.com -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Room
+            foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} { j feature -var $f }
+        }
+    }]
+    foreach {nick occ self} {bob occ-bob 0 me occ-me 1} {
+        $::_client conn feed [j presence -from room@muc.example.com/$nick {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                if {$self} { j status -code 110 }
+            }
+        }]
+    }
+    update
+    $::_client conn clear
+}
+
+test webxdc-in-a-room-the-sender-is-the-occupant-id \
+    {an occupant's bodyless update in a room is filed under room?join with the occupant id as its sender, and realtime data there is told with it} \
+    {*}$wx_common -body {
+        wx_join_room
+        $::_client conn feed [j message -type groupchat -id g1 -from room@muc.example.com/bob {
+            j thread -body $::APP
+            j x -ns $::NS_WX { j json -ns urn:xmpp:json:0 -body {{"move":"e4"}} }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id s1 -by room@muc.example.com
+        }]
+        $::_client conn feed [j message -type groupchat -id g2 -from room@muc.example.com/bob {
+            j thread -body $::APP
+            j no-store -ns urn:xmpp:hints
+            j data -ns $::NS_WX -body aGk=
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+        }]
+        update
+        list [wx_updates room@muc.example.com?join] $::wx_events
+    } -result [list {{1 occ-bob 0 {} {} {} {{"move":"e4"}}}} \
+        [list [list update room@muc.example.com?join $APP 1] \
+            [list realtime room@muc.example.com?join $APP occ-bob hi]]]
+
+test webxdc-in-a-room-our-update-goes-groupchat-and-its-reflection-is-ours \
+    {send_update to a room (by its bare JID) writes a groupchat to it; the room's reflection of it, under our occupant id, is not filed again} \
+    {*}$wx_common -body {
+        wx_join_room
+        set id [tacky webxdc send_update -acc $acc -jid room@muc.example.com -app_id $APP -payload {{}}]
+        set m [lindex [wx_written] end]
+        set out [list [xsearch $m -get @to] [xsearch $m -get @type]]
+        $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/me {
+            foreach k [dict get $m children] { j #as-is $k }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -id s2 -by room@muc.example.com
+        }]
+        update
+        lappend out [wx_updates room@muc.example.com?join] [llength $::wx_events]
+    } -result {room@muc.example.com groupchat {{1 user@test.example.com 1 {} {} {} {{}}}} 1}
+
+test webxdc-our-own-realtime-echo-is-not-told \
+    {a room's reflection of our realtime data says nothing to the host} \
+    {*}$wx_common -body {
+        wx_join_room
+        $::_client conn feed [j message -type groupchat -id g3 -from room@muc.example.com/me {
+            j thread -body $::APP
+            j no-store -ns urn:xmpp:hints
+            j data -ns $::NS_WX -body aGk=
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        }]
+        update
+        set ::wx_events
+    } -result {}
+
+test webxdc-the-wire-answers-updates-typed \
+    {updates as tacky::core::wire serialises them: serial and timestamp numbers, is_own a boolean, the payload a string} \
+    {*}$wx_common -body {
+        tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload {{"a":1}}
+        set u [tacky webxdc updates -acc $acc -jid juliet@capulet.lit -app_id $APP]
+        set j [::tacky::core::wire::jsonify convert webxdc/updates [list [dict replace [lindex $u 0] timestamp 1]] string]
+        list [string match {*"serial":1*} $j] [string match {*"is_own":true*} $j] \
+            [string match {*"payload":"{\\"a\\":1}"*} $j] [string match {*"timestamp":1*} $j]
+    } -result {1 1 1 1}

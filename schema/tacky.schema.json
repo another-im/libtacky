@@ -766,7 +766,7 @@
       }
     },
     "Invoice": {
-      "doc": "A XEP-0518 invoice held for the account (payment invoices, get_invoice). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A XEP-0518 invoice held for the account (payment invoices, get_invoice). Since 1.2.0 (reserved at 0.9.9-alpha6).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -917,7 +917,7 @@
         "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "When the row's time ends and it is deleted. Since 1.1.3, on a row of an MTProto secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: it starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Since 1.1.9, on a row sent or received under a XEP-0466 timer (module `ephemeral`): ours from when it was sent, a received one from when it was displayed (absent until then; the row comes again as `<Edited>` when its countdown starts). At its end, while the installation setting `preserve_history` is on (the default), the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and it keeps `ttl` and this field, by which a host words it as disappeared rather than retracted; while the setting is off it is deleted (`message <Expired>`). Under a timer another party set below 60 seconds our own rows' end is 60 seconds after the send (`ttl` the timer they went with). Absent otherwise."},
-        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
+        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), since 1.2.0 `payment-required` (a service refused it until paid, XEP-0518: a payment <InvoiceRequired> came with it and `payment pay` sends it again), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original (the name the sender gave, else its JID; since 1.1.5 a name alone, from a XEP-0172 <nick/> on an inner message with no from: a gateway network's hidden author or a channel's signature), and when -- in seconds, unlike every other stamp here."},
         "forward_chat": {"type": "jid", "doc": "On a forward of ours, the chat the original is kept in on this device, for a view to go back to it; absent on a forward received."},
         "forward_date": {"type": "int"},
@@ -1519,7 +1519,7 @@
       }
     },
     "PaymentOption": {
-      "doc": "One way to pay a XEP-0518 invoice (its <option/>). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "One way to pay a XEP-0518 invoice (its <option/>). Since 1.2.0 (reserved at 0.9.9-alpha6).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -1648,7 +1648,7 @@
       }
     },
     "Receipt": {
-      "doc": "A XEP-0518 payment receipt (payment <Receipt>). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A XEP-0518 payment receipt (payment <Receipt>). Since 1.2.0 (reserved at 0.9.9-alpha6).",
       "kind": "object",
       "fields": {
         "reference": {"type": "string", "required": true, "doc": "The payment network's reference, '' when none."},
@@ -2141,14 +2141,19 @@
       }
     },
     "WebxdcUpdate": {
-      "doc": "One state update of a XEP-0491 WebXDC app instance (reserved at 0.9.9-alpha6; module `webxdc`), as the webxdc_update table already keeps it.",
+      "doc": "One state update of a XEP-0491 WebXDC app instance (module `webxdc`, since 1.2.0), as the webxdc_update table keeps it.",
       "kind": "object",
       "open": true,
       "fields": {
-        "app_id": {"type": "string", "required": true, "doc": "The app instance: the id of the message that sent the .xdc."},
-        "payload": {"type": "string", "required": true, "doc": "The update's payload as the app wrote it: JSON text, handed to the app unparsed."},
-        "sender": {"type": "string", "required": true, "doc": "Who sent it: a bare JID in a 1:1 chat, room/nick in a room."},
-        "serial": {"type": "int", "required": true, "doc": "Its number within the instance, from 1 in arrival order (local, not the sender's)."}
+        "app_id": {"type": "string", "required": true, "doc": "The app instance: the <thread/> of the message that sent the .xdc."},
+        "document": {"type": "string", "required": true, "doc": "Since 1.2.0. The document's title, '' when none."},
+        "info": {"type": "string", "required": true, "doc": "Since 1.2.0. The update's info (its message's body), '' when none."},
+        "is_own": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether it is ours."},
+        "payload": {"type": "string", "required": true, "doc": "The update's payload as the app wrote it: JSON text, handed to the app unparsed; '' when it carried none."},
+        "sender": {"type": "string", "required": true, "doc": "Who sent it: a contact's bare JID in a 1:1 chat; in a room the sender's occupant id (XEP-0421), else room/nick; ours our bare JID."},
+        "serial": {"type": "int", "required": true, "doc": "Its number within the instance, from 1 in arrival order (local, not the sender's)."},
+        "summary": {"type": "string", "required": true, "doc": "Since 1.2.0. The summary, '' when none."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "Since 1.2.0. When it was filed: the message's stamp."}
       }
     },
     "XepSupport": {
@@ -6244,7 +6249,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "before": {"type": "timestamp_us", "required": false, "doc": "Rows older than this stamp."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "kind": {"type": "string", "required": true, "doc": "image, video, audio, file, link, or media for image or video."},
+            "kind": {"type": "string", "required": true, "doc": "image, video, audio, file, webxdc (since 1.2.0: XEP-0491 apps, which are files too), link, or media for image or video."},
             "limit": {"type": "int", "required": false, "doc": "The most rows."}
           },
           "reply": "list<Message>"
@@ -9197,47 +9202,44 @@
       }
     },
     "payment": {
-      "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses the stanza with an invoice; the user pays out of band through one of its options, and the stanza is retried carrying the proof. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: payment <method> (XEP-0518; reserved in the API at 0.9.9-alpha6)\", nothing is sent or held and no disco feature (urn:xmpp:payment:0, #invoice-request, #receipt) is advertised.",
+      "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0), as the payer, since 1.2.0 (reserved at 0.9.9-alpha6): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses a message, presence or IQ of ours with an invoice; it is held under its session and told as <InvoiceRequired> (a refused message's row fails with fail_reason `payment-required`); the user pays out of band through one of its options (Tacky never opens or parses a payment URI), and `pay` retries the refused stanza carrying the proof. Nothing is paid or retried unasked. We advertise urn:xmpp:payment:0. Missing: invoices are held in memory only (a restart forgets them), an IQ's retry is written again and its answer reaches no caller, and XEP-0158's payment field in a CAPTCHA form is not read.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/payment.tcl"],
       "methods": {
         "dismiss": {
           "kind": "request",
-          "doc": "Drop a held invoice unpaid; the stanza it refused is not retried.",
+          "doc": "Drop a held invoice unpaid (or a paid one still waiting); the stanza it refused is not retried.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment dismiss (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "get_invoice": {
           "kind": "request",
-          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are.",
+          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are, and `pay` on it puts the payment on the next stanza sent to the target. An entity that does not do it answers an error, passed on with its text.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The entity to ask (a room, a bot, the server)."},
-            "service": {"type": "string", "required": true, "doc": "What is to be paid for, as the entity names its services."},
+            "service": {"type": "string", "required": true, "doc": "What is to be paid for, from XEP-0518's registry: muc-entry, file-upload, message or registration."},
             "target": {"type": "jid", "required": false, "doc": "The resource the payment is for, when not the entity itself."}
           },
-          "reply": "Invoice",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment get_invoice (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "Invoice"
         },
         "invoices": {
           "kind": "request",
-          "doc": "The invoices held for the account, still unpaid: each refused stanza waiting for `pay` or `dismiss`, and each `get_invoice` answer.",
+          "doc": "The invoices held for the account, unpaid and not expired: each refused stanza waiting for `pay` or `dismiss`, and each `get_invoice` answer. Held in memory: a restart forgets them.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
-          "reply": "list<Invoice>",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment invoices (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "list<Invoice>"
         },
         "pay": {
           "kind": "request",
-          "doc": "Retry the stanza the invoice refused, carrying <payment session><proof type>...</proof></payment> once the user has paid through one of its options; the invoice is held until the service grants it (a <Receipt> may follow) or answers payment-pending (<PaymentPending>).",
+          "doc": "Retry the stanza the invoice refused, carrying <payment session><proof type>...</proof></payment>, once the user has paid through one of its options: a message row of ours goes again under its id (back to pending, as `message resend`), a room join is made again, anything else is written again as it went; for an invoice `get_invoice` answered, the next stanza to its target carries the payment. A retry answered payment-pending is <PaymentPending> and goes again by itself after its retry-after; one refused again is <InvoiceRequired> again with the reason; a <Receipt> ends it. An unknown session, or one past its expiry, is an error.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9245,15 +9247,13 @@
             "proof_type": {"type": "string", "required": false, "doc": "The proof's type, as the option paid through declared it (its proof attribute)."},
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: payment pay (XEP-0518; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         }
       },
       "events": {
         "InvoiceRequired": {
-          "doc": "A service refused one of the account's stanzas with <payment-required/> and an invoice; the stanza is held under the session for `pay`.",
+          "doc": "A service refused one of the account's stanzas with <payment-required/> and an invoice (or refused a paid retry again, with the reason); it is held under the session for `pay` or `dismiss`. Show its options: each URI as a link or a QR code (its qr when it has one) and as text.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "expires": {"type": "timestamp_s", "doc": "When the invoice lapses, 0 when it names no expiry."},
@@ -9264,31 +9264,26 @@
             "retry_after": {"type": "int", "doc": "Seconds the service asks us to wait before retrying, 0 when it names none."},
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
             "target": {"type": "jid", "required": true, "doc": "The JID the refused stanza went to."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "PaymentPending": {
-          "doc": "A paid stanza was answered payment-pending (an error of type wait): the payment is still settling, and the stanza is retried after retry_after.",
+          "doc": "A paid stanza was answered payment-pending (an error of type wait): the payment is still settling, and the stanza goes again by itself after retry_after seconds (5 at least).",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "retry_after": {"type": "int", "doc": "Seconds until the retry, 0 when the service names none."},
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "Receipt": {
-          "doc": "A service confirmed a payment (<receipt/>); the invoice is no longer held.",
+          "doc": "The service that issued a paid invoice sent its <receipt/>: the payment settled and the invoice is no longer held.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "reference": {"type": "string", "doc": "The payment network's reference for it, '' when none."},
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
             "settled": {"type": "timestamp_s", "doc": "When it settled, 0 when the receipt names no time."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         }
       }
     },
@@ -11237,87 +11232,83 @@
       }
     },
     "webxdc": {
-      "doc": "XEP-0491 WebXDC apps in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. Its storage is already there: the tables webxdc_update (an instance's state updates, numbered per instance in arrival order, with sender, payload, info, document and summary) and webxdc_instance (document, summary and max_serial, what a launcher shows), which `message clear_history` already clears with the chat. An app is a .xdc file share whose message id is the instance's app_id; its state updates are XEP-0491 messages naming it, handed to the host's sandbox in serial order.",
+      "doc": "XEP-0491 WebXDC apps in a chat, since 1.2.0 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6). An app is a .xdc file share whose message carries a <thread/>: that thread is the instance's app_id. A received app is an ordinary Message whose `media` names `webxdc` (beside `file`) and whose `thread` is the app_id. Its state updates are XEP-0491 messages of the thread (<x xmlns='urn:xmpp:webxdc:0'/>: document, summary, the XEP-0335 JSON payload, the info as the body), never chat rows: each is filed in the webxdc_update table, numbered per instance in arrival order, deduplicated on its message id and sender, and told as <Update>; `message clear_history` clears them with the chat. Realtime data (XEP-0491 section 8) is told live as <Realtime> and never stored. Missing: updates and realtime data go in the clear, in an OMEMO chat too; the host renders and sandboxes the app.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/webxdc.tcl"],
       "methods": {
         "send_app": {
           "kind": "request",
-          "doc": "Send a WebXDC app (.xdc) to a chat, starting an instance.",
+          "doc": "Send a WebXDC app (.xdc) to a chat, starting an instance: the file goes as `message send_file` sends one (its row, upload and events), its media type application/webxdc+zip, under a fresh <thread/>, the instance's app_id.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "path": {"type": "string", "required": true, "doc": "The .xdc file on disk."}
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or a room (its bare JID or room?join)."},
+            "path": {"type": "string", "required": true, "doc": "The .xdc file on disk; its name is the share's, and one not ending .xdc is refused."}
           },
           "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc send_app (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the instance's app_id: the widget message's <thread/> (XEP-0491 names an instance by its thread)."
+          "notes": "Answers the app_id (a UUID, the widget message's <thread/>) once the file's row is stored; the upload goes on as a file's does. Since 1.2.0 (reserved at 0.9.9-alpha6)."
         },
         "send_realtime": {
           "kind": "request",
-          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 §5): a headline message with no-store, never archived or stored.",
+          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 section 8): a headline message (a groupchat one in a room) of the instance's thread with <no-store/> and the data in base64, never archived or stored. Answers the message's id.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
-            "data": {"type": "base64", "required": true, "doc": "The bytes the app sends."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
+            "data": {"type": "base64", "required": true, "doc": "The bytes the app sends, at most 128 KiB."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or a room (its bare JID or room?join)."}
           },
-          "reply": "string",
-          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: webxdc send_realtime (XEP-0491; reserved in the API at 1.1.6)\" and sends nothing."
+          "reply": "string"
         },
         "send_update": {
           "kind": "request",
-          "doc": "Send a state update of an app instance to the chat.",
+          "doc": "Send a state update of an app instance to the chat: a message of the instance's thread carrying <x xmlns='urn:xmpp:webxdc:0'/> with the payload in XEP-0335 <json/>, the document and summary, and the info as its body. It is filed as ours at once (<Update>). Answers the message's id.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "app_id": {"type": "string", "required": true, "doc": "The instance (WebxdcUpdate.app_id)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "payload": {"type": "string", "required": true, "doc": "The update as the app wrote it: JSON text, passed on unparsed."}
+            "document": {"type": "string", "required": false, "doc": "Since 1.2.0. The document's title the launcher may show."},
+            "info": {"type": "string", "required": false, "doc": "Since 1.2.0. The update's info: words for the chat (the message's body)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or a room (its bare JID or room?join)."},
+            "payload": {"type": "string", "required": false, "doc": "The update's payload as the app wrote it: JSON text, passed on unparsed; '' for none. At most 128 KiB."},
+            "summary": {"type": "string", "required": false, "doc": "Since 1.2.0. The summary the launcher may show."}
           },
-          "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc send_update (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         },
         "updates": {
           "kind": "request",
-          "doc": "An app instance's state updates, in serial order.",
+          "doc": "An app instance's state updates, ours and the peers', in serial order.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat, as send_app takes it."},
             "since": {"type": "int", "required": false, "doc": "Only the updates after this serial; all of them when absent or 0."}
           },
-          "reply": "list<WebxdcUpdate>",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: webxdc updates (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "list<WebxdcUpdate>"
         }
       },
       "events": {
         "Realtime": {
-          "doc": "Realtime data of an app instance arrived from a peer online now; it is not stored.",
+          "doc": "Realtime data of an app instance arrived live from a peer online now; it is not stored, and neither an archived or offline copy nor our own is told.",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
             "data": {"type": "base64", "required": true, "doc": "The bytes."},
             "from": {"type": "string", "required": true, "doc": "Who sent it: a contact's bare JID, or a room occupant's occupant id (XEP-0421)."},
-            "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID."}
-          },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or room?join."}
+          }
         },
         "Update": {
-          "doc": "A state update of an app instance arrived (or ours was stored); fetch it with `webxdc updates`.",
+          "doc": "A state update of an app instance was filed: a peer's arrived (live, a carbon or the archive's copy) or ours was sent; fetch it with `webxdc updates -since`.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "app_id": {"type": "string", "doc": "The instance."},
-            "jid": {"type": "jid", "doc": "The chat's bare JID."},
-            "serial": {"type": "int", "doc": "The new update's serial."}
-          },
-          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
+            "app_id": {"type": "string", "required": true, "doc": "The instance."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID, or room?join."},
+            "serial": {"type": "int", "required": true, "doc": "The new update's serial."}
+          }
         }
       }
     }
