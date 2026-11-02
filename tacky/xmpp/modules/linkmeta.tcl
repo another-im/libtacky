@@ -27,7 +27,7 @@ if 0 {
     nothing; Tacky draws no thumbnails, so a larger picture is left out).
     An account with a proxy, Tor or I2P makes no previews (the public-only
     path cannot go through a proxy and nothing goes around it), nor does
-    an installation `offline`. A send never waits on a page more than
+    a disabled account. A send never waits on a page more than
     SEND_WAIT_MS: the row is stored at once, and its stanza goes once the
     preview is there or the wait is over, without one then. The previews
     made are kept CACHE_MS (CACHE_MAX of them), so the composer's `preview`
@@ -372,8 +372,10 @@ snit::type tacky_linkmeta {
     method Refusal {url} {
         if {[$self Mode] ne "always"} { return "link_previews is not always" }
         if {![regexp -nocase {^https://[^/?#\s]+} $url]} { return "a preview is made of an https link only" }
+        # A disabled account fetches nothing for its sends (its outbox goes
+        # at the next connect).
+        if {![catch {$client cget -enabled} on] && !$on} { return "account disabled" }
         set owner [$client cget -owner]
-        if {![catch {$owner offline} held] && $held eq "1"} { return offline }
         set acc [jid bare [$client cget -jid]]
         if {![catch {$owner account ProxyRoute $acc} route] && $route ne ""} {
             return "the account goes through a proxy"

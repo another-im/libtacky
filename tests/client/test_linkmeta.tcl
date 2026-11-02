@@ -291,16 +291,15 @@ test linkmeta-preview-refusals \
         list $a $b $c $d
     } -result {{linkmeta preview: link_previews is not always} {linkmeta preview: a preview is made of an https link only} {linkmeta preview: the page has nothing to show} {linkmeta preview: no route}}
 
-test linkmeta-offline-fetches-nothing \
-    {with the installation offline a preview is refused and a send fetches nothing} \
+test linkmeta-disabled-account-fetches-nothing \
+    {a disabled account's preview is refused and its send fetches nothing} \
     {*}$common -body {
         lm_setup always
-        tacky setting set -key offline -value 1
+        tacky account disable -acc $acc
         set e [wait_call_error tacky linkmeta preview -acc $acc -url https://ex.example/p]
         catch {tacky message send -acc $acc -chat bob@example.com -body "https://ex.example/p"}
-        tacky setting set -key offline -value 0
         list $e $::lm_fetched
-    } -result {{linkmeta preview: offline} {}}
+    } -result {{linkmeta preview: account disabled} {}}
 
 test linkmeta-the-real-path-dials-no-private-address \
     {through the transfer object's public-only path a link to this machine is refused before anything is dialled} \
