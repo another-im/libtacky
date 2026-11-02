@@ -48,20 +48,32 @@ proc ::tacky::prolog::types {{parent ::}} {
 }
 
 # One `namespace upvar NS a a b b ...` line cut to the pairs $rest names;
-# "" when it keeps none. A line of another shape is kept as it is.
+# "" when it keeps none. A line of another shape is kept as it is. Every
+# method of a type opens with the same lines, so each line is taken apart
+# once per trim (Lines) rather than once per method.
 proc ::tacky::prolog::Cut {line rest} {
-    if {[catch {llength $line} n] || $n < 3
-            || [lindex $line 0] ne "namespace" || [lindex $line 1] ne "upvar"} {
-        return $line
-    }
+    variable Lines
+    if {![info exists Lines($line)]} { set Lines($line) [Parse $line] }
+    set parsed $Lines($line)
+    if {![llength $parsed]} { return $line }
+    lassign $parsed head pairs
     set keep {}
-    foreach {other mine} [lrange $line 3 end] {
+    foreach {other mine} $pairs {
         if {[string first $mine $rest] >= 0} { lappend keep $other $mine }
     }
     if {![llength $keep]} { return "" }
-    # The namespace word as it was written: `$selfns` stays a reference.
-    set head [lindex [regexp -inline {^\s*namespace\s+upvar\s+(\S+)} $line] 1]
     return "namespace upvar $head [join [lmap w $keep {list $w}]]"
+}
+
+# A prolog line's namespace word as it was written (`$selfns` stays a
+# reference) and its {other mine ..} pairs; {} for a line of another shape.
+proc ::tacky::prolog::Parse {line} {
+    if {[catch {llength $line} n] || $n < 3
+            || [lindex $line 0] ne "namespace" || [lindex $line 1] ne "upvar"} {
+        return {}
+    }
+    set head [lindex [regexp -inline {^\s*namespace\s+upvar\s+(\S+)} $line] 1]
+    return [list $head [lrange $line 3 end]]
 }
 
 proc ::tacky::prolog::trim {{types ""}} {
@@ -97,5 +109,7 @@ proc ::tacky::prolog::trim {{types ""}} {
             incr cut
         }
     }
+    variable Lines
+    array unset Lines
     return $cut
 }
