@@ -3271,7 +3271,20 @@ snit::type tacky_matrix {
         }
         $self NoteSeen $k $rec [dict get $r index] [dict get $f id]
         set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] inplace]
-        if {$node eq ""} return
+        if {$node eq ""} {
+            # No message (a verification or call event): the placeholder
+            # says so rather than wait for a key that is here.
+            $self PlaceholderText $chat $evid "This was a Matrix event, not a message."
+            return
+        }
+        if {[llength [xsearch $node reactions -ns urn:xmpp:reactions:0]]} {
+            # A reaction: applied to its message as a live one is, the
+            # placeholder saying what it was (messagestore has no way yet
+            # to take a placeholder off the chat).
+            $self Later DeliverNode $node
+            $self PlaceholderText $chat $evid "This was a reaction, shown on its message."
+            return
+        }
         set body [xsearch $node body -get body]
         set replyId [xsearch $node reply -ns urn:xmpp:reply:0 -get @id]
         set replace [xsearch $node replace -ns urn:xmpp:message-correct:0 -get @id]

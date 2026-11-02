@@ -1230,3 +1230,22 @@ test matrix-a-failing-send-leaves-no-secret-in-its-trace \
         set all [join $::mxg::traces \n]
         lappend out [string match "*forced for the test*" $all] [string match "*secret text*" $all]
     } -result {1 1 0}
+
+test matrix-a-reaction-whose-key-comes-late-lands-on-its-message \
+    {W2-11: bob's m.reaction sent before its key is a placeholder; when the key comes the reaction is on his message, and the placeholder says it was a reaction instead of turning into an empty message} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "hello"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [::mxg::M jobj m.relates_to [::mxg::M jobj \
+            rel_type [::mxg::M jstr m.annotation] event_id [::mxg::M jstr $ev] key [::mxg::M jstr 👍]]] $g
+        ::mxg::pump
+        ::mxg::peer::outbound BOBPHONEAA $room
+        ::mxg::pump
+        list [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [lmap b [::mxg::bodies c $::mxg::BOBJID] { expr {$b eq "" ? "EMPTY" : $b} }]
+    } -result {👍 {hello {This was a reaction, shown on its message.}}}
