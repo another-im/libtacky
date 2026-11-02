@@ -1214,6 +1214,10 @@ snit::type tacky_omemo {
     variable Rooms {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
+    # Counts every member list asked, for all rooms and joins: a reply is
+    # taken only by the ask it answers (Rooms serial), not by a later join's
+    # whose entry starts afresh.
+    variable MemberSerial 0
     # While message.tcl files an archive page (its PageMemo): room JID ->
     # IsRoom's answer for PmRoom, once a page rather than once a result
     # (PmRoom asks for every 1:1 message from a full JID, a bookmark read
@@ -5402,7 +5406,7 @@ snit::type tacky_omemo {
         $self RoomEntry $room
         if {[dict get $Rooms $room list] eq "pending"} return
         dict set Rooms $room list pending
-        set serial [expr {[dict get $Rooms $room serial] + 1}]
+        set serial [incr MemberSerial]
         dict set Rooms $room serial $serial
         if {[catch {
             $client muc members -jid $room -withrefused 1 \

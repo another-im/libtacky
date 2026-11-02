@@ -29,6 +29,8 @@ namespace eval ::t {
     variable refuse 0
     # The room's service's identities (answerService), or silent.
     variable SERVICE {conference text}
+    # 1 leaves every list unanswered (answerAdmin).
+    variable hold 0
     variable answered
     array set answered {}
     # jid,dev -> omemo_test_peer of that device
@@ -58,7 +60,8 @@ proc ::t::up {} {
 
 # The room answering its owner, admin and member lists from MEMBERS.
 proc ::t::answerAdmin {} {
-    variable answered; variable MEMBERS; variable refuse; variable ROOM
+    variable answered; variable MEMBERS; variable refuse; variable ROOM; variable hold
+    if {$hold} { return 0 }
     set n 0
     foreach s [c conn get_written] {
         if {[dict get $s tag] ne "iq"} continue
@@ -297,6 +300,7 @@ set ::t::common [tacky_env \
         set ::t::MEMBERS {}
         set ::t::refuse 0
         set ::t::SERVICE {conference text}
+        set ::t::hold 0
         array unset ::t::answered *
     } -extra-cleanup {
         foreach k [array names ::t::H] { catch {$::t::H($k) destroy} }
@@ -329,6 +333,14 @@ proc ::t::say {text} {
     c message send -chat $ROOM?join -body $text
     settle
     lindex [sent] end
+}
+
+# Leaving and joining again, as the room says each time.
+proc ::t::leave {} {
+    variable ROOM; variable JFULL
+    c muc leave -jid $ROOM
+    c conn feed [presence juliet $JFULL owner occ-juliet 1 unavailable]
+    settle
 }
 
 # -- Eligibility --------------------------------------------------------------
@@ -621,6 +633,35 @@ test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a mem
         ::t::learnJuliet $::t::H($::t::MERC,21) $::t::P
         list [lindex [::t::readAs $::t::H($::t::MERC,21) $s] 0] [::t::events <MembersUnreachable>]
     } -result {{late keys} {}}
+
+# The member list queries written since the last clear.
+proc ::t::adminQueries {} {
+    set out {}
+    foreach s [c conn get_written] {
+        if {[xsearch $s query -ns http://jabber.org/protocol/muc#admin] ne ""} { lappend out $s }
+    }
+    return $out
+}
+
+test omemo-muc-members-stale-reply-ignored {a list answered for an earlier join does not land in the next} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::hold 1
+        c conn clear
+        ::t::join $::t::PRIVATE {}
+        set old [::t::adminQueries]
+        ::t::leave
+        ::t::join $::t::PRIVATE {}
+        foreach q $old {
+            c conn feed [j iq -type result -id [xsearch $q -get @id] -from $::t::ROOM {
+                j query -ns http://jabber.org/protocol/muc#admin {
+                    j item -affiliation member -jid $::t::MAL
+                }
+            }]
+        }
+        ::t::settle
+        list [llength $old] [dict get [c omemo room_status -jid $::t::ROOM] member_list] [::t::memberJids]
+    } -result {3 pending {}}
 
 test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show its affiliation lists is encrypted to the members it shows in it} \
     {*}$::t::common -body {
