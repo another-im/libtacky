@@ -2,7 +2,8 @@ package require sha1
 package require base64
 
 if 0 {
-    tacky_caps - XEP-0115 Entity Capabilities support.
+    tacky_caps - XEP-0115 Entity Capabilities support, and XEP-0390's
+    beside it since 1.2.0 (-caps2, the hashes tacky::caps2's).
 
     Generates the verification string and <c/> element for outgoing
     presence. Processes incoming presence <c/> elements, queries and
@@ -49,7 +50,13 @@ if 0 {
     Usage:
         Instantiated by Client, not directly.
         $client caps cNode          - get <c/> element dict for inclusion in presence
-        $client caps own            - {node ver hash identities features}
+        $client caps own            - {node ver hash hashes identities features}
+        $client caps c2Node         - the XEP-0390 <c xmlns='urn:xmpp:caps'/> for
+                                      presence, "" with caps 2.0 off
+        $client caps peerKey $stanza
+                                    - {node key} a presence names: its caps 2.0
+                                      hash as {urn:xmpp:caps ALGO.BASE64}, else
+                                      its XEP-0115 {node ver}
         $client caps addFeature VAR - advertise VAR (the disco module's
                                       `feature`, on the entity itself)
         $client caps discoFor $ver  - get cached identity + features for a ver hash
@@ -83,6 +90,12 @@ snit::type tacky_caps {
     # node attribute node#ver), rebuilt after the entity's answer changes.
     variable cachedQueryNode ""
     variable cachedVer ""
+    # XEP-0390: the Capability Hash Set of the same answer, {ALGO BASE64 ..},
+    # built with the ver; {} when caps 2.0 is off or cannot be hashed (a
+    # build without tacky::crypto).
+    variable cachedHashSet {}
+    # The urn:xmpp:caps#ALGO.BASE64 nodes registered as aliases for it.
+    variable Aliases2 {}
     # The node#ver alias registered on the disco module, "" for none.
     variable Alias ""
 
@@ -125,6 +138,20 @@ snit::type tacky_caps {
     option -max-queued -default 256
     option -query-timeout -default 20000
 
+    # XEP-0390 Entity Capabilities 2.0 beside XEP-0115 (since 1.2.0): our
+    # presence carries a <c xmlns='urn:xmpp:caps'/> with the hashes of
+    # -caps2-algos, urn:xmpp:caps is advertised, the hash nodes are
+    # answered, and a peer's caps 2.0 hash is read (before its XEP-0115
+    # ver) and verified before it is cached. Off: XEP-0115 alone.
+    option -caps2 -default 1 -readonly yes
+    option -caps2-algos -default {sha-256 sha3-256} -readonly yes
+
+    # The XEP-0300 functions a peer's caps 2.0 hash is taken in, the
+    # first a peer offers of these in this order (sha-1 never, §4.4).
+    typevariable Caps2Prefer {sha-256 sha3-256 sha-512 sha3-512 blake2b-256 blake2b-512}
+    # Whether tacky::crypto computes the caps 2.0 functions (once).
+    typevariable Caps2Can ""
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
@@ -148,6 +175,10 @@ snit::type tacky_caps {
                 urn:xmpp:chat-markers:0
                 urn:xmpp:reactions:0
             }]
+            if {[$self Caps2On]} {
+                lappend features urn:xmpp:caps
+                set features [lsort $features]
+            }
 
             # The server's own disco#info, asked once per fresh session, so
             # a settings screen can list what the account's server does and
@@ -164,6 +195,19 @@ snit::type tacky_caps {
     destructor {
         catch {$client bus unsubscribe $self}
         if {$Alias ne ""} { catch {$client disco unalias $Alias} }
+        foreach a $Aliases2 { catch {$client disco unalias $a} }
+    }
+
+    # Whether caps 2.0 is spoken: the option, and the hash functions there.
+    method Caps2On {} {
+        if {!$options(-caps2)} { return 0 }
+        if {$Caps2Can eq ""} {
+            set Caps2Can [expr {![catch {
+                package require tacky::crypto
+                ::tacky::crypto::digest sha-256 x
+            }]}]
+        }
+        return $Caps2Can
     }
 
     # The disco module is there (DISCO its own command: during its
@@ -187,10 +231,13 @@ snit::type tacky_caps {
         if {$node ne ""} return
         set cachedVer ""
         set cachedQueryNode ""
+        set cachedHashSet {}
         if {$Alias ne ""} {
             catch {$client disco unalias $Alias}
             set Alias ""
         }
+        foreach a $Aliases2 { catch {$client disco unalias $a} }
+        set Aliases2 {}
     }
 
     # -- the server's features (its own disco#info) -----------------------
@@ -256,6 +303,7 @@ snit::type tacky_caps {
     method own {} {
         $self BuildIfNeeded
         return [dict create node $options(-node) ver $cachedVer hash sha-1 \
+            hashes $cachedHashSet \
             identities [lmap id [xsearch $cachedQueryNode identity] {
                 dict create category [xsearch $id -get @category] \
                     type [xsearch $id -get @type] name [xsearch $id -get @name]
@@ -443,6 +491,34 @@ snit::type tacky_caps {
                     -ver $cachedVer]
     }
 
+    # XEP-0390 §5: the <c xmlns='urn:xmpp:caps'/> for our presence, beside
+    # cNode's; "" when caps 2.0 is off.
+    method c2Node {} {
+        $self BuildIfNeeded
+        if {![llength $cachedHashSet]} { return "" }
+        return [::tacky::caps2::element $cachedHashSet]
+    }
+
+    # What a peer's presence names for its capabilities, {node key}: its
+    # caps 2.0 hash when it carries one in a function we take, as node
+    # urn:xmpp:caps and key ALGO.BASE64 (so node#key is the Capability
+    # Hash Node to ask, §4.3), else its XEP-0115 node and ver; {"" ""} for
+    # neither. A sha-1 ver has no full stop, so the two keys never meet in
+    # the cache.
+    method peerKey {stanza} {
+        if {[$self Caps2On]} {
+            set set [::tacky::caps2::parse $stanza]
+            foreach algo $Caps2Prefer {
+                if {![dict exists $set $algo]} continue
+                set value [dict get $set $algo]
+                if {![regexp {^[A-Za-z0-9+/]{16,172}={0,2}$} $value]} continue
+                return [list urn:xmpp:caps $algo.$value]
+            }
+        }
+        set capsNs http://jabber.org/protocol/caps
+        list [xsearch $stanza c -ns $capsNs -get @node] [xsearch $stanza c -ns $capsNs -get @ver]
+    }
+
     # Cached identity and features for a verification hash, or {} if unknown.
     method discoFor {ver} {
         if {$ver eq ""} {
@@ -487,9 +563,23 @@ snit::type tacky_caps {
             $client disco alias $node
             set Alias $node
         }
+        set hashes {}
+        if {[$self Caps2On]} {
+            if {[catch {::tacky::caps2::hashset $query $options(-caps2-algos)} hashes]} {
+                jlog debug "caps: no caps 2.0 hash of our own answer: $hashes"
+                set hashes {}
+            }
+        }
+        set nodes2 [lmap {a v} $hashes { ::tacky::caps2::node $a $v }]
+        if {$nodes2 ne $Aliases2} {
+            foreach a $Aliases2 { catch {$client disco unalias $a} }
+            foreach a $nodes2 { $client disco alias $a }
+            set Aliases2 $nodes2
+        }
         dict set query attrs node $node
         set cachedQueryNode $query
         set cachedVer $ver
+        set cachedHashSet $hashes
         return $cachedQueryNode
     }
 
@@ -645,20 +735,18 @@ snit::type tacky_caps {
     }
 
     method OnPresence {stanza} {
-        set cNodes [xsearch $stanza c -ns http://jabber.org/protocol/caps]
-        if {[llength $cNodes] == 0} return
-
-        set cNode [lindex $cNodes 0]
-        set hash [xsearch $cNode -get @hash]
-        set node [xsearch $cNode -get @node]
-        set ver  [xsearch $cNode -get @ver]
         set from [xsearch $stanza -get @from]
+        lassign [$self peerKey $stanza] node ver
+        if {$node ne "urn:xmpp:caps"} {
+            set cNodes [xsearch $stanza c -ns http://jabber.org/protocol/caps]
+            if {[llength $cNodes] == 0} return
+            # Only a SHA-1 ver can be checked against the answer (the legacy
+            # form has no @hash); asking for any other would be asked again on
+            # every presence, the answer never matching.
+            if {[xsearch [lindex $cNodes 0] -get @hash] ne "sha-1"} return
+        }
 
         if {$ver eq "" || $from eq ""} return
-        # Only a SHA-1 ver can be checked against the answer (the legacy
-        # form has no @hash); asking for any other would be asked again on
-        # every presence, the answer never matching.
-        if {$hash ne "sha-1"} return
 
         # Nothing is cached until the first reply lands, so without this a
         # rosterful of contacts running one client asks each of them.
@@ -823,17 +911,30 @@ snit::type tacky_caps {
         set queryNode [lindex [xsearch $stanza query] 0]
         if {$queryNode eq ""} { return 0 }
 
-        set why [Malformed $queryNode]
-        if {$why ne ""} {
-            jlog debug "Caps answer from $from for $expectedVer has $why; not cached"
-            return 0
-        }
+        if {[string first . $expectedVer] > 0} {
+            # XEP-0390 §4.4: the answer hashes to the ALGO.BASE64 asked
+            # (caps2 input refuses what §4.1 1-3 refuse; its separators
+            # cannot occur in XML, so no delimiter check is needed).
+            set dot [string first . $expectedVer]
+            set algo [string range $expectedVer 0 $dot-1]
+            set value [string range $expectedVer $dot+1 end]
+            if {![::tacky::caps2::verify $queryNode $algo $value]} {
+                jlog debug "Caps 2.0 hash mismatch from $from for $expectedVer; not cached"
+                return 0
+            }
+        } else {
+            set why [Malformed $queryNode]
+            if {$why ne ""} {
+                jlog debug "Caps answer from $from for $expectedVer has $why; not cached"
+                return 0
+            }
 
-        # Validate: recompute hash and compare
-        set computedVer [HashDiscoQuery $queryNode]
-        if {$computedVer ne $expectedVer} {
-            jlog debug "Caps hash mismatch from $from: expected $expectedVer got $computedVer"
-            return 0
+            # Validate: recompute hash and compare
+            set computedVer [HashDiscoQuery $queryNode]
+            if {$computedVer ne $expectedVer} {
+                jlog debug "Caps hash mismatch from $from: expected $expectedVer got $computedVer"
+                return 0
+            }
         }
 
         # Extract and store

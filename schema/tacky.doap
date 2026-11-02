@@ -699,7 +699,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0390.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Entity Capabilities 2.0</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

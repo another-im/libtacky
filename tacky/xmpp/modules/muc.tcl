@@ -940,11 +940,16 @@ snit::type tacky_muc {
         set status [dict get $r status]
         set ext [dict get $r ext]
         set capsNode ""
-        if {[dict size $ext]} { catch {set capsNode [$client caps cNode]} }
+        set caps2Node ""
+        if {[dict size $ext]} {
+            catch {set capsNode [$client caps cNode]}
+            catch {set caps2Node [$client caps c2Node]}
+        }
         return [j presence -to $roomJid/$nick {
             if {$show ne ""} { j show -body $show }
             if {$status ne ""} { j status -body $status }
             if {$capsNode ne ""} { j #as-is $capsNode }
+            if {$caps2Node ne ""} { j #as-is $caps2Node }
             dict for {key nodes} $ext {
                 foreach node $nodes { j #as-is $node }
             }

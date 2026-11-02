@@ -1,5 +1,6 @@
 # The connection, discovery and trust skeletons of 1.1.6: XEP-0390 Entity
-# Capabilities 2.0 (tacky/xmpp/caps2.tcl), XEP-0509 Initial Authentication
+# Capabilities 2.0 (tacky/xmpp/caps2.tcl, spoken by the caps module since
+# 1.2.0), XEP-0509 Initial Authentication
 # Pipelining (tacky/xmpp/session/iap.tcl), XEP-0495 Happy Eyeballs
 # (tacky/xmpp/session/eyeballs.tcl), XEP-0401 account invitations
 # (tacky/xmpp/invite.tcl, `register invite` and `create_account`) and
@@ -82,23 +83,23 @@ foreach {module method wargs ref} $stubs {
 }
 
 test conn-stub-nothing-is-advertised \
-    {our caps carry none of the skeletons' namespaces: no caps 2.0, trust messages, ATM, invitations or IAP} \
+    {our caps carry none of the skeletons' namespaces: no caps 2.0 optimisations, trust messages, ATM, invitations or IAP (caps 2.0 itself is spoken since 1.2.0)} \
     {*}$stubs_env -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {^urn:xmpp:(caps|caps:optimize|caps:gratuitous|tm:1|atm:1|invite.*|iap:0)$} $v]} {
+            if {[regexp {^urn:xmpp:(caps:optimize|caps:gratuitous|tm:1|atm:1|invite.*|iap:0)$} $v]} {
                 set v
             } else continue
         }]
-        list [expr {[llength $vars] > 0}] $hits
-    } -result {1 {}}
+        list [expr {[llength $vars] > 0}] $hits [expr {"urn:xmpp:caps" in $vars}]
+    } -result {1 {} 1}
 
-test conn-stub-presence-carries-no-caps2 \
-    {the presence we send carries XEP-0115's <c/> only, never urn:xmpp:caps} \
+test conn-presence-carries-caps2-beside-xep-0115 \
+    {since 1.2.0 the presence we send carries XEP-0115's <c/> and XEP-0390's, sha-256 and sha3-256} \
     {*}$stubs_env -body {
         set c [$::_client caps cNode]
-        list [dict get $c ns] [::tacky::caps2::parse [j presence { j #as-is $c }]]
-    } -result {http://jabber.org/protocol/caps {}}
+        list [dict get $c ns] [dict keys [::tacky::caps2::parse [j presence { j #as-is [$::_client caps c2Node] }]]]
+    } -result {http://jabber.org/protocol/caps {sha-256 sha3-256}}
 
 # -- XEP-0390 ------------------------------------------------------------------
 

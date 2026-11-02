@@ -1507,12 +1507,13 @@
       }
     },
     "OwnCaps": {
-      "doc": "The XEP-0115 entity capabilities this client advertises in its presence.",
+      "doc": "The XEP-0115 entity capabilities this client advertises in its presence, with the XEP-0390 hashes beside them (since 1.2.0).",
       "kind": "object",
       "open": false,
       "fields": {
         "features": {"type": "list<string>", "required": true, "doc": "Our disco#info features, sorted."},
         "hash": {"type": "string", "required": true, "doc": "The hash function, `sha-1`."},
+        "hashes": {"type": "map<string>", "doc": "XEP-0390 Entity Capabilities 2.0: our Capability Hash Set, XEP-0300 function name to base64 hash (sha-256 and sha3-256), sent beside the XEP-0115 ver; empty when caps 2.0 is off or the build cannot hash it. Since 1.2.0."},
         "identities": {"type": "list<ServerIdentity>", "required": true, "doc": "Our disco#info identities."},
         "node": {"type": "string", "required": true, "doc": "The caps node."},
         "ver": {"type": "string", "required": true, "doc": "The verification string."}
