@@ -83,12 +83,14 @@ Rust
   with Debian's emscripten, is installed by name for the fuzz targets. The
   wasm crates link there with -C panic=abort, as in the app's web image
   since 2026-11-02.
-- The crates' `rust-version` is 1.88 (it was 1.85, for that 1.85.1 worker
-  toolchain), the floor the tests already needed (time and rcgen). With it
+- The crates' `rust-version` is 1.91 (it was 1.85, for that 1.85.1 worker
+  toolchain): one floor for libtacky and the app, which declares 1.91 too,
+  above the 1.88 the tests already needed (time and rcgen). With it
   tacky-core's lock moves from icu 2.1 to icu 2.4 (icu_collections,
   _locale_core, _normalizer and _properties with their data, _provider) and
-  idna_adapter 1.2.1 to 1.2.2, which need 1.86 to 1.88; the other nine
-  locks do not move.
+  idna_adapter 1.2.1 to 1.2.2, which need 1.86 to 1.88; nothing else moves
+  between 1.88 and 1.91, and the other nine locks do not move. vodozemac
+  0.11 (1.89) is now within the floor but stays at 0.10, an API change.
 - Every lock file (the five crates' and their fuzz packages', ten) is
   `cargo update`d within semver and that floor, on 1.1.20's: aws-lc-rs
   1.19.0 with aws-lc-sys 0.47.0, tokio 1.54.1, hickory-resolver 0.24.4,

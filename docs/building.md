@@ -16,7 +16,8 @@ Rust: the image pins Rust 1.99.1 (rustup, `docker/linux.Dockerfile` and
 `docker/windows.Dockerfile`) for everything, the wasm build included, which
 links against emsdk's emscripten 6.0.13 (pinned by tag and commit in
 `docker/linux.Dockerfile`). The crates are edition 2024 and claim
-`rust-version = "1.88"`, which the libraries and their tests build on.
+`rust-version = "1.91"`, which the libraries and their tests build on
+(the same floor anotherim-js declares).
 Debian's own emscripten (3.1.69) links only a Rust up to 1.85.1 for the
 wasm build, so a host that builds the wasm floor wants emsdk.
 

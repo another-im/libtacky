@@ -10,7 +10,7 @@
 #   rustc, cargo         Rust 1.99.1 from rustup (pinned below) with
 #                        llvm-tools and the wasm32-unknown-emscripten std,
 #                        one toolchain for the native tree and the wasm
-#                        floor; the crates claim 1.88 (rust-version)
+#                        floor; the crates claim 1.91 (rust-version)
 #   tcl9.0, tcl9.0-dev   the interpreter the suites and _build/ext/ run on
 #   tdom, tcllib         tests/client/xmlpeer.tcl plays the server with tdom
 #   tk9.0, xvfb, xauth   the Tk half of rtc-mv's viewer and the Tk client's
@@ -69,7 +69,7 @@ ENV PATH=/usr/lib/ccache:$PATH
 # panic=abort there (tried 2026-10-28). emsdk's emscripten (below) links
 # 1.99.1's with -C panic=abort, as anotherim-js's web image does since
 # 2026-11-02, which is what let the crates' rust-version leave 1.85 for
-# 1.88. ANOTHER_IM_WASM_CARGO / ANOTHER_IM_WASM_RUSTC (the names
+# 1.91, the floor anotherim-js declares too. ANOTHER_IM_WASM_CARGO / ANOTHER_IM_WASM_RUSTC (the names
 # platforms/wasm.mk and docker/in-image.sh read) name that toolchain by path.
 ARG RUST_VERSION=1.99.1
 ENV RUSTUP_HOME=/opt/rust/rustup

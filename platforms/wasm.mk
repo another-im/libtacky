@@ -59,7 +59,7 @@
 # Needs emcc (emsdk's 6.0.13 is what the build images carry since 1.2.0;
 # Debian's 3.1.69 before), node for nothing, and a Rust with the
 # wasm32-unknown-emscripten std (1.99.1 in the images, the crates' floor
-# 1.88; with Debian's 3.1.69 only up to 1.85.1, whose std still links
+# 1.91; with Debian's 3.1.69 only up to 1.85.1, whose std still links
 # against its binaryen 120): WASM_CARGO / WASM_RUSTC, or
 # ANOTHER_IM_WASM_CARGO / ANOTHER_IM_WASM_RUSTC in the environment, which is
 # how the build images name theirs (a distribution rustc has no such std).
