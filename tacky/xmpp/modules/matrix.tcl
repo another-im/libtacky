@@ -188,6 +188,11 @@ snit::type tacky_matrix {
     variable GwCalls
     # The `after` ids still to run (Later), cancelled with the module.
     variable Afters {}
+    # token -> a value a callback needs that holds a secret (a room key,
+    # a message's job, a file's key): callbacks carry the token, as their
+    # arguments are written into a trace whole (Hold, Take, Via).
+    variable Held {}
+    variable HeldSeq 0
 
     constructor args {
         $self configurelist $args
@@ -270,6 +275,23 @@ snit::type tacky_matrix {
         set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
         lappend Afters [after idle [list {*}[mymethod {*}$args]]]
     }
+
+    # VALUE kept for a callback: the token it goes by.
+    method Hold {value} {
+        set tok h[incr HeldSeq]
+        dict set Held $tok $value
+        return $tok
+    }
+    # The value under TOK, let go.
+    method Take {tok} {
+        set v [dict getdef $Held $tok ""]
+        dict unset Held $tok
+        return $v
+    }
+    # Callbacks by token: METHOD called with the held value in place of
+    # TOK (after CHAT for Via).
+    method Via {method chat tok args} { $self $method $chat [$self Take $tok] {*}$args }
+    method ViaFirst {method tok args} { $self $method [$self Take $tok] {*}$args }
 
     method Get {key {default ""}} { dict getdef $St $key $default }
     method Has {key} { dict exists $St $key }
@@ -1156,10 +1178,12 @@ snit::type tacky_matrix {
     # TYPE CONTENT to every device in DEVS ({mxid dev ...}) Olm-encrypted;
     # sessions made first. CMD hears the devices it could not reach.
     method SendOlm {devs etype content cmd} {
-        $self EnsureOlm $devs [mymethod OnSendOlmReady $devs $etype $content $cmd]
+        $self EnsureOlm $devs [mymethod OnSendOlmReady $devs $etype [$self Hold $content] $cmd]
     }
 
-    method OnSendOlmReady {devs etype content cmd missing} {
+    # TOK holds the content (Hold).
+    method OnSendOlmReady {devs etype tok cmd missing} {
+        set content [$self Take $tok]
         set skip [dict create]
         foreach {m d} $missing { dict set skip $m/$d 1 }
         set msgs {}
@@ -1397,7 +1421,7 @@ snit::type tacky_matrix {
         dict set Unwedged $curve $now
         set devs [list $mxid $dev]
         $self Claim $devs [mymethod OnEnsureClaimed $devs \
-            [mymethod OnSendOlmReady $devs m.dummy [::tacky::xmpp::matrix::jobj] ""]]
+            [mymethod OnSendOlmReady $devs m.dummy [$self Hold [::tacky::xmpp::matrix::jobj]] ""]]
     }
     # curve key -> when Unwedge last made a session with it
     variable Unwedged {}
@@ -2113,8 +2137,9 @@ snit::type tacky_matrix {
             dict set job thumb [dict create tmp $ttmp file $tObj mime $tMime \
                 w [dict getdef $att thumb_width 0] h [dict getdef $att thumb_height 0] \
                 size [string length $tBytes]]
+            set tok [$self Hold $job]
             $client file upload -id ${ts}t -path $ttmp -encrypt 0 \
-                -command [mymethod OnThumbUp $chat $job] -onerror [mymethod OnThumbUp $chat $job ""]
+                -command [mymethod Via OnThumbUp $chat $tok] -onerror [mymethod Via OnThumbUp $chat $tok ""]
             return
         }
         $self UploadMain $chat $job
@@ -2134,8 +2159,9 @@ snit::type tacky_matrix {
     }
 
     method UploadMain {chat job} {
+        set tok [$self Hold $job]
         $client file upload -id [dict get $job ts] -path [dict get $job tmp] -encrypt 0 \
-            -command [mymethod OnFileUp $chat $job] -onerror [mymethod OnFileUpError $chat $job]
+            -command [mymethod Via OnFileUp $chat $tok] -onerror [mymethod Via OnFileUpError $chat $tok]
     }
 
     method OnFileUpError {chat job why} {
@@ -2165,7 +2191,7 @@ snit::type tacky_matrix {
         lassign [lindex $asks 0] which url
         $self Iq get [$self A gw] [j media-id -ns $::tacky::xmpp::client::matrix::NS -url $url \
             -mime application/octet-stream] \
-            [mymethod OnMediaId $chat $job [lrange $asks 1 end] $got $which]
+            [mymethod Via OnMediaId $chat [$self Hold $job] [lrange $asks 1 end] $got $which]
     }
 
     method OnMediaId {chat job asks got which verdict answer} {
@@ -2276,7 +2302,7 @@ snit::type tacky_matrix {
             return
         }
         $self Iq get [$self A gw] [j media-fetch -ns $::tacky::xmpp::client::matrix::NS \
-            -mxc [dict get $p mxc]] [mymethod OnMediaFetched $p $cmd]
+            -mxc [dict get $p mxc]] [mymethod ViaFirst OnMediaFetched [$self Hold $p] $cmd]
     }
 
     method OnMediaFetched {p cmd verdict answer} {
@@ -2381,7 +2407,7 @@ snit::type tacky_matrix {
             $self PlanRoom $chat $job ok $room
             return
         }
-        $self RoomInfo $chat [mymethod PlanRoom $chat $job]
+        $self RoomInfo $chat [mymethod Via PlanRoom $chat [$self Hold $job]]
     }
 
     variable Fresh {}
@@ -2394,7 +2420,7 @@ snit::type tacky_matrix {
                     return
                 }
                 # A new DM: created encrypted.
-                $self SetEncryption $chat [mymethod PlanCreated $chat $job]
+                $self SetEncryption $chat [mymethod Via PlanCreated $chat [$self Hold $job]]
                 return
             }
             error {
@@ -2500,7 +2526,7 @@ snit::type tacky_matrix {
             }
         }
         if {[llength $stale]} {
-            $self Query $stale [mymethod PlanSession $chat $job $room]
+            $self Query $stale [mymethod Via PlanSession $chat [$self Hold $job] $room]
             return
         }
         $self PlanSession $chat $job $room 1
@@ -2584,7 +2610,7 @@ snit::type tacky_matrix {
             $self PlanEncrypt $chat $job $room {}
             return
         }
-        $self SendOlm $targets m.room_key $content [mymethod PlanShared $chat $job $room $targets]
+        $self SendOlm $targets m.room_key $content [mymethod Via PlanShared $chat [$self Hold $job] $room $targets]
     }
 
     method PlanShared {chat job room targets unreached} {

@@ -1204,3 +1204,29 @@ test matrix-a-room-key-sent-again-by-another-device-keeps-its-sender \
         ::tacky::olm account free $acc
         list [::mxg::bodies c $::mxg::BOBJID] [dict get [c matrix Get megolm_in/$room/$sid] mxid]
     } -result {{one two} @bob:matrix.org}
+
+test matrix-a-failing-send-leaves-no-secret-in-its-trace \
+    {W2-10: an error while the send is planned (in the keys-query answer's callback, our outbound session not made) gives a trace without the message's text: callbacks carry tokens, not the values} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        rename ::tacky::olm ::mxg::olmReal
+        proc ::tacky::olm {args} {
+            if {[lrange $args 0 1] eq {group new}} { error "forced for the test" }
+            tailcall ::mxg::olmReal {*}$args
+        }
+        set ::mxg::traces {}
+        set bg [interp bgerror {}]
+        interp bgerror {} {apply {{m o} { lappend ::mxg::traces [dict get $o -errorinfo] }}}
+        try {
+            c message send -chat $::mxg::BOBJID -body "a secret text"
+            if {[catch {::mxg::pump} e o]} { lappend ::mxg::traces [dict get $o -errorinfo] }
+            update
+        } finally {
+            rename ::tacky::olm {}
+            rename ::mxg::olmReal ::tacky::olm
+            interp bgerror {} $bg
+        }
+        set out [list [expr {[llength $::mxg::traces] > 0}]]
+        set all [join $::mxg::traces \n]
+        lappend out [string match "*forced for the test*" $all] [string match "*secret text*" $all]
+    } -result {1 1 0}
