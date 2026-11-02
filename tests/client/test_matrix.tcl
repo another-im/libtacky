@@ -1271,3 +1271,27 @@ test matrix-a-forwarded-key-names-a-sender-only-by-both-its-keys \
         }
         set out
     } -result {{} @bob:matrix.org}
+
+test matrix-ended-verifications-are-let-go-and-a-rebind-is-drawn-once \
+    {W2-14 and W2-15: a verification over and past its time leaves the module's table; a gateway answering bound-elsewhere to every device id gets one new id a connection, not an endless round} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA
+        set sas [lsearch -inline [c matrix info vars] *::Sas]
+        set out [list [dict size [set $sas]]]
+        set now [expr {[clock milliseconds] + 700000}]
+        c matrix Tick $now
+        lappend out [dict size [set $sas]]
+        rename ::mxg::gw::device ::mxg::gw::deviceReal
+        proc ::mxg::gw::device {cl s q to} { ::mxg::refuse $cl $s conflict bound-elsewhere }
+        try {
+            set n [llength [::mxg::sent c device]]
+            c matrix NewDevice mx.example ""
+            c matrix Register mx.example
+            ::mxg::pump
+            lappend out [expr {[llength [::mxg::sent c device]] - $n}]
+        } finally {
+            rename ::mxg::gw::device {}
+            rename ::mxg::gw::deviceReal ::mxg::gw::device
+        }
+    } -result {1 0 2}

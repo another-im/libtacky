@@ -171,6 +171,8 @@ snit::type tacky_matrix {
     # <resume/> is out
     variable Resumed 0
     variable Registering 0
+    # The new device ids drawn this connection on a bound-elsewhere.
+    variable Rebound 0
     variable Resuming 0
     # 1 once the secrets list was read this connection
     variable SecretsRead 0
@@ -394,6 +396,7 @@ snit::type tacky_matrix {
 
     method OnReady {args} {
         set Live 1
+        set Rebound 0
         set Resumed 0
         set Registering 0
         set Resuming 0
@@ -607,10 +610,15 @@ snit::type tacky_matrix {
     method Tick {{now ""}} {
         set TickTimer ""
         if {$now eq ""} { set now [clock milliseconds] }
-        # SAS timeouts.
+        # SAS timeouts; one over and past its time is let go (any peer may
+        # start one, so they must not pile up).
         dict for {txn s} $Sas {
             set r [::tacky::xmpp::matrix::sas tick [dict get $s s] $now]
             $self SasStep $txn $r
+            set st [dict get $Sas $txn s]
+            if {[dict get $st stage] in {done cancelled} && $now >= [dict get $st deadline]} {
+                dict unset Sas $txn
+            }
         }
         # The previous fallback key forgotten after a day.
         set at [$self A fb_prev_at 0]
@@ -708,8 +716,10 @@ snit::type tacky_matrix {
         if {$dev ne [$self A device_id]} return
         if {$verdict ne "ok"} {
             lassign $answer cond app
-            if {$cond eq "conflict" && $app eq "bound-elsewhere"} {
-                # The id is another live resource's: a new one, once.
+            if {$cond eq "conflict" && $app eq "bound-elsewhere" && [incr Rebound] <= 1} {
+                # The id is another live resource's: a new one, once a
+                # connection (a gateway that says so to every id must not
+                # keep us drawing).
                 jlog inform "matrix: device id $dev is bound elsewhere; a new one is drawn"
                 $self NewDevice $gw ""
                 $self Register $gw
