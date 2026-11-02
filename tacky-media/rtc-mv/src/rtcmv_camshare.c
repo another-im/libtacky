@@ -16,7 +16,14 @@
  * thread) and close; the capture thread never takes it. Each hub's
  * frame_lock guards its share list and started flags against the capture
  * thread, so a share stopped is out of the fan-out when stop returns, as a
- * camera of its own was once its thread was joined. */
+ * camera of its own was once its thread was joined. The capture thread
+ * marks the hub failed and tells the shares under frame_lock, and a share
+ * joins the list, and sets its lost callback, under frame_lock too: a share
+ * is in the list before the failure, and told, or sees `failed` and goes
+ * to a capture of its own; a callback set after the failure is told at
+ * once (each share is told once). A failed hub's real camera closes with
+ * the first of its shares closed, so the device (its buffers, the
+ * streaming owner) is free for the next open of it, a sender's reopen. */
 
 #include "rtcmv_internal.h"
 
@@ -31,15 +38,17 @@ typedef struct CamShare {
     RtcmvCam         base;       /* first: a share is an RtcmvCam */
     CamHub          *hub;
     int              started;    /* under hub->frame_lock */
+    int              told;       /* its lost callback ran; under frame_lock */
     struct CamShare *next;
 } CamShare;
 
 struct CamHub {
     char            id[256];
     int             w, h, fps;   /* as asked: the key */
-    RtcmvCam       *cam;
+    RtcmvCam       *cam;         /* NULL once a failed one is closed; g_lock */
     int             running;     /* under g_lock */
-    atomic_int      failed;
+    atomic_int      failed;      /* stored under frame_lock */
+    char            why[128];    /* why it failed; under frame_lock */
     pthread_mutex_t frame_lock;
     CamShare       *shares;
     CamHub         *next;
@@ -63,9 +72,29 @@ static void hub_frame(const uint8_t *y, const uint8_t *u, const uint8_t *v,
 static void hub_lost(void *ud, const char *why)
 {
     CamHub *hub = ud;
-    atomic_store(&hub->failed, 1);
     pthread_mutex_lock(&hub->frame_lock);
-    for (CamShare *s = hub->shares; s; s = s->next) rtcmv_cam_fail(&s->base, why);
+    snprintf(hub->why, sizeof(hub->why), "%s", why ? why : "capture thread quit");
+    atomic_store(&hub->failed, 1);
+    for (CamShare *s = hub->shares; s; s = s->next) {
+        s->told = s->base.lost != NULL;
+        rtcmv_cam_fail(&s->base, hub->why);
+    }
+    pthread_mutex_unlock(&hub->frame_lock);
+}
+
+/* rtcmv_cam_on_lost on a share, from its owner's thread: under frame_lock,
+ * against hub_lost; a share failed before it had a callback is told now. */
+static void share_on_lost(RtcmvCam *base, void (*fn)(void *, const char *), void *ud)
+{
+    CamShare *s = (CamShare *)base;
+    CamHub *hub = s->hub;
+    pthread_mutex_lock(&hub->frame_lock);
+    base->lost = fn;
+    base->lost_ud = ud;
+    if (fn && atomic_load(&base->failed) && !s->told) {
+        s->told = 1;
+        fn(ud, hub->why);
+    }
     pthread_mutex_unlock(&hub->frame_lock);
 }
 
@@ -122,7 +151,15 @@ static void share_close(RtcmvCam *base)
     for (CamShare **p = &hub->shares; *p; p = &(*p)->next)
         if (*p == s) { *p = s->next; break; }
     const int last = hub->shares == NULL;
+    const int failed = atomic_load(&hub->failed);
     pthread_mutex_unlock(&hub->frame_lock);
+    if (failed && hub->cam) {
+        /* Its capture thread has quit: the device goes now, not with the
+         * last share, so a reopen of it is not refused (EBUSY). */
+        rtcmv_cam_close(hub->cam);
+        hub->cam = NULL;
+        hub->running = 0;
+    }
     if (last) {
         for (CamHub **p = &g_hubs; *p; p = &(*p)->next)
             if (*p == hub) { *p = hub->next; break; }
@@ -143,7 +180,9 @@ RtcmvCam *rtcmv_cam_share_open(const char *device_id, int w, int h, int fps,
     CamShare *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     pthread_mutex_lock(&g_lock);
-    CamHub *hub = g_hubs;
+    CamHub *hub;
+again:
+    hub = g_hubs;
     while (hub && (atomic_load(&hub->failed) || strcmp(hub->id, id) != 0 ||
                    hub->w != w || hub->h != h || hub->fps != fps))
         hub = hub->next;
@@ -168,10 +207,18 @@ RtcmvCam *rtcmv_cam_share_open(const char *device_id, int w, int h, int fps,
     s->base.close_fn = share_close;
     s->base.start_fn = share_start;
     s->base.stop_fn  = share_stop;
+    s->base.on_lost_fn = share_on_lost;
     s->base.w = hub->cam->w; s->base.h = hub->cam->h; s->base.fps = hub->cam->fps;
     s->base.cb = cb; s->base.ud = ud;
     s->hub = hub;
     pthread_mutex_lock(&hub->frame_lock);
+    if (atomic_load(&hub->failed)) {
+        /* It failed since it was picked: its shares are told already, this
+         * one would not be. Another, or one of its own (a hub failed is
+         * passed over, so this ends). */
+        pthread_mutex_unlock(&hub->frame_lock);
+        goto again;
+    }
     s->next = hub->shares;
     hub->shares = s;
     pthread_mutex_unlock(&hub->frame_lock);
