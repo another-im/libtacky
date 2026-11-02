@@ -155,8 +155,14 @@ On the device:
   `session_id` in its room, the plaintext's `room_id` checked against the
   room, and its sender is the device whose Olm session brought the room key
   (the trusted-session rule; the event's `sender_key` and `device_id` are
-  not trusted). A sender the gateway names otherwise is refused, and a
-  Megolm index seen under another event id is a replay and dropped. The row
+  not trusted). A sender the gateway names otherwise is refused, as is a
+  stanza whose author (the DM's peer as its JID names it, the room
+  occupant's nick, our own carbon) is not that user, an event without an id
+  that is not our own carbon, and a room's event in another chat; a
+  Megolm index seen under another event id is a replay and dropped. An
+  event decrypted late (below) goes through the same checks, its edit
+  through message.tcl's correction rules. A direct room key for a session
+  another device sent directly is refused. The row
   is `Message.encryption` `matrix`, `sender_fp` the sending device's
   Ed25519 key. Replies are read as XEP-0461, `m.replace` as an XEP-0308
   correction (the store keeps the prior form), other msgtypes as text
@@ -197,7 +203,9 @@ To-device Olm messages are opened with the session of their `sender_key`
 inbound session (the Olm account and the session written in one
 transaction); the plaintext's `sender`, `recipient`, `keys.ed25519` and
 `recipient_keys.ed25519` are checked, and a message that opens nowhere
-makes a new session announced with `m.dummy`. A key request is answered
+makes a new session announced with `m.dummy` (at most once an hour a
+device; the sessions held stay). A pre-key message whose session is held
+already is a replay and dropped. A key request is answered
 with the key exported at its first index only to an own device the user
 verified, and withheld `m.unauthorised` to any other.
 
@@ -213,7 +221,9 @@ of every member that has not had it -- our own other devices included --
 claiming one-time keys for devices we have no session with; a blocked
 device gets `m.room_key.withheld` `m.blacklisted`, one without keys
 `m.no_olm`. Then the Megolm `<event/>`; the row is sent on `<sent/>`. An
-unencrypted room keeps the gateway's plain mapping; a new DM is created
+unencrypted room keeps the gateway's plain mapping, but a chat the device
+ever knew encrypted never goes plain on the gateway's word (the send
+fails); a new DM is created
 encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
 
 ## Verification and cross-signing
@@ -300,7 +310,8 @@ the Matrix VoIP module's room events (spec v1.19 "Voice over IP":
 signalling in place of XEP-0353 and the Jingle iqs. Each event is a room
 event of the DM, sent and received as any other: inside Megolm when the DM
 is encrypted (the plaintext `{type: m.call.…, content, room_id}`), the
-plain `<event type='m.call.…'>JSON</event>` otherwise, both ways; the
+plain `<event type='m.call.…'>JSON</event>` otherwise, both ways (a
+plain call event in a chat known encrypted is ignored); the
 gateway stores nothing of a call and translates nothing. Both ends are
 WebRTC, so the media runs between the two clients over the relays each
 brought (ours from the XMPP server's XEP-0215 services, the Matrix peer's
