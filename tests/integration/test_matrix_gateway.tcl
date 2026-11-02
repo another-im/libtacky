@@ -363,8 +363,9 @@ namespace eval ::test::mx_int {
                     -sender $::test::mx_int::BOB -message_id m[dict get $G seq] -body [M jtext $olmc]
             }] -command [list apply {{args} { lappend ::test::mx_int::IqAnswers $args }}]
         }
-        set evid [bobEvent m.room.message [M jobj msgtype [M jstr m.text] body [M jstr $text]]]
-        dict set G bobEvents $text $evid
+        set evid [bobEvent $type $content]
+        if {$key ne ""} { dict set G bobEvents $key $evid }
+        return $evid
     }
 
     # Bob's Megolm event of TYPE and CONTENT to romeo (his session shared
@@ -382,7 +383,6 @@ namespace eval ::test::mx_int {
         set ev [M megolm_event [dict get $me curve25519] BOBDEVICEX [::tacky::olm group id $g] $ct]
         dict incr G evseq
         set evid "\$b[dict get $G evseq]"
-        if {$key ne ""} { dict set G bobEvents $key $evid }
         tacky::xmpp::component send $C [j message -type chat -to $::test::mx_int::ROMEO -from [bobJid] -id x$evid {
             j body -body "Encrypted message (Matrix)"
             j encryption -ns urn:xmpp:eme:0 -namespace $NS -name Matrix
@@ -604,11 +604,12 @@ namespace eval ::test::mx_int {
             set out [list [dict get $row encryption] [dict getdef $att name ""] [dict getdef $att size ""] \
                 [dict getdef $att mime ""] [regexp {^mxc://matrix.org/bobfile[0-9]+#[0-9a-f]{160}$} [dict getdef $att url ""]]]
             set ::test::mx_int::landed ""
+            # Kept sealed at rest by default: the bytes through `file read`.
             $acc file download -url [dict get $att url] \
-                -command {set ::test::mx_int::landed} -onerror {set ::test::mx_int::landed}
+                -command {apply {{args} { set ::test::mx_int::landed ok }}} -onerror {set ::test::mx_int::landed}
             until { expr {$::test::mx_int::landed ne ""} } 1
-            set fh [open $::test::mx_int::landed rb]; set back [read $fh]; close $fh
-            lappend out [expr {$back eq $bytes}] [llength $::test::mx_int::Fetched]
+            set back [$acc file read -url [dict get $att url]]
+            lappend out $::test::mx_int::landed [expr {$back eq $bytes}] [llength $::test::mx_int::Fetched]
             # A second file, its stored ciphertext changed.
             bobSendsFile doc.pdf [string repeat "pdf " 100] application/pdf
             until { llength [rows $acc [bobJid]] } [expr {$n + 2}]
@@ -618,10 +619,10 @@ namespace eval ::test::mx_int {
             dict set G blobs $url [string replace $b 10 10 [expr {[string index $b 10] eq "a" ? "b" : "a"}]]
             set ::test::mx_int::landed ""
             $acc file download -url [dict get $att2 url] \
-                -command {set ::test::mx_int::landed} -onerror {set ::test::mx_int::landed}
+                -command {apply {{args} { set ::test::mx_int::landed ok }}} -onerror {set ::test::mx_int::landed}
             until { expr {$::test::mx_int::landed ne ""} } 1
             lappend out $::test::mx_int::landed
-        } -result {matrix letter.txt 4200 text/plain 1 1 1 {decrypt: the file's SHA-256 does not match}}
+        } -result {matrix letter.txt 4200 text/plain 1 ok 1 1 {decrypt: the file's SHA-256 does not match}}
 
     # ---- Matrix 1:1 calls (design §10.2) -------------------------------------
     #

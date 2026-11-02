@@ -413,12 +413,16 @@ snit::type tacky_matrix {
         if {$TickTimer ne ""} { after cancel $TickTimer; set TickTimer "" }
     }
 
+    # The roster's transports we are registered with (subscription to or
+    # both, as schedule.tcl's Registered): a domain only at `from`, or none,
+    # vouches for nobody and is not asked anything.
     method Transports {} {
         set out {}
         if {[catch {$client roster get} items]} { return {} }
         foreach it $items {
             set j [dict getdef $it jid ""]
             if {$j eq "" || [string first @ $j] >= 0 || [string first / $j] >= 0} continue
+            if {[dict getdef $it subscription none] ni {to both}} continue
             lappend out $j
         }
         return $out
