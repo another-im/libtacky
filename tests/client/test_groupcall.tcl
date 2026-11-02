@@ -349,6 +349,74 @@ test groupcall-joiner-calls-those-in {the joiner initiates to everyone already a
     } -result [list 1 $BOB session-initiate $ROOM 1 \
         [list <PeerJoined> -jid $ROOM -nick bob -peer $BOB -sid SID -video 0]]
 
+# Dino's wire, as its source writes it (xmpp-vala 0272_muji.vala and
+# 0166_jingle/jingle_module.vala, read 2026-11-02): an 8-hex nick, the join
+# presence carrying <muji><preparing/></muji>, then <content name> with no
+# creator and payload types with <parameter/> and <rtcp-fb/> children, and
+# a leg's session-initiate naming the room in <muji room/>. Not a live run
+# (tests/interop/README.md says how to do one).
+proc gc_dino_presence {nick jid preparing {video 1}} {
+    j presence -from $::ROOM/$nick {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation admin -jid $jid
+        }
+        j muji -ns $::NS_MUJI {
+            if {$preparing} {
+                j preparing
+            } else {
+                j content -ns urn:xmpp:jingle:1 -name audio {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                        j payload-type -id 111 -name opus -clockrate 48000 -channels 2 {
+                            j parameter -name useinbandfec -value 1
+                            j rtcp-fb -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -type transport-cc
+                        }
+                        j payload-type -id 0 -name PCMU -clockrate 8000
+                    }
+                }
+                if {$video} {
+                    j content -ns urn:xmpp:jingle:1 -name video {
+                        j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+                            j payload-type -id 96 -name VP8 -clockrate 90000 {
+                                j rtcp-fb -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -type nack
+                                j rtcp-fb -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -type nack -subtype pli
+                                j rtcp-fb -ns urn:xmpp:jingle:apps:rtp:rtcp-fb:0 -type ccm -subtype fir
+                            }
+                            j payload-type -id 97 -name H264 -clockrate 90000
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test groupcall-dino-shaped-participant-is-called {a participant announcing as Dino writes it is intersected by codec and called with <muji room/>} \
+    {*}$groupcall_env -body {
+        gc_room [gc_dino_presence 1a2b3c4d $BOB 0]
+        c.groupcall join -jid $ROOM -video 1
+        gc_echo_preparing
+        set payloads [gc_payloads [gc_muji_written]]
+        set sid [gc_sid_of 1a2b3c4d]
+        gc_answer_extdisco
+        mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp] offer
+        lassign [gc_jingle_written] to jingle
+        list $payloads $to [xsearch $jingle -get @action] \
+            [xsearch $jingle muji -ns $NS_MUJI -get @room]
+    } -result [list {audio {{111 opus}} video {{96 VP8}}} $BOB session-initiate $ROOM]
+
+test groupcall-dino-shaped-late-participant-is-let-in {a Dino participant joining after us (preparing in its join presence, then its contents) is let in on its <muji room/> initiate} \
+    {*}$groupcall_env -body {
+        gc_room
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        c.conn feed [gc_dino_presence 0badf00d $BOB 1]
+        c.conn feed [gc_dino_presence 0badf00d $BOB 0 0]
+        c.conn feed [gc_session_initiate dino-sid $BOB $ROOM]
+        set ack [gc_written_id si1]
+        list [xsearch $ack -get @type] [gc_sid_of 0badf00d] \
+            [dict get [lindex [c.calls list] 0] group]
+    } -result [list result dino-sid $ROOM]
+
 test groupcall-leg-is-not-a-1to1-call {a leg emits no <Outgoing> and lists its room} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
