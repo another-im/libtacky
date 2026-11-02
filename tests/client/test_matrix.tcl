@@ -674,16 +674,74 @@ test matrix-a-thousand-events-with-rotations-and-late-keys \
     } -result {1000 1 0 1000 1 0}
 
 test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
-    {a reaction into an encrypted Matrix chat is refused {MATRIX REFUSED reaction}, nothing sent in clear; a file is carried (phase 2)} \
+    {a location into an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file and (since 1.2.0) a reaction are carried} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set ts [c message send -chat $::mxg::BOBJID -body "x"]
         ::mxg::pump
         set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        list [::mxg::code {c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍}] \
+        list [::mxg::code {c message send -chat $::mxg::BOBJID -body here -location {lat 1 lon 2 accuracy {} text {}}}] \
             [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
             [string is entier -strict [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]]
-    } -result {{MATRIX REFUSED reaction} 1 1}
+    } -result {{MATRIX REFUSED location} 1 1}
+
+# ---- reactions (since 1.2.0) --------------------------------------------------------
+
+test matrix-our-reaction-is-an-annotation-and-goes-back-by-redaction \
+    {a reaction in the encrypted DM is an m.reaction inside Megolm (m.annotation of the message's event, the emoji its key) that bob reads, ours at once on the row and on our other device through the carbon; taking it back redacts that reaction event, and a second emoji is a second event} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set ts [c message send -chat $::mxg::BOBJID -body "react to me"]
+        ::mxg::pump
+        set target [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        ::mxg::pump
+        set r [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set rel [::mxg::M jget [lindex $r 1] m.relates_to]
+        set mine [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set theirs [e message messagestore reactionsForMessage $::mxg::BOBJID [dict get $erow timestamp]]
+        set out [list [lindex $r 0] [::mxg::M jval $rel rel_type] [expr {[::mxg::M jval $rel event_id] eq $target}] \
+            [::mxg::M jval $rel key] [dict keys $mine] [dict get $mine 👍 mine] [dict keys $theirs] [dict get $theirs 👍 mine]]
+        set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji ❤
+        ::mxg::pump
+        lappend out [::mxg::M jval [lindex [::mxg::peer::read BOBPHONEAA] end 1] m.relates_to key]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        ::mxg::pump
+        lappend out [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
+            [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [llength [lsearch -all -index 0 $::mxg::Events redact]]
+    } -result {m.reaction m.annotation 1 👍 👍 1 👍 1 ❤ 1 ❤ 1}
+
+test matrix-a-reaction-from-bob-shows-and-goes-when-he-redacts-it \
+    {bob's m.reaction inside Megolm is his reaction on the row (one set of every emoji he gave it), and his redaction of one reaction event takes that emoji alone back; the message itself is untouched} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "hello"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        proc ann {key} [string map [list @EV@ $ev] {
+            ::mxg::M jobj m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.annotation] \
+                event_id [::mxg::M jstr {@EV@}] key [::mxg::M jstr $key]]
+        }]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [ann 👍] $g
+        ::mxg::pump
+        set thumbsEv $::mxg::EvSeq
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [ann 🎉] $g
+        ::mxg::pump
+        set agg [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]
+        set out [list [dict keys $agg] [dict get $agg 👍 mine] [llength [::mxg::rows c $::mxg::BOBJID]]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts "\$b$thumbsEv"]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        lappend out [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [dict get $row retracted] [llength [::mxg::rows c $::mxg::BOBJID]] \
+            [expr {[::mxg::last message <Reactions>] ne ""}]
+    } -result {{👍 🎉} 0 1 🎉 0 1 1}
 
 # ---- files (phase 2) ------------------------------------------------------------
 

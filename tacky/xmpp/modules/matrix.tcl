@@ -45,7 +45,7 @@
 #   decryptForwarded NODE ?TS?  an archived stanza, opened
 #   Sealed NODE             1 when the node carries a Matrix event to open
 #   Routes CHAT             1 when `message send` goes through Send
-#   Send / Resend / Edit / Retract
+#   Send / Resend / Edit / Retract / React
 #   SendFile / RetryUpload   message send_file and retry_upload on an
 #                           encrypted Matrix chat (the Matrix EncryptedFile:
 #                           AES-256-CTR under a fresh key, the ciphertext on
@@ -74,6 +74,8 @@
 #   device/<mxid>/<dev>   {keys curve25519 ed25519 signed_by_ssk trust
 #                         verified_by first_seen last_used name}
 #   pending/<room>/<sid>  the placeholders waiting for that session's key
+#   react/<event>         the reactions to an event {mxid {key evid ...}}
+#   reactev/<evid>        a reaction event {target mxid key attrs kids ns fp}
 #   xsign                 the cross-signing seeds {master self user ts}
 #   xsign_verified/<mxid> the master keys we verified {master signed ts}
 #   inbox/<seq>           a gateway item taken and not yet processed
@@ -1661,10 +1663,11 @@ snit::type tacky_matrix {
     }
 
     # message.tcl's words for what it refuses, as the errorcode's last word.
-    # A file and an album are carried since phase 2 (SendFile): message.tcl
-    # routes them here before it asks, so they are not refused.
+    # A file and an album are carried since phase 2 (SendFile), a reaction
+    # since 1.2.0 (React): message.tcl routes them here, so they are not
+    # refused.
     method RefuseWrite {what} {
-        if {$what in {"a file" "an album"}} return
+        if {$what in {"a file" "an album" "a reaction"}} return
         set word [dict getdef {"a reaction" reaction "an album" album forwarding forward
             "a file" file} $what $what]
         return -code error -errorcode [list MATRIX REFUSED $word] \
@@ -1780,6 +1783,156 @@ snit::type tacky_matrix {
         }
         set t [$client message Retract $chat $ts]
         if {$t ne ""} { $client message EmitRetracted $chat $t }
+    }
+
+    # =====================================================================
+    # Reactions (since 1.2.0): m.reaction, an m.annotation of an event
+    # =====================================================================
+    #
+    # Matrix gives one emoji per event and takes one back by redacting that
+    # event; XEP-0444, which message.tcl keeps, says a sender's whole set
+    # at once. So react/<target> holds {mxid {key evid ...}} per target
+    # event, reactev/<evid> {target mxid key attrs kids ns fp} per reaction
+    # event (the stanza it came on, to say the set again when it is
+    # redacted), and every change hands message.tcl the sender's set as an
+    # ordinary <reactions/> node, which resolves the sender, authorizes and
+    # stores it as any reaction.
+
+    # A decrypted m.reaction: the sender's set with it, as a node; "" for
+    # anything else of rel_type.
+    method ReactionNode {stanza f chat c senderEd} {
+        set rel [::tacky::xmpp::matrix::jget $c m.relates_to]
+        if {[::tacky::xmpp::matrix::jval $rel rel_type] ne "m.annotation"} { return "" }
+        set target [::tacky::xmpp::matrix::jval $rel event_id]
+        set key [::tacky::xmpp::matrix::jval $rel key]
+        set evid [dict get $f id]
+        set mxid [dict get $f sender]
+        # Our own event through a carbon names no sender: it is ours.
+        if {$mxid eq "" && ![catch {jid norm [jid bare [xsearch $stanza -get @from]]} fb]
+                && $fb eq [jid norm [jid bare [$client cget -jid]]]} {
+            set mxid [$self OwnMxid]
+        }
+        if {$target eq "" || $key eq "" || $mxid eq ""} { return "" }
+        if {$evid eq ""} { set evid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id] }
+        if {$evid eq ""} { set evid [xsearch $stanza -get @id] }
+        if {$evid eq ""} { return "" }
+        # Our own devices also name our message by its XMPP id, all a device
+        # that read our send through a carbon knows it by (as an edit's
+        # org.tacky.replaces_xmpp_id).
+        set xTarget [::tacky::xmpp::matrix::jval $c org.tacky.reacts_to_xmpp_id]
+        if {$xTarget ne "" && ![$self TargetIsEvent $chat $target]} { set target $xTarget }
+        set kids [Kept $stanza]
+        set attrs [dict get $stanza attrs]
+        set ns [StanzaNs $stanza]
+        $self NoteReaction $target $mxid $key $evid $attrs $kids $ns $senderEd
+        set n [$self ReactionsNode $target $mxid $attrs $kids $ns $senderEd]
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    method NoteReaction {target mxid key evid attrs kids ns fp} {
+        set r [$self Get react/$target]
+        set mine [dict getdef $r $mxid {}]
+        if {![dict exists $mine $key]} { dict set mine $key $evid }
+        dict set r $mxid $mine
+        $store commit [list [$self PutOp react/$target $r] \
+            [$self PutOp reactev/$evid [dict create target $target mxid $mxid key $key \
+                attrs $attrs kids $kids ns $ns fp $fp]]]
+    }
+
+    # MXID's set on TARGET as a message.tcl node: <reactions id=TARGET/>
+    # with one <reaction/> per key, on the routing it came with.
+    method ReactionsNode {target mxid attrs kids ns fp} {
+        set rx {}
+        foreach k [dict keys [dict getdef [$self Get react/$target] $mxid {}]] {
+            lappend rx [Node reaction {} {} $k]
+        }
+        lappend kids [Node reactions [dict create id $target] $rx "" urn:xmpp:reactions:0]
+        set n [Node message $attrs $kids "" $ns]
+        dict set n matrix_decrypted 1
+        dict set n sender_fp $fp
+        return $n
+    }
+
+    # A reaction event redacted: gone from its sender's set, the set said
+    # again (later, outside the stanza being opened).
+    method Unreact {chat evid} {
+        set e [$self Get reactev/$evid]
+        set target [dict get $e target]
+        set mxid [dict get $e mxid]
+        set r [$self Get react/$target]
+        set mine [dict getdef $r $mxid {}]
+        set key [dict get $e key]
+        if {[dict getdef $mine $key ""] eq $evid} { dict unset mine $key }
+        if {[dict size $mine]} { dict set r $mxid $mine } else { dict unset r $mxid }
+        set ops [list [$self DelOp reactev/$evid]]
+        lappend ops [expr {[dict size $r] ? [$self PutOp react/$target $r] : [$self DelOp react/$target]}]
+        $store commit $ops
+        $self Later DeliverNode [$self ReactionsNode $target $mxid [dict get $e attrs] \
+            [dict get $e kids] [dict get $e ns] [dict get $e fp]]
+    }
+
+    method DeliverNode {node} { $client message OnMessage $node }
+
+    # message.tcl SetReactions on an encrypted Matrix chat, our set on the
+    # message at TARGETTS gone from OLD to NEW (already applied here): an
+    # m.reaction for each emoji added, a redaction of our reaction event for
+    # each taken back (one not yet sent, or never known, has nothing to
+    # redact).
+    method React {chat targetTs old new} {
+        set row [$client message messagestore rowAt $chat $targetTs]
+        if {$row eq ""} return
+        set target [$self EventOf $chat $row]
+        if {$target eq ""} {
+            return -code error -errorcode {MATRIX NO_EVENT} \
+                "the message has no Matrix event id yet"
+        }
+        set mine [dict getdef [$self Get react/$target] [$self OwnMxid] {}]
+        foreach k $new {
+            if {$k in $old || [dict exists $mine $k]} continue
+            set c [::tacky::xmpp::matrix::jobj m.relates_to [::tacky::xmpp::matrix::jobj \
+                rel_type [::tacky::xmpp::matrix::jstr m.annotation] \
+                event_id [::tacky::xmpp::matrix::jstr $target] \
+                key [::tacky::xmpp::matrix::jstr $k]]]
+            if {[dict get $row own_id] ne ""} {
+                set c [::tacky::xmpp::matrix::jput $c org.tacky.reacts_to_xmpp_id \
+                    [::tacky::xmpp::matrix::jstr [dict get $row own_id]]]
+            }
+            $self Enqueue $chat [dict create kind event oid r[clock microseconds].[incr ReactSeq] \
+                type m.reaction content $c react [list $target $k]]
+        }
+        foreach k $old {
+            if {$k in $new} continue
+            set evid [dict getdef $mine $k ""]
+            if {$evid eq ""} continue
+            $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
+                [mymethod OnReactionRedacted $chat $evid]
+        }
+    }
+    variable ReactSeq 0
+
+    # The gateway's <sent/> for a reaction of ours: its event id kept.
+    method OwnReactionSent {chat target key evid} {
+        lassign [$self Addressing $chat] mtype to
+        set attrs [dict create from [$client cget -jid] to $to type $mtype]
+        $self NoteReaction $target [$self OwnMxid] $key $evid $attrs {} jabber:client ""
+    }
+
+    method OnReactionRedacted {chat evid verdict answer} {
+        if {$verdict ne "ok"} {
+            jlog inform "matrix: taking a reaction back in $chat was refused: [ErrorText $answer]"
+            return
+        }
+        if {![$self Has reactev/$evid]} return
+        set e [$self Get reactev/$evid]
+        set target [dict get $e target]
+        set r [$self Get react/$target]
+        set me [$self OwnMxid]
+        set mine [dict getdef $r $me {}]
+        dict unset mine [dict get $e key]
+        if {[dict size $mine]} { dict set r $me $mine } else { dict unset r $me }
+        $store commit [list [$self DelOp reactev/$evid] \
+            [expr {[dict size $r] ? [$self PutOp react/$target $r] : [$self DelOp react/$target]}]]
     }
 
     # =====================================================================
@@ -2433,7 +2586,8 @@ snit::type tacky_matrix {
             j origin-id -ns urn:xmpp:sid:0 -id $oid
             j store -ns urn:xmpp:hints
         }]
-        dict set Outstanding $oid [list $chat [dict get $job kind] [dict getdef $job sas ""]]
+        dict set Outstanding $oid [list $chat [dict get $job kind] [dict getdef $job sas ""] \
+            [dict getdef $job react ""]]
         if {[catch {$client write $stanza} err]} {
             $self Done $chat $job "not written: $err"
             return
@@ -2471,6 +2625,12 @@ snit::type tacky_matrix {
             if {$rr ne ""} { set chat [dict get $rr jid] }
         }
         if {$chat eq "" || $oid eq ""} return
+        # A reaction of ours: its event id is what takes it back.
+        set react [lindex $o 3]
+        if {$react ne ""} {
+            if {$evid ne ""} { $self OwnReactionSent $chat {*}$react $evid }
+            return
+        }
         # An in-room verification request of ours: its event id is the
         # transaction's from now on.
         set sasKey [lindex $o 2]
@@ -2838,6 +2998,9 @@ snit::type tacky_matrix {
         set c [::tacky::xmpp::matrix::jget $p content]
         switch -glob -- $etype {
             m.room.message {}
+            m.reaction {
+                return [$self ReactionNode $stanza $f $chat $c $senderEd]
+            }
             m.key.verification.* {
                 if {$ctx ne "archive"} { $self SasRoom $chat $room $f $etype $c }
                 return ""
@@ -2989,6 +3152,10 @@ snit::type tacky_matrix {
             set target [::tacky::xmpp::matrix::jval [dict get $f content] redacts]
         }
         if {$target eq ""} return
+        if {[$self Has reactev/$target]} {
+            $self Unreact $chat $target
+            return
+        }
         set row [$client message messagestore rowByTarget $chat $target]
         if {$row eq ""} {
             jlog debug "matrix: a redaction of an event not here ($target in $chat)"

@@ -276,6 +276,20 @@ plaintext of an encrypted file.
   Plain media in plain rooms is the gateway's own mapping (a share with an
   https url) and nothing of the device's.
 
+## Reactions
+
+Since 1.2.0. A reaction in an encrypted room is Matrix's: one
+`m.reaction` event per emoji inside Megolm, its content
+`{"m.relates_to": {"rel_type": "m.annotation", "event_id": E, "key":
+EMOJI}}`, taken back by redacting that reaction event (`<redact/>`). The
+device keeps each sender's reaction events per target event and hands the
+store the sender's whole set as an XEP-0444 `<reactions/>`, which is how
+message.tcl keeps reactions; a redaction of a reaction event takes that
+emoji alone back. Our own reaction to our own message also carries
+`org.tacky.reacts_to_xmpp_id` (the message's XMPP id), which our other
+devices, that read the message through a carbon, know it by, as an edit's
+`org.tacky.replaces_xmpp_id`; Matrix clients ignore it.
+
 ## Calls
 
 A 1:1 call with a Matrix user is the call module's call (XEP-0166 Jingle
@@ -318,8 +332,8 @@ MatrixRTC, calls in rooms, DTMF, transfer, screen-sharing streams.
 
 ## Not here
 
-Key backup (Matrix's `m.megolm_backup.v1`), reactions, forwards and read
-receipts inside encrypted rooms, Matrix's own media caption (a `body`
+Key backup (Matrix's `m.megolm_backup.v1`), forwards and read receipts
+inside encrypted rooms, Matrix's own media caption (a `body`
 beside `filename`: a caption goes as a text after its file), thumbnails
 the gateway would make (the original stands in), MatrixRTC. A new device reads history from before it
 existed only when an older device of the account answers its key

@@ -14,6 +14,8 @@ Matrix (through a gateway that speaks `urn:tacky:matrix-e2e:0`)
   `request_keys`, `pull`; ChatEntry `matrix`; Message.encryption `matrix`,
   `unreadable` `matrix_key`; settings `matrix_e2e_enabled`,
   `matrix_encrypt_dms`. Not in the browser build.
+- Reactions in encrypted Matrix chats (`m.reaction` inside Megolm both
+  ways, taken back by redaction), no longer refused.
 - Files in encrypted Matrix chats as Matrix's EncryptedFile, thumbnails
   and albums too, kept at rest as the attachment mode says.
 - 1:1 calls with a Matrix user over the Matrix VoIP events (WIP).

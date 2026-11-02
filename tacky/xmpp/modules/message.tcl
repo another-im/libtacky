@@ -7267,9 +7267,18 @@ snit::type tacky_message {
         if {$targetId eq ""} return
         set ownId [$self OwnReactionSenderId $chatJid]
         set ownLabel [$self OwnReactionLabel $chatJid]
+        # An encrypted Matrix chat says each emoji added or taken back as a
+        # Megolm event of its own (matrix.tcl React), after the set is ours
+        # here.
+        set matrix [$self MatrixRoutes $chatJid]
+        if {$matrix} { set old [$messagestore ownReactions $chatJid $targetId $ownId] }
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
             $emojis [clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
+        if {$matrix} {
+            $client matrix React $chatJid $targetTs $old $emojis
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         $self SendReactions $toJid $msgType $targetId $emojis
     }
