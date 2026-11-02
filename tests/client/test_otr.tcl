@@ -807,6 +807,23 @@ test otr-a-changed-fingerprint-holds-after-a-restart \
         set out
     } -result {encrypted 1 {OTR FINGERPRINT_CHANGED} 0}
 
+test otr-a-changed-fingerprint-holds-after-a-restart-untrusted-too \
+    {romeo's key never verified: after a restart another key at his JID still sets fingerprint_changed (the chat's last fingerprint is kept with the chat), and a hold set before a restart is still set after one} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        ::otrt::restart c
+        c otr start -jid $::otrt::RFULL
+        lassign [::otrt::mitm] m k
+        set out [list [::otrt::state c $::otrt::RFULL] \
+            [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed]]
+        ::otrt::restart c
+        lappend out [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed] \
+            [::otrt::code {c message send -chat $::otrt::RFULL -body "held"}]
+        ::tacky::xmpp::otr::close $m
+        ::tacky::crypto::otr::dsa_free $k
+        set out
+    } -result {encrypted 1 1 {OTR FINGERPRINT_CHANGED}}
+
 test otr-a-changed-fingerprint-holds-at-another-resource \
     {romeo's key verified at one resource; another key at another resource of his JID: fingerprint_changed there, the first resource's chat untouched} \
     {*}$::otrt::common -body {

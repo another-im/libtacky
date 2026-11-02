@@ -83,7 +83,9 @@
 # peer fingerprints and their trust in otr_fingerprint
 # (op_otr_fingerprint_put), keyed by the peer's bare JID; module_state
 # `otr` keys instance_tag and chats (the JIDs of the secret chats the user
-# started or accepted, a pending request on one of them included) and
+# started or accepted, a pending request on one of them included),
+# fingerprints (each such chat's last peer fingerprint and whether rule 4
+# holds it, {FULLJID {FP 0|1} ...}, since 1.2.0) and
 # tagged (the bare JIDs whose messages carried a v3 whitespace tag: a fact
 # about the contact, kept until the account goes, whatever its chats do).
 #
@@ -140,6 +142,9 @@ namespace eval ::tacky::xmpp::client::otr {
     variable KEY_TAG instance_tag
     variable KEY_CHATS chats
     variable KEY_TAGGED tagged
+    # full JID -> {FP CHANGED}: each chat's last fingerprint and its hold
+    # (rule 4), so neither is forgotten across a restart.
+    variable KEY_FPS fingerprints
     # The notification text of a secret chat's message (notify.tcl).
     variable PREVIEW "Secret message"
 
@@ -292,8 +297,18 @@ snit::type tacky_otr {
         set text ""
         catch {set text [$store module_get_text $accountId \
             $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS]}
+        set fps {}
+        catch {set fps [$store module_get_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_FPS]}
+        if {[catch {dict size $fps}]} { set fps {} }
         foreach jid $text {
-            dict set Chats $jid [dict merge [$self Fresh] {known 1}]
+            set c [dict merge [$self Fresh] {known 1}]
+            if {[dict exists $fps $jid]} {
+                lassign [dict get $fps $jid] fp changed
+                dict set c fp $fp
+                dict set c fpchanged [expr {$changed eq "1"}]
+            }
+            dict set Chats $jid $c
         }
     }
 
@@ -345,11 +360,26 @@ snit::type tacky_otr {
     # included; a first request is this run's only.
     method SaveChats {} {
         set keep {}
+        set fps {}
         dict for {jid c} $Chats {
-            if {[dict get $c known]} { lappend keep $jid }
+            if {![dict get $c known]} continue
+            lappend keep $jid
+            if {[dict get $c fp] ne "" || [dict get $c fpchanged]} {
+                dict set fps $jid [list [dict get $c fp] [dict get $c fpchanged]]
+            }
         }
         $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS $keep]]
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS $keep] \
+            [::tacky::core::storage::op_module_put_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_FPS $fps]]
+    }
+
+    # A known chat's fingerprint or hold moved: saved (KEY_FPS).
+    method SaveFp {jid fp changed} {
+        if {![dict exists $Chats $jid] || ![dict get $Chats $jid known]} return
+        if {$fp ne [dict get $Chats $jid fp] || $changed != [dict get $Chats $jid fpchanged]} {
+            $self SaveChats
+        }
     }
 
     # The installation setting otr_enabled: "0" turns the module off, unset
@@ -785,12 +815,14 @@ snit::type tacky_otr {
             # audit of 2026-10-26 #18).
             set fp [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
             set was [dict get $Chats $jid fp]
+            set heldBefore [dict get $Chats $jid fpchanged]
             if {$fp ne "" && $fp ne $was
                     && ($was ne "" || [$self OtherKeyTrusted $jid $fp])} {
                 dict set Chats $jid fpchanged 1
                 jlog warn "OTR: the fingerprint of $jid changed"
             }
             $self RecordFingerprint $jid $fp
+            $self SaveFp $jid $was $heldBefore
         } elseif {[llength [dict get $r send]] && [dict get $r status] ne "error"
                 && [dict get $Chats $jid armed]} {
             dict set Chats $jid awaiting 1
@@ -869,8 +901,11 @@ snit::type tacky_otr {
     method OnSmp {jid smp} {
         set phase [dict get $smp event]
         if {$phase eq "succeeded"} {
+            set held [dict get $Chats $jid fpchanged]
+            set was [dict get $Chats $jid fp]
             $self RecordFingerprint $jid [$self PeerFp $jid] smp
             dict set Chats $jid fpchanged 0
+            $self SaveFp $jid $was $held
         }
         $client emit otr <Smp> -jid $jid -phase $phase -question [dict get $smp question]
         # <State> carries where SMP stands (smp, smp_question) besides the
@@ -1298,9 +1333,12 @@ snit::type tacky_otr {
                 "the fingerprint of $jid is not the one compared: it is now [::tacky::xmpp::client::otr::format_fingerprint $fp]"
         }
         set v [expr {!![string is true -strict [dict get $args -value]]}]
+        set held [dict get $Chats $jid fpchanged]
+        set was [dict get $Chats $jid fp]
         $self RecordFingerprint $jid $fp [expr {$v ? "manual" : "untrusted"}]
         # The user has seen this fingerprint: a change is acknowledged.
         dict set Chats $jid fpchanged 0
+        $self SaveFp $jid $was $held
         $self EmitState $jid
         return [$self TrustOf $jid $fp]
     }
