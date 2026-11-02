@@ -590,6 +590,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/<Removed>       {dict {timestamp int}}
         message/<Expired>       {dict {timestamp int}}
         message/<OwnRead>       {dict {timestamp int}}
+        message/<Mentioned>     {dict {timestamp int}}
         message/<Readers>       {dict {timestamp int}}
         message/<CatchupDone>   {dict {count int}}
         message/<Tail>          {dict {timestamp int}}

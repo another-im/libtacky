@@ -198,6 +198,12 @@ VirtualHost "${DOMAIN}"
 Component "conference.${DOMAIN}" "muc"
     restrict_room_creation = false
     muc_room_default_public = true
+    -- XEP-0452 (integration/test_muc_mention.tcl): a room forwards a
+    -- mention to someone who is not in it. The module's own membership
+    -- check reads a store Prosody 13's MUC no longer keeps, so the rig
+    -- notifies the unaffiliated too.
+    modules_enabled = { "muc_mention_notifications" }
+    muc_mmn_notify_unaffiliated_users = true
 
 -- An external component (no module name: mod_component), for
 -- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).

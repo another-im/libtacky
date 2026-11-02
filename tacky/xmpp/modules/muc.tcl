@@ -207,6 +207,8 @@ snit::type tacky_muc {
     # person (AddPersonField); the command that says who the members are
     # (SetMemberSource); roomJid -> the `after` of a <PeopleChanged> still
     # to go out.
+    # XEP-0452 notifications told already (room|id|body), the latest 256.
+    variable MentionsTold {}
     variable PersonFields {}
     variable MemberSource ""
     variable PeopleDue -array {}
@@ -2356,6 +2358,12 @@ snit::type tacky_muc {
         # word, not the room's.
         set plain [expr {$type_ in {"" normal}}]
         set fromRoom [expr {$plain && [jid valid $from] && [jid resource $from] eq ""}]
+
+        # XEP-0452: a room telling us of a mention while we were out.
+        if {$plain && [xsearch $stanza mentions -ns urn:xmpp:mmn:0] ne ""} {
+            $self OnMentionNotification $stanza
+            return 1
+        }
         set mucX [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]
         if {[llength $mucX] > 0} {
             set mucX [lindex $mucX 0]
@@ -3339,6 +3347,56 @@ snit::type tacky_muc {
         unset -nocomplain Rooms($roomJid)
         unset -nocomplain JoinResults($roomJid)
         $self CancelJoinTimer $roomJid
+    }
+
+    # -- XEP-0452 MUC Mention Notifications (since 1.2.0) ------------------
+    #
+    # A room whose owner turned muc#roomconfig_forwardmentions on (opting in
+    # is registering a nick with it, muc set_registration) forwards a
+    # groupchat message mentioning us to our bare JID while we are not in
+    # it: <mentions xmlns='urn:xmpp:mmn:0'><forwarded/></mentions>
+    # (mucmention.tcl reads it, checking the forwarded message is a
+    # groupchat one of the room's occupants). Told as message <Mentioned>
+    # with the room, the message's id (the room's stanza-id, else its own),
+    # the sender's nick, the text (at most 1024 characters) and the room's
+    # stamp; only from a room we know (joined, bookmarked or followed), not
+    # for a room we are in (its message reaches us anyway; Prosody's module
+    # sends them regardless), a hidden room, or one already told. Nothing is
+    # stored: the message itself comes with the room's history.
+
+    method OnMentionNotification {stanza} {
+        set n [::tacky::mucmention::parse $stanza]
+        if {$n eq ""} {
+            jlog debug "muc: a mention notification that is none dropped"
+            return
+        }
+        set room [jid norm [dict get $n room]]
+        if {[info exists Hidden($room)]} return
+        if {[info exists Rooms($room)] && [dict get $Rooms($room) joined]} return
+        if {[catch {$client message IsKnownRoom $room} known] || !$known} {
+            $self Stranger [xsearch $stanza -get @from] $stanza
+            return
+        }
+        set inner [dict get $n message]
+        set id ""
+        foreach sid [xsearch $inner stanza-id -ns urn:xmpp:sid:0] {
+            set by [xsearch $sid -get @by]
+            if {$by ne "" && [jid valid $by] && [jid norm [jid bare $by]] eq $room} {
+                set id [xsearch $sid -get @id]
+                break
+            }
+        }
+        if {$id eq ""} { set id [xsearch $inner -get @id] }
+        set key $room|$id|[xsearch $inner body -get body]
+        if {$key in $MentionsTold} return
+        lappend MentionsTold $key
+        if {[llength $MentionsTold] > 256} { set MentionsTold [lrange $MentionsTold end-127 end] }
+        set now [clock microseconds]
+        set ts [ParseTimestamp [dict get $n stamp]]
+        if {$ts eq "" || $ts > $now} { set ts $now }
+        set nick [jid resource [xsearch $inner -get @from]]
+        set body [string range [xsearch $inner body -get body] 0 1023]
+        $self emit message <Mentioned> -jid $room -id $id -nick $nick -body $body -timestamp $ts
     }
 
     # -- XEP-0463 MUC Affiliations Versioning (since 1.2.0) ---------------

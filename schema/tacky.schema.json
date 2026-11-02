@@ -6667,15 +6667,17 @@
           }
         },
         "Mentioned": {
-          "doc": "Someone mentioned us in a room (XEP-0513 explicit mention, or a XEP-0452 notification the room sent while we were not joined): the message to jump to.",
+          "doc": "Someone mentioned us in a room we were not in: a XEP-0452 notification the room forwarded (it does so for an affiliated user who opted in by registering a nick, where its owner turned muc#roomconfig_forwardmentions on). The message itself comes with the room's history; this is what to show or jump to.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "doc": "The mentioning message's id."},
-            "jid": {"type": "jid", "doc": "The chat's bare JID."}
+            "body": {"type": "string", "doc": "Since 1.2.0: the message's text, at most 1024 characters."},
+            "id": {"type": "string", "doc": "The mentioning message's id: the room's XEP-0359 stanza-id when it gives one, else the message's own."},
+            "jid": {"type": "jid", "doc": "The room's bare JID."},
+            "nick": {"type": "string", "doc": "Since 1.2.0: the sender's nick in the room."},
+            "timestamp": {"type": "timestamp_us", "doc": "Since 1.2.0: when it was said, the room's stamp (never later than now)."}
           },
-          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
+          "notes": "Emitted since 1.2.0 (reserved at 0.9.9-alpha6), only from a room the account knows (joined, bookmarked or followed) and not while we are in it; a live XEP-0513 mention in a room we are in is the message's mentions_me, not this."
         },
         "New": {
           "doc": "A new message was stored.",
