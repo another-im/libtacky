@@ -1,12 +1,14 @@
 # urn:tacky:signal-e2e:0 — Signal chats relayed by a gateway, end to end on the device
 
-Status: **Design, with the protocol layer implemented** (since 1.2.0).
-Code: `tacky/xmpp/signal.tcl` (`tacky::xmpp::signal`: the session, Signal's
-Content and padding, the XML of this document, safety numbers; tested
-against a fake courier, `tests/client/test_signal_protocol.tcl`),
-`tacky/xmpp/modules/signal.tcl` (the device module: its methods are
-reserved and answer "not implemented"), `tacky::omemo::ratchet` (X3DH and
-the Double Ratchet). No gateway speaks it yet; libtacky names none.
+| part | status |
+|---|---|
+| this design | written (since 1.2.0) |
+| the module `signal` (`tacky/xmpp/modules/signal.tcl`) | API stubs: every method answers "not implemented", nothing is advertised (since 1.2.0) |
+| the session layer (X3DH and the Double Ratchet, Content, padding, the XML below, safety numbers) | to come |
+| a gateway | none; libtacky names none |
+
+Status: **Design + stubs, WIP** (the user, 2026-11-02: "keep signal e2e
+but make it wip and add only stubs").
 
 Why: the user asked, 2026-11-02, "Add Signal E2E". Read as the other two
 networks' layers are: as [matrix-e2e-0.md](matrix-e2e-0.md) does for
@@ -162,9 +164,9 @@ same protobuf framing, XEdDSA signatures over the 0x05-prefixed key):
 
 ## What is missing
 
-What `tacky::xmpp::signal` and its test cover is above the line; the rest
-is for the next versions, and is what it would take to talk to Signal's
-apps as they are in 2026:
+Only the design and the module's stubs exist; the session layer that runs
+what is above is to come, and beyond it this is what it would take to talk
+to Signal's apps as they are in 2026:
 
 - **PQXDH.** Signal's apps publish a Kyber (ML-KEM-1024) pre-key beside
   the X25519 ones and start sessions with PQXDH, message version 4; the
@@ -181,9 +183,8 @@ apps as they are in 2026:
   encrypted device name.
 - **One identity across devices.** The ratchet's store makes its own
   identity key; a linked device is given the account's, with pre-keys of
-  its own. The test copies a store and rotates its signed pre-key to
-  stand in for that; the store needs a constructor that takes an identity
-  (a tacky-omemo ABI addition).
+  its own: the store needs a constructor that takes an identity (a
+  tacky-omemo ABI addition).
 - **The registration id** inside our PreKeySignalMessages is the ratchet's
   own field; Signal checks it against the bundle's.
 - **Groups** (groups v2 with zkgroup credentials, Sender Keys messages),

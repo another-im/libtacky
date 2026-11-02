@@ -9,13 +9,13 @@ if 0 {
     service's credentials of each linked device (a password, nothing that
     reads a message) and relays what the service delivers and takes; the
     device holds the account's identity keys, its pre-keys and every
-    session, and runs the Signal Protocol itself (X3DH and the Double
-    Ratchet over tacky::omemo's ratchet, tacky::xmpp::signal).
+    session, and will run the Signal Protocol itself (X3DH and the Double
+    Ratchet).
 
-    What exists: the protocol layer, tacky::xmpp::signal (tacky/xmpp/
-    signal.tcl, tested against a fake courier in tests/client/
-    test_signal_protocol.tcl), and this module's methods on the wire,
-    reserved. No gateway exists; none is written here.
+    What exists (WIP, the user's ruling of 2026-11-02: "keep signal e2e
+    but make it wip and add only stubs"): the design, docs/protocol/
+    signal-e2e-0.md, and this module's methods on the wire, reserved. The
+    session layer is to come; no gateway exists, none is written here.
 
     Tacky API (every method answers the error
     "not implemented: signal <method> (urn:tacky:signal-e2e:0; reserved in
@@ -60,7 +60,7 @@ snit::type tacky_signal {
     # iq handler, no caps feature.
 
     # An iq from the gateway (signal-e2e-0.md, "Gateway to device"): an
-    # <envelope/> opened with tacky::xmpp::signal::decrypt, its rows and
+    # <envelope/> opened by the session layer to come, its rows and
     # the session committed in one transaction before the result (so the
     # gateway acknowledges it to Signal's service only then), a
     # <provision/> while linking, <keys-low/>.
