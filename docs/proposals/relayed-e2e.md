@@ -5,7 +5,7 @@ roadmap asks to take the Telegram-specific pieces out of libtacky's secret
 chats into a generic layer that any gateway's end-to-end protocol can use:
 Telegram's secret chats today (`urn:tacky:mtproto-e2e:0`, and
 `urn:tacky:mtproto-direct:0` between two XMPP devices), Signal next
-(`urn:tacky:signal-e2e:0`, design and protocol layer in 1.2.0), Matrix
+(`urn:tacky:signal-e2e:0`, design and API stubs in 1.2.0), Matrix
 beside them (`urn:tacky:matrix-e2e:0`, its own module). This file says
 what is Telegram-specific today, what the generic layer would be, and what
 it costs.

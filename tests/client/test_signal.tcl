@@ -2,7 +2,7 @@
 # Signal chats through a gateway, end to end on the device
 # (urn:tacky:signal-e2e:0). Every method is reserved and answers one error;
 # the module sends nothing, stores nothing and advertises nothing. The
-# protocol layer it will stand on is tests/client/test_signal_protocol.tcl's.
+# session layer is to come (WIP, docs/protocol/signal-e2e-0.md).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

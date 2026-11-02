@@ -10954,7 +10954,7 @@
       }
     },
     "signal": {
-      "doc": "Signal chats through a gateway, end to end on the device (urn:tacky:signal-e2e:0, docs/protocol/signal-e2e-0.md): the gateway is a key-less courier that holds a linked device's Signal service credentials and relays envelopes; the device holds the account's identity keys, its pre-keys and every session and runs the Signal Protocol itself (X3DH and the Double Ratchet, message version 3, over tacky::omemo's ratchet; the protocol layer is tacky::xmpp::signal). A skeleton since 1.2.0, not implemented: every method answers \"not implemented: signal <method> (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\", nothing is sent and urn:tacky:signal-e2e:0 is not advertised.",
+      "doc": "Signal chats through a gateway, end to end on the device (urn:tacky:signal-e2e:0, docs/protocol/signal-e2e-0.md): the gateway is a key-less courier that holds a linked device's Signal service credentials and relays envelopes; the device holds the account's identity keys, its pre-keys and every session and will run the Signal Protocol itself (X3DH and the Double Ratchet). WIP since 1.2.0: the design and these API stubs exist, the session layer is to come; every method is not implemented and every method answers \"not implemented: signal <method> (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\", nothing is sent and urn:tacky:signal-e2e:0 is not advertised.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/signal.tcl"],
       "methods": {
