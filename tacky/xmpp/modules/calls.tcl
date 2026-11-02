@@ -3735,7 +3735,9 @@ snit::type tacky_calls {
         }]
         dict set jingle attrs action description-info
         dict set jingle attrs sid $sid
-        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+        # Through the seam: a Matrix call's driver has no form for it, and
+        # the gateway's JID is no Jingle peer.
+        $self SendJingle $sid $jingle
         $client emit calls <ScreenShare> -sid $sid -jid [jid bare [$client cget -jid]] -enabled $on
         return
     }
