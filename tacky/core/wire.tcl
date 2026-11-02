@@ -86,6 +86,97 @@ proc ::tacky::core::wire::finite {value} {
     return $d
 }
 
+# The converter's work, a proc over the named types TYPES rather than a
+# method calling itself: every field of an event went through snit's method
+# dispatch once, and a message <New>'s 27 fields spent about as long being
+# dispatched as being written. A field typed string (the default) is
+# written in place.
+proc ::tacky::core::wire::ToJson {types value hint} {
+    set base [lindex $hint 0]
+    switch $base {
+        string {
+            return [::tacky::core::json::string $value]
+        }
+        int {
+            # A value that is not a finite number is null, never a throw
+            # (the whole reply or event would be lost) nor a bare
+            # Inf/NaN (not JSON): a stored `1e999` volume, an unchecked
+            # peer attribute.
+            if {[string is entier -strict $value]} {
+                return [expr {entier($value)}]
+            }
+            set d [::tacky::core::wire::finite $value]
+            if {$d eq ""} { return "null" }
+            return [expr {entier($d)}]
+        }
+        double {
+            set d [::tacky::core::wire::finite $value]
+            if {$d eq ""} { return "null" }
+            return $d
+        }
+        bool {
+            if {![string is boolean -strict $value]} { return "false" }
+            return [expr {$value ? "true" : "false"}]
+        }
+        base64 {
+            return [::tacky::core::json::string [binary encode base64 $value]]
+        }
+        tuples {
+            set schema [lindex $hint 1]
+            set keys [dict keys $schema]
+            set items {}
+            foreach $keys $value {
+                set d {}
+                foreach k $keys {
+                    dict set d $k [set $k]
+                }
+                lappend items [::tacky::core::wire::ToJson $types $d [list dict $schema]]
+            }
+            return [::tacky::core::json::array {*}$items]
+        }
+        list {
+            set subhint [lindex $hint 1]
+            if {$subhint eq ""} { set subhint string }
+            return [::tacky::core::json::array {*}[lmap v $value {
+                ::tacky::core::wire::ToJson $types $v $subhint
+            }]]
+        }
+        dict {
+            set schema [lindex $hint 1]
+            set pairs {}
+            dict for {k v} $value {
+                set vhint string
+                if {[dict exists $schema $k]} {
+                    set vhint [dict get $schema $k]
+                }
+                if {$vhint eq "string"} {
+                    lappend pairs $k [::tacky::core::json::string $v]
+                } else {
+                    lappend pairs $k [::tacky::core::wire::ToJson $types $v $vhint]
+                }
+            }
+            return [::tacky::core::json::object {*}$pairs]
+        }
+        map {
+            set vhint [lindex $hint 1]
+            if {$vhint eq ""} { set vhint string }
+            set pairs {}
+            dict for {k v} $value {
+                lappend pairs $k [::tacky::core::wire::ToJson $types $v $vhint]
+            }
+            return [::tacky::core::json::object {*}$pairs]
+        }
+        default {
+            # Named type lookup
+            if {[dict exists $types $base]} {
+                return [::tacky::core::wire::ToJson $types $value [list dict [dict get $types $base]]]
+            }
+            # Unknown type -> string fallback
+            return [::tacky::core::json::string $value]
+        }
+    }
+}
+
 snit::type ::tacky::core::wire::jsonify_type {
     variable types {}
     variable schemas {}
@@ -100,85 +191,7 @@ snit::type ::tacky::core::wire::jsonify_type {
     }
 
     method to_json {value hint} {
-        set base [lindex $hint 0]
-        switch $base {
-            string {
-                return [::tacky::core::json::string $value]
-            }
-            int {
-                # A value that is not a finite number is null, never a throw
-                # (the whole reply or event would be lost) nor a bare
-                # Inf/NaN (not JSON): a stored `1e999` volume, an unchecked
-                # peer attribute.
-                if {[string is entier -strict $value]} {
-                    return [expr {entier($value)}]
-                }
-                set d [::tacky::core::wire::finite $value]
-                if {$d eq ""} { return "null" }
-                return [expr {entier($d)}]
-            }
-            double {
-                set d [::tacky::core::wire::finite $value]
-                if {$d eq ""} { return "null" }
-                return $d
-            }
-            bool {
-                if {![string is boolean -strict $value]} { return "false" }
-                return [expr {$value ? "true" : "false"}]
-            }
-            base64 {
-                return [::tacky::core::json::string [binary encode base64 $value]]
-            }
-            tuples {
-                set schema [lindex $hint 1]
-                set keys [dict keys $schema]
-                set items {}
-                foreach $keys $value {
-                    set d {}
-                    foreach k $keys {
-                        dict set d $k [set $k]
-                    }
-                    lappend items [$self to_json $d [list dict $schema]]
-                }
-                return [::tacky::core::json::array {*}$items]
-            }
-            list {
-                set subhint [lindex $hint 1]
-                if {$subhint eq ""} { set subhint string }
-                return [::tacky::core::json::array {*}[lmap v $value {
-                    $self to_json $v $subhint
-                }]]
-            }
-            dict {
-                set schema [lindex $hint 1]
-                set pairs {}
-                dict for {k v} $value {
-                    set vhint string
-                    if {[dict exists $schema $k]} {
-                        set vhint [dict get $schema $k]
-                    }
-                    lappend pairs $k [$self to_json $v $vhint]
-                }
-                return [::tacky::core::json::object {*}$pairs]
-            }
-            map {
-                set vhint [lindex $hint 1]
-                if {$vhint eq ""} { set vhint string }
-                set pairs {}
-                dict for {k v} $value {
-                    lappend pairs $k [$self to_json $v $vhint]
-                }
-                return [::tacky::core::json::object {*}$pairs]
-            }
-            default {
-                # Named type lookup
-                if {[dict exists $types $base]} {
-                    return [$self to_json $value [list dict [dict get $types $base]]]
-                }
-                # Unknown type -> string fallback
-                return [::tacky::core::json::string $value]
-            }
-        }
+        ::tacky::core::wire::ToJson $types $value $hint
     }
 
     method has_schema {schema_key} {
@@ -197,7 +210,7 @@ snit::type ::tacky::core::wire::jsonify_type {
                 set hint [dict get [lindex $whole 1] $field]
             }
         }
-        return [$self to_json $value $hint]
+        return [::tacky::core::wire::ToJson $types $value $hint]
     }
 
     # `default` is the hint used when schema_key is unregistered. Events pass a
@@ -209,7 +222,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         } else {
             set hint $default
         }
-        return [$self to_json $value $hint]
+        return [::tacky::core::wire::ToJson $types $value $hint]
     }
 
     # Keyed like the result schemas but a separate table, since a method can

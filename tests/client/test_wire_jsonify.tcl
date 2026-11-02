@@ -93,3 +93,20 @@ test jsonify-events-without-a-reply-entry-are-typed \
         [::tacky::core::wire::jsonify convert calls/<Outgoing> [dict create sid s video 1]] \
         [::tacky::core::wire::jsonify convert author/<Changed> [dict create chat c authors [dict create a@b 0]]]
 } -result {{{"name":"p","done":2,"total":5}} {{"done":1,"total":3}} {{"mode":"unseal","done":2,"total":4}} {{"from":"a@b","timestamp":7,"video":false}} {{"jid":"a@b","fingerprint_changed":false}} {{"room":"r@m","request":true}} {{"relink":false}} {{"sid":"s","since":9}} {{"sid":"s","video":true}} {{"chat":"c","authors":{"a@b":"0"}}}}
+
+# A message <New> as the store hands it, every kind of field in it (strings
+# unlisted and listed, ints, bools, a double, a map of named dicts, lists of
+# named dicts, tuples, nested named types, a value no schema names): the
+# whole event written exactly so (ToJson, the proc the converter recurses
+# through since 1.2.0-beta1, writes what the method did).
+test jsonify-message-new-every-kind-of-field {a message <New> with every kind of field crosses as it always did} -body {
+    set msg [dict create timestamp 1793595380794550 chat_jid romeo@example.local from_jid romeo@example.local \
+        body "he \"quoted\"\n:)" raw_xml {<message id='x'><body>h</body></message>} is_outgoing 0 edited 1 \
+        edited_ts 1793595380800000 retracted no reactions [dict create +1 [dict create reactors {a@b c@d} mine 1]] \
+        styled [list [dict create runs [list [dict create styles {bold} marker 0]] blocks {} depth 1 fence false]] \
+        content [dict create type text body hi duration_ms 1e999 video yes matches {3 4 9 2} lat 1.5 lon abc \
+            attachments [list [dict create url https://x/y name f size 12 downloaded 1 extra z]] \
+            poll [dict create options [list [dict create count 2 voters {a b}]] votes [dict create a {0 1}] closed 0]] \
+        mentions [list [dict create begin 0 end 2 noping 0]] unknown_field {x y}]
+    ::tacky::core::wire::jsonify convert message/<New> [dict create jid romeo@example.local message $msg]
+} -result {{"jid":"romeo@example.local","message":{"timestamp":1793595380794550,"chat_jid":"romeo@example.local","from_jid":"romeo@example.local","body":"he \"quoted\"\n:)","raw_xml":"<message id='x'><body>h</body></message>","is_outgoing":false,"edited":true,"edited_ts":1793595380800000,"retracted":false,"reactions":{"+1":{"reactors":["a@b","c@d"],"mine":true}},"styled":[{"runs":[{"styles":["bold"],"marker":false}],"blocks":[],"depth":1,"fence":false}],"content":{"type":"text","body":"hi","duration_ms":null,"video":true,"matches":[{"offset":3,"length":4},{"offset":9,"length":2}],"lat":1.5,"lon":null,"attachments":[{"url":"https://x/y","name":"f","size":12,"downloaded":true,"extra":"z"}],"poll":{"options":[{"count":2,"voters":["a","b"]}],"votes":{"a":[0,1]},"closed":false}},"mentions":[{"begin":0,"end":2,"noping":false}],"unknown_field":"x y"}}}
