@@ -62,12 +62,13 @@
 #   OnSetting KEY VALUE     matrix_e2e_enabled
 #
 # Storage (module_state, module `matrix`, one row per key, text dicts):
-#   account               {device_id mxid gw registered fb_prev_at ...}
+#   account               {device_id mxid gw registered fb_prev_at retired ...}
 #   olm_account           the Olm account's pickle (bytes)
 #   olm/<curve>/<sid>     an Olm session {pickle mxid device last_used}
 #   megolm_out/<room>     our outbound session {pickle sid created count shared}
 #   megolm_in/<room>/<sid> an inbound session {pickle sender_key ed25519 mxid
-#                         device forwarded seen}
+#                         device forwarded seen alts}, alts the same session id
+#                         from other devices {curve {pickle sender_key ...}}
 #   room/<room>           {jid direct encrypted algorithm rotation_period_ms
 #                         rotation_period_msgs members power version}
 #   user/<mxid>           {stream_id master self verified fetched_at}
@@ -90,7 +91,11 @@
 #      device's m.forwarded_room_key brings it.
 #   3. The sender of a Megolm event is the device whose Olm session brought
 #      the room key (the trusted-session rule); the event's own sender_key
-#      and device_id are not trusted.
+#      and device_id are not trusted (sender_key only picks among the
+#      bindings of one session id, never re-bound).
+#   7. An <event/> is opened only from a gateway of ours (FromGateway), and
+#      a gateway is only a domain our server's items or the roster's
+#      transports name whose disco#info says so.
 #   4. Room keys go to every device of every member, ours included, except
 #      blocked ones (withheld m.blacklisted); a forwarded key is taken only
 #      from an own verified device, and a key request is answered only to one.

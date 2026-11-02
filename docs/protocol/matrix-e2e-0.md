@@ -40,8 +40,11 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
 - `G`, every `u%srv@G` and every room JID advertise
   `urn:tacky:matrix-e2e:0` in disco#info, beside the identity
   `gateway/matrix`. A chat is a Matrix chat when its domain has both. The
-  device asks the disco#info of the roster's transports, of its server's
-  disco#items and of any domain an `<event/>` comes from. A gateway that
+  device asks the disco#info of the roster's transports and of its
+  server's disco#items only, never of a domain merely seen in an
+  `<event/>`, and opens an `<event/>` only from such a gateway (from its
+  domain; our own copies by their addressee's): from anyone else the
+  stanza is an ordinary message, its `<event/>` unopened. A gateway that
   forwards the Matrix VoIP module's events both ways (Calls, below) also
   advertises `urn:tacky:matrix-e2e:0#calls` on `G` and its user JIDs; a 1:1
   chat on such a gateway is callable.
@@ -168,9 +171,16 @@ On the device:
   and an `m.room_key_request` goes to our own verified devices (at most
   once per session per ten minutes). When the key comes -- `m.room_key`, or
   `m.forwarded_room_key` from an own verified device -- every placeholder of
-  that session is decrypted in place (message `<Edited>`); an
-  `m.room_key.withheld` puts its reason in the placeholder's text. Nothing
-  is deleted.
+  that session is decrypted in place (message `<Edited>`) under the live
+  path's checks (the binding the event's `sender_key` names, the sender,
+  the index); one that opens to an edit or a reaction is applied as a live
+  one is (the correction's author and sending key checked against its
+  target's) and, like one of an event that is no row (a call's, a
+  verification's), is put away, kept and shown nowhere (`<Removed>`). A
+  second device bringing a session id already held never re-binds it: it is
+  kept beside the first. An `m.room_key.withheld` from the session's sender
+  (or from our own devices) puts its code's words in the placeholder's
+  text, never the sender's free text. Nothing is deleted.
 - `m.room.redaction` retracts the row it names; what it said is kept as a
   revision. Our own retraction is `<redact/>` to the chat, then the row is
   retracted here the same way.
@@ -191,15 +201,21 @@ One durable queue per device in the gateway, delivered in order after
 The device stores an item before it answers `result` and works it through
 right after, in order, so a room key queued before the event it opens is
 there when the event comes. An item naming another device id is answered
-`not-acceptable` + `<not-mine/>`; with `matrix_e2e_enabled` at 0 every item is
-answered `service-unavailable`.
+`not-acceptable` + `<not-mine/>`, except a device id this installation
+had before (a `<device-deleted/>` or a reinstall started it over), whose
+items are answered `result` and dropped so that queue drains; with
+`matrix_e2e_enabled` at 0 every item is answered `service-unavailable`.
+An Olm message from a device whose keys are not here yet stays in the
+device's inbox, and the items after it wait, until its keys are answered.
 
 To-device Olm messages are opened with the session of their `sender_key`
 (several are tried, the newest first) or, for a pre-key message, a new
 inbound session (the Olm account and the session written in one
 transaction); the plaintext's `sender`, `recipient`, `keys.ed25519` and
 `recipient_keys.ed25519` are checked, and a message that opens nowhere
-makes a new session announced with `m.dummy`. A key request is answered
+makes a new session announced with `m.dummy`, at most once an hour per
+device and with the sessions held kept (at most five per device, the most
+recently used). A key request is answered
 with the key exported at its first index only to an own device the user
 verified, and withheld `m.unauthorised` to any other.
 
@@ -209,8 +225,11 @@ The row is stored first (pending). For an encrypted room: the members'
 device keys (asked when an hour old), our outbound Megolm session (rotated
 when its age or message count reaches the room's `m.room.encryption`
 values, 7 days and 100 by default, and when a member leaves, a device we
-shared it with is gone, or the user blocks a device), the room key
-Olm-encrypted in one `<to-device type='m.room.encrypted'/>` to every device
+shared it with is gone, the user blocks a device, or a member of a room
+leaves: a room's MUC presence makes its `<room-info/>` asked again at the
+next send), the room key Olm-encrypted in `<to-device
+type='m.room.encrypted'/>` iqs each under the gateway's 64 KiB (a device
+counts as having it only once its iq's `result` came) to every device
 of every member that has not had it -- our own other devices included --
 claiming one-time keys for devices we have no session with; a blocked
 device gets `m.room_key.withheld` `m.blacklisted`, one without keys
