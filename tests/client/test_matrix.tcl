@@ -636,6 +636,31 @@ test matrix-a-joined-room-is-asked-its-room-info \
         string map [list $room ROOM] $out
     } -result {0 1 ROOM 0 0}
 
+test matrix-a-synced-verification-verifies-the-users-devices \
+    {the verified users list from another of our devices (urn:tacky:matrix-verified:0) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it; a device not cross-signed and a blocked one stay as they are} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        set m MASTERKEYOFBOBxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        c matrix Put user/$::mxg::BOB [dict merge [c matrix Get user/$::mxg::BOB] [dict create master $m verified 0]]
+        set devs [lmap x [c matrix devices -mxid $::mxg::BOB] { dict get $x device_id }]
+        lassign $devs d1 d2
+        set r1 [c matrix Get device/$::mxg::BOB/$d1]
+        dict set r1 signed_by_ssk 1
+        c matrix Put device/$::mxg::BOB/$d1 $r1
+        set ts [clock microseconds]
+        set xml [::tacky::core::xml::write [j verified -ns urn:tacky:matrix-verified:0 {
+            j user -id $::mxg::BOB -master $m -ts $ts -body ""
+        }]]
+        c matrix ApplyVerified $ts $xml juliet@capulet.lit/tomb
+        set out [list [dict get [c matrix Get user/$::mxg::BOB] verified]]
+        foreach x [c matrix devices -mxid $::mxg::BOB] {
+            lappend out [dict get $x device_id] [dict get $x trust]
+        }
+        string map [list $d1 SIGNED $d2 UNSIGNED] $out
+    } -result {1 SIGNED verified UNSIGNED unverified}
+
 test matrix-a-device-list-change-reaches-the-new-device \
     {bob adds a device: <devices-changed/> makes the device ask his keys again, the outbound session rotates, and the new device gets the next room key} \
     {*}$::mxg::common -body {

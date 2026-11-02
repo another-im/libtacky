@@ -3512,10 +3512,28 @@ snit::type tacky_matrix {
                 if {$user ne "" && [dict getdef $user master ""] eq [dict get $rec master]} {
                     dict set user verified 1
                     lappend ops [$self PutOp user/$mxid $user]
+                    # As SasApply on the device that verified: every device
+                    # of theirs that chains to the master key is verified.
+                    foreach {d drec} [$self DevicesOf $mxid] {
+                        if {[dict get $drec signed_by_ssk] && [dict get $drec trust] ne "blocked"} {
+                            dict set drec trust verified
+                            dict set drec verified_by master
+                            lappend ops [$self PutOp device/$mxid/$d $drec]
+                        }
+                    }
+                    lappend changed $mxid
                 }
             }
         }
         $store commit $ops
+        if {[info exists changed]} {
+            foreach mxid [lsort -unique $changed] {
+                foreach room [$self RoomsOf $mxid] {
+                    $client emit matrix <Members> -jid [dict get [$self Get room/$room] jid]
+                    $self EmitState [dict get [$self Get room/$room] jid]
+                }
+            }
+        }
         set ahead 0
         foreach k [$self Keys xsign_verified/*] {
             if {![dict exists $theirs [string range $k 15 end]]} { set ahead 1 }
