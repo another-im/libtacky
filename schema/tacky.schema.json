@@ -1603,6 +1603,47 @@
         "status": {"type": "string", "doc": "The status our presence carries: the mood's text while it follows the mood, else the explicit one."}
       }
     },
+    "PubsubAffiliation": {
+      "doc": "A JID's affiliation with a node (XEP-0060 §4.1).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "affiliation": {"type": "string", "required": true, "doc": "owner, publisher, publish-only, member, none or outcast."},
+        "jid": {"type": "jid", "required": true, "doc": "Whose."}
+      }
+    },
+    "PubsubItem": {
+      "doc": "A pubsub item (XEP-0060).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "id": {"type": "string", "required": true, "doc": "The item id."},
+        "payload": {"type": "string", "required": true, "doc": "The payload as XML text, '' when none came."},
+        "publisher": {"type": "string", "required": true, "doc": "The publisher's JID as the service stamps it (§7.1.2.2), '' when it names none."}
+      }
+    },
+    "PubsubItems": {
+      "doc": "A page of a node's items (XEP-0060 §6.5, XEP-0059).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "count": {"type": "string", "required": true, "doc": "The RSM <count/>, '' when not given."},
+        "first": {"type": "string", "required": true, "doc": "The RSM <first/>, '' when the service did not page."},
+        "items": {"type": "list<PubsubItem>", "required": true, "doc": "The items, in the service's order."},
+        "last": {"type": "string", "required": true, "doc": "The RSM <last/>, '' when the service did not page."}
+      }
+    },
+    "PubsubSubscription": {
+      "doc": "A subscription of the account's (XEP-0060 §6.1, §5.6).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The service."},
+        "node": {"type": "string", "required": true, "doc": "The node."},
+        "state": {"type": "string", "required": true, "doc": "subscribed, pending, unconfigured or none."},
+        "subid": {"type": "string", "required": true, "doc": "The subscription id, '' when the service gave none."}
+      }
+    },
     "PushEnvelope": {
       "doc": "The summary sealed in an apush envelope (`push decrypt_envelope`), as anotherim-server's mod_apush writes it.",
       "kind": "object",
@@ -9461,6 +9502,183 @@
       "tcl": ["tacky/xmpp/modules/pte_seal.tcl"],
       "methods": {},
       "events": {}
+    },
+    "pubsub": {
+      "doc": "XEP-0060 Publish-Subscribe, the generic client: subscriptions, nodes, items and affiliations on any pubsub service or PEP service (since 1.2.0). libtacky's own PEP data (avatars, bookmarks, OMEMO, stickers, ...) is its modules' business; this module is for what a host follows or keeps itself, a community's feed on pubsub.<domain> say, whose notifications come as <Notification>.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/pubsub.tcl"],
+      "methods": {
+        "affiliations": {
+          "kind": "request",
+          "doc": "A node's affiliations (XEP-0060 §8.9), for its owner.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "list<PubsubAffiliation>"
+        },
+        "configuration": {
+          "kind": "request",
+          "doc": "A node's configuration form (XEP-0060 §8.2), for its owner.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "DataForm"
+        },
+        "create": {
+          "kind": "request",
+          "doc": "Create a node (XEP-0060 §8.1), with a configuration when given (§8.1.3, the pubsub#node_config form, each field's value one string). Without -node the service makes an instant node and names it. Answers the node's name.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "config": {"type": "map<string>", "required": false, "doc": "pubsub#node_config fields, e.g. {\"pubsub#access_model\": \"open\", \"pubsub#title\": \"News\"}."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": false, "doc": "The node to create; an instant node when left out."}
+          },
+          "reply": "string"
+        },
+        "delete": {
+          "kind": "request",
+          "doc": "Delete a node the account owns (XEP-0060 §8.4); its subscribers are told. Forgets the account's own subscription to it.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "string"
+        },
+        "items": {
+          "kind": "request",
+          "doc": "Read a node's items (XEP-0060 §6.5): the newest -max with -max alone (max_items), a page with -before or -after (XEP-0059 RSM, where the service pages), or the items named by -ids.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "required": false, "doc": "An RSM page starting after this item id (the page's last)."},
+            "before": {"type": "string", "required": false, "doc": "An RSM page ending before this item id (the page's first); \"\" for the last page."},
+            "ids": {"type": "list<string>", "required": false, "doc": "Only these items."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "max": {"type": "int", "required": false, "doc": "At most this many."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "PubsubItems"
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish an item (XEP-0060 §7.1), with publish-options when given (§7.1.5). On the account's own PEP service a node whose configuration differs is configured to the options and the item published again, as libtacky's own PEP data is. Answers the item's id, the service's when it chose one.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": false, "doc": "The item id; the service chooses one when left out, and an item with the same id is replaced."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."},
+            "options": {"type": "map<string>", "required": false, "doc": "pubsub#publish-options fields, e.g. {\"pubsub#access_model\": \"open\"}."},
+            "payload": {"type": "string", "required": true, "doc": "The item's payload: one XML element, as text, at most 256 KiB."}
+          },
+          "reply": "string"
+        },
+        "purge": {
+          "kind": "request",
+          "doc": "Remove every item of a node the account owns (XEP-0060 §8.5).",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "string"
+        },
+        "retract": {
+          "kind": "request",
+          "doc": "Retract an item (XEP-0060 §7.2), telling the subscribers unless -notify is false.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The item id."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."},
+            "notify": {"type": "bool", "required": false, "doc": "Whether subscribers are told (notify='true'); true when left out."}
+          },
+          "reply": "string"
+        },
+        "set_affiliations": {
+          "kind": "request",
+          "doc": "Change affiliations of a node the account owns (XEP-0060 §8.9.2): owner, publisher, publish-only, member, none or outcast per JID.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "affiliations": {"type": "map<string>", "required": true, "doc": "Affiliation by JID, e.g. {\"juliet@capulet.lit\": \"publisher\"}."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "string"
+        },
+        "set_configuration": {
+          "kind": "request",
+          "doc": "Change a node's configuration (XEP-0060 §8.2.4): its form is read, the values filled in and the form sent back; a field the form lacks is sent as given.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."},
+            "values": {"type": "map<string>", "required": true, "doc": "Field values by var, e.g. {\"pubsub#access_model\": \"presence\"}."}
+          },
+          "reply": "string"
+        },
+        "subscribe": {
+          "kind": "request",
+          "doc": "Subscribe the account's bare JID to a node (XEP-0060 §6.1). The subscription is kept by the service and remembered here, so the node's notifications reach the host as <Notification> (or the module whose kind of node it is). Answers the subscription as the service states it: subscribed, pending (the owner must approve) or unconfigured.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."}
+          },
+          "reply": "PubsubSubscription"
+        },
+        "subscriptions": {
+          "kind": "request",
+          "doc": "The account's subscriptions on a service (XEP-0060 §5.6), or to one node of it. What the service lists replaces what is remembered here for that service.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": false, "doc": "Only this node's."}
+          },
+          "reply": "list<PubsubSubscription>"
+        },
+        "unsubscribe": {
+          "kind": "request",
+          "doc": "Cancel the account's subscription to a node (XEP-0060 §6.2). A service answering that there is none (not-subscribed, item-not-found) counts as done.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service: a pubsub component (pubsub.<domain>) or an account's PEP service; the account's own PEP service when left out."},
+            "node": {"type": "string", "required": true, "doc": "The node."},
+            "subid": {"type": "string", "required": false, "doc": "The subscription id, where the service gave the account several."}
+          },
+          "reply": "string"
+        }
+      },
+      "events": {
+        "Notification": {
+          "doc": "A notification (XEP-0060 §7.1.2, §8.2.3, §8.4, §8.5) for a node the account subscribed to through `pubsub subscribe` (or found listed by `subscriptions`) and that no module of libtacky reads itself. Notifications from any other sender, or for a node never subscribed, are not passed on.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "items": {"type": "list<PubsubItem>", "required": true, "doc": "The items published, payload \"\" when the node does not deliver payloads; empty for any other kind."},
+            "jid": {"type": "jid", "required": true, "doc": "The service."},
+            "kind": {"type": "string", "required": true, "doc": "items (published or retracted items), purge, delete or configuration."},
+            "node": {"type": "string", "required": true, "doc": "The node."},
+            "retracted": {"type": "list<string>", "required": true, "doc": "The ids of the items retracted."}
+          }
+        }
+      }
     },
     "push": {
       "doc": "XEP-0357 push targets this device wants registered with the account's server.",

@@ -387,6 +387,11 @@ snit::type ::tacky::core::wire::jsonify_type {
         mix/access              list
         payment/invoices        {list invoice}
         payment/get_invoice     invoice
+        pubsub/subscribe        {dict {}}
+        pubsub/subscriptions    {list {dict {}}}
+        pubsub/items            {dict {items {list {dict {}}}}}
+        pubsub/configuration    form
+        pubsub/affiliations     {list {dict {}}}
         microblog/posts         {list microblog_post}
         microblog/comments      {list microblog_post}
         roster/last_activity    {dict {seconds int}}
@@ -660,6 +665,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
         payment/<PaymentPending> {dict {retry_after int}}
         payment/<Receipt>       {dict {settled int}}
+        pubsub/<Notification>   {dict {items {list {dict {}}} retracted list}}
         microblog/<Post>        {dict {post microblog_post}}
         microblog/<Comment>     {dict {comment microblog_post}}
         stories/<Published>     {dict {story story}}

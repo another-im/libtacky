@@ -187,6 +187,11 @@ namespace eval ::tacky::core::wire {
         presence {
             get idle is_online own resources set set_idle
         }
+        pubsub {
+            affiliations configuration create delete items publish purge
+            retract set_affiliations set_configuration subscribe subscriptions
+            unsubscribe
+        }
         push {
             decrypt_envelope disable enable remove_target set_target supported
         }
@@ -638,6 +643,19 @@ namespace eval ::tacky::core::wire {
         presence/resources {acc jid}
         presence/set {acc show}
         presence/set_idle {acc since}
+        pubsub/affiliations {acc node}
+        pubsub/configuration {acc node}
+        pubsub/create {acc}
+        pubsub/delete {acc node}
+        pubsub/items {acc node}
+        pubsub/publish {acc node payload}
+        pubsub/purge {acc node}
+        pubsub/retract {acc id node}
+        pubsub/set_affiliations {acc affiliations node}
+        pubsub/set_configuration {acc node values}
+        pubsub/subscribe {acc node}
+        pubsub/subscriptions {acc}
+        pubsub/unsubscribe {acc node}
         push/decrypt_envelope {acc envelope}
         push/disable {acc}
         push/enable {acc node}
@@ -859,6 +877,12 @@ namespace eval ::tacky::core::wire {
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
         presence/set_idle {since int}
+        pubsub/create {config dict}
+        pubsub/items {ids list max int}
+        pubsub/publish {options dict}
+        pubsub/retract {notify bool}
+        pubsub/set_affiliations {affiliations dict}
+        pubsub/set_configuration {values dict}
         push/enable {options dict}
         push/set_target {muteLists bool options dict}
         register/connect {i2p bool port int tor bool}

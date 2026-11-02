@@ -103,10 +103,33 @@
 #         {TACKY_PTE ...} or the mechanism's own, for an item that is no PTE
 #         item, one refused, or one that does not open here.
 #
-# Generic subscribe/unsubscribe/subscriptions are not offered: every node
-# libtacky reads is PEP, which delivers through +notify filtered
-# notifications (XEP-0163 §4.3) and our own nodes' events unasked, and no
-# host has a pubsub service of its own to browse.
+# The generic client (since 1.2.0; the schema's pubsub module), on any
+# service (-jid, our own PEP service when left out):
+#     pubsub subscribe -jid S -node N              -> PubsubSubscription
+#     pubsub unsubscribe -jid S -node N ?-subid I? -> ""
+#     pubsub subscriptions -jid S ?-node N?        -> list of PubsubSubscription
+#     pubsub create -jid S ?-node N? ?-config {var value ...}? -> the node
+#     pubsub delete / purge -jid S -node N         -> ""
+#     pubsub items -jid S -node N ?-max M? ?-before I? ?-after I? ?-ids L?
+#                                                  -> PubsubItems
+#     pubsub publish -jid S -node N -payload XML ?-id I? ?-options {..}?
+#                                                  -> the item id
+#     pubsub retract -jid S -node N -id I ?-notify 0|1?  -> ""
+#     pubsub configuration -jid S -node N          -> DataForm
+#     pubsub set_configuration -jid S -node N -values {var value ...} -> ""
+#     pubsub affiliations -jid S -node N           -> list of {jid affiliation}
+#     pubsub set_affiliations -jid S -node N -affiliations {jid aff ...} -> ""
+#     bus/host pubsub <Notification> -jid S -node N -kind items|purge|delete|configuration
+#                                    -items {PubsubItem ...} -retracted {id ...}
+# The modules call the capitalised forms (Subscribe, Unsubscribe, Items,
+# Publish, Retract, Create) with $command and $onerror, and name a kind
+# for their subscriptions:
+#     $client pubsub kind comments [mymethod OnComments]
+# A notification for a node no handler is registered for is taken only
+# from a (service, node) this account subscribed to, kept in the store
+# (pubsub subscribed S N -> its kind, "" a host's, "-" none): to its kind's
+# handler, else out to the host as <Notification>. Anything else is left
+# to the dispatch chain as before (0).
 
 snit::type tacky_pubsub {
     option -client -readonly yes
@@ -166,6 +189,7 @@ snit::type tacky_pubsub {
 
     method OnMessage {stanza} {
         set parts {}
+        set generic {}
         set others {}
         foreach child [dict get $stanza children] {
             if {[dict get $child tag] ne "event" || [dict get $child ns] ne $NS_EVENT} {
@@ -176,11 +200,28 @@ snit::type tacky_pubsub {
                 if {[dict get $sub tag] ni $EVENT_KINDS} continue
                 set node [expr {[dict exists $sub attrs node]
                     ? [dict get $sub attrs node] : ""}]
-                if {$node eq "" || ![info exists PubSubHandlers($node)]} continue
-                lappend parts $node [dict replace $child children [list $sub]]
+                if {$node eq ""} continue
+                if {[info exists PubSubHandlers($node)]} {
+                    lappend parts $node [dict replace $child children [list $sub]]
+                } else {
+                    lappend generic $node [dict replace $child children [list $sub]]
+                }
             }
         }
-        if {[llength $parts] == 0} { return 0 }
+        # A node no module handles is taken only from a service and node
+        # this account subscribed to (the generic client below).
+        if {[llength $generic]} {
+            set gfrom [xsearch $stanza -get @from]
+            if {$gfrom eq ""} { set gfrom [$self Own] }
+            set taken {}
+            if {[jid valid $gfrom] && [jid resource $gfrom] eq ""} {
+                foreach {node event} $generic {
+                    if {[$self subscribed $gfrom $node] ne "-"} { lappend taken $node $event }
+                }
+            }
+            set generic $taken
+        }
+        if {[llength $parts] == 0 && [llength $generic] == 0} { return 0 }
         # A bounce (type error) carries back an event OUR service sent: the
         # node and items are ours, not the sender's, and would be filed as
         # its. MongooseIM bounces a notification to a resource gone
@@ -221,6 +262,10 @@ snit::type tacky_pubsub {
                 continue
             }
             {*}$PubSubHandlers($node) $out
+        }
+        foreach {node event} $generic {
+            set out [dict replace $stanza children [list {*}$others $event]]
+            $self Generic $from $node $event $out
         }
         return 1
     }
@@ -483,7 +528,13 @@ snit::type tacky_pubsub {
     }
 
     method SendPublish {node item fields command} {
-        $client iq request -type set -command $command -payload [j pubsub -ns $NS {
+        $self SendPublishTo "" $node $item $fields $command
+    }
+
+    # The same to another service than our own PEP ( "" for ours).
+    method SendPublishTo {to node item fields command} {
+        set dest [expr {$to eq "" ? {} : [list -to $to]}]
+        $client iq request -type set {*}$dest -command $command -payload [j pubsub -ns $NS {
             j publish -node $node {
                 j #as-is $item
             }
@@ -646,5 +697,554 @@ snit::type tacky_pubsub {
             return
         }
         if {$command ne ""} { {*}$command $stanza }
+    }
+
+    # -- the generic client (XEP-0060 §6-§8, since 1.2.0) --------------------
+    #
+    # The host's verbs (the schema's pubsub module) and the same requests for
+    # the modules (microblog, stories), on any service: -jid names it, our
+    # own bare JID (our PEP service) when left out. Each answers -command
+    # with its reply or -onerror with the service's refusal in words.
+    #
+    # Subscriptions we make are kept in the store (module pubsub, key
+    # subscriptions: {service node kind} each), so a notification for a node
+    # no module registered a handler for is taken only from a service and
+    # node this account subscribed to, never from anyone who sends one: it
+    # goes to the handler of its kind (`$client pubsub kind K CMD`, a module
+    # following feeds, comments or attachments) or, for a host's own
+    # subscription (kind ""), out as pubsub <Notification>.
+
+    typevariable SUBS_KEY subscriptions
+    typevariable MaxSubscriptions 4096
+    # The largest payload `publish` takes from a host, as XML text.
+    typevariable MaxPayloadBytes 262144
+    variable Subs {}
+    variable SubsLoaded 0
+    variable KindHandlers {}
+
+    method Own {} { jid norm [jid bare [$client cget -jid]] }
+
+    # A host's -jid, or our own bare JID; refused when it is not a JID.
+    method ServiceOf {who args} {
+        set service [string trim [dict getdef $args -jid ""]]
+        if {$service eq ""} { return [$self Own] }
+        if {![jid valid $service] || [jid resource $service] ne ""} {
+            error "pubsub $who: not a bare JID: \"$service\""
+        }
+        return [jid norm $service]
+    }
+
+    proc NodeArg {who args} {
+        set node [dict getdef $args -node ""]
+        if {$node eq ""} { error "pubsub $who: -node is required" }
+        return $node
+    }
+
+    proc Done {command value} {
+        if {$command ne ""} { {*}$command $value }
+    }
+
+    proc Failed {onerror msg} {
+        if {$onerror ne ""} {
+            {*}$onerror $msg
+        } else {
+            jlog warn "pubsub: $msg"
+        }
+    }
+
+    # An iq to $service; a result goes through $onok (a command prefix
+    # taking the stanza and answering the reply), an error to $onerror as
+    # "$what: <the service's words>".
+    method Ask {iqType service payload what onok command onerror} {
+        $client iq request -type $iqType -to $service -payload $payload \
+            -command [mymethod OnAsked $what $onok $command $onerror]
+    }
+
+    method OnAsked {what onok command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            Failed $onerror "$what: [stanza_error_text $stanza]"
+            return
+        }
+        if {[catch {{*}$onok $stanza} value]} {
+            Failed $onerror "$what: $value"
+            return
+        }
+        Done $command $value
+    }
+
+    proc Nothing {stanza} { return "" }
+
+    # A jabber:x:data submit of FORM_TYPE $formType with {var value ...},
+    # a list value for a field of several.
+    proc SubmitForm {formType values} {
+        j x -ns jabber:x:data -type submit {
+            j field -var FORM_TYPE -type hidden { j value -body $formType }
+            foreach {var value} $values {
+                j field -var $var { j value -body $value }
+            }
+        }
+    }
+
+    # -- the subscriptions this account holds --------------------------------
+
+    method LoadSubs {} {
+        if {$SubsLoaded} return
+        set SubsLoaded 1
+        set Subs {}
+        if {[catch {[$client store] module_get_text [$client account_id] pubsub $SUBS_KEY} text]
+                || [catch {llength $text}]} {
+            return
+        }
+        foreach entry $text {
+            if {[llength $entry] != 3} continue
+            lassign $entry service node kind
+            dict set Subs [list $service $node] $kind
+        }
+    }
+
+    method SaveSubs {} {
+        set text [list]
+        dict for {key kind} $Subs { lappend text [list {*}$key $kind] }
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] pubsub $SUBS_KEY $text]]}
+    }
+
+    # Keep (or forget, $kind "-") a subscription to $node on $service. A
+    # module's kind wins over a host's "" for the same node.
+    method Remember {service node kind} {
+        $self LoadSubs
+        set key [list [jid norm $service] $node]
+        if {$kind eq "-"} {
+            if {![dict exists $Subs $key]} return
+            dict unset Subs $key
+        } else {
+            if {[dict exists $Subs $key] && ($kind eq "" || [dict get $Subs $key] eq $kind)} return
+            if {![dict exists $Subs $key] && [dict size $Subs] >= $MaxSubscriptions} {
+                jlog warn "pubsub: $MaxSubscriptions subscriptions kept already; $node on $service is not"
+                return
+            }
+            dict set Subs $key $kind
+        }
+        $self SaveSubs
+    }
+
+    # The kind of our subscription to $node on $service: "" for a host's,
+    # a module's own word, or "-" when we hold none.
+    method subscribed {service node} {
+        $self LoadSubs
+        set key [list [jid norm $service] $node]
+        if {![dict exists $Subs $key]} { return - }
+        return [dict get $Subs $key]
+    }
+
+    # Every {service node kind} kept, for one kind or all.
+    method subscriptionsKept {{kind *}} {
+        $self LoadSubs
+        set out {}
+        dict for {key k} $Subs {
+            if {$kind ne "*" && $k ne $kind} continue
+            lappend out [list {*}$key $k]
+        }
+        return $out
+    }
+
+    # kind $kind $command: a module takes the notifications of its kind's
+    # subscriptions ({*}$command $stanza, from filled in); "" drops it.
+    method kind {kind command} {
+        if {$command eq ""} {
+            dict unset KindHandlers $kind
+        } else {
+            dict set KindHandlers $kind $command
+        }
+    }
+
+    # A notification's part for an unhandled node: to its kind's handler,
+    # or out to the host. 1 when it was ours to take.
+    method Generic {from node event stanza} {
+        set kind [$self subscribed $from $node]
+        if {$kind eq "-"} { return 0 }
+        set sub [lindex [dict get $event children] 0]
+        set what [dict get $sub tag]
+        # A node deleted takes our subscription with it (§8.4.2).
+        if {$what eq "delete"} { $self Remember $from $node - }
+        if {$kind ne "" && [dict exists $KindHandlers $kind]} {
+            {*}[dict get $KindHandlers $kind] $stanza
+            return 1
+        }
+        set items {}
+        set retracted {}
+        if {$what eq "items"} {
+            foreach i [dict get $sub children] {
+                switch -- [dict get $i tag] {
+                    item { lappend items [ItemView $i] }
+                    retract {
+                        set id [xsearch $i -get @id]
+                        if {$id ne ""} { lappend retracted $id }
+                    }
+                }
+            }
+        }
+        $client emit pubsub <Notification> -jid $from -node $node -kind $what \
+            -items $items -retracted $retracted
+        return 1
+    }
+
+    # A PubsubItem of an <item/>: its id, publisher and payload as XML.
+    proc ItemView {item} {
+        set payload ""
+        foreach c [dict get $item children] {
+            set payload [::tacky::core::xml::write $c]
+            break
+        }
+        dict create id [xsearch $item -get @id] \
+            publisher [xsearch $item -get @publisher] payload $payload
+    }
+
+    # -- the host's verbs ------------------------------------------------------
+
+    # subscribe -jid S -node N  -> PubsubSubscription
+    method subscribe {args} {
+        set service [$self ServiceOf subscribe {*}$args]
+        set node [NodeArg subscribe {*}$args]
+        $self Subscribe $service $node "" \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # For the modules too: subscribe our bare JID, kept as $kind once the
+    # service says subscribed or pending.
+    method Subscribe {service node kind command onerror} {
+        set me [$self Own]
+        $self Ask set $service [j pubsub -ns $NS { j subscribe -node $node -jid $me }] \
+            "Could not subscribe to $node on $service" \
+            [mymethod Subscribed $service $node $kind] $command $onerror
+    }
+
+    method Subscribed {service node kind stanza} {
+        set sub [lindex [xsearch $stanza pubsub subscription] 0]
+        # XEP-0060 §6.1.4: an empty result is a subscription made.
+        set state subscribed
+        set subid ""
+        if {$sub ne ""} {
+            set state [xsearch $sub -get @subscription]
+            if {$state eq ""} { set state subscribed }
+            set subid [xsearch $sub -get @subid]
+        }
+        if {$state in {subscribed pending unconfigured}} {
+            $self Remember $service $node $kind
+        }
+        dict create jid $service node $node subid $subid state $state
+    }
+
+    # unsubscribe -jid S -node N ?-subid I?  -> ""
+    method unsubscribe {args} {
+        set service [$self ServiceOf unsubscribe {*}$args]
+        set node [NodeArg unsubscribe {*}$args]
+        $self Unsubscribe $service $node [dict getdef $args -subid ""] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    method Unsubscribe {service node subid command onerror} {
+        set me [$self Own]
+        set attrs [list -node $node -jid $me]
+        if {$subid ne ""} { lappend attrs -subid $subid }
+        $client iq request -type set -to $service \
+            -payload [j pubsub -ns $NS { j unsubscribe {*}$attrs }] \
+            -command [mymethod OnUnsubscribed $service $node $command $onerror]
+    }
+
+    method OnUnsubscribed {service node command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # Not subscribed, or no such node: there is nothing to hold.
+            set gone [expr {[llength [xsearch $stanza error not-subscribed -ns $NS_ERRORS]]
+                || [dict get [stanza_error $stanza] condition] eq "item-not-found"}]
+            if {!$gone} {
+                Failed $onerror "Could not unsubscribe from $node on $service: [stanza_error_text $stanza]"
+                return
+            }
+        }
+        $self Remember $service $node -
+        Done $command ""
+    }
+
+    # subscriptions -jid S ?-node N?  -> list of PubsubSubscription, ours
+    method subscriptions {args} {
+        set service [$self ServiceOf subscriptions {*}$args]
+        set node [dict getdef $args -node ""]
+        set attrs [expr {$node eq "" ? {} : [list -node $node]}]
+        $self Ask get $service [j pubsub -ns $NS { j subscriptions {*}$attrs }] \
+            "Could not list the subscriptions on $service" \
+            [mymethod OnSubscriptions $service $node] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    method OnSubscriptions {service only stanza} {
+        set me [$self Own]
+        set out {}
+        set held {}
+        foreach s [xsearch $stanza pubsub subscriptions subscription] {
+            set who [xsearch $s -get @jid]
+            if {$who ne "" && [jid norm [jid bare $who]] ne $me} continue
+            set node [xsearch $s -get @node]
+            if {$node eq ""} { set node $only }
+            if {$node eq ""} continue
+            set state [xsearch $s -get @subscription]
+            if {$state eq ""} { set state subscribed }
+            lappend out [dict create jid $service node $node \
+                subid [xsearch $s -get @subid] state $state]
+            if {$state in {subscribed pending unconfigured}} { lappend held $node }
+        }
+        # What the service says is what we hold there: one we kept that it
+        # no longer lists is gone; one it lists we did not keep is the host's.
+        $self LoadSubs
+        set changed 0
+        dict for {key kind} $Subs {
+            lassign $key s n
+            if {$s ne $service || ($only ne "" && $n ne $only)} continue
+            if {$n ni $held} { dict unset Subs $key; set changed 1 }
+        }
+        foreach n $held {
+            if {![dict exists $Subs [list $service $n]]} {
+                dict set Subs [list $service $n] ""
+                set changed 1
+            }
+        }
+        if {$changed} { $self SaveSubs }
+        return $out
+    }
+
+    # create -jid S ?-node N? ?-config {var value ...}?  -> the node's name
+    method create {args} {
+        set service [$self ServiceOf create {*}$args]
+        $self Create $service [dict getdef $args -node ""] [dict getdef $args -config {}] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    method Create {service node config command onerror} {
+        set attrs [expr {$node eq "" ? {} : [list -node $node]}]
+        set payload [j pubsub -ns $NS {
+            j create {*}$attrs
+            if {[dict size $config]} {
+                j configure { j #as-is [SubmitForm $NS#node_config $config] }
+            }
+        }]
+        $self Ask set $service $payload "Could not create [expr {$node eq "" ? "a node" : $node}] on $service" \
+            [list apply {{node stanza} {
+                set made [xsearch $stanza pubsub create -get @node]
+                expr {$made eq "" ? $node : $made}
+            }} $node] $command $onerror
+    }
+
+    # delete -jid S -node N  -> ""
+    method delete {args} {
+        set service [$self ServiceOf delete {*}$args]
+        set node [NodeArg delete {*}$args]
+        $self Ask set $service [j pubsub -ns $NS_OWNER { j delete -node $node }] \
+            "Could not delete $node on $service" [mymethod Deleted $service $node] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    method Deleted {service node stanza} {
+        $self Remember $service $node -
+        return ""
+    }
+
+    # purge -jid S -node N  -> ""
+    method purge {args} {
+        set service [$self ServiceOf purge {*}$args]
+        set node [NodeArg purge {*}$args]
+        $self Ask set $service [j pubsub -ns $NS_OWNER { j purge -node $node }] \
+            "Could not purge $node on $service" [list Nothing] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # items -jid S -node N ?-max M? ?-before I? ?-after I? ?-ids {I ...}?
+    #   -> {items {PubsubItem ...} first F last L count C}
+    method items {args} {
+        set service [$self ServiceOf items {*}$args]
+        set node [NodeArg items {*}$args]
+        set page {}
+        foreach k {max before after} {
+            if {[dict exists $args -$k]} { dict set page $k [dict get $args -$k] }
+        }
+        $self Items $service $node $page [dict getdef $args -ids {}] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # For the modules too. $page {max M before B after A}: with before or
+    # after, an RSM page (XEP-0059, §6.5.4); with max alone, max_items (the
+    # newest M, §6.5.7).
+    method Items {service node page ids command onerror} {
+        set max [dict getdef $page max ""]
+        if {$max ne "" && ![string is entier -strict $max]} {
+            Failed $onerror "pubsub items: -max is not a number: \"$max\""
+            return
+        }
+        set rsm [expr {[dict exists $page before] || [dict exists $page after]}]
+        set attrs [list -node $node]
+        if {$max ne "" && !$rsm && ![llength $ids]} { lappend attrs -max_items $max }
+        set payload [j pubsub -ns $NS {
+            j items {*}$attrs {
+                foreach id $ids { j item -id $id }
+            }
+            if {$rsm} {
+                set r {}
+                if {$max ne ""} { lappend r -max $max }
+                foreach k {before after} {
+                    if {[dict exists $page $k]} { lappend r -$k [dict get $page $k] }
+                }
+                j #as-is [::tacky::rsm::request {*}$r]
+            }
+        }]
+        $self Ask get $service $payload "Could not read $node on $service" \
+            [list apply {{stanza} {
+                set pubsub [lindex [xsearch $stanza pubsub] 0]
+                set items [lmap i [xsearch $stanza pubsub items item] {
+                    ::tacky_pubsub::ItemView $i
+                }]
+                set rsm [expr {$pubsub eq "" ? {} : [::tacky::rsm::parse $pubsub]}]
+                dict create items $items \
+                    first [dict getdef $rsm first ""] last [dict getdef $rsm last ""] \
+                    count [dict getdef $rsm count ""]
+            }}] $command $onerror
+    }
+
+    # publish -jid S -node N -payload XML ?-id I? ?-options {var value ...}?
+    #   -> the item's id
+    method publish {args} {
+        set service [$self ServiceOf publish {*}$args]
+        set node [NodeArg publish {*}$args]
+        set xml [dict getdef $args -payload ""]
+        if {[string length $xml] > $MaxPayloadBytes} {
+            error "pubsub publish: the payload is over $MaxPayloadBytes bytes"
+        }
+        if {[catch {::tacky::core::xml::parse [string trim $xml]} payload]} {
+            error "pubsub publish: the payload is not one XML element: $payload"
+        }
+        set id [dict getdef $args -id ""]
+        $self Publish $service $node $id $payload [dict getdef $args -options {}] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # For the modules too: our own PEP service through publishItem (its
+    # publish-options recovery), any other plainly.
+    method Publish {service node id payload pubOptions command onerror} {
+        set attrs [expr {$id eq "" ? {} : [list -id $id]}]
+        set item [j item {*}$attrs { j #as-is $payload }]
+        set then [mymethod OnPublished $service $node $id $command $onerror]
+        if {[jid norm $service] eq [$self Own]} {
+            $self publishItem $node $item $pubOptions $then
+        } else {
+            $self SendPublishTo $service $node $item $pubOptions $then
+        }
+    }
+
+    method OnPublished {service node id command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            Failed $onerror "Could not publish to $node on $service: [stanza_error_text $stanza]"
+            return
+        }
+        set given [xsearch $stanza pubsub publish item -get @id]
+        Done $command [expr {$given ne "" ? $given : $id}]
+    }
+
+    # retract -jid S -node N -id I ?-notify 0|1?  -> ""
+    method retract {args} {
+        set service [$self ServiceOf retract {*}$args]
+        set node [NodeArg retract {*}$args]
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} { error "pubsub retract: -id is required" }
+        set notify [expr {[dict getdef $args -notify 1] ? "true" : "false"}]
+        $self Retract $service $node $id $notify \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    method Retract {service node id notify command onerror} {
+        $self Ask set $service [j pubsub -ns $NS {
+            j retract -node $node -notify $notify { j item -id $id }
+        }] "Could not retract $id from $node on $service" [list Nothing] $command $onerror
+    }
+
+    # configuration -jid S -node N  -> the node's configuration form
+    method configuration {args} {
+        set service [$self ServiceOf configuration {*}$args]
+        set node [NodeArg configuration {*}$args]
+        $self Ask get $service [j pubsub -ns $NS_OWNER { j configure -node $node }] \
+            "Could not read the configuration of $node on $service" \
+            [list apply {{stanza} {
+                set x [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
+                if {$x eq ""} { error "the answer holds no form" }
+                ::tacky::forms::parse $x
+            }}] [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # set_configuration -jid S -node N -values {var value ...}  -> ""
+    # The node's form is read, filled with -values and sent back; a field
+    # the form lacks is sent as given (the service merges, §8.2.4).
+    method set_configuration {args} {
+        set service [$self ServiceOf set_configuration {*}$args]
+        set node [NodeArg set_configuration {*}$args]
+        set values [dict getdef $args -values {}]
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $client iq request -type get -to $service \
+            -payload [j pubsub -ns $NS_OWNER { j configure -node $node }] \
+            -command [mymethod OnNodeForm $service $node $values $command $onerror]
+    }
+
+    method OnNodeForm {service node values command onerror stanza} {
+        set x [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
+        if {[xsearch $stanza -get @type] ne "result" || $x eq ""} {
+            Failed $onerror "Could not read the configuration of $node on $service: [stanza_error_text $stanza]"
+            return
+        }
+        set form [::tacky::forms::parse $x]
+        set known [lmap f [dict get $form fields] { dict get $f var }]
+        set extra {}
+        foreach {var value} $values {
+            if {$var ni $known} { lappend extra $var $value }
+        }
+        set sub [::tacky::forms::serialize [::tacky::forms::apply $form $values]]
+        foreach {var value} $extra {
+            dict lappend sub children [j field -var $var { j value -body $value }]
+        }
+        $self Ask set $service [j pubsub -ns $NS_OWNER { j configure -node $node { j #as-is $sub } }] \
+            "Could not configure $node on $service" [list Nothing] $command $onerror
+    }
+
+    # affiliations -jid S -node N  -> list of {jid affiliation}
+    method affiliations {args} {
+        set service [$self ServiceOf affiliations {*}$args]
+        set node [NodeArg affiliations {*}$args]
+        $self Ask get $service [j pubsub -ns $NS_OWNER { j affiliations -node $node }] \
+            "Could not read the affiliations of $node on $service" \
+            [list apply {{stanza} {
+                lmap a [xsearch $stanza pubsub affiliations affiliation] {
+                    dict create jid [xsearch $a -get @jid] affiliation [xsearch $a -get @affiliation]
+                }
+            }}] [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    typevariable AFFILIATIONS {owner publisher publish-only member none outcast}
+
+    # set_affiliations -jid S -node N -affiliations {jid affiliation ...}  -> ""
+    method set_affiliations {args} {
+        set service [$self ServiceOf set_affiliations {*}$args]
+        set node [NodeArg set_affiliations {*}$args]
+        set affs [dict getdef $args -affiliations {}]
+        if {[catch {dict size $affs}] || ![dict size $affs]} {
+            error "pubsub set_affiliations: -affiliations is an object of JID to affiliation"
+        }
+        dict for {who aff} $affs {
+            if {![jid valid $who]} { error "pubsub set_affiliations: not a JID: \"$who\"" }
+            if {$aff ni $AFFILIATIONS} {
+                error "pubsub set_affiliations: \"$aff\" is not one of [join $AFFILIATIONS {, }]"
+            }
+        }
+        $self Ask set $service [j pubsub -ns $NS_OWNER {
+            j affiliations -node $node {
+                dict for {who aff} $affs { j affiliation -jid $who -affiliation $aff }
+            }
+        }] "Could not set the affiliations of $node on $service" [list Nothing] \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
     }
 }
