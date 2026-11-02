@@ -2188,11 +2188,12 @@
       "kind": "object",
       "open": false,
       "fields": {
-        "action": {"type": "string", "required": true, "doc": "`login`: a device sign-in link, for `account add_from_uri`; `register`: an in-band registration link (XEP-0445 when `preauth` is set, an invitation that opens a closed registration), for `register connect` at `domain` (or `account add_from_uri`, which holds the token for it); `roster`: a XEP-0379 contact invitation, for `roster accept_invite`."},
+        "action": {"type": "string", "required": true, "doc": "`login`: a device sign-in link, for `account add_from_uri`; `register`: an in-band registration link (XEP-0445 when `preauth` is set, an invitation that opens a closed registration), for `register connect` at `domain` (or `account add_from_uri`, which holds the token for it); `roster`: a XEP-0379 contact invitation, for `roster accept_invite`. Since 1.2.0 also the other query types of XEP-0147's registry, read for the host to act on with the user: `message` (open a chat with `jid`, the body and subject in `params`), `join` (the room `jid`), `invite`, `subscribe`, `unsubscribe`, `remove`, `vcard`, `command`, `disco`, `pubsub`, `recvfile`, `sendfile`, `unregister`, and XEP-0434's `trust-message` (for `omemo apply_trust_uri` with the link itself)."},
         "domain": {"type": "string", "required": true, "doc": "The server the link is about: the account's, the one to register at, the inviter's."},
         "ibr": {"type": "bool", "required": true, "doc": "A `roster` invitation whose token also registers an account at the inviter's server (XEP-0445 3.2, `ibr=y`): someone without an account registers there with it first."},
         "jid": {"type": "string", "required": true, "doc": "The account the link names (bare); \"\" for a registration link that names only its server."},
         "name": {"type": "string", "required": true, "doc": "A `roster` invitation's display name for the inviter; \"\" otherwise."},
+        "params": {"type": "map<string>", "required": true, "doc": "The query's parameters for the other XEP-0147 query types (since 1.2.0), each registered key the link carries as given (percent-decoded; others dropped): message body, from, id, subject, thread, type; join password; invite jid (bare), password; command action, node; disco node, request, type; pubsub action, node; recvfile mime-type, name, sid, size; trust-message encryption. Empty for login, register and roster, and for the types with no keys (subscribe, unsubscribe, remove, vcard, sendfile, unregister)."},
         "preauth": {"type": "string", "required": true, "doc": "The invitation token (XEP-0379, XEP-0445); \"\" when the link carries none. A login link's token is not repeated here."},
         "username": {"type": "string", "required": true, "doc": "The local part of `jid`: for a registration link, the account the invitation is for, filled into the form's username."}
       }
@@ -2412,7 +2413,7 @@
         },
         "parse_uri": {
           "kind": "request",
-          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account). Fails on another query type, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
+          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account), and since 1.2.0 any other query type of XEP-0147's registry with its parameters (XmppLink's `params`). Fails on a query type not in the registry, a path that is no address for those, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
           "since": "1.0.0-beta2",
           "args": {
             "uri": {"type": "string", "required": true, "doc": "An xmpp: URI."}

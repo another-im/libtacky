@@ -1755,19 +1755,47 @@ snit::type tacky_account {
     #       action roster, jid the inviter (roster accept_invite), ibr 1
     #       when the token also registers an account at their domain
     #       (XEP-0445 3.2)
+    #   xmpp:JID?ACTION[;key=value]*   the other query types of XEP-0147's
+    #       registry (since 1.2.0; QueryKeys): action the type, jid the
+    #       path's JID (a room for join, a service for command, disco,
+    #       pubsub), params its registered keys as given (others dropped,
+    #       as XEP-0147 §2 says to), for the host to act on with the user;
+    #       trust-message (XEP-0434) keeps its encryption here, and its keys
+    #       are omemo apply_trust_uri's to read from the link itself
     #
-    # -> {action jid domain username preauth ibr name}, every key present.
+    # -> {action jid domain username preauth ibr name params}, every key
+    # present; params {} for login, register and roster.
     # A login link's token is not repeated: add_from_uri reads it. Errors
     # on any other query type, on a link naming no server or account, and
     # on a token that is empty, longer than 1024 characters or carries a
     # space or control character (no server issues one; such a link was
     # mangled on the way).
+    # XEP-0147's registry (version 1.3 and the XEP-0434 entry): each query
+    # type parse_uri reads beyond login, register and roster, and the keys
+    # it keeps.
+    typevariable QueryKeys {
+        command       {action node}
+        disco         {node request type}
+        invite        {jid password}
+        join          {password}
+        message       {body from id subject thread type}
+        pubsub        {action node}
+        recvfile      {mime-type name sid size}
+        remove        {}
+        sendfile      {}
+        subscribe     {}
+        trust-message {encryption}
+        unregister    {}
+        unsubscribe   {}
+        vcard         {}
+    }
+
     proc LinkUri {uri} {
         set u [::tacky::XmppUri $uri]
         set action [dict get $u action]
         set params [dict get $u params]
         set out [dict create action $action jid "" domain "" username "" \
-            preauth "" ibr 0 name ""]
+            preauth "" ibr 0 name "" params {}]
         switch -- $action {
             login {
                 set p [LoginUri parse $uri]
@@ -1802,7 +1830,39 @@ snit::type tacky_account {
                 dict set out ibr [expr {$ibr in {y yes 1 true}}]
             }
             default {
-                error "not a link libtacky acts on (query type is \"$action\": login, register or roster)"
+                if {![dict exists $QueryKeys $action]} {
+                    error "not a link libtacky reads (query type is \"$action\": login, register, roster or one of XEP-0147's registry)"
+                }
+                set raw [dict get $u jid]
+                if {$raw eq "" || [catch {jid norm $raw} address] || ![jid valid $address]} {
+                    error "the link names no address"
+                }
+                if {$action in {join invite subscribe unsubscribe remove vcard trust-message}} {
+                    set address [jid bare $address]
+                }
+                dict set out jid $address
+                dict set out domain [jid domain $address]
+                dict set out username [jid username $address]
+                set kept {}
+                foreach k [dict get $QueryKeys $action] {
+                    if {![dict exists $params $k]} continue
+                    set v [dict get $params $k]
+                    # A body may hold line breaks; nothing else a control
+                    # character, and nothing past what a link carries.
+                    set bad [expr {$k eq "body" ? {[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]} : {[\x00-\x1f\x7f]}}]
+                    if {[string length $v] > 4096 || [regexp $bad $v]} {
+                        error "the link's $k is malformed"
+                    }
+                    dict set kept $k $v
+                }
+                if {$action eq "invite" && [dict exists $kept jid]} {
+                    if {[catch {jid norm [dict get $kept jid]} who] || ![jid valid $who]} {
+                        error "the link's invitee is no address"
+                    }
+                    dict set kept jid [jid bare $who]
+                }
+                dict set out params $kept
+                return $out
             }
         }
         if {[dict exists $params preauth]} {
