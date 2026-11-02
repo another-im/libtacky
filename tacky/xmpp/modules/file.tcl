@@ -1167,25 +1167,32 @@ snit::type tacky_file {
         # A Matrix file: the ciphertext checked against the hash its event
         # carried and opened in memory (the key, iv and hash are the row's
         # url's), then kept at rest as the mode says, as a secret chat's
-        # (KeepMtproto); a plain mxc is kept the same way as it came.
+        # (KeepMtproto: on the fly sealed under a key row of its own, so
+        # `file read` answers it); a plain mxc is kept as it came, as any
+        # plain share.
         if {[is_mxc_url [dict get $Transfers($id) url]]} {
             set key [dict getdef $Transfers($id) mxckey ""]
-            if {[catch {
-                if {$key ne ""} {
-                    set plain [$client matrix OpenFile $full.part $key \
-                        [dict get $Transfers($id) mxciv] [dict get $Transfers($id) mxcsha]]
-                } else {
-                    set plain [read_file $full.part]
+            if {$key eq ""} {
+                if {[catch {file rename -force -- $full.part $full} why]} {
+                    $self Terminal $id failed "at rest: $why"
+                    return
                 }
+                $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 0
+                $self Finish $id $full
+                return
+            }
+            if {[catch {
+                set plain [$client matrix OpenFile $full.part $key \
+                    [dict get $Transfers($id) mxciv] [dict get $Transfers($id) mxcsha]]
                 $self KeepMtproto [dict get $Transfers($id) url] $full $plain
                 file delete -- $full.part
             } why]} {
                 unset -nocomplain plain
-                $self Terminal $id failed [expr {$key ne "" ? "decrypt: $why" : "at rest: $why"}]
+                $self Terminal $id failed "decrypt: $why"
                 return
             }
             unset plain
-            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] [expr {$key ne ""}]
+            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 1
             $self Finish $id $full
             return
         }

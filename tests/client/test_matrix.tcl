@@ -713,8 +713,7 @@ test matrix-a-file-is-encrypted-uploaded-and-sent-as-an-encrypted-file \
         set erow [lindex [::mxg::rows e $::mxg::BOBJID] 0]
         set eatt [lindex [dict getdef $erow attachments {}] 0]
         lappend out [expr {[dict getdef $eatt url ""] eq [dict get $att url]}] [dict get $erow encryption]
-        set landed [::mxg::fetch e [dict get $eatt url]]
-        lappend out [expr {[::mxg::readb $landed] eq $bytes}] \
+        lappend out [expr {[::mxg::fetchBytes e [dict get $eatt url]] eq $bytes}] \
             [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
     } -result {1 1 1 m.file letter.txt text/plain 4200 mxc://capulet.lit/m1 1 1 {} matrix letter.txt 1 matrix 1 1}
 
@@ -731,8 +730,11 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         set out [list [dict get $row encryption] [dict get $att type] [dict get $att name] \
             [dict get $att size] [dict get $att mime] [dict get $att width] [dict get $att height] \
             [regexp {^mxc://matrix.org/bob[0-9]+#[0-9a-f]{160}$} [dict get $att url]]]
-        set landed [::mxg::fetch e [dict get $att url] 1]
-        lappend out [expr {[::mxg::readb $landed] eq $pic}] [string match "*#<redacted>*" [log_url [dict get $att url]]]
+        lappend out [expr {[::mxg::fetchBytes e [dict get $att url] 1] eq $pic}] [string match "*#<redacted>*" [log_url [dict get $att url]]]
+        # Kept sealed at rest (the default mode), under a key row of its own.
+        set disk [::mxg::readb [e file AttachPath [dict get $att url]]]
+        lappend out [expr {$disk ne $pic && [string length $disk] > 0}] \
+            [llength [e file AttachKeyRow [e file UrlHash [dict get $att url]]]]
         # A second file whose stored ciphertext was tampered with.
         ::mxg::peer::sendFile BOBPHONEAA $room doc.pdf [string repeat "pdf " 100] application/pdf
         ::mxg::pump
@@ -741,7 +743,7 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         set b $::mxg::Blobs($url)
         set ::mxg::Blobs($url) [string replace $b 10 10 [expr {[string index $b 10] eq "a" ? "b" : "a"}]]
         lappend out [::mxg::fetch e [dict get $att2 url]]
-    } -result {matrix image pic.png 950 image/png 640 480 1 1 1 {failed: decrypt: the file's SHA-256 does not match}}
+    } -result {matrix image pic.png 950 image/png 640 480 1 1 1 1 2 {failed: decrypt: the file's SHA-256 does not match}}
 
 test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
     {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event and the caption a text after them} \
@@ -821,6 +823,6 @@ test matrix-a-media-event-in-the-clear-and-a-late-key-make-shares \
         set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
         set att [lindex [dict getdef $row attachments {}] 0]
         lappend out [dict get $row unreadable] [dict getdef $att name ""] \
-            [expr {[::mxg::readb [::mxg::fetch e [dict get $att url]]] eq "late bytes"}]
+            [expr {[::mxg::fetchBytes e [dict get $att url]] eq "late bytes"}]
     } -result {shot.png image 1 matrix_key 0 {} late.txt 1}
 

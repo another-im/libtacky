@@ -1797,7 +1797,8 @@ snit::type tacky_matrix {
     # gateway never sees a key and the store holds ciphertext alone.
     method SendFile {args} {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" -thumb "" -thumb-width 0
-            -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -thread "" -thread_parent ""}
+            -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -thread "" -thread_parent ""
+            -caption "" -reply_to_ts ""}
         array set opts $args
         set chat $opts(-chat)
         if {$opts(-path) eq ""} {
@@ -1827,6 +1828,13 @@ snit::type tacky_matrix {
         # content), so a caption sent after it follows it on the wire.
         $self Enqueue $chat [dict create kind file oid $ts content ""]
         $self FileJob $chat $ts $att $opts(-path)
+        # A caption (send_file -caption, an album's last file) is a text of
+        # its own after the file, the reply on it: Matrix's own caption
+        # (body beside filename) is not written yet.
+        set caption [string trim $opts(-caption)]
+        if {$caption ne ""} {
+            $client message send -chat $chat -body $caption -reply_to_ts $opts(-reply_to_ts)
+        }
         return $ts
     }
 

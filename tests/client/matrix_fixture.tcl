@@ -781,14 +781,24 @@ proc ::mxg::readb {path} {
     set f [open $path rb]; set b [read $f]; close $f
     return $b
 }
-# A client's download of URL: the path it landed at, or the words it failed with.
+# A client's download of URL: the path it landed at ("" when kept sealed),
+# or the words it failed with. An automatic one comes from bob, a contact
+# (the default autofetch is from contacts only).
 proc ::mxg::fetch {cl url {auto 0}} {
     set ::mxg::got NONE
     set ::mxg::why ""
-    $cl file download -url $url -auto $auto -command {set ::mxg::got} \
-        -onerror {set ::mxg::why}
+    $cl file download -url $url -auto $auto -from [expr {$auto ? $::mxg::BOBJID : ""}] \
+        -command {set ::mxg::got} -onerror {set ::mxg::why}
     pump
     expr {$::mxg::got ne "NONE" ? $::mxg::got : "failed: $::mxg::why"}
+}
+# A client's download of URL read back through `file read` (an encrypted
+# Matrix file is kept sealed at rest by default): its bytes, or the words
+# the download failed with.
+proc ::mxg::fetchBytes {cl url {auto 0}} {
+    set got [fetch $cl $url $auto]
+    if {[string match "failed: *" $got]} { return $got }
+    $cl file read -url $url
 }
 
 # EXTRA: more of tacky_type's arguments (a media backend); SETUP: a script
