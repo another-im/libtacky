@@ -590,4 +590,46 @@ test matrix-audit-b17-verification-requests-are-bounded-and-ended-ones-forgotten
         lappend out [::mxg::sasCount c]
     } -result {0 3 3 @bob:matrix.org 2}
 
+# ---- Low: B20, B24 ---------------------------------------------------------------
+
+test matrix-audit-b20-random-session-ids-are-bounded \
+    {a hundred Megolm events from bob under random session ids: at most 64 wait as sessions of his sender key, and at most 20 key requests go in the minute (B20)} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        c matrix trust -mxid $::mxg::ME -device [::mxg::devOf e] -trust verified
+        set ::mxg::Events {}
+        set me [::mxg::peer::id BOBPHONEAA]
+        for {set i 0} {$i < 100} {incr i} {
+            set sid [binary encode base64 -maxlen 0 [string range [string repeat "sid$i-" 10] 0 31]]
+            set ev [::mxg::M megolm_event [dict get $me curve25519] BOBPHONEAA $sid \
+                [binary encode base64 [string repeat x 40]]]
+            ::mxg::fromBob $room m.room.encrypted $ev
+        }
+        ::mxg::pump
+        set reqs [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "todevice" || [lindex $x 3] ne "m.room_key_request" || [lindex $x 5] ne [::mxg::devOf c]} continue
+            set x
+        }]
+        list [llength [c matrix Keys pending/$room/*]] [llength $reqs] [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {64 20 100}
+
+test matrix-audit-b24-items-for-a-retired-device-id-are-taken-and-dropped \
+    {after the gateway's <device-deleted/> the device starts over under a new id; a to-device and a device-deleted still queued under the old id are answered result (taken and dropped), not not-mine, while another id still is (B24)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set old [::mxg::devOf c]
+        ::mxg::deliver c [j device-deleted -ns $::mxg::NS -seq [incr ::mxg::Seq] -id $old]
+        ::mxg::pump
+        set new [c matrix OwnDevice]
+        set a [::mxg::deliver c [j to-device -ns $::mxg::NS -seq [incr ::mxg::Seq] -type m.dummy -sender $::mxg::BOB \
+            -message_id x1 -device $old -body "{}"]]
+        set b [::mxg::deliver c [j device-deleted -ns $::mxg::NS -seq [incr ::mxg::Seq] -id $old]]
+        set d [::mxg::deliver c [j to-device -ns $::mxg::NS -seq [incr ::mxg::Seq] -type m.dummy -sender $::mxg::BOB \
+            -message_id x2 -device NOTMINEXXX -body "{}"]]
+        ::mxg::pump
+        list [expr {$new ne $old}] [xsearch $::mxg::Answers($a) -get @type] [xsearch $::mxg::Answers($b) -get @type] \
+            [xsearch $::mxg::Answers($d) error not-mine -get tag] [c matrix OwnDevice]
+    } -match glob -result {1 result result not-mine *}
+
 cleanupTests

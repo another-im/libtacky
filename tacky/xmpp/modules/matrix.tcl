@@ -136,6 +136,10 @@ namespace eval ::tacky::xmpp::client::matrix {
     # A device whose Olm message opens nowhere gets a new session at most
     # this often; and at most OLM_MAX sessions are kept with one device.
     variable UNWEDGE_MS 3600000
+    # Sessions waiting for their key per sender key and room; key requests
+    # a minute.
+    variable PENDING_MAX 64
+    variable KEYREQ_PER_MIN 20
     # Incoming verification requests open at once, per user and in all; an
     # ended verification is forgotten this long after.
     variable SAS_OPEN_USER 3
@@ -731,8 +735,11 @@ snit::type tacky_matrix {
         foreach k [concat [$self Keys olm/*] [$self Keys megolm_out/*] [$self Keys inbox/*]] {
             lappend ops [$self DelOp $k]
         }
+        set retired [$self A retired {}]
+        if {[$self A device_id] ne ""} { set retired [lrange [linsert $retired 0 [$self A device_id]] 0 4] }
         lappend ops [$self PutOp account [dict create device_id [::tacky::xmpp::matrix::device_id] \
-            mxid [$self A mxid] gw $gw registered 0 replaces $replaces fb_prev_at 0 uploaded 0]]
+            mxid [$self A mxid] gw $gw registered 0 replaces $replaces fb_prev_at 0 uploaded 0 \
+            retired $retired]]
         lappend ops [$self PutOp seq 0]
         $store commit $ops
         set Resumed 0
@@ -1327,6 +1334,14 @@ snit::type tacky_matrix {
         set tag [dict get $child tag]
         set seq [xsearch $child -get @seq]
         if {![string is wide -strict $seq] || $seq < 0} { Fail bad-request }
+        # An item for a device id this installation had before (NewDevice):
+        # taken and dropped, so the gateway's queue of that id drains
+        # (AUDIT-B B24: answered not-mine, it wedged there for good).
+        set named [expr {$tag eq "device-deleted" ? [xsearch $child -get @id] : [xsearch $child -get @device]}]
+        if {$named ne "" && $named ne [$self OwnDevice] && $named in [$self A retired {}]} {
+            $client iq respond -for $stanza
+            return
+        }
         switch -- $tag {
             to-device {
                 set dev [xsearch $child -get @device]
@@ -1754,6 +1769,17 @@ snit::type tacky_matrix {
         set k pending/$room/$sid
         set p [$self Get $k]
         if {$p eq ""} {
+            # At most PENDING_MAX sessions wait per sender key in a room
+            # (AUDIT-B B20: a member's random session ids filled the store
+            # and fanned out key requests); the row stays a placeholder.
+            set n 0
+            foreach pk [$self Keys pending/$room/*] {
+                if {[dict getdef [$self Get $pk] sender_key ""] eq $senderKey} { incr n }
+            }
+            if {$n >= $::tacky::xmpp::client::matrix::PENDING_MAX} {
+                jlog inform "matrix: too many sessions wait for their key from one sender in $room; one more not asked for"
+                return
+            }
             set p [dict create events {} requested_at 0 request_id "" sender_key $senderKey withheld ""]
         }
         set events [dict get $p events]
@@ -1771,12 +1797,17 @@ snit::type tacky_matrix {
         if {$p eq ""} return
         set now [clock milliseconds]
         if {!$force && $now - [dict get $p requested_at] < $::tacky::xmpp::client::matrix::KEYREQ_MS} return
+        # At most KEYREQ_PER_MIN requests a minute in all; one over it is
+        # asked at the next placeholder or request_keys.
+        set KeyReqs [lmap t $KeyReqs { if {$now - $t >= 60000} continue; set t }]
+        if {[llength $KeyReqs] >= $::tacky::xmpp::client::matrix::KEYREQ_PER_MIN} return
         set targets {}
         foreach {dev d} [$self DevicesOf [$self OwnMxid]] {
             if {$dev eq [$self OwnDevice] || [dict get $d trust] ne "verified"} continue
             lappend targets $dev
         }
         if {![llength $targets]} return
+        lappend KeyReqs $now
         set rid [dict get $p request_id]
         if {$rid eq ""} { set rid [::tacky::xmpp::matrix::txn_id] }
         dict set p request_id $rid
@@ -1786,6 +1817,9 @@ snit::type tacky_matrix {
             $room $sid [dict get $p sender_key]]
         $self ToDevice m.room_key_request [lmap dev $targets { list [$self OwnMxid] $dev $c }]
     }
+
+    # When the key requests of the last minute went.
+    variable KeyReqs {}
 
     # The key came: the request withdrawn.
     method Cancel {room sid} {
