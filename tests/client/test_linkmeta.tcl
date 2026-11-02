@@ -350,4 +350,35 @@ test linkmeta-under-legacy-omemo-no-preview-goes-beside-the-ciphertext \
         llength [lm_desc $st]
     } -result 0
 
+test linkmeta-a-page-declaring-windows-1251-is-read-as-cp1251 \
+    {a Cyrillic page in windows-1251 that says so in its <meta> is read in that charset, not as UTF-8 (since 1.2.0: the IANA label mapped to Tcl's cp1251)} \
+    -body {
+        package require tacky::xmpp::client
+        set title "Привет, мир"
+        set page "<!doctype html><html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\"><title>$title</title></head></html>"
+        set bytes [encoding convertto cp1251 $page]
+        set text [::linkmeta::decode_page $bytes]
+        list [regexp -- "<title>$title</title>" $text] [string first � $text]
+    } -result {1 -1}
+
+test linkmeta-charset-labels-map-to-tcl-encodings \
+    {the IANA charset labels and their usual spellings, in any case, name Tcl's encodings; an unknown one is left as it is (and read as UTF-8)} \
+    -body {
+        package require tacky::xmpp::client
+        lmap l {windows-1251 WINDOWS-1250 cp1252 ISO-8859-5 iso_8859-2 iso-8859-15 latin1
+                KOI8-R koi8_u Shift_JIS x-sjis EUC-JP euc-kr gbk GB2312 Big5 utf8 US-ASCII
+                ibm866 tis-620 x-mac-cyrillic} {
+            ::linkmeta::charset_name $l
+        }
+    } -result {cp1251 cp1250 cp1252 iso8859-5 iso8859-2 iso8859-15 cp1252 koi8-r koi8-u shiftjis shiftjis euc-jp euc-kr cp936 gb2312 big5 utf-8 ascii cp866 tis-620 mac-cyrillic}
+
+test linkmeta-a-page-declaring-shift-jis-is-read-as-shiftjis \
+    {a Japanese page in Shift_JIS that says so is read in that charset} \
+    -body {
+        package require tacky::xmpp::client
+        set title "日本語"
+        set bytes [encoding convertto shiftjis "<html><head><meta charset=\"Shift_JIS\"><title>$title</title></head></html>"]
+        regexp -- "<title>$title</title>" [::linkmeta::decode_page $bytes]
+    } -result 1
+
 cleanupTests

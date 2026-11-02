@@ -316,13 +316,40 @@ proc linkmeta::parse_html {html base} {
 # it, else UTF-8, a bad byte replaced.
 proc linkmeta::decode_page {bytes} {
     set enc utf-8
-    if {[regexp -nocase {<meta[^>]+charset\s*=\s*["']?\s*([-A-Za-z0-9_]+)} \
+    if {[regexp -nocase {<meta[^>]+charset\s*=\s*["']?\s*([-A-Za-z0-9_.:]+)} \
             [string range $bytes 0 4095] -> cs]} {
-        set cs [string tolower $cs]
-        if {$cs in {iso-8859-1 latin1 windows-1252 us-ascii}} { set cs iso8859-1 }
+        set cs [charset_name $cs]
         if {$cs in [encoding names]} { set enc $cs }
     }
     encoding convertfrom -profile replace $enc $bytes
+}
+
+# A page's charset label (the IANA name or one of its aliases, as pages
+# write them, in any case) as Tcl's encoding name: windows-1251 is Tcl's
+# cp1251, iso-8859-5 its iso8859-5, Shift_JIS its shiftjis. Until 1.2.0
+# only Tcl's own names were known, so a page declaring windows-1251 (most
+# Cyrillic sites), iso-8859-2 or koi8-r in another spelling was read as
+# UTF-8 and its preview came out as replacement characters. A label Tcl
+# has no table for comes back as it is, and the caller reads UTF-8.
+proc linkmeta::charset_name {label} {
+    set cs [string tolower [string trim $label]]
+    regsub {^x-} $cs {} cs
+    switch -regexp -matchvar m -- $cs {
+        {^(?:utf-?8|unicode-1-1-utf-8)$}             { return utf-8 }
+        {^(?:us-?ascii|ascii|ansi_x3\.4-1968)$}      { return ascii }
+        {^(?:latin-?1|l1|iso[-_]?8859[-_]?1|iso_8859-1:1987)$} { return cp1252 }
+        {^(?:windows|win|cp|ms)[-_]?(125[0-8]|874)$} { return cp[lindex $m 1] }
+        {^iso[-_]?8859[-_]?([0-9]+)(?::[0-9]+)?$}    { return iso8859-[lindex $m 1] }
+        {^koi8[-_]?([ru])$}                          { return koi8-[lindex $m 1] }
+        {^(?:shift[-_]?jis|sjis|ms_kanji|windows-31j|cp932)$} { return shiftjis }
+        {^euc[-_]?(jp|kr|cn)$}                       { return euc-[lindex $m 1] }
+        {^(?:gbk|gb2312|cp936)$}                     { return [expr {[lindex $m 0] eq "gb2312" ? "gb2312" : "cp936"}] }
+        {^(?:big5|big5-hkscs|cp950)$}                { return big5 }
+        {^(?:ibm|cp)[-_]?(866|850|852|855|437)$}     { return cp[lindex $m 1] }
+        {^tis[-_]?620$}                              { return tis-620 }
+        {^utf-?16(le|be)?$}                          { return utf-16[lindex $m 1] }
+    }
+    return $cs
 }
 
 # One LinkMetadata's description, for the wire.
