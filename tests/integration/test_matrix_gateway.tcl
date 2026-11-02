@@ -679,6 +679,13 @@ namespace eval ::test::mx_int {
     }
 
     proc pc {} { lindex [lindex [mockmedia::calls CreatePeer] end] 0 }
+    # The plain-DM scenarios on a device that never knew bob's DM
+    # encrypted: the account's earlier tests made it so, and a chat known
+    # encrypted takes no call signalling in the clear (the encryption
+    # review of 2026-11-02, W2-5).
+    proc forgetEncrypted {acc} {
+        foreach k [$acc matrix Keys room/*] { $acc matrix Del $k }
+    }
 
     # A call event's content: the common fields and the rest.
     proc callContent {callId party args} {
@@ -802,6 +809,7 @@ namespace eval ::test::mx_int {
             variable ANSWER
             set acc [tacky client $ROMEO]
             dict set G plain 1
+            forgetEncrypted $acc
             dict set G room "!plain[clock clicks]:matrix.org"
             bobPlain m.call.invite [callContent bobcall1 BOBPARTY \
                 offer [M jobj type [M jstr offer] sdp [M jstr $BOB_OFFER]] lifetime [M jint 60000]]
@@ -834,6 +842,7 @@ namespace eval ::test::mx_int {
             variable BOB_OFFER
             set acc [tacky client $ROMEO]
             dict set G plain 1
+            forgetEncrypted $acc
             dict set G room "!plain[clock clicks]:matrix.org"
             bobPlain m.call.invite [callContent bobcall2 BOBPARTY \
                 offer [M jobj type [M jstr offer] sdp [M jstr $BOB_OFFER]] lifetime [M jint 60000]]

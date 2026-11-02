@@ -430,3 +430,20 @@ test matrix-calls-list-and-the-seam \
         string map [list $sid SID] [list [dict get $row sid] [dict get $row peer] [dict get $row direction] \
             [dict get $row state] [dict get $row encryption] $iqs [llength [::mxg::rows c $::mxg::BOBJID]]]
     } -result {SID bob%matrix.org@mx.example outgoing proceeded none 0 0}
+
+test matrix-calls-signalling-in-the-clear-in-an-encrypted-dm-is-ignored \
+    {W2-5 (the encryption review of 2026-11-02): in the encrypted DM a plain m.call.invite does not ring, and a plain m.call.answer to our call is not applied: the gateway, which can write either, would be the call's other end; bob's answer inside Megolm still is} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hi"
+        ::mxg::pump
+        ::mxc::plain $room m.call.invite [::mxc::invite forged1 BOBPARTY $::mxc::BOB_OFFER]
+        set out [list [llength [c calls list]]]
+        set sid [::mxc::callOut $room]
+        set n [llength [mockmedia::calls SetRemoteDescription]]
+        ::mxc::plain $room m.call.answer [::mxc::answer $sid EVILPARTY $::mxc::BOB_ANSWER]
+        lappend out [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}]
+        ::mxc::sealed $room m.call.answer [::mxc::answer $sid BOBPARTY $::mxc::BOB_ANSWER]
+        lappend out [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}]
+    } -result {0 0 1}

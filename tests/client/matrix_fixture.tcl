@@ -480,7 +480,7 @@ proc ::mxg::message {cl s} {
     set room [::mxg::roomOfJid [lindex [split $to /] 0]]
     set evid "\$e[incr ::mxg::EvSeq]"
     dict set ::mxg::Sent $id [list $evid $room]
-    lappend ::mxg::Events [list message $cl $to [xsearch $ev -get @type] $evid \
+    lappend ::mxg::Events [list message $cl $to [expr {$ev eq "" ? "" : [xsearch $ev -get @type]}] $evid \
         [expr {$ev eq "" ? [xsearch $s body -get body] : [::mxg::M jparse [xsearch $ev -get body]]}] $id]
     if {$ev ne ""} {
         $cl conn feed [j message -from $::mxg::GW -to [full $cl] {

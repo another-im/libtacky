@@ -73,6 +73,8 @@
 #   user/<mxid>           {stream_id master self verified fetched_at}
 #   device/<mxid>/<dev>   {keys curve25519 ed25519 signed_by_ssk trust
 #                         verified_by first_seen last_used name}
+#   devgone/<mxid>/<dev>  a device the gateway stopped listing: {ed25519
+#                         curve25519 trust verified_by first_seen last_used}
 #   pending/<room>/<sid>  the placeholders waiting for that session's key
 #   react/<event>         the reactions to an event {mxid {key evid ...}}
 #   reactev/<evid>        a reaction event {target mxid key attrs kids ns fp}
@@ -126,6 +128,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # Megolm rotation defaults (the m.room.encryption defaults).
     variable ROTATION_MS 604800000
     variable ROTATION_MSGS 100
+    # A new Olm session for a device whose message did not decrypt at most
+    # this often.
+    variable UNWEDGE_MS 3600000
     # How many (index -> event) a session remembers against replays.
     variable SEEN_MAX 4096
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
@@ -166,6 +171,8 @@ snit::type tacky_matrix {
     # <resume/> is out
     variable Resumed 0
     variable Registering 0
+    # The new device ids drawn this connection on a bound-elsewhere.
+    variable Rebound 0
     variable Resuming 0
     # 1 once the secrets list was read this connection
     variable SecretsRead 0
@@ -183,6 +190,11 @@ snit::type tacky_matrix {
     variable GwCalls
     # The `after` ids still to run (Later), cancelled with the module.
     variable Afters {}
+    # token -> a value a callback needs that holds a secret (a room key,
+    # a message's job, a file's key): callbacks carry the token, as their
+    # arguments are written into a trace whole (Hold, Take, Via).
+    variable Held {}
+    variable HeldSeq 0
 
     constructor args {
         $self configurelist $args
@@ -265,6 +277,23 @@ snit::type tacky_matrix {
         set Afters [lmap id $Afters { if {$id ni [after info]} continue; set id }]
         lappend Afters [after idle [list {*}[mymethod {*}$args]]]
     }
+
+    # VALUE kept for a callback: the token it goes by.
+    method Hold {value} {
+        set tok h[incr HeldSeq]
+        dict set Held $tok $value
+        return $tok
+    }
+    # The value under TOK, let go.
+    method Take {tok} {
+        set v [dict getdef $Held $tok ""]
+        dict unset Held $tok
+        return $v
+    }
+    # Callbacks by token: METHOD called with the held value in place of
+    # TOK (after CHAT for Via).
+    method Via {method chat tok args} { $self $method $chat [$self Take $tok] {*}$args }
+    method ViaFirst {method tok args} { $self $method [$self Take $tok] {*}$args }
 
     method Get {key {default ""}} { dict getdef $St $key $default }
     method Has {key} { dict exists $St $key }
@@ -367,6 +396,7 @@ snit::type tacky_matrix {
 
     method OnReady {args} {
         set Live 1
+        set Rebound 0
         set Resumed 0
         set Registering 0
         set Resuming 0
@@ -515,6 +545,12 @@ snit::type tacky_matrix {
                 if {$m ne $own} { return $m }
             }
         }
+        JidMxid $b
+    }
+
+    # The MXID a gateway user's bare JID names (u%srv@G, the localpart
+    # XEP-0106-escaped), "" for a JID of no such shape.
+    proc JidMxid {b} {
         if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
         set node $e(username)
         set at [string last % $node]
@@ -574,10 +610,15 @@ snit::type tacky_matrix {
     method Tick {{now ""}} {
         set TickTimer ""
         if {$now eq ""} { set now [clock milliseconds] }
-        # SAS timeouts.
+        # SAS timeouts; one over and past its time is let go (any peer may
+        # start one, so they must not pile up).
         dict for {txn s} $Sas {
             set r [::tacky::xmpp::matrix::sas tick [dict get $s s] $now]
             $self SasStep $txn $r
+            set st [dict get $Sas $txn s]
+            if {[dict get $st stage] in {done cancelled} && $now >= [dict get $st deadline]} {
+                dict unset Sas $txn
+            }
         }
         # The previous fallback key forgotten after a day.
         set at [$self A fb_prev_at 0]
@@ -675,8 +716,10 @@ snit::type tacky_matrix {
         if {$dev ne [$self A device_id]} return
         if {$verdict ne "ok"} {
             lassign $answer cond app
-            if {$cond eq "conflict" && $app eq "bound-elsewhere"} {
-                # The id is another live resource's: a new one, once.
+            if {$cond eq "conflict" && $app eq "bound-elsewhere" && [incr Rebound] <= 1} {
+                # The id is another live resource's: a new one, once a
+                # connection (a gateway that says so to every id must not
+                # keep us drawing).
                 jlog inform "matrix: device id $dev is bound elsewhere; a new one is drawn"
                 $self NewDevice $gw ""
                 $self Register $gw
@@ -881,8 +924,12 @@ snit::type tacky_matrix {
             set spub $p
         }
         set oldMaster [dict getdef $user master ""]
-        if {$oldMaster ne "" && $mpub ne "" && $oldMaster ne $mpub} {
-            # A new master key: the user is not verified any more.
+        # The user stays verified only under the master key that was
+        # verified: one that changed, or that the answer left out, ends it
+        # (a master left out and another served next must not inherit the
+        # verification), and only our own record of the verified key
+        # (xsign_verified, below) brings it back.
+        if {$mpub eq "" || $oldMaster ne $mpub} {
             dict set user verified 0
         }
         dict set user master $mpub
@@ -910,6 +957,12 @@ snit::type tacky_matrix {
             }
             lappend seen $dev
             set old [$self Get device/$mxid/$dev]
+            if {$old eq "" && [$self Has devgone/$mxid/$dev]} {
+                # A device the gateway left out of an answer before: what we
+                # knew of it comes back (its key checked as for any row).
+                set old [$self Get devgone/$mxid/$dev]
+                lappend ops [$self DelOp devgone/$mxid/$dev]
+            }
             set ssk [expr {$spub ne "" && [::tacky::xmpp::matrix::verify_json $dk $mxid ed25519:$spub $spub]}]
             set d [dict create keys [::tacky::xmpp::matrix::jtext $dk] \
                 curve25519 [dict get $keys curve25519] ed25519 [dict get $keys ed25519] \
@@ -933,12 +986,19 @@ snit::type tacky_matrix {
             }
             lappend ops [$self PutOp device/$mxid/$dev $d]
         }
-        # Devices the gateway no longer lists are gone (their rows go; trust
-        # rows of a device that comes back start again).
+        # Devices the gateway no longer lists are gone (their rows go), but
+        # their key and trust are kept (devgone/): a device that comes back
+        # is the one we knew, a blocked one stays blocked and another key
+        # under its id is a changed key, whatever the gateway left out
+        # between.
         foreach k [$self Keys device/$mxid/*] {
             set dev [lindex [split $k /] end]
             if {$dev ni $seen && !($mxid eq [$self OwnMxid] && $dev eq [$self OwnDevice])} {
-                lappend ops [$self DelOp $k]
+                set gone [$self Get $k]
+                lappend ops [$self DelOp $k] [$self PutOp devgone/$mxid/$dev [dict create \
+                    ed25519 [dict get $gone ed25519] curve25519 [dict get $gone curve25519] \
+                    trust [dict get $gone trust] verified_by [dict getdef $gone verified_by ""] \
+                    first_seen [dict getdef $gone first_seen 0] last_used [dict getdef $gone last_used 0]]]
                 $self DevicesChangedFor $mxid
             }
         }
@@ -1128,10 +1188,12 @@ snit::type tacky_matrix {
     # TYPE CONTENT to every device in DEVS ({mxid dev ...}) Olm-encrypted;
     # sessions made first. CMD hears the devices it could not reach.
     method SendOlm {devs etype content cmd} {
-        $self EnsureOlm $devs [mymethod OnSendOlmReady $devs $etype $content $cmd]
+        $self EnsureOlm $devs [mymethod OnSendOlmReady $devs $etype [$self Hold $content] $cmd]
     }
 
-    method OnSendOlmReady {devs etype content cmd missing} {
+    # TOK holds the content (Hold).
+    method OnSendOlmReady {devs etype tok cmd missing} {
+        set content [$self Take $tok]
         set skip [dict create]
         foreach {m d} $missing { dict set skip $m/$d 1 }
         set msgs {}
@@ -1320,8 +1382,16 @@ snit::type tacky_matrix {
         if {$plain eq "" && [dict get $b type] == 0} {
             if {![catch {::tacky::olm session inbound $Acc $sk [dict get $b body]} r]} {
                 set h [dict get $r session]
-                set plain [dict get $r plaintext]
                 set sid [::tacky::olm session id $h]
+                if {[$self Has olm/$sk/$sid]} {
+                    # A pre-key message taken before, again (under the
+                    # fallback key, which stays): a replay, and the session
+                    # it would make is the one we hold, from its start.
+                    ::tacky::olm session free $h
+                    jlog inform "matrix: a pre-key message from $sender $dev replayed; dropped"
+                    return
+                }
+                set plain [dict get $r plaintext]
                 # The one-time key consumed: the account and the session in
                 # one transaction (the OMEMO rule).
                 lappend ops [$self AccountOp] [$self SessionOp olm/$sk/$sid $h $sender $dev]
@@ -1329,11 +1399,12 @@ snit::type tacky_matrix {
             }
         }
         if {$plain eq ""} {
-            # Nothing opens it: a new session announced with m.dummy.
-            jlog inform "matrix: an Olm message from $sender $dev does not decrypt; a new session"
-            foreach k $keys { lappend ops [$self DelOp $k] }
-            $store commit $ops
-            $self SendOlm [list $sender $dev] m.dummy [::tacky::xmpp::matrix::jobj] ""
+            # Nothing opens it: a new session announced with m.dummy (the
+            # spec's unwedging), at most once an hour a device; the sessions
+            # we hold stay, as one message anyone can forge must not cost
+            # the ones the peer still sends on.
+            jlog inform "matrix: an Olm message from $sender $dev does not decrypt"
+            $self Unwedge $sender $dev $sk
             return
         }
         $store commit $ops
@@ -1351,6 +1422,19 @@ snit::type tacky_matrix {
             default { jlog debug "matrix: an Olm $etype from $sender ignored" }
         }
     }
+
+    # A new Olm session with (MXID, DEV) of curve key CURVE, from a claimed
+    # key, announced with m.dummy; once an hour a device at most.
+    method Unwedge {mxid dev curve} {
+        set now [clock milliseconds]
+        if {$now - [dict getdef $Unwedged $curve 0] < $::tacky::xmpp::client::matrix::UNWEDGE_MS} return
+        dict set Unwedged $curve $now
+        set devs [list $mxid $dev]
+        $self Claim $devs [mymethod OnEnsureClaimed $devs \
+            [mymethod OnSendOlmReady $devs m.dummy [$self Hold [::tacky::xmpp::matrix::jobj]] ""]]
+    }
+    # curve key -> when Unwedge last made a session with it
+    variable Unwedged {}
 
     method ByUse {a b} {
         expr {[dict getdef [$self Get $b] last_used 0] - [dict getdef [$self Get $a] last_used 0]}
@@ -1386,6 +1470,15 @@ snit::type tacky_matrix {
             ::tacky::olm inbound free $h
             return
         }
+        if {$old ne "" && ![dict getdef $old forwarded 0] && !$forwarded
+                && [dict get $old ed25519] ne [dict get $d ed25519]} {
+            # The session's key had from one device, sent again by another
+            # (any member holds it and can): the session stays its first
+            # sender's (rule 3).
+            ::tacky::olm inbound free $h
+            jlog inform "matrix: a room key from $sender $dev for a session another device sent refused"
+            return
+        }
         set senderKey [dict get $d curve25519]
         set senderEd [dict get $d ed25519]
         set senderMxid $sender
@@ -1395,11 +1488,14 @@ snit::type tacky_matrix {
             set senderEd [::tacky::xmpp::matrix::jval $c sender_claimed_ed25519_key]
             set senderMxid ""
             set senderDev ""
-            # The device the key claims, when we know it, names the sender.
+            # The device the key claims, when we know it by both its keys,
+            # names the sender.
             foreach uk [$self Keys user/*] {
                 set u [string range $uk 5 end]
                 set f [$self DeviceByCurve $u $senderKey]
-                if {[llength $f]} { set senderMxid $u; set senderDev [lindex $f 0]; break }
+                if {[llength $f] && [dict get [lindex $f 1] ed25519] eq $senderEd} {
+                    set senderMxid $u; set senderDev [lindex $f 0]; break
+                }
             }
         }
         set rec [dict create pickle [binary encode base64 [::tacky::olm inbound to_bytes $h]] \
@@ -2054,8 +2150,9 @@ snit::type tacky_matrix {
             dict set job thumb [dict create tmp $ttmp file $tObj mime $tMime \
                 w [dict getdef $att thumb_width 0] h [dict getdef $att thumb_height 0] \
                 size [string length $tBytes]]
+            set tok [$self Hold $job]
             $client file upload -id ${ts}t -path $ttmp -encrypt 0 \
-                -command [mymethod OnThumbUp $chat $job] -onerror [mymethod OnThumbUp $chat $job ""]
+                -command [mymethod Via OnThumbUp $chat $tok] -onerror [mymethod Via OnThumbUp $chat $tok ""]
             return
         }
         $self UploadMain $chat $job
@@ -2075,8 +2172,9 @@ snit::type tacky_matrix {
     }
 
     method UploadMain {chat job} {
+        set tok [$self Hold $job]
         $client file upload -id [dict get $job ts] -path [dict get $job tmp] -encrypt 0 \
-            -command [mymethod OnFileUp $chat $job] -onerror [mymethod OnFileUpError $chat $job]
+            -command [mymethod Via OnFileUp $chat $tok] -onerror [mymethod Via OnFileUpError $chat $tok]
     }
 
     method OnFileUpError {chat job why} {
@@ -2106,7 +2204,7 @@ snit::type tacky_matrix {
         lassign [lindex $asks 0] which url
         $self Iq get [$self A gw] [j media-id -ns $::tacky::xmpp::client::matrix::NS -url $url \
             -mime application/octet-stream] \
-            [mymethod OnMediaId $chat $job [lrange $asks 1 end] $got $which]
+            [mymethod Via OnMediaId $chat [$self Hold $job] [lrange $asks 1 end] $got $which]
     }
 
     method OnMediaId {chat job asks got which verdict answer} {
@@ -2217,7 +2315,7 @@ snit::type tacky_matrix {
             return
         }
         $self Iq get [$self A gw] [j media-fetch -ns $::tacky::xmpp::client::matrix::NS \
-            -mxc [dict get $p mxc]] [mymethod OnMediaFetched $p $cmd]
+            -mxc [dict get $p mxc]] [mymethod ViaFirst OnMediaFetched [$self Hold $p] $cmd]
     }
 
     method OnMediaFetched {p cmd verdict answer} {
@@ -2322,7 +2420,7 @@ snit::type tacky_matrix {
             $self PlanRoom $chat $job ok $room
             return
         }
-        $self RoomInfo $chat [mymethod PlanRoom $chat $job]
+        $self RoomInfo $chat [mymethod Via PlanRoom $chat [$self Hold $job]]
     }
 
     variable Fresh {}
@@ -2335,7 +2433,7 @@ snit::type tacky_matrix {
                     return
                 }
                 # A new DM: created encrypted.
-                $self SetEncryption $chat [mymethod PlanCreated $chat $job]
+                $self SetEncryption $chat [mymethod Via PlanCreated $chat [$self Hold $job]]
                 return
             }
             error {
@@ -2366,6 +2464,13 @@ snit::type tacky_matrix {
     method Plain {chat job} {
         lassign [$self Addressing $chat] etype to
         set oid [dict get $job oid]
+        # A chat this device knew encrypted never goes in the clear on the
+        # gateway's word (a room-info item-not-found, or a room id of no
+        # encryption): the job fails and nothing is written.
+        if {[$self ChatWasEncrypted $chat]} {
+            $self Done $chat $job "the gateway names this encrypted chat's room unencrypted or unknown; not sent in the clear"
+            return
+        }
         if {[dict get $job kind] eq "event"} {
             # A verification event in an unencrypted DM goes as it is.
             dict set Outstanding $oid [list $chat event [dict getdef $job sas ""]]
@@ -2401,6 +2506,17 @@ snit::type tacky_matrix {
         $self Done $chat $job
     }
 
+    # 1 when a room row of CHAT was ever encrypted (a room's encryption
+    # never goes off: TakeRoomInfo and Open keep it).
+    method ChatWasEncrypted {chat} {
+        set b [Bare $chat]
+        foreach k [$self Keys room/*] {
+            set r [$self Get $k]
+            if {[dict getdef $r jid ""] eq $b && [dict getdef $r encrypted 0]} { return 1 }
+        }
+        return 0
+    }
+
     proc Members {r} {
         set out {}
         dict for {m st} [dict getdef $r members {}] {
@@ -2423,7 +2539,7 @@ snit::type tacky_matrix {
             }
         }
         if {[llength $stale]} {
-            $self Query $stale [mymethod PlanSession $chat $job $room]
+            $self Query $stale [mymethod Via PlanSession $chat [$self Hold $job] $room]
             return
         }
         $self PlanSession $chat $job $room 1
@@ -2507,7 +2623,7 @@ snit::type tacky_matrix {
             $self PlanEncrypt $chat $job $room {}
             return
         }
-        $self SendOlm $targets m.room_key $content [mymethod PlanShared $chat $job $room $targets]
+        $self SendOlm $targets m.room_key $content [mymethod Via PlanShared $chat [$self Hold $job] $room $targets]
     }
 
     method PlanShared {chat job room targets unreached} {
@@ -2854,6 +2970,13 @@ snit::type tacky_matrix {
                 return ""
             }
             m.call.* {
+                # A call's signalling in the clear in an encrypted chat is
+                # no peer's: its SDP would name whoever wrote it (the
+                # gateway) as the call's other end.
+                if {[$self ChatWasEncrypted $chat]} {
+                    jlog inform "matrix: a call event in the clear in the encrypted $chat ignored"
+                    return ""
+                }
                 if {$content ne ""} { $self CallEvent $chat $room $f $etype $content $stanza $ctx }
                 return ""
             }
@@ -2916,30 +3039,18 @@ snit::type tacky_matrix {
             if {[dict get $r verdict] eq "crypto"} { return [$self Placeholder $stanza $evid] }
             return ""
         }
-        # A replay: the same index under another event.
         set idx [dict get $r index]
-        set seen [dict getdef $rec seen {}]
-        if {[dict exists $seen $idx] && [dict get $seen $idx] ne $evid && $evid ne ""} {
+        lassign [$self Refusal $stanza $f $chat $room $rec $idx] why text
+        if {$why eq "replay"} {
             jlog inform "matrix: a Megolm index replayed in $chat dropped"
             return ""
         }
-        if {$evid ne "" && ![dict exists $seen $idx]} {
-            dict set seen $idx $evid
-            if {[dict size $seen] > $::tacky::xmpp::client::matrix::SEEN_MAX} {
-                set seen [dict remove $seen [lindex [dict keys $seen] 0]]
-            }
-            dict set rec seen $seen
-            $self Put $k $rec
-        }
-        # The sender: the device the session came from (rule 3); a sender
-        # the gateway names otherwise is refused.
-        set sender [dict get $f sender]
-        set sm [dict get $rec mxid]
-        if {$sender ne "" && $sm ne "" && $sender ne $sm} {
-            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check \
-                -text "A message claimed another sender than its key's."
+        if {$why ne ""} {
+            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -text $text
             return ""
         }
+        $self NoteSeen $k $rec $idx $evid
+        set sm [dict get $rec mxid]
         if {$sm ne "" && [dict get $rec device] ne ""} {
             set dk device/$sm/[dict get $rec device]
             set d [$self Get $dk]
@@ -2949,6 +3060,69 @@ snit::type tacky_matrix {
             }
         }
         $self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] $ctx
+    }
+
+    # Why a decrypted Megolm event may not stand as its stanza has it, as
+    # {why text} ({} when it may): `replay` for its index seen under another
+    # event id; `check` for a room bound to another chat, an event with no
+    # id that is not our own carbon, a sender the gateway names otherwise
+    # than the key's, or a stanza whose author (the DM's peer, the room
+    # occupant, us) is not the user whose device sent the room key (rule
+    # 3: the row must not show one user's words under another's name).
+    method Refusal {stanza f chat room rec idx} {
+        set evid [dict get $f id]
+        set sm [dict get $rec mxid]
+        set from [xsearch $stanza -get @from]
+        set me [jid norm [jid bare [$client cget -jid]]]
+        set fromOwn [expr {![catch {jid norm [jid bare $from]} fb] && $fb eq $me}]
+        set rr [$self Get room/$room]
+        if {$rr ne "" && [dict getdef $rr jid ""] ne "" && [dict get $rr jid] ne [Bare $chat]} {
+            return [list check "This message names another chat's room."]
+        }
+        set seen [dict getdef $rec seen {}]
+        if {$evid ne "" && [dict exists $seen $idx] && [dict get $seen $idx] ne $evid} {
+            return [list replay ""]
+        }
+        # An index at or below the highest one the record let go is not
+        # known any more: refused as a replay could not be told from it.
+        set floor [dict getdef $rec seen_floor -1]
+        if {$evid ne "" && ![dict exists $seen $idx] && $idx <= $floor} {
+            return [list replay ""]
+        }
+        if {$evid eq "" && !$fromOwn} {
+            return [list check "A message came without its event id."]
+        }
+        set sender [dict get $f sender]
+        if {$sender ne "" && $sm ne "" && $sender ne $sm} {
+            return [list check "A message claimed another sender than its key's."]
+        }
+        if {$sm eq ""} { return {} }
+        if {$fromOwn} {
+            set author [$self OwnMxid]
+        } elseif {[xsearch $stanza -get @type] eq "groupchat"} {
+            set author "@[jid resource $from]"
+        } else {
+            set author [JidMxid [jid norm [jid bare $from]]]
+        }
+        if {$author ne $sm} {
+            return [list check "A message came under another sender's name than its key's."]
+        }
+        return {}
+    }
+
+    # Index IDX of the inbound session at KEY seen as event EVID.
+    method NoteSeen {k rec idx evid} {
+        set seen [dict getdef $rec seen {}]
+        if {$evid eq "" || [dict exists $seen $idx]} return
+        dict set seen $idx $evid
+        if {[dict size $seen] > $::tacky::xmpp::client::matrix::SEEN_MAX} {
+            # The lowest index let go, the floor below which none is taken.
+            set low [lindex [lsort -integer [dict keys $seen]] 0]
+            set seen [dict remove $seen $low]
+            if {$low > [dict getdef $rec seen_floor -1]} { dict set rec seen_floor $low }
+        }
+        dict set rec seen $seen
+        $self Put $k $rec
     }
 
     # The room an inbound session SID is of, "" when it is not here.
@@ -3109,8 +3283,30 @@ snit::type tacky_matrix {
             $self PlaceholderText $chat $evid [dict get $r text]
             return
         }
+        # The checks of a live event (Refusal), which a late key must not
+        # bypass.
+        set k megolm_in/$room/[dict get $b session_id]
+        lassign [$self Refusal $stanza $f $chat $room $rec [dict get $r index]] why text
+        if {$why ne ""} {
+            $self PlaceholderText $chat $evid [expr {$why eq "replay" ? "This message repeats an earlier one." : $text}]
+            return
+        }
+        $self NoteSeen $k $rec [dict get $r index] [dict get $f id]
         set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] inplace]
-        if {$node eq ""} return
+        if {$node eq ""} {
+            # No message (a verification or call event): the placeholder
+            # says so rather than wait for a key that is here.
+            $self PlaceholderText $chat $evid "This was a Matrix event, not a message."
+            return
+        }
+        if {[llength [xsearch $node reactions -ns urn:xmpp:reactions:0]]} {
+            # A reaction: applied to its message as a live one is, the
+            # placeholder saying what it was (messagestore has no way yet
+            # to take a placeholder off the chat).
+            $self Later DeliverNode $node
+            $self PlaceholderText $chat $evid "This was a reaction, shown on its message."
+            return
+        }
         set body [xsearch $node body -get body]
         set replyId [xsearch $node reply -ns urn:xmpp:reply:0 -get @id]
         set replace [xsearch $node replace -ns urn:xmpp:message-correct:0 -get @id]
@@ -3127,6 +3323,15 @@ snit::type tacky_matrix {
         # An edit that waited: applied to its message too.
         if {$replace ne ""} {
             set target [$client message messagestore rowByTarget $chat $replace]
+            # Authorized as a live correction is (message.tcl
+            # CorrectionAllowed): the same author, the same encryption and
+            # sending device.
+            if {$target ne ""} {
+                set sender [$client message resolveSender $chat $node]
+                dict set sender from [xsearch $node -get @from]
+                set corr [dict create sender $sender encryption matrix sender_fp [dict get $rec ed25519]]
+                if {![$client message CorrectionAllowed $chat $corr $target]} { set target "" }
+            }
             if {$target ne ""} {
                 set t [$client message messagestore applyEditAt $chat [dict get $target timestamp] $body \
                     [::tacky::core::xml::write $node] [dict get $row timestamp] \
@@ -3324,7 +3529,9 @@ snit::type tacky_matrix {
             set id [string range $kid 8 end]
             if {$id eq $dev} {
                 set d [$self Get device/$mxid/$dev]
-                if {$d ne ""} {
+                # The key the MAC proved, not whatever the row holds by now
+                # (a keys-query answer may have replaced it meanwhile).
+                if {$d ne "" && [dict get $d ed25519] eq [dict getdef [dict get $s their_keys] $kid ""]} {
                     dict set d trust verified
                     dict set d verified_by sas
                     dict set d attention 0

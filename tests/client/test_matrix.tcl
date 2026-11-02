@@ -917,3 +917,404 @@ test matrix-a-media-event-in-the-clear-and-a-late-key-make-shares \
             [expr {[::mxg::fetchBytes e [dict get $att url]] eq "late bytes"}]
     } -result {shot.png image 1 matrix_key 0 {} late.txt 1}
 
+
+# ---- the encryption review of 2026-11-02 (F2-W2) ----------------------------------
+
+# An attacker's cross-signing keys for MXID, served by the gateway in place
+# of the real ones, and a device of theirs signed by its self-signing key.
+proc ::mxg::forgeXsign {mxid dev} {
+    set xs [::mxg::M xsign_new]
+    set pub [::mxg::M xsign_public $xs $mxid]
+    dict set ::mxg::Xsign $mxid [dict create master [dict get $pub master] self [dict get $pub self]]
+    set acc [::tacky::olm account new]
+    set dk [::mxg::M sign_device_keys $xs $mxid [::mxg::M device_keys $acc $mxid $dev]]
+    dict set ::mxg::Devices $mxid $dev $dk
+    return $acc
+}
+proc ::mxg::trustOf {cl mxid dev} {
+    foreach d [$cl matrix devices -mxid $mxid] {
+        if {[dict get $d device_id] eq $dev} { return [dict get $d trust] }
+    }
+    return none
+}
+
+test matrix-a-master-key-left-out-does-not-carry-the-verification-to-another \
+    {W2-1: our own user is verified under our master key; the gateway answers once without a master key, then with its own master and a device of ours it signed: the user is not verified and the forged device is no verified device of ours (which would be given every room key it asks for)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ours [dict get $::mxg::Xsign $::mxg::ME]
+        set out [list [dict get [c matrix MemberView $::mxg::ME] verified]]
+        dict unset ::mxg::Xsign $::mxg::ME
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        set acc [::mxg::forgeXsign $::mxg::ME EVILDEVICE]
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        lappend out [dict get [c matrix MemberView $::mxg::ME] verified] [::mxg::trustOf c $::mxg::ME EVILDEVICE]
+        # Our own key back: verified again.
+        dict set ::mxg::Xsign $::mxg::ME $ours
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        lappend out [dict get [c matrix MemberView $::mxg::ME] verified]
+    } -result {1 0 unverified 1}
+
+test matrix-a-known-encrypted-chat-never-goes-in-the-clear \
+    {W2-2: bob's DM is known encrypted; the gateway then answers its room-info item-not-found (matrix_encrypt_dms 0), or with another room id of no encryption: the message fails and nothing goes in the clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hi juliet"
+        ::mxg::pump
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        dict unset ::mxg::Rooms $room
+        set ts [c message send -chat $::mxg::BOBJID -body "secret one"]
+        ::mxg::pump
+        set clear [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message" || [lindex $x 3] ne ""} continue
+            lindex $x 5
+        }]
+        set out [list $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]]
+        [c cget -owner] setting set -key matrix_encrypt_dms -value ""
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        # The room's facts five minutes old: asked again at the send.
+        set [lsearch -inline [c matrix info vars] *Fresh] {}
+        set ts [c message send -chat $::mxg::BOBJID -body "secret two"]
+        ::mxg::pump
+        set clear [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message" || [lindex $x 3] ne ""} continue
+            lindex $x 5
+        }]
+        lappend out $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]
+    } -result {{} failed {} failed}
+
+# @mallory:evil.org, a Matrix user of the gateway's making with one device:
+# an Olm session to c's device and a Megolm session of ROOM shared with it
+# (legitimately: the key is hers); answers {account group}.
+proc ::mxg::mallory {room} {
+    set m @mallory:evil.org
+    set acc [::tacky::olm account new]
+    dict set ::mxg::Devices $m MALLORYDEV [::mxg::M device_keys $acc $m MALLORYDEV]
+    set odev [::mxg::devOf c]
+    lassign [dict get [::mxg::peer::ours] $odev] curve ed
+    lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+    set h [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+    set g [::tacky::olm group new]
+    set me [::tacky::olm account identity $acc]
+    set plain [::mxg::M olm_wrap $m [dict get $me ed25519] $::mxg::ME $ed m.room_key \
+        [::mxg::M room_key $room [::tacky::olm group id $g] [::tacky::olm group session_key $g]]]
+    set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+    ::tacky::olm session free $h
+    ::mxg::toDevice $odev m.room.encrypted $m \
+        [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+    ::mxg::pump
+    list $acc $g
+}
+# A Megolm event of session G (device DEV, account ACC) in ROOM saying TEXT,
+# on a stanza of TYPE from FROM, the gateway naming SENDER ("" for none) and
+# event id EVID ("" for none).
+proc ::mxg::forged {acc dev g room text type from sender evid} {
+    set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message \
+        [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr $text]]]]]
+    set ev [::mxg::M megolm_event [dict get [::tacky::olm account identity $acc] curve25519] $dev \
+        [::tacky::olm group id $g] $ct]
+    set attrs [list -type m.room.encrypted -room $room -body [::mxg::M jtext $ev]]
+    if {$sender ne ""} { lappend attrs -sender $sender }
+    if {$evid ne ""} { lappend attrs -id $evid }
+    j message -type $type -from $from -to [::mxg::full c] -id x$evid {
+        j body -body "Encrypted message (Matrix)"
+        j event -ns $::mxg::NS {*}$attrs
+    }
+}
+
+test matrix-a-megolm-event-stands-only-under-its-keys-sender \
+    {W2-3: mallory's own (legitimate) room key does not let the gateway show her Megolm events as bob's: in bob's DM with no sender named or with hers, in a room under bob's nick, or without an event id; bob's own events still read} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "real bob"
+        ::mxg::pump
+        lassign [::mxg::mallory $room] acc g
+        foreach {sender evid} [list "" {$f1} @mallory:evil.org {$f2} @bob:matrix.org {$f3}] {
+            c conn feed [::mxg::forged $acc MALLORYDEV $g $room "forged $evid" chat $::mxg::BOBJID $sender $evid]
+            ::mxg::pump
+        }
+        set rjid !grp%matrix.org@mx.example
+        set groom [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join @mallory:evil.org join]]
+        lassign [::mxg::mallory $groom] acc2 g2
+        set n [c matrix decryptRoom $rjid [::mxg::forged $acc2 MALLORYDEV $g2 $groom "in the room" groupchat \
+            $rjid/bob:matrix.org @mallory:evil.org {$f4}]]
+        set n2 [c matrix decryptRoom $rjid [::mxg::forged $acc2 MALLORYDEV $g2 $groom "hers" groupchat \
+            $rjid/mallory:evil.org @mallory:evil.org {$f5}]]
+        # Bob's own event again with no event id (a replay the gateway strips).
+        c conn feed [dict replace $::mxg::LastStanza children [lmap ch [dict get $::mxg::LastStanza children] {
+            if {[dict get $ch tag] eq "event"} { dict set ch attrs [dict remove [dict get $ch attrs] id] }
+            set ch
+        }]]
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        ::tacky::olm account free $acc2
+        list [::mxg::bodies c $::mxg::BOBJID] [expr {$n eq ""}] [xsearch $n2 body -get body]
+    } -result {{{real bob}} 1 hers}
+
+test matrix-a-late-key-does-not-bypass-the-checks-of-an-edit \
+    {W2-4: bob's m.replace of OUR message, sent before its key, is decrypted in place when the key comes: its own row says what it said, and our message is not rewritten} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hello"
+        ::mxg::pump
+        set ts [c message send -chat $::mxg::BOBJID -body "mine"]
+        ::mxg::pump
+        set ours [lindex [dict get $::mxg::Sent [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] own_id]] 0]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "* rewritten" [list {m.new_content} \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "rewritten"]] \
+            {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $ours]]] 0
+        ::mxg::pump
+        ::mxg::peer::outbound BOBPHONEAA $room
+        ::mxg::pump
+        list [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] body] \
+            [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] edited_ts]
+    } -result {mine 0}
+
+test matrix-sas-verifies-the-key-it-proved-not-the-one-there-by-done \
+    {W2-6: between bob's MAC and his done the gateway replaces his device's key: the done does not mark the new key verified (it stays blocked as a changed key)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set s [c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA]
+        set txn [dict get $s txn]
+        ::mxg::sasBob
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        set mac [lindex [dict get $r out] 0]
+        # Bob's MAC first; his done comes when he has checked ours (sasBob).
+        ::mxg::toDevice [::mxg::devOf c] [lindex $mac 0] $::mxg::BOB [lindex $mac 1]
+        ::mxg::pump
+        set acc [::tacky::olm account new]
+        dict set ::mxg::Devices $::mxg::BOB BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]
+        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq [incr ::mxg::Seq] { j user -id $::mxg::BOB -stream_id 3 }]
+        ::mxg::pump
+        ::mxg::sasBob
+        ::tacky::olm account free $acc
+        list [lindex $mac 0] [dict get $::mxg::B stage] [dict get [::mxg::last matrix <Sas>] -stage] \
+            [::mxg::trustOf c $::mxg::BOB BOBPHONEAA]
+    } -result {m.key.verification.mac done done blocked}
+
+test matrix-an-olm-message-that-does-not-open-costs-no-session \
+    {W2-7: a forged Olm message under bob's phone's key (anyone can write one) does not drop the sessions we hold with it: the room key bob sends next on his session opens, and his message reads; one m.dummy announces a new session} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "first"
+        ::mxg::pump
+        set odev [::mxg::devOf c]
+        lassign [dict get [::mxg::peer::ours] $odev] curve ed
+        set me [::mxg::peer::id BOBPHONEAA]
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB [::mxg::M olm_event [dict get $me curve25519] $curve 1 \
+            [binary encode base64 [::tacky::crypto::random 120]]]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "second"
+        ::mxg::pump
+        set dummies [llength [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "todevice" || [lindex $x 2] ne "BOBPHONEAA"} continue
+            set x
+        }]]
+        list [::mxg::bodies c $::mxg::BOBJID] [expr {$dummies >= 1}]
+    } -result {{first second} 1}
+
+test matrix-a-replayed-pre-key-message-does-not-remake-its-session \
+    {W2-12: bob's first pre-key message under our fallback key (no one-time key left), delivered again by the gateway after his second, is dropped: the session it made stays as the second left it} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set odev [::mxg::devOf c]
+        dict set ::mxg::Otks "$::mxg::ME $odev" {}
+        lassign [dict get [::mxg::peer::ours] $odev] curve ed
+        lassign [::mxg::claimOne $::mxg::ME $odev] kid ko fb
+        set h [::tacky::olm session outbound $::mxg::peer::Acc(BOBPHONEAA) $curve [::mxg::M jval $ko key]]
+        set me [::mxg::peer::id BOBPHONEAA]
+        set plain [::mxg::M olm_wrap $::mxg::BOB [dict get $me ed25519] $::mxg::ME $ed m.dummy [::mxg::M jobj]]
+        set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+        set enc2 [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+        ::tacky::olm session free $h
+        set content [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB $content
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB \
+            [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc2 type] [dict get $enc2 body]]
+        ::mxg::pump
+        set k [lindex [c matrix Keys olm/[dict get $me curve25519]/*] 0]
+        set before [dict get [c matrix Get $k] pickle]
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB $content
+        ::mxg::pump
+        list $fb [dict get $enc type] [llength [c matrix Keys olm/[dict get $me curve25519]/*]] \
+            [expr {[dict get [c matrix Get $k] pickle] eq $before}]
+    } -result {1 0 1 1}
+
+test matrix-a-device-left-out-and-listed-again-keeps-what-we-knew \
+    {W2-8: bob's laptop blocked by the user, then left out of one keys answer and listed again, is still blocked; his phone, verified by hand, left out and listed again under another key is a changed key (blocked, <KeyChanged>), not a fresh unverified device} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::BOB -device BOBLAPTOPB -trust blocked
+        c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust verified
+        set saved [dict get $::mxg::Devices $::mxg::BOB]
+        dict set ::mxg::Devices $::mxg::BOB [dict create]
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
+        set acc [::tacky::olm account new]
+        dict set ::mxg::Devices $::mxg::BOB [dict create BOBLAPTOPB [dict get $saved BOBLAPTOPB] \
+            BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]]
+        set ::_emitted {}
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        lappend out [::mxg::trustOf c $::mxg::BOB BOBLAPTOPB] [::mxg::trustOf c $::mxg::BOB BOBPHONEAA] \
+            [lmap e [::mxg::events matrix <KeyChanged>] { dict get $e -device }]
+    } -result {0 blocked blocked BOBPHONEAA}
+
+test matrix-a-room-key-sent-again-by-another-device-keeps-its-sender \
+    {W2-9: mallory, who holds bob's room key as any member does, sends it to us again from her device: the session stays bob's, and his next message still reads as his} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "one"
+        ::mxg::pump
+        set o [dict get $::mxg::peer::Out "BOBPHONEAA $room"]
+        set sid [::tacky::olm group id [dict get $o g]]
+        lassign [::mxg::mallory $room] acc g
+        # Bob's own session key, from mallory's device.
+        set m @mallory:evil.org
+        set odev [::mxg::devOf c]
+        lassign [dict get [::mxg::peer::ours] $odev] curve ed
+        lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+        set h [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+        set me [::tacky::olm account identity $acc]
+        set plain [::mxg::M olm_wrap $m [dict get $me ed25519] $::mxg::ME $ed m.room_key \
+            [::mxg::M room_key $room $sid [dict get $o key0]]]
+        set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+        ::tacky::olm session free $h
+        ::mxg::toDevice $odev m.room.encrypted $m \
+            [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "two"
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        list [::mxg::bodies c $::mxg::BOBJID] [dict get [c matrix Get megolm_in/$room/$sid] mxid]
+    } -result {{one two} @bob:matrix.org}
+
+test matrix-a-failing-send-leaves-no-secret-in-its-trace \
+    {W2-10: an error while the send is planned (in the keys-query answer's callback, our outbound session not made) gives a trace without the message's text: callbacks carry tokens, not the values} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        rename ::tacky::olm ::mxg::olmReal
+        proc ::tacky::olm {args} {
+            if {[lrange $args 0 1] eq {group new}} { error "forced for the test" }
+            tailcall ::mxg::olmReal {*}$args
+        }
+        set ::mxg::traces {}
+        set bg [interp bgerror {}]
+        interp bgerror {} {apply {{m o} { lappend ::mxg::traces [dict get $o -errorinfo] }}}
+        try {
+            c message send -chat $::mxg::BOBJID -body "a secret text"
+            if {[catch {::mxg::pump} e o]} { lappend ::mxg::traces [dict get $o -errorinfo] }
+            update
+        } finally {
+            rename ::tacky::olm {}
+            rename ::mxg::olmReal ::tacky::olm
+            interp bgerror {} $bg
+        }
+        set out [list [expr {[llength $::mxg::traces] > 0}]]
+        set all [join $::mxg::traces \n]
+        lappend out [string match "*forced for the test*" $all] [string match "*secret text*" $all]
+    } -result {1 1 0}
+
+test matrix-a-reaction-whose-key-comes-late-lands-on-its-message \
+    {W2-11: bob's m.reaction sent before its key is a placeholder; when the key comes the reaction is on his message, and the placeholder says it was a reaction instead of turning into an empty message} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "hello"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [::mxg::M jobj m.relates_to [::mxg::M jobj \
+            rel_type [::mxg::M jstr m.annotation] event_id [::mxg::M jstr $ev] key [::mxg::M jstr 👍]]] $g
+        ::mxg::pump
+        ::mxg::peer::outbound BOBPHONEAA $room
+        ::mxg::pump
+        list [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [lmap b [::mxg::bodies c $::mxg::BOBJID] { expr {$b eq "" ? "EMPTY" : $b} }]
+    } -result {👍 {hello {This was a reaction, shown on its message.}}}
+
+test matrix-a-forwarded-key-names-a-sender-only-by-both-its-keys \
+    {W2-13: a forwarded room key whose sender_key is bob's phone's but whose claimed Ed25519 key is another names no sender (it is not bob's); with both of his keys it is his} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        set bob [::mxg::peer::id BOBPHONEAA]
+        set out {}
+        foreach ed [list [dict get [::mxg::peer::id BOBLAPTOPB] ed25519] [dict get $bob ed25519]] {
+            set g [::tacky::olm group new]
+            set h [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+            set sid [::tacky::olm group id $g]
+            set fwd [::mxg::M forwarded_room_key !fwd:matrix.org $sid [::tacky::olm inbound export $h 0] \
+                [dict get $bob curve25519] $ed]
+            c matrix OnRoomKey $::mxg::ME OWNDEVICE [dict create curve25519 X ed25519 Y trust verified] $fwd 1
+            lappend out [dict get [c matrix Get megolm_in/!fwd:matrix.org/$sid] mxid]
+            ::tacky::olm inbound free $h
+            ::tacky::olm group free $g
+        }
+        set out
+    } -result {{} @bob:matrix.org}
+
+test matrix-ended-verifications-are-let-go-and-a-rebind-is-drawn-once \
+    {W2-14 and W2-15: a verification over and past its time leaves the module's table; a gateway answering bound-elsewhere to every device id gets one new id a connection, not an endless round} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA
+        set sas [lsearch -inline [c matrix info vars] *::Sas]
+        set out [list [dict size [set $sas]]]
+        set now [expr {[clock milliseconds] + 700000}]
+        c matrix Tick $now
+        lappend out [dict size [set $sas]]
+        rename ::mxg::gw::device ::mxg::gw::deviceReal
+        proc ::mxg::gw::device {cl s q to} { ::mxg::refuse $cl $s conflict bound-elsewhere }
+        try {
+            set n [llength [::mxg::sent c device]]
+            c matrix NewDevice mx.example ""
+            c matrix Register mx.example
+            ::mxg::pump
+            lappend out [expr {[llength [::mxg::sent c device]] - $n}]
+        } finally {
+            rename ::mxg::gw::device {}
+            rename ::mxg::gw::deviceReal ::mxg::gw::device
+        }
+    } -result {1 0 2}
+
+test matrix-a-megolm-index-let-go-by-the-replay-record-is-not-taken-again \
+    {W2-17: with the replay record at three indexes, bob's first event (index 0, let go once a fourth came) delivered again under a new event id is refused, not shown a second time} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set max $::tacky::xmpp::client::matrix::SEEN_MAX
+        set ::tacky::xmpp::client::matrix::SEEN_MAX 3
+        try {
+            ::mxg::peer::say BOBPHONEAA $room "m0"
+            ::mxg::pump
+            set first $::mxg::LastStanza
+            foreach t {m1 m2 m3 m4} { ::mxg::peer::say BOBPHONEAA $room $t; ::mxg::pump }
+            c conn feed [dict replace $first children [lmap ch [dict get $first children] {
+                if {[dict get $ch tag] eq "event"} { dict set ch attrs [dict replace [dict get $ch attrs] id {$again}] }
+                set ch
+            }]]
+            ::mxg::pump
+        } finally {
+            set ::tacky::xmpp::client::matrix::SEEN_MAX $max
+        }
+        ::mxg::bodies c $::mxg::BOBJID
+    } -result {m0 m1 m2 m3 m4}
