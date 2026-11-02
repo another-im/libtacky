@@ -266,3 +266,61 @@ test setting-acc-unknown-account-is-an-error {-acc naming no account refuses} \
         catch {tacky setting get -acc nobody@example.com -key k} msg
         set msg
     } -result {Account does not exist: nobody@example.com}
+
+# -- tacky_setting_memo ----------------------------------------------------
+#
+# Inside the window tacky_setting_get reads each installation setting once
+# (chatlist get's rows ask per row); a write clears it, and it ends with
+# the outermost script, error or not.
+
+proc ::_memo_owner {sub args} {
+    incr ::_memo_reads
+    if {$::_memo_value eq "!"} { error unreadable }
+    return $::_memo_value
+}
+proc ::_memo_client {sub args} { return ::_memo_owner }
+
+test setting-memo-reads-once {inside tacky_setting_memo a setting is read once, with its default applied each time; outside every get reads} \
+    -body {
+        set ::_memo_reads 0
+        set ::_memo_value ""
+        set in [tacky_setting_memo {
+            list [tacky_setting_get ::_memo_client k d1] [tacky_setting_get ::_memo_client k d2] \
+                [tacky_setting_memo { tacky_setting_get ::_memo_client k d3 }]
+        }]
+        set inReads $::_memo_reads
+        set ::_memo_value v
+        set out [list [tacky_setting_get ::_memo_client k d1] [tacky_setting_get ::_memo_client k d1]]
+        list $in $inReads $out $::_memo_reads
+    } -result {{d1 d2 d3} 1 {v v} 3}
+
+test setting-memo-unreadable {an unreadable setting gives the default inside the window too, read once} \
+    -body {
+        set ::_memo_reads 0
+        set ::_memo_value !
+        list [tacky_setting_memo {
+            list [tacky_setting_get ::_memo_client k d] [tacky_setting_get ::_memo_client k e]
+        }] $::_memo_reads
+    } -result {{d e} 1}
+
+test setting-memo-ends-on-error {an error in the window ends it: the next get reads again} \
+    -body {
+        set ::_memo_reads 0
+        set ::_memo_value a
+        catch {tacky_setting_memo { tacky_setting_get ::_memo_client k; error boom }}
+        set ::_memo_value b
+        list [tacky_setting_get ::_memo_client k] $::_memo_reads $::tacky_setting::MemoDepth
+    } -result {b 2 0}
+
+proc ::_memo_tacky_client {sub args} { return ::tacky }
+
+test setting-memo-cleared-by-set {a setting written inside the window is read anew} \
+    {*}$common \
+    -body {
+        tacky setting set -key memo_k -value one
+        tacky_setting_memo {
+            set a [tacky_setting_get ::_memo_tacky_client memo_k]
+            tacky setting set -key memo_k -value two
+            list $a [tacky_setting_get ::_memo_tacky_client memo_k]
+        }
+    } -result {one two}

@@ -195,7 +195,14 @@ snit::type tacky_chatlist {
 
     # -- the whole list -------------------------------------------------
 
+    # The rows read the installation's settings once for the list
+    # (tacky_setting_memo): matrix, mtproto and otr ask per row whether
+    # they are on.
     tackymethod get {args} {
+        tacky_setting_memo { $self List }
+    }
+
+    method List {} {
         set tails [$client message messagestore lastMessages]
         set darks [$client message messagestore lastUnreadables]
         set tallies [$client message messagestore unreadTallies]
