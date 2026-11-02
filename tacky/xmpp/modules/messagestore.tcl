@@ -2904,7 +2904,7 @@ snit::type tacky_messagestore {
     # when none) plus `media`, the image-or-video union.
     method mediaCounts {chatJid} {
         if {$chatJid eq ""} { unset chatJid }
-        set kinds {image video audio file link}
+        set kinds {image video audio file webxdc link}
         set out [dict create]
         foreach k $kinds { dict set out $k 0 }
         set media 0

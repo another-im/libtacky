@@ -1,0 +1,243 @@
+# Tests for XEP-0483 HTTP Online Meetings (meetings.tcl, with message.tcl
+# Classify): the server's meeting types, a meeting asked for and answered
+# (the XEP's own requests, results and errors), an invitation sent with its
+# fallbacks, one received and told, the answers both ways and who may give
+# them, and what is advertised.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::core::wire
+
+set acc romeo@montague.tld
+set NS_MEET urn:xmpp:http:online-meetings:0
+set NS_CI urn:xmpp:call-invites:0
+set URL https://meet.jit.si/OpenStandardsMuchGreatness
+set DESC {Meeting room for Open Standards discussion}
+
+set mt_common [tacky_env -mock conn -account $acc -extra-setup {
+    $::_client conn configure -bound-jid romeo@montague.tld/garden
+    $::_client conn fire_ready 0
+    $::_client roster StoreItem [j item -jid juliet@capulet.example -subscription both]
+    $::_client omemo set_enabled -jid juliet@capulet.example -value 0
+    $::_client conn clear
+    set ::mt_events {}
+    foreach ev {Invited Answered Retracted} {
+        tacky listen -tag mt$ev meetings <$ev> [list apply {{name ev} {
+            lappend ::mt_events [list $name {*}[dict remove $ev -acc]]
+        }} $ev]
+    }
+}]
+
+proc mt_written {tag} {
+    lmap s [$::_client conn get_written] { if {[dict get $s tag] ne $tag} continue; set s }
+}
+proc mt_call {args} {
+    set ::mt_got ""
+    tacky meetings {*}$args -acc $::acc \
+        -command {apply {{r} { set ::mt_got [list ok $r] }}} \
+        -onerror {apply {{e} { set ::mt_got [list error $e] }}}
+}
+# Answer the last IQ written with the XEP example's text $xml (its from,
+# to and id put right).
+proc mt_answer {xml} {
+    set iq [lindex [mt_written iq] end]
+    regsub {id='[^']*'} $xml "id='[xsearch $iq -get @id]'" xml
+    set wrap [::tacky::core::xml::parse "<stream xmlns='jabber:client'>$xml</stream>"]
+    $::_client conn feed [lindex [dict get $wrap children] 0]
+    update
+}
+
+# The XEP's example 2, the server's disco#info.
+set ::mtDisco {<iq from='montague.tld' to='romeo@montague.tld/garden' id='disco_01' type='result'>
+  <query xmlns='http://jabber.org/protocol/disco#info'>
+    <identity category='server' type='im' name='Openfire Server'/>
+    <feature var='urn:xmpp:http:online-meetings:initiate:0'/>
+    <feature var='urn:xmpp:http:online-meetings#jitsi'/>
+    <feature var='urn:xmpp:http:online-meetings#galene'/>
+  </query>
+</iq>}
+
+# The XEP's HTTPS result.
+set ::mtResult {<iq from='montague.tld' to='romeo@montague.tld/garden' id='initiate_03' type='result'>
+  <query xmlns='urn:xmpp:http:online-meetings:0'>
+    <initiate type='jitsi'>
+      <url>https://meet.jit.si/OpenStandardsMuchGreatness</url>
+      <desc>Meeting room for Open Standards discussion</desc>
+    </initiate>
+    <invite xmlns='urn:xmpp:call-invites:0'>
+      <external uri='https://meet.jit.si/OpenStandardsMuchGreatness' />
+      <meeting xmlns='urn:xmpp:http:online-meetings:0' type='jitsi' desc='Meeting room for Open Standards discussion' />
+    </invite>
+  </query>
+</iq>}
+
+# The XEP's quota error.
+set ::mtQuota {<iq from='montague.tld' to='romeo@montague.tld/garden' id='initiate_01' type='error'>
+  <query xmlns='urn:xmpp:http:online-meetings:0' type='jitsi'/>
+  <error type='wait'>
+    <resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>
+    <text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>Quota reached. You can only request 5 meetings a day</text>
+    <retry xmlns='urn:xmpp:http:online-meetings:0' stamp='2017-12-03T23:42:05Z'/>
+  </error>
+</iq>}
+
+test meetings-services-are-the-servers-meeting-types \
+    {services asks the server's disco#info and answers the types it offers to initiate (the XEP's jitsi and galene)} \
+    {*}$mt_common -body {
+        mt_call services
+        set iq [lindex [mt_written iq] end]
+        mt_answer $::mtDisco
+        list [xsearch $iq -get @to] [llength [xsearch $iq query -ns http://jabber.org/protocol/disco#info]] $::mt_got
+    } -result {montague.tld 1 {ok {jitsi galene}}}
+
+test meetings-create-asks-the-server-and-answers-the-meeting \
+    {create sends the XEP's IQ get (type, id, desc) to the server and answers the result's Meeting: the external URI to join, the initiate URL, type and description} \
+    {*}$mt_common -body {
+        mt_call create -type jitsi -id my_meeting -desc $DESC
+        set iq [lindex [mt_written iq] end]
+        mt_answer $::mtResult
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] \
+            [xsearch $iq query -ns $NS_MEET -get @type] [xsearch $iq query -ns $NS_MEET -get @id] \
+            [xsearch $iq query -ns $NS_MEET desc -get body] $::mt_got
+    } -result [list get montague.tld jitsi my_meeting $DESC [list ok [list type jitsi url $URL initiate_url $URL desc $DESC]]]
+
+test meetings-create-refused-passes-the-text-and-the-retry \
+    {the XEP's quota error reaches -onerror with its text and the retry stamp} \
+    {*}$mt_common -body {
+        mt_call create -type jitsi
+        mt_answer $::mtQuota
+        set ::mt_got
+    } -result {error {Quota reached. You can only request 5 meetings a day (retry at 2017-12-03T23:42:05Z)}}
+
+test meetings-create-refuses-a-result-without-a-usable-url \
+    {a result whose URL is no https or web+ URL (a javascript: one) answers an error, never the URL} \
+    {*}$mt_common -body {
+        mt_call create -type jitsi
+        mt_answer [string map {https://meet.jit.si/ javascript:alert//} $::mtResult]
+        set ::mt_got
+    } -result {error {the server answered no meeting}}
+
+test meetings-create-refuses-a-bad-type-before-sending \
+    {a type that is no service name is an error and no IQ goes} \
+    {*}$mt_common -body {
+        mt_call create -type {jitsi galene}
+        list [lindex $::mt_got 0] [llength [mt_written iq]]
+    } -result {error 0}
+
+test meetings-invite-sends-the-xeps-invitation-with-its-fallbacks \
+    {invite writes a chat message with <invite><external uri/><meeting type desc/></invite>, the OOB link and the body, and answers its id} \
+    {*}$mt_common -body {
+        set id [tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi -desc $DESC]
+        set m [lindex [mt_written message] end]
+        list [expr {[xsearch $m -get @id] eq $id}] [xsearch $m -get @to] [xsearch $m -get @type] \
+            [xsearch $m invite -ns $NS_CI external -ns $NS_CI -get @uri] \
+            [xsearch $m invite -ns $NS_CI meeting -ns $NS_MEET -get @type] \
+            [xsearch $m x -ns jabber:x:oob url -get body] [xsearch $m body -get body]
+    } -result [list 1 juliet@capulet.example chat $URL jitsi $URL "You are invited to join '$DESC' at $URL"]
+
+test meetings-invite-refuses-a-url-that-is-not-https \
+    {an http: or javascript: URL is refused before anything is sent} \
+    {*}$mt_common -body {
+        set c1 [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url http://x/y -type jitsi}]
+        set c2 [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url javascript:alert(1) -type jitsi}]
+        list $c1 $c2 [llength [mt_written message]]
+    } -result {1 1 0}
+
+test meetings-answers-to-our-invitation-are-told \
+    {juliet's accept, reject and left naming our invitation are <Answered>; one from someone else, or naming an id we never sent, is not} \
+    {*}$mt_common -body {
+        set id [tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi]
+        foreach {from tag ref} [list juliet@capulet.example/balcony accept $id \
+                mallory@evil.example/x reject $id juliet@capulet.example/balcony reject other \
+                juliet@capulet.example/balcony reject $id juliet@capulet.example/balcony left $id] {
+            $::_client conn feed [j message -type chat -from $from -to romeo@montague.tld/garden {
+                j $tag -ns $::NS_CI -id $ref
+            }]
+        }
+        update
+        string map [list $id ID] $::mt_events
+    } -result {{Answered -jid juliet@capulet.example -id ID -answer accept} {Answered -jid juliet@capulet.example -id ID -answer reject} {Answered -jid juliet@capulet.example -id ID -answer left}}
+
+test meetings-a-received-invitation-is-told-and-stored-as-its-body \
+    {the XEP's invitation from juliet is <Invited> with the Meeting, and its row is the body fallback, its OOB link no file; one the server held (a <delay/>) is not told} \
+    {*}$mt_common -body {
+        foreach {id delayed} {invite_01 0 invite_02 1} {
+            $::_client conn feed [j message -type chat -id $id -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+                j invite -ns $::NS_CI {
+                    j external -ns $::NS_CI -uri $::URL
+                    j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+                }
+                j x -ns jabber:x:oob { j url -body $::URL }
+                j body -body "You are invited to join '$::DESC' at $::URL"
+                if {$delayed} { j delay -ns urn:xmpp:delay -from capulet.example -stamp 2026-11-01T10:00:00Z }
+            }]
+        }
+        update
+        set rows [dict get [$::_client message messagestore get latest juliet@capulet.example] messages]
+        set r [lindex $rows 0]
+        list $::mt_events [dict get $r content type] [dict get $r content body]
+    } -result [list [list [list Invited -jid juliet@capulet.example -id invite_01 \
+        -meeting [list type jitsi url $URL desc $DESC initiate_url {}]]] text "You are invited to join '$DESC' at $URL"]
+
+test meetings-accept-answers-with-the-meeting-and-a-retract-is-told \
+    {accept of a received invitation sends <accept id/> with its <external/> and <meeting/>; the inviter's retract of it is <Retracted>, anyone else's is not} \
+    {*}$mt_common -body {
+        $::_client conn feed [j message -type chat -id invite_01 -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j invite -ns $::NS_CI {
+                j external -ns $::NS_CI -uri $::URL
+                j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+            }
+        }]
+        update
+        tacky meetings accept -acc $acc -jid juliet@capulet.example -id invite_01
+        set m [lindex [mt_written message] end]
+        foreach from {mallory@evil.example/x juliet@capulet.example/balcony} {
+            $::_client conn feed [j message -type chat -from $from -to romeo@montague.tld/garden {
+                j retract -ns $::NS_CI -id invite_01
+            }]
+        }
+        update
+        list [xsearch $m -get @to] [xsearch $m accept -ns $NS_CI -get @id] \
+            [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri] \
+            [xsearch $m accept -ns $NS_CI meeting -ns $NS_MEET -get @type] \
+            [lrange $::mt_events 1 end]
+    } -result [list juliet@capulet.example invite_01 $URL jitsi {{Retracted -jid juliet@capulet.example -id invite_01}}]
+
+test meetings-reject-leave-and-retract-send-their-answers \
+    {reject, leave and retract send <reject/>, <left/> and <retract/> naming the invitation} \
+    {*}$mt_common -body {
+        foreach verb {reject leave retract} {
+            tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_01
+        }
+        lmap m [lrange [mt_written message] end-2 end] {
+            set c [lindex [dict get $m children] 0]
+            list [dict get $c tag] [dict get $c ns] [dict get $c attrs id]
+        }
+    } -result [list [list reject $NS_CI invite_01] [list left $NS_CI invite_01] [list retract $NS_CI invite_01]]
+
+test meetings-a-muji-call-invite-is-not-a-meeting \
+    {an XEP-0482 invite to a Muji room (a group call) is groupcall's: no <Invited>} \
+    {*}$mt_common -body {
+        $::_client conn feed [j message -type chat -id c1 -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j invite -ns $::NS_CI -video true {
+                j muji -ns urn:xmpp:jingle:muji:0 -room call@muc.capulet.example
+                j external -ns $::NS_CI -uri $::URL
+            }
+        }]
+        update
+        set ::mt_events
+    } -result {}
+
+test meetings-we-advertise-receiving-invitations \
+    {our disco features name urn:xmpp:http:online-meetings:invite:0, and not initiation (a server's)} \
+    {*}$mt_common -body {
+        set f [dict get [$::_client caps own] features]
+        list [expr {"urn:xmpp:http:online-meetings:invite:0" in $f}] \
+            [expr {"urn:xmpp:http:online-meetings:initiate:0" in $f}]
+    } -result {1 0}
+
+test meetings-the-wire-answers-a-meeting-object \
+    {create's Meeting as tacky::core::wire serialises it} \
+    {*}$mt_common -body {
+        ::tacky::core::wire::jsonify convert meetings/create [list type jitsi url $URL initiate_url "" desc d] string
+    } -result "{\"type\":\"jitsi\",\"url\":\"$URL\",\"initiate_url\":\"\",\"desc\":\"d\"}"

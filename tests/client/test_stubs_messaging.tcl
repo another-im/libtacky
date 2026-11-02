@@ -1,7 +1,8 @@
-# The messaging features reserved in the wire API at 0.9.9-alpha6 and not
-# implemented yet (tacky/xmpp/modules/reserved.tcl): WebXDC (XEP-0491) and
-# XEP-0518 Payment Required (module payment), whose wire forms
-# test_skeletons_messaging.tcl reads. (XEP-0514 custom emoji, reserved here
+# What is left of the messaging features reserved in the wire API at
+# 0.9.9-alpha6: none of them is reserved any more. WebXDC (XEP-0491) and
+# XEP-0518 Payment Required are live since 1.2.0: test_webxdc.tcl,
+# test_payment.tcl; their wire forms test_skeletons_messaging.tcl reads,
+# and here only what is still not advertised is checked. (XEP-0514 custom emoji, reserved here
 # once, are not supported: `message send -custom_emoji` is gone.) (XEP-0377's
 # blocking report is live
 # since 1.1.9: test_blocking.tcl; XEP-0466 ephemeral messages and XEP-0441 MAM
@@ -23,71 +24,15 @@ package require tacky::core::wire
 set acc user@test.example.com
 set common [tacky_env -mock conn -account $acc]
 
-proc sm_reserved {what ref {since 0.9.9-alpha6}} {
-    return "not implemented: $what ($ref; reserved in the API at $since)"
-}
-
-# Every reserved call with plausible arguments, and the error it answers.
-set ::sm_calls [list \
-    {webxdc send_app} {-jid alice@example.com -path /tmp/app.xdc} [sm_reserved "webxdc send_app" XEP-0491] \
-    {webxdc send_update} {-jid alice@example.com -app_id m1 -payload {{"a":1}}} [sm_reserved "webxdc send_update" XEP-0491] \
-    {webxdc updates} {-jid alice@example.com -app_id m1 -since 0} [sm_reserved "webxdc updates" XEP-0491] \
-    {payment invoices} {} [sm_reserved "payment invoices" XEP-0518] \
-    {payment get_invoice} {-jid bot@example.com -service chat -target bot@example.com} [sm_reserved "payment get_invoice" XEP-0518] \
-    {payment pay} {-session inv1 -proof_type lightning-preimage -proof abc} [sm_reserved "payment pay" XEP-0518] \
-    {payment dismiss} {-session inv1} [sm_reserved "payment dismiss" XEP-0518]]
-
-proc sm_latest {jid} {
-    dict get [$::_client message messagestore get latest $jid] messages
-}
-
-test stubs-every-reserved-method-raises-the-reserved-error \
-    {each reserved method, called plainly, fails with "not implemented: <call> (<XEP or namespace>; reserved in the API at <release>)", 0.9.9-alpha6} \
-    {*}$common -body {
-        set bad {}
-        foreach {call opts want} $::sm_calls {
-            set code [catch {tacky {*}$call -acc $acc {*}$opts} err]
-            if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
-        }
-        list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {7 {}}
-
-test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
-    {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
-    {*}$common -body {
-        set ::sm_got {}
-        foreach {call opts want} $::sm_calls {
-            tacky {*}$call -acc $acc {*}$opts \
-                -command [list apply {{r} { lappend ::sm_got ok }}] \
-                -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
-        }
-        list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {7 1}
-
-test stubs-reserved-calls-send-store-and-advertise-nothing \
-    {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
-    {*}$common -body {
-        $::_client conn configure -bound-jid user@test.example.com/res
-        $::_client conn fire_ready 0
-        set before [dict get [$::_client caps own] features]
-        set n [llength [$::_client conn get_written]]
-        foreach {call opts want} $::sm_calls {
-            catch {tacky {*}$call -acc $acc {*}$opts}
-        }
-        list [expr {[llength [$::_client conn get_written]] - $n}] \
-            [llength [sm_latest alice@example.com]] \
-            [llength [sm_latest alice@example.com/phone]] \
-            [expr {[dict get [$::_client caps own] features] eq $before}]
-    } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols (ephemeral messages, XEP-0466, are implemented since 1.1.9): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
+    {our disco features name none of these (ephemeral messages, XEP-0466, are implemented since 1.1.9; XEP-0518's urn:xmpp:payment:0 is advertised since 1.2.0): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (XEP-0491 defines no feature; pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken)} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*mmn* *link-metadata* *ogp.me*
                          *rdf-syntax* *reporting* *webxdc* *otr* *bytestreams*
-                         *payment* *markup:emoji*} {
+                         *markup:emoji*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
         }
@@ -95,7 +40,7 @@ test stubs-no-reserved-feature-is-advertised \
     } -result {}
 
 test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
-    {a request frame for a reserved method, through tacky::core::wire's dispatch, is answered with an error frame carrying the reserved error} \
+    {a link preview asked for under the default setting, through tacky::core::wire's dispatch, is answered with an error frame on its token} \
     -setup {
         set ::smFrames {}
         ::tacky::core::wire::install_emit {apply {{json} {lappend ::smFrames $json}}}
@@ -109,10 +54,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         catch {rename ::tacky {}}
         file delete -force $::smdir
     } -body {
-        ::tacky::core::wire::dispatch {["webxdc","send_app",{"acc":"u@example.com","jid":"a@example.com","path":"/tmp/x.xdc"},"t1"]}
-        ::tacky::core::wire::dispatch {["webxdc","updates",{"acc":"u@example.com","jid":"a@example.com","app_id":"m1"},"t2"]}
-        ::tacky::core::wire::dispatch {["payment","pay",{"acc":"u@example.com","session":"inv1","proof_type":"lightning-preimage","proof":"abc"},"t8"]}
-        ::tacky::core::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
         ::tacky::core::wire::dispatch {["linkmeta","preview",{"acc":"u@example.com","url":"https://example.com/"},"t11"]}
         update
         lmap f $::smFrames {
@@ -121,9 +62,5 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
             lrange $d 0 2
         }
     } -result [list \
-        [list error t1 [sm_reserved "webxdc send_app" XEP-0491]] \
-        [list error t2 [sm_reserved "webxdc updates" XEP-0491]] \
-        [list error t8 [sm_reserved "payment pay" XEP-0518]] \
-        [list error t9 [sm_reserved "payment invoices" XEP-0518]] \
         [list error t11 "linkmeta preview: link_previews is not always"]]
 

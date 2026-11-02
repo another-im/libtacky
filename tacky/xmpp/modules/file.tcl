@@ -3019,6 +3019,7 @@ proc attachment_mime {name} {
         .m4a        { return audio/mp4 }
         .aac        { return audio/aac }
         .wav        { return audio/wav }
+        .xdc        { return application/webxdc+zip }
 
         default     { return application/octet-stream }
     }

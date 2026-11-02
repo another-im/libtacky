@@ -1,7 +1,9 @@
 # The social, media and call protocols skeletoned in 1.1.6 (area E): XEP-0277
 # Microblogging with its comments, XEP-0501 Pubsub Stories (over XEP-0472),
 # XEP-0491 WebXDC, XEP-0507 Jingle Content Category, XEP-0298 Coin and
-# XEP-0483 HTTP Online Meetings. Their wire methods answer the reserved
+# XEP-0483 HTTP Online Meetings (WebXDC, content category, Coin and meetings
+# are live since 1.2.0: test_webxdc.tcl, test_calls_category.tcl,
+# test_calls_coin.tcl, test_meetings.tcl; their wire forms still read here). Their wire methods answer the reserved
 # error ("reserved in the API at 1.1.6" for the ones added then) and nothing else (the ones reserved at 0.9.9-alpha6 are
 # test_microblog's, test_stubs_messaging's and test_stubs_groups'; the ones
 # added in 1.1.6 are here), nothing of them is advertised, and their pure
@@ -61,15 +63,6 @@ proc ss_wire {node} {
 # module method {wire arguments besides acc} reference
 set ssStubs {
     microblog retract_comment {jid bob@example.com id post1 comment c1} XEP-0277
-    webxdc    send_realtime   {jid bob@example.com app_id t1 data aGVsbG8K} XEP-0491
-    calls     conference_info {sid tk-1}                               XEP-0298
-    meetings  services        {}                                       XEP-0483
-    meetings  create          {type jitsi id my_meeting desc Standards} XEP-0483
-    meetings  invite          {jid bob@example.com url https://meet.example/x type jitsi} XEP-0483
-    meetings  retract         {jid bob@example.com id invite_01}       XEP-0483
-    meetings  accept          {jid bob@example.com id invite_01}       XEP-0483
-    meetings  reject          {jid bob@example.com id invite_01}       XEP-0483
-    meetings  leave           {jid bob@example.com id invite_01}       XEP-0483
 }
 
 proc ss_frame {module method acc wargs token} {
@@ -120,7 +113,7 @@ foreach {module method wargs ref} $ssStubs {
 }
 
 test stubs-social-the-meetings-module-names-the-same-methods-everywhere \
-    {the schema's meetings methods are the pairs the wire admits and the module's own verbs, and the suite calls every one} \
+    {the schema's meetings methods are the pairs the wire admits and the module's own verbs (live since 1.2.0: test_meetings.tcl)} \
     {*}$ssEnv -body {
         set schema [lsort [dict keys [dict get [ss_schema] modules meetings methods]]]
         set wire [lsort [dict get $::tacky::core::wire::methods meetings]]
@@ -128,20 +121,18 @@ test stubs-social-the-meetings-module-names-the-same-methods-everywhere \
             if {$m in {cget configure configurelist destroy info} || [string is upper [string index $m 0]]} continue
             set m
         }]]
-        set called [lsort [lmap {m v w r} $::ssStubs { if {$m ne "meetings"} continue; set v }]]
         list [expr {$schema eq $wire}] [expr {$schema eq $own}] \
-            [expr {$schema eq $called}] $schema [dict get [ss_schema] modules meetings scope]
-    } -result {1 1 1 {accept create invite leave reject retract services} account}
+            $schema [dict get [ss_schema] modules meetings scope]
+    } -result {1 1 {accept create invite leave reject retract services} account}
 
 test stubs-social-the-new-events-are-reserved \
     {the events added in 1.1.6 are in the schema marked dead: a host may subscribe, nothing emits them} \
     -body {
         set mods [dict get [ss_schema] modules]
-        lmap {m e} {stories Retracted webxdc Realtime calls ConferenceInfo
-                    meetings Invited meetings Answered meetings Retracted} {
+        lmap {m e} {stories Retracted} {
             list $m $e [dict get $mods $m events $e dead] [dict get $mods $m events $e since]
         }
-    } -result {{stories Retracted true 1.1.6} {webxdc Realtime true 1.1.6} {calls ConferenceInfo true 1.1.6} {meetings Invited true 1.1.6} {meetings Answered true 1.1.6} {meetings Retracted true 1.1.6}}
+    } -result {{stories Retracted true 1.1.6}}
 
 test stubs-social-replies-and-events-are-typed-on-the-wire \
     {conference_info, services and create answer objects or lists, and the new events carry them or bytes, so tacky::core::wire types each rather than sending a Tcl value as text} \
@@ -153,11 +144,11 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of microblog, social feed or stories, WebXDC, content category, Coin or online meetings (XEP-0482's call-invites, live for Muji, stays as it was): a peer is told nothing we do not do} \
+    {our caps name none of microblog, social feed or stories, WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {microblog|social-feed|stor(y|ies)|webxdc|category|coin|conference-info|online-meetings} $v]} {
+            if {[regexp {microblog|social-feed|stor(y|ies)|webxdc|category|online-meetings:initiate} $v]} {
                 set v
             } else continue
         }]
@@ -165,17 +156,13 @@ test stubs-social-nothing-of-the-area-is-advertised \
     } -result {1 {}}
 
 test stubs-social-the-modules-and-hooks-are-installed-and-silent \
-    {meetings is a module of every account's client; its hooks, and microblog's, stories', webxdc's and calls', exist and do nothing when called} \
+    {meetings is a module of every account's client; microblog's, stories' and calls' hooks exist and do nothing when called} \
     {*}$ssEnv -body {
         set before [llength [$::_client.conn get_written]]
         set node [j message -from bob@example.com]
-        $::_client.meetings OnMessage bob@example.com $node
         $::_client.microblog OnEvent bob@example.com $node
         $::_client.stories OnEvent bob@example.com $node
-        $::_client.webxdc OnMessage bob@example.com bob@example.com $node
-        $::_client.calls OnConferenceInfo tk-1 bob@example.com/x $node
         $::_client.calls OnFocus tk-1 bob@example.com/x $node
-        $::_client.calls OnContentCategory tk-1 bob@example.com/x $node
         list [expr {[info commands $::_client.meetings] ne ""}] \
             [expr {[llength [$::_client.conn get_written]] - $before}]
     } -result {1 0}

@@ -1,27 +1,39 @@
 if 0 {
-    tacky_meetings - XEP-0483 HTTP Online Meetings (0.2.0, Experimental).
-    Reserved in the wire API since 1.1.6 with a skeleton: the namespaces,
-    the request, result, invitation and answer builders and parsers, as
-    pure procs below (namespace meetings); no protocol logic.
+    tacky_meetings - XEP-0483 HTTP Online Meetings (0.2.0, Experimental),
+    since 1.2.0 (reserved in the wire API, with a skeleton, at 1.1.6).
 
-    What it will do: ask the account's server (or a service its disco#items
-    names) for an online meeting of a type it offers (urn:xmpp:http:
-    online-meetings#<type> beside urn:xmpp:http:online-meetings:initiate:0,
-    e.g. jitsi or galene), answering the meeting's URL and, where the server
-    gives one, the URL that creates it; invite contacts or a room with an
-    XEP-0482 <invite/> carrying <external uri/> and <meeting/> (plus the OOB
-    and body fallbacks), and read such invitations and their accept, reject,
-    left and retract answers. Joining a meeting is the host's: a browser or
-    a frame opening the URL, outside Tacky. A cheap fallback for group calls
-    on servers without Muji peers (XEP-0272).
+    `services` asks the account's server's disco#info for the meeting
+    types it offers to create (urn:xmpp:http:online-meetings#<type> beside
+    urn:xmpp:http:online-meetings:initiate:0, e.g. jitsi or galene);
+    `create` asks it for a meeting of one (an IQ get of
+    <query xmlns='urn:xmpp:http:online-meetings:0' type id><desc/></query>)
+    and answers the Meeting: url (the invitation's <external uri/>, what
+    others join) and initiate_url (what creates it, the requester's first
+    visit), each standing in for the other; a refusal reaches -onerror
+    with the server's text, and a quota's <retry stamp/> after it.
+    Joining is the host's: it opens the URL, outside Tacky.
 
-    Invitations already reach a host today as XEP-0482 call invites when
-    they name a Muji room; one carrying only <external/> is ignored as it
-    was before 1.1.6.
+    `invite` sends a contact or a room an XEP-0482 <invite/> carrying
+    <external uri/> and <meeting/>, with the XEP-0066 and body fallbacks
+    (section 5.1), and answers its message id; `retract` withdraws one we
+    sent, `accept` (with the meeting's <external/> and <meeting/>),
+    `reject` and `leave` answer one we received. message.tcl Classify hands
+    every <invite/> with an <external/> and every call-invites answer here:
+    an invitation from someone else arriving live and undelayed is
+    <Invited> (its row is stored as before, the body fallback); an answer
+    naming an invitation we sent, from the one it went to (in a room, from
+    the room), is <Answered>, and a retract naming one we received, from
+    its sender, <Retracted>. Invitations are remembered in memory, the
+    newest MAX_INVITES, keyed by their message id. A call invite to a Muji
+    room (XEP-0272) is groupcall's, never ours. We advertise
+    urn:xmpp:http:online-meetings:invite:0.
 
-    Tacky API (every method answers the error
-    "not implemented: meetings <method> (XEP-0483; reserved in the API at 1.1.6)"
-    through -onerror, or <MethodError> without one):
+    Missing (WIP): the server's disco#items providers are not walked (the
+    server itself is asked, as XEP-0483 says it SHOULD list itself);
+    remembered invitations do not outlive the process; a peer's caps are
+    not asked before inviting it.
+
+    Tacky API:
         tacky meetings services -acc $acc            -> list of meeting types
         tacky meetings create -acc $acc -type $type ?-id $name? ?-desc $text?
                                                      -> Meeting
@@ -32,15 +44,12 @@ if 0 {
         tacky meetings reject  -acc $acc -jid $who -id $inviteId
         tacky meetings leave   -acc $acc -jid $who -id $inviteId
 
-    Events (reserved; never emitted yet):
+    Events:
         tacky listen meetings <Invited>   ;# -acc -jid -id -meeting
         tacky listen meetings <Answered>  ;# -acc -jid -id -answer accept|reject|left
         tacky listen meetings <Retracted> ;# -acc -jid -id
 
-    A stub sends nothing, registers no handler and advertises no disco
-    feature (neither :initiate:0 nor :invite:0).
-
-    The skeleton's pure procs (nothing calls them yet):
+    The pure procs (since 1.1.6):
         meetings::types features         -> the meeting types a disco#info's
                                             features offer for initiation
         meetings::request_node type ?id? ?desc?
@@ -223,49 +232,181 @@ proc meetings::parse_answer {msgNode} {
 
 snit::type tacky_meetings {
     option -client -readonly yes
+    variable client
+
+    # id -> {chat jid direction in|out meeting M}, the newest MAX_INVITES.
+    variable Invites {}
+
+    typevariable MAX_INVITES 64
 
     constructor args {
         $self configurelist $args
+        set client $options(-client)
+        $client caps addFeature $::meetings::NS_INVITE
     }
 
-    tackymethod services {args} {
-        tacky_not_implemented "meetings services" XEP-0483 1.1.6
+    method Domain {} { jid domain [jid bare [$client cget -jid]] }
+
+    # The chat a host names: a room's ?join form, or a bare JID that is a
+    # room we know made one; else the bare JID.
+    method Chat {jid} {
+        if {[string match {*\?join} $jid]} {
+            regsub {\?join$} $jid {} room
+            return "[jid norm [jid bare $room]]?join"
+        }
+        set bare [jid norm [jid bare $jid]]
+        if {[catch {$client message IsKnownRoom $bare} known] == 0 && $known} {
+            return ${bare}?join
+        }
+        return $bare
     }
 
-    tackymethod create {args} {
-        tacky_not_implemented "meetings create" XEP-0483 1.1.6
+    proc NewId {} {
+        if {[catch {binary encode hex [::tacky::omemo::random 8]} id]} {
+            set id [format %08x%08x [expr {int(rand() * 0xffffffff)}] [clock clicks]]
+        }
+        return meet-$id
+    }
+
+    method Send {chat id kids} {
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} to
+            set type groupchat
+        } else {
+            set to $chat
+            set type chat
+        }
+        set m [j message -to $to -type $type -id $id]
+        dict set m children [list {*}$kids [j origin-id -ns urn:xmpp:sid:0 -id $id] \
+            [j store -ns urn:xmpp:hints]]
+        $client write $m
+    }
+
+    method Remember {id chat direction meeting} {
+        dict set Invites $id [dict create chat $chat direction $direction meeting $meeting]
+        while {[dict size $Invites] > $MAX_INVITES} {
+            set Invites [dict remove $Invites [lindex [dict keys $Invites] 0]]
+        }
+    }
+
+    method services {args} {
+        set opts [dict merge {-command "" -onerror ""} $args]
+        $client iq request -type get -to [$self Domain] \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod OnServices [dict get $opts -command] [dict get $opts -onerror]]
+        return
+    }
+
+    method OnServices {command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
+            return
+        }
+        set feats [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
+            feature -gather @var]
+        if {$command ne ""} { {*}$command [meetings::types $feats] }
+    }
+
+    method create {args} {
+        set opts [dict merge {-id "" -desc "" -command "" -onerror ""} $args]
+        set type [string trim [dict get $opts -type]]
+        if {$type eq "" || ![regexp {^[A-Za-z0-9._-]{1,64}$} $type]} {
+            error "meetings create: -type is a meeting service type such as jitsi"
+        }
+        $client iq request -type get -to [$self Domain] \
+            -payload [meetings::request_node $type [dict get $opts -id] [dict get $opts -desc]] \
+            -command [mymethod OnCreated $type [dict get $opts -command] [dict get $opts -onerror]]
+        return
+    }
+
+    method OnCreated {mtype command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set text [stanza_error_text $stanza]
+            set retry [meetings::parse_retry $stanza]
+            if {$retry ne ""} { append text " (retry at $retry)" }
+            if {$onerror ne ""} { {*}$onerror $text }
+            return
+        }
+        set q [lindex [xsearch $stanza query -ns $::meetings::NS] 0]
+        set m [expr {$q eq "" ? "" : [meetings::parse_result $q]}]
+        if {$m eq "" || ![ValidUrl [dict get $m url]]
+                || ([dict get $m initiate_url] ne "" && ![ValidUrl [dict get $m initiate_url]])} {
+            if {$onerror ne ""} { {*}$onerror "the server answered no meeting" }
+            return
+        }
+        if {[dict get $m type] eq ""} { dict set m type $mtype }
+        if {$command ne ""} { {*}$command $m }
+    }
+
+    # A URL a host may open: https, or a web+ protocol handler (XEP-0483
+    # section 4), with nothing that could break out of an attribute.
+    proc ValidUrl {url} {
+        expr {[regexp -nocase {^(https://|web\+[a-z]+:)[^\s<>"]+$} $url]}
     }
 
     tackymethod invite {args} {
-        tacky_not_implemented "meetings invite" XEP-0483 1.1.6
+        set opts [dict merge {-desc ""} $args]
+        set chat [$self Chat [dict get $args -jid]]
+        set url [string trim [dict get $opts -url]]
+        if {![ValidUrl $url]} { error "meetings invite: -url is an https or web+ URL" }
+        set meeting [dict create type [dict get $opts -type] url $url initiate_url "" \
+            desc [dict get $opts -desc]]
+        set id [NewId]
+        $self Send $chat $id [meetings::invite_children $meeting]
+        $self Remember $id $chat out $meeting
+        return $id
     }
 
-    tackymethod retract {args} {
-        tacky_not_implemented "meetings retract" XEP-0483 1.1.6
+    method Answer {kind args} {
+        set chat [$self Chat [dict get $args -jid]]
+        set id [dict get $args -id]
+        if {$id eq ""} { error "meetings $kind: -id is required" }
+        set meeting ""
+        if {[dict exists $Invites $id]} { set meeting [dict get $Invites $id meeting] }
+        set wire [expr {$kind eq "leave" ? "left" : $kind}]
+        $self Send $chat [NewId] [list [meetings::answer_node $wire $id $meeting]]
+        return ""
     }
 
-    tackymethod accept {args} {
-        tacky_not_implemented "meetings accept" XEP-0483 1.1.6
+    tackymethod retract {args} { $self Answer retract {*}$args }
+    tackymethod accept {args} { $self Answer accept {*}$args }
+    tackymethod reject {args} { $self Answer reject {*}$args }
+    tackymethod leave {args} { $self Answer leave {*}$args }
+
+    # A message of $chat carrying an <invite/> with an <external/> or a
+    # call-invites answer (message.tcl Classify); $isOwn for ours (another
+    # device's, a reflection), $live for one arriving now, undelayed.
+    method Observe {chat msgNode isOwn live} {
+        set inv [meetings::parse_invite $msgNode]
+        if {$inv ne ""} {
+            # A Muji room's invite is a group call's (groupcall.tcl).
+            if {[xsearch $msgNode invite -ns $::meetings::NS_CALL_INVITES \
+                    muji -ns urn:xmpp:jingle:muji:0] ne ""} return
+            set id [dict get $inv id]
+            if {$id eq "" || ![ValidUrl [dict get $inv meeting url]]} return
+            if {[dict exists $Invites $id]} return
+            $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting]
+            if {!$isOwn && $live} {
+                $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
+            }
+            return
+        }
+        set a [meetings::parse_answer $msgNode]
+        if {$a eq "" || $isOwn} return
+        set id [dict get $a id]
+        if {![dict exists $Invites $id]} return
+        set known [dict get $Invites $id]
+        # Believed only from the other side of the invitation: the chat it
+        # went to (or came from).
+        if {[dict get $known chat] ne $chat} return
+        set kind [dict get $a kind]
+        if {$kind eq "retract"} {
+            if {[dict get $known direction] ne "in"} return
+            dict unset Invites $id
+            $client emit meetings <Retracted> -jid $chat -id $id
+            return
+        }
+        if {[dict get $known direction] ne "out"} return
+        $client emit meetings <Answered> -jid $chat -id $id -answer $kind
     }
-
-    tackymethod reject {args} {
-        tacky_not_implemented "meetings reject" XEP-0483 1.1.6
-    }
-
-    tackymethod leave {args} {
-        tacky_not_implemented "meetings leave" XEP-0483 1.1.6
-    }
-
-    # --- Hooks of the implementation to come (skeleton since 1.1.6) -------
-    # Nothing calls these: message.tcl does not hand call-invites with an
-    # <external/> here, and nothing is advertised.
-
-    # A message carrying a meeting invitation or an answer to one: file it
-    # (no table yet) and emit <Invited>, <Answered> or <Retracted>. The
-    # sender is checked against the invitation's own peer before an answer
-    # or a retract is believed.
-    method OnMessage {from msgNode} {}
-
-    # Remember an invitation sent or received, keyed by its message id.
-    method StoreInvite {jid id meeting direction} {}
 }

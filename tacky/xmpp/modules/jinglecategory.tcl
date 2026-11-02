@@ -1,8 +1,8 @@
-# XEP-0507 Jingle Content Category (0.1.0, Experimental): a skeleton since
-# 1.1.6, pure procs over a Jingle content's <description/>. Nothing calls
-# them yet: calls.tcl's set_screen_share answers "not implemented" (reserved
-# at 0.9.9-alpha6), its OnContentCategory hook is empty, and
-# urn:xmpp:jingle:apps:category:0 is not advertised.
+# XEP-0507 Jingle Content Category (0.1.0, Experimental): pure procs over a
+# Jingle content's <description/> (since 1.1.6), which calls.tcl uses since
+# 1.2.0: set_screen_share's description-info, and the peer's categories in
+# its session-initiate, session-accept and description-info (CallRow.category,
+# <ScreenShare>). The XEP defines no disco feature, and none is advertised.
 #
 # The XEP maps RFC 4796's SDP `a=content:` values onto <category name/>
 # children of an RTP <description/>: slides, speaker, sl (sign language),

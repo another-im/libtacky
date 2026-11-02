@@ -1,7 +1,8 @@
-# XEP-0298 Coin, conference information in Jingle (0.2, Deferred): a
-# skeleton since 1.1.6, pure procs. Nothing calls them yet: calls.tcl's
-# `conference_info` answers "not implemented", its OnFocus and
-# OnConferenceInfo hooks are empty, and urn:xmpp:coin:1 is not advertised.
+# XEP-0298 Coin, conference information in Jingle (0.2, Deferred): pure
+# procs (since 1.1.6), which calls.tcl uses since 1.2.0 to read a mixing
+# peer's focus element (OnFocus) and its RFC 4575 documents
+# (OnConferenceIq, MergeConference, `conference_info`, <ConferenceInfo>);
+# urn:xmpp:coin:1 is advertised.
 #
 # Two elements. <conference-info xmlns='urn:xmpp:coin:1' isfocus='true'/>
 # rides a Jingle session-initiate, session-accept or session-info and says

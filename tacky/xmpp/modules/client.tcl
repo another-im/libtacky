@@ -597,6 +597,9 @@ snit::type tacky_client {
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
+        # XEP-0518 (payment.tcl): what a refusal will name is kept, and a
+        # payment the user made rides on the stanza it is for.
+        if {$payment ne ""} { set stanza [$payment Outgoing $stanza] }
         if {$content} { $self Settle write }
         $conn write $stanza
     }
@@ -987,6 +990,14 @@ snit::type tacky_client {
                 return
             }
             set stanza $addressed
+            # XEP-0518 (payment.tcl): a refusal asking a payment, or a
+            # message's receipt for one, is seen before the stanza's own
+            # handling, which goes on as ever.
+            if {$payment ne ""} {
+                if {[catch {$payment Observe $stanza} err]} {
+                    jlog warn "payment: $err"
+                }
+            }
         }
         switch -- $tag {
             iq       { $iq feed $stanza }
