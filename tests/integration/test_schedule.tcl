@@ -32,7 +32,14 @@ namespace eval ::test::schedule_int {
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
-        wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
+        # The roster fetch too (roster <Changed> clear is its answer): the
+        # not-registered case reads romeo's subscription to the component
+        # domain, and before 2026-11-02 it read it before the fetch had
+        # answered, so a subscription an earlier suite left (test_mtproto_gateway
+        # subscribes romeo to the gateway) was not seen by the case's own
+        # check but was by the schedule module a moment later.
+        wait_events [concat [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }] \
+            [lmap a [list $ROMEO $JULIET] { list roster <Changed> -acc $a -action clear }]]
         # In the clear: neither has OMEMO devices for the other here.
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
