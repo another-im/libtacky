@@ -105,6 +105,22 @@ test caption-from-another-author-stays-text \
              [dict get [lindex [cap_rows bob@example.com] 0] content caption]
     } -result {1 1 {}}
 
+# An encrypted Matrix file (matrix.tcl) takes no caption and no sources in
+# the clear: the gateway that carries the chat could write them as the
+# peer, as it could a correction (ParseCorrection's check already holds
+# Matrix rows to Matrix corrections; the audit of 2026-11-02, W2-7).
+test caption-a-matrix-file-takes-no-plaintext-caption \
+    {a media row encrypted under Matrix keeps a caption in the clear from the same JID as a text row of its own} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A9 F9]
+        set ts [dict get [lindex [cap_rows bob@example.com] 0] timestamp]
+        [[$::_client message messagestore cget -store] db] eval {
+            UPDATE chat_message SET encryption='matrix' WHERE chat_jid='bob@example.com' AND timestamp=$ts
+        }
+        $::_client conn feed [cap_caption C9 A9 "the gateway's words"]
+        lmap r [cap_rows bob@example.com] { list [dict get $r content type] [dict getdef [dict get $r content] caption ""] }
+    } -result {{media {}} {text {}}}
+
 test caption-correction-changes-the-media-row \
     {a correction of the caption message redraws the media row with the new caption} \
     {*}$common -body {

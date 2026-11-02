@@ -9223,8 +9223,9 @@ snit::type tacky_message {
     # occupant id, and in a room that vouches for none (neither carries
     # one) the same nick (the user's answer of 2026-10-26, Q9: weaker, so
     # only where there is nothing better); in a room's private chat the same
-    # occupant; in a 1:1 the same bare JID. An encrypted target takes only
-    # an encrypted attachment, from the device that sent it when known.
+    # occupant; in a 1:1 the same bare JID. An encrypted target (OMEMO or
+    # Matrix) takes only an attachment in its own encryption, from the
+    # device that sent it when known.
     method AttachAuthorOk {chatJid cap target} {
         set capOwn [expr {[dict get $cap own_id] ne ""}]
         set tOwn [expr {[dict get $target own_id] ne ""}]
@@ -9249,7 +9250,10 @@ snit::type tacky_message {
         } elseif {[jid norm [jid bare [dict get $cap from_jid]]] ne [jid norm [jid bare [dict get $target from_jid]]]} {
             return 0
         }
-        if {[dict get $target encryption] eq "omemo" && [dict get $cap encryption] ne "omemo"} { return 0 }
+        # A Matrix target likewise (matrix.tcl): its gateway carries the
+        # chat and could write a plaintext attachment as the peer.
+        if {[dict get $target encryption] in {omemo matrix}
+                && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
         if {$fp ne "" && [dict get $cap sender_fp] ne $fp} { return 0 }
         return 1
@@ -9872,7 +9876,8 @@ snit::type tacky_message {
         set author [dict create own_id [expr {[dict get $sender is_own] ? "own" : ""}] \
             occupant_id [$self OccupantIdOf $msgNode] \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
-            encryption [expr {[dict exists $plainNode decrypted] ? "omemo" : ""}] \
+            encryption [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
+                : [dict exists $plainNode decrypted] ? "omemo" : ""}] \
             sender_fp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]]
         set v [dict create target_id $targetId sources $sources author $author \
             sender [dict replace $sender from $rawFrom]]
