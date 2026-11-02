@@ -87,9 +87,12 @@ namespace eval ::test::album_int {
             lassign [files 2] a b
             # Juliet's catch-up brings whatever the rig's earlier suites
             # left between the two in the archive (test_schedule's three
-            # messages when it ran first): only the rows after the send count.
+            # messages when it ran first), and it may land after this point, so
+            # the mark is the clock as well as Juliet's newest row: only the
+            # rows after the send count.
             set before [latest $JULIET $ROMEO]
             set mark [expr {$before eq "" ? 0 : [dict get $before timestamp]}]
+            set mark [expr {max($mark, [clock microseconds] - 200000)}]
             tacky message send_album -acc $ROMEO -chat $JULIET \
                 -files [list [dict create path $a] [dict create path $b]] -caption "our trip"
             until {[set r [latest $::test::album_int::JULIET $::test::album_int::ROMEO]] ne ""
