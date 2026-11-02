@@ -587,6 +587,26 @@ test otr-chats-survive-a-restart-in-plaintext \
         set out
     } -result {romeo@montague.lit/garden plaintext}
 
+test otr-a-key-the-store-cannot-read-is-never-replaced \
+    {the store failing to read otr_key (locked, busy) refuses the call; no new long-term key is made over the stored one, which is the device's again once the store reads} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ours [c otr fingerprint]
+        set fresh [tacky_otr %AUTO% -client c]
+        set st [c store]
+        rename $st ${st}_real
+        proc $st {args} [string map [list @S@ ${st}_real] {
+            if {[lindex $args 0] eq "otr_key"} { error "database is locked" }
+            uplevel 1 [list @S@ {*}$args]
+        }]
+        set out [list [catch {$fresh fingerprint}]]
+        rename $st ""
+        rename ${st}_real $st
+        lappend out [expr {[$fresh fingerprint] eq $ours}]
+        $fresh destroy
+        set out
+    } -result {1 1}
+
 # ---- a chat once had stays (AUDIT-2026-10-22 items 1 and 4) ----------------------
 
 # The chats otr.tcl keeps across a restart.

@@ -392,8 +392,10 @@ snit::type tacky_otr {
 
     method EnsureKey {} {
         if {$Key ne ""} return
-        set row ""
-        catch {set row [$store otr_key $accountId]}
+        # A read that fails raises: a key is made only where the store said
+        # there is none, never over one it could not read (the device's
+        # long-term identity, which its peers have verified).
+        set row [$store otr_key $accountId]
         if {$row ne "" && [dict get $row dsa_private] ne ""
                 && ![catch {::tacky::crypto::otr::dsa_import [dict get $row dsa_private]} h]} {
             set Key $h
