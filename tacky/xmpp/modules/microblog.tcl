@@ -780,11 +780,19 @@ snit::type tacky_microblog {
             return
         }
         set c [microblog::parse_item_uri [dict get $post comments]]
-        if {$c eq ""} {
+        if {$c eq "" || [catch {jid norm [dict get $c jid]} cjid]} {
             Fail $onerror "microblog $who: the post $id has no comments node"
             return
         }
-        {*}$then $post [jid norm [dict get $c jid]] [dict get $c node]
+        # The link is the post's word: one naming a node of our own PEP
+        # service that is no comments node (our OMEMO device list, our
+        # bookmarks) would have us publish, retract and subscribe there.
+        if {$cjid eq [$self Own]
+                && ![string match $::microblog::NS_COMMENTS_PREFIX* [dict get $c node]]} {
+            Fail $onerror "microblog $who: the post $id names a node of ours as its comments node"
+            return
+        }
+        {*}$then $post $cjid [dict get $c node]
     }
 
     method comments {args} {
