@@ -1269,6 +1269,15 @@ snit::type tacky_store {
             # the pages as they were, do not stay in a grown -wal file;
             # a purge also checkpoints at once (`scrub`).
             $db eval {PRAGMA journal_size_limit = 4194304}
+            # And the connection keeps 100 prepared statements (the sqlite3
+            # package's most; its default is 10), so a statement is compiled
+            # once rather than on every use: a catch-up page runs some forty
+            # distinct statements on the connection (the duplicate and
+            # target lookups, the insert, the marks, OMEMO's session row),
+            # and with ten cached most were compiled again on every row (the
+            # keyed catch-up bench of 2026-11-02: SQL 552 -> 246 ms on the
+            # rig's account walk, 530 -> 460 us a result in-process).
+            $db cache size 100
             ::tacky::core::storage::Migrate $db $path
             # And the write-ahead log starts empty: its frames can hold the
             # earlier contents of pages since rewritten. Another connection
