@@ -68,6 +68,7 @@ proc ::mxg::reset {} {
     set ::mxg::Silent {}
     # Iqs to domains other than the gateway's, the server's and the store's.
     set ::mxg::Others {}
+    set ::mxg::ToDeviceSizes {}
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -383,6 +384,14 @@ proc ::mxg::gw::to-device {cl s q to} {
     set type [xsearch $q -get @type]
     set sender $::mxg::ME
     set from [::mxg::devOf $cl]
+    # The gateway's limit: 64 KiB of JSON in one iq (<too-large/>).
+    set size 0
+    xsearch $q user device -script d { incr size [string length [xsearch $d -get body]] }
+    lappend ::mxg::ToDeviceSizes $size
+    if {$size > 65536} {
+        ::mxg::refuse $cl $s not-acceptable too-large
+        return
+    }
     ::mxg::answer $cl $s result
     xsearch $q user -script u {
         set mxid [xsearch $u -get @id]

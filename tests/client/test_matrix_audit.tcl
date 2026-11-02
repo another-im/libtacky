@@ -353,4 +353,37 @@ test matrix-audit-b5-a-leave-in-an-active-room-rotates-and-the-departed-get-no-k
             [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
     } -result {0 1 1 1 0 {one two}}
 
+# ---- B6: the room key to many devices ------------------------------------------
+
+test matrix-audit-b6-a-room-key-for-eighty-devices-goes-in-several-iqs \
+    {bob with 80 devices: the room key goes in several <to-device/> iqs each under the gateway's 64 KiB, and every one of his devices gets it and reads the message (B6)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        for {set i 0} {$i < 78} {incr i} {
+            set dev [format BOBMANY%03d $i]
+            set ::mxg::peer::Acc($dev) [::mxg::newDevice $::mxg::BOB $dev]
+        }
+        c message send -chat $::mxg::BOBJID -body "to all of you"
+        ::mxg::pump 400
+        set keyed [lsort -unique [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "m.room_key"} continue; lindex $g 0 }]]
+        set big [lmap n $::mxg::ToDeviceSizes { if {$n <= 65536} continue; set n }]
+        list [expr {[llength [::mxg::sent c to-device]] > 1}] $big [llength $keyed] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] server_status]
+    } -result {1 {} 80 {}}
+
+test matrix-audit-b6-devices-whose-key-the-gateway-refused-get-it-at-the-next-send \
+    {the gateway refuses the <to-device/> of a send's room key: no device is marked as having it, and the next send gives it to bob's devices, who read that one (B6)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        dict set ::mxg::Refuse to-device {not-acceptable too-large}
+        c message send -chat $::mxg::BOBJID -body "first"
+        ::mxg::pump
+        set out [list [llength [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "m.room_key"} continue; set g }]]]
+        dict unset ::mxg::Refuse to-device
+        c message send -chat $::mxg::BOBJID -body "second"
+        ::mxg::pump
+        lappend out [llength [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "m.room_key"} continue; set g }]] \
+            [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
+    } -result {0 2 second}
+
 cleanupTests

@@ -130,6 +130,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable SEEN_MAX 4096
     # Bindings of one Megolm session id kept beside the first (OnRoomKey).
     variable ALTS_MAX 4
+    # A <to-device/> iq's JSON is kept under this many bytes (the gateway
+    # takes 64 KiB).
+    variable TODEVICE_MAX 40000
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
     variable THUMB_MAX 65536
     variable QuerySeq 0
@@ -1188,33 +1191,77 @@ snit::type tacky_matrix {
     # To-device out
     # =====================================================================
 
-    # One <to-device/> iq: MSGS a list of {mxid dev content-typed}.
+    # <to-device/> iqs: MSGS a list of {mxid dev content-typed}, in as many
+    # iqs as keep each one's JSON under TODEVICE_MAX bytes (the gateway
+    # refuses one over 64 KiB with <too-large/>). CMD, when given, hears the
+    # {mxid dev ...} of every iq the gateway did not take, once all answered
+    # (AUDIT-B B6: one iq for every recipient of a room key, its refusal
+    # ignored, every recipient marked as having the key).
     method ToDevice {etype msgs {cmd ""}} {
         if {![llength $msgs]} {
-            if {$cmd ne ""} { {*}$cmd ok "" }
+            if {$cmd ne ""} { {*}$cmd {} }
             return
         }
-        set by [dict create]
+        set max $::tacky::xmpp::client::matrix::TODEVICE_MAX
+        set chunks {}
+        set cur {}
+        set size 0
         foreach m $msgs {
             lassign $m mxid dev content
-            dict lappend by $mxid [list $dev $content]
+            set text [::tacky::xmpp::matrix::jtext $content]
+            set n [expr {[string length [encoding convertto utf-8 $text]] + [string length $mxid] + [string length $dev]}]
+            if {[llength $cur] && $size + $n > $max} {
+                lappend chunks $cur
+                set cur {}
+                set size 0
+            }
+            lappend cur [list $mxid $dev $text]
+            incr size $n
         }
-        set payload [j to-device -ns $::tacky::xmpp::client::matrix::NS -type $etype \
-                -txn [::tacky::xmpp::matrix::txn_id] {
-            dict for {mxid list} $by {
-                j user -id $mxid {
-                    foreach e $list {
-                        j device -id [lindex $e 0] -body [::tacky::xmpp::matrix::jtext [lindex $e 1]]
+        lappend chunks $cur
+        set token [incr ToDevSeq]
+        dict set ToDevWait $token [dict create left [llength $chunks] failed {} cmd $cmd]
+        foreach chunk $chunks {
+            set by [dict create]
+            foreach e $chunk {
+                lassign $e mxid dev text
+                dict lappend by $mxid [list $dev $text]
+            }
+            set payload [j to-device -ns $::tacky::xmpp::client::matrix::NS -type $etype \
+                    -txn [::tacky::xmpp::matrix::txn_id] {
+                dict for {mxid list} $by {
+                    j user -id $mxid {
+                        foreach e $list { j device -id [lindex $e 0] -body [lindex $e 1] }
                     }
                 }
-            }
-        }]
-        if {$cmd eq ""} { set cmd [myproc Ignore] }
-        $self Iq set [$self A gw] $payload $cmd
+            }]
+            $self Iq set [$self A gw] $payload [mymethod OnToDeviceAnswer $token $etype $chunk]
+        }
+    }
+    variable ToDevSeq 0
+    variable ToDevWait {}
+
+    method OnToDeviceAnswer {token etype chunk verdict answer} {
+        if {![dict exists $ToDevWait $token]} return
+        set w [dict get $ToDevWait $token]
+        if {$verdict ne "ok"} {
+            jlog inform "matrix: a $etype to-device for [llength $chunk] device(s) was refused: [ErrorText $answer]"
+            set failed [dict get $w failed]
+            foreach e $chunk { lappend failed [lindex $e 0] [lindex $e 1] }
+            dict set w failed $failed
+        }
+        dict incr w left -1
+        if {[dict get $w left] > 0} {
+            dict set ToDevWait $token $w
+            return
+        }
+        dict unset ToDevWait $token
+        if {[dict get $w cmd] ne ""} { {*}[dict get $w cmd] [dict get $w failed] }
     }
 
     # TYPE CONTENT to every device in DEVS ({mxid dev ...}) Olm-encrypted;
-    # sessions made first. CMD hears the devices it could not reach.
+    # sessions made first. CMD hears the devices with no Olm session to
+    # reach them by, and those whose <to-device/> the gateway refused.
     method SendOlm {devs etype content cmd} {
         $self EnsureOlm $devs [mymethod OnSendOlmReady $devs $etype $content $cmd]
     }
@@ -1233,8 +1280,11 @@ snit::type tacky_matrix {
             }
             lappend msgs [list $m $d $ev]
         }
-        $self ToDevice m.room.encrypted $msgs
-        if {$cmd ne ""} { {*}$cmd $unreached }
+        if {$cmd eq ""} {
+            $self ToDevice m.room.encrypted $msgs
+            return
+        }
+        $self ToDevice m.room.encrypted $msgs [list {*}$cmd $unreached]
     }
 
     # =====================================================================
@@ -2626,11 +2676,14 @@ snit::type tacky_matrix {
         $self SendOlm $targets m.room_key $content [mymethod PlanShared $chat $job $room $targets]
     }
 
-    method PlanShared {chat job room targets unreached} {
+    # The room key went out: a device is marked as having it only when its
+    # iq was taken (FAILED, those refused, get it at the next send); one
+    # with no Olm session (UNREACHED) is told m.no_olm.
+    method PlanShared {chat job room targets unreached {failed {}}} {
         set o [$self Get megolm_out/$room]
         set shared [dict getdef $o shared {}]
         set miss [dict create]
-        foreach {m d} $unreached { dict set miss $m/$d 1 }
+        foreach {m d} [concat $unreached $failed] { dict set miss $m/$d 1 }
         foreach {m d} $targets {
             if {![dict exists $miss $m/$d]} { dict set shared $m/$d 1 }
         }
