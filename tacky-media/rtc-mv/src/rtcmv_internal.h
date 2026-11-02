@@ -296,6 +296,9 @@ struct RtcmvCam {
     void (*close_fn)(struct RtcmvCam *);
     int  (*start_fn)(struct RtcmvCam *);
     int  (*stop_fn)(struct RtcmvCam *);
+    /* rtcmv_cam_on_lost's own, where set (a share sets its callback under
+     * its capture's lock); NULL: lost/lost_ud are set as they are. */
+    void (*on_lost_fn)(struct RtcmvCam *, void (*fn)(void *ud, const char *why), void *ud);
     int  w, h, fps;
     RtcmvCamFrameFn cb;
     void *ud;

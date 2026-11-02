@@ -60,6 +60,7 @@ void rtcmv_cam_fail(RtcmvCam *c, const char *why)
 void rtcmv_cam_on_lost(RtcmvCam *c, void (*fn)(void *ud, const char *why), void *ud)
 {
     if (!c) return;
+    if (c->on_lost_fn) { c->on_lost_fn(c, fn, ud); return; }
     c->lost = fn;
     c->lost_ud = ud;
 }

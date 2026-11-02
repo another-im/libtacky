@@ -652,6 +652,41 @@ static void test_shared(void)
     fake_reset();
 }
 
+/* A shared device whose capture failed but which is still there: the
+ * first share closed (a sender's reopen) closes the device, so the next
+ * open of it is not refused as the dead capture's (EBUSY), while the other
+ * share, failed, still closes cleanly. */
+static void test_shared_failed(void)
+{
+    fake_reset();
+    unsetenv("RTCMV_CAMERA");
+    F.fill = fill_yuyv;
+    g_fill_w = 64; g_fill_h = 48; g_fill_bpl = 128;
+    g_want_w = 64; g_want_h = 48;
+    RtcmvCam *a = rtcmv_cam_share_open("/dev/video6", 64, 48, 30, on_frame, &g_frames);
+    RtcmvCam *b = rtcmv_cam_share_open("/dev/video6", 64, 48, 30, on_frame, &g_frames);
+    assert(a && b && F.opens == 1 && rtcmv_cam_share_count(b) == 2);
+    assert(rtcmv_cam_start(a) == 0 && rtcmv_cam_start(b) == 0);
+    static const Step script[] = { { 0, 0, 1 << 20 }, { EINVAL, 0, 0 } };
+    pthread_mutex_lock(&F_lock);
+    F.script = script; F.nscript = 2; F.pos = 0;
+    pthread_mutex_unlock(&F_lock);
+    wait_until(script_done, "the failing shared script");
+    for (int i = 0; i < 1000 && !(rtcmv_cam_failed(a) && rtcmv_cam_failed(b)); i++) usleep(2000);
+    assert(rtcmv_cam_failed(a) && rtcmv_cam_failed(b));
+    rtcmv_cam_close(a);                       /* the reopen's close */
+    assert(F.closes == 1 && F.unmapped == 4); /* the device is free */
+    RtcmvCam *c = rtcmv_cam_share_open("/dev/video6", 64, 48, 30, on_frame, &g_frames);
+    assert(c && F.opens == 2 && rtcmv_cam_share_count(c) == 1 && !rtcmv_cam_failed(c));
+    assert(rtcmv_cam_start(b) == -1 && rtcmv_cam_stop(b) == 0);
+    rtcmv_cam_close(b);
+    assert(F.closes == 1);
+    rtcmv_cam_close(c);
+    assert(F.closes == 2);
+    setenv("RTCMV_CAMERA", "test", 1);
+    fake_reset();
+}
+
 int main(void)
 {
     rtcmvInitLogger(RTCMV_LOG_DEBUG, NULL);
@@ -675,6 +710,7 @@ int main(void)
     test_dispatch();
     test_enumerate();
     test_shared();
+    test_shared_failed();
 
     rtcmv_v4l2_sys = NULL;
     puts("test_camera_v4l2: ok");

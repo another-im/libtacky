@@ -8,6 +8,9 @@
  *   - another device, or another size, is a capture of its own;
  *   - a camera that fails tells every share, and a new open after it is
  *     a new capture, not a share of the failed one;
+ *   - a share whose lost callback is set after the camera failed is told
+ *     then, once; one opened and told while another share's capture runs
+ *     is told when it fails (both under ThreadSanitizer in make test-tsan);
  *   - two senders on one camera (the mesh call's legs) both start. */
 
 #include "rtcmv.h"
@@ -119,6 +122,44 @@ int main(void)
     rtcmv_cam_close(b);
     rtcmv_cam_close(c);
     printf("a failed camera tells every share; a new open is a new capture\n");
+
+    /* A share failed before it had a lost callback is told when it gets
+     * one, and once: the failure is not lost on it. */
+    reset();
+    a = rtcmv_cam_share_open("test:unplug=3", 320, 240, 30, on_frame, (void *)0);
+    b = rtcmv_cam_share_open("test:unplug=3", 320, 240, 30, on_frame, (void *)1);
+    rtcmv_cam_on_lost(a, on_lost, (void *)0);
+    assert(rtcmv_cam_start(a) == 0);
+    for (int k = 0; k < 300 && !atomic_load(&g_lost[0]); k++) usleep(10000);
+    assert(atomic_load(&g_lost[0]) == 1 && rtcmv_cam_failed(b));
+    assert(atomic_load(&g_lost[1]) == 0);
+    rtcmv_cam_on_lost(b, on_lost, (void *)1);
+    assert(atomic_load(&g_lost[1]) == 1);
+    rtcmv_cam_on_lost(b, on_lost, (void *)1);         /* again: told once */
+    rtcmv_cam_on_lost(a, on_lost, (void *)0);
+    assert(atomic_load(&g_lost[0]) == 1 && atomic_load(&g_lost[1]) == 1);
+    rtcmv_cam_close(a);
+    rtcmv_cam_close(b);
+    printf("a share failed before its callback is told once it has one\n");
+
+    /* A share joins a capture already running, and its callback is set from
+     * this thread while the capture thread delivers (the sender's open):
+     * both are told when it fails. */
+    reset();
+    a = rtcmv_cam_share_open("test:unplug=20", 320, 240, 30, on_frame, (void *)0);
+    rtcmv_cam_on_lost(a, on_lost, (void *)0);
+    assert(rtcmv_cam_start(a) == 0);
+    assert(wait_frames(0, 2));
+    b = rtcmv_cam_share_open("test:unplug=20", 320, 240, 30, on_frame, (void *)1);
+    rtcmv_cam_on_lost(b, on_lost, (void *)1);
+    if (rtcmv_cam_share_count(b) == 2) assert(rtcmv_cam_start(b) == 0 || rtcmv_cam_failed(b));
+    else assert(rtcmv_cam_start(b) == 0);           /* a failed in between */
+    for (int k = 0; k < 300 && !(atomic_load(&g_lost[0]) && atomic_load(&g_lost[1])); k++)
+        usleep(10000);
+    assert(atomic_load(&g_lost[0]) == 1 && atomic_load(&g_lost[1]) == 1);
+    rtcmv_cam_close(a);
+    rtcmv_cam_close(b);
+    printf("a share joined mid-capture is told when it fails\n");
 
     /* Never opens: no share. */
     assert(rtcmv_cam_share_open("test", 320, 240, 30, NULL, NULL) == NULL);
