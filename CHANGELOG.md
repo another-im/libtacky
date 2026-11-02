@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+Fixes
+- A bodiless message under a XEP-0466 timer that shares a file (the
+  announcement of an album in anotherim-desktop's form, which carries the
+  chat's timer like every send under one) is that share again, not an
+  implicit timer negotiation: it was dropped, and the album's sources and
+  caption had nothing to attach to (the caption a text row of its own).
+
 ## 1.2.0-beta1 — 2026-11-02
 
 Built on 1.1.21 (84cbed8b).

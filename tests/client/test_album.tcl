@@ -132,6 +132,35 @@ test album-desktop-form-reads-back-as-one-album \
              [dict get $his content caption]
     } -result {2 {https://up.example/a.jpg https://up.example/b.png} hi}
 
+test album-desktop-form-under-a-timer-reads-back-as-one-album \
+    {in a chat with a XEP-0466 timer the album's announcement and caption carry it, and the bodiless announcement is a share, no implicit timer negotiation: read back as another device would, one row with both files and the caption, under the timer} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        tacky ephemeral set_timer -acc $acc -jid bob@example.com -seconds 600
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
+        set msgs [album_messages]
+        set timed [llength [lmap st $msgs {
+            if {[xsearch $st ephemeral -ns urn:xmpp:ephemeral:0 -get @timer] ne "600"} continue
+            set st
+        }]]
+        foreach st $msgs {
+            dict set st attrs from bob@example.com/pc
+            dict set st attrs to $acc/res
+            dict set st attrs type chat
+            $::_client conn feed $st
+        }
+        set his [lmap r [album_rows bob@example.com] {
+            if {[dict get $r is_outgoing] || [dict get $r content type] ne "media"} continue
+            set r
+        }]
+        set row [lindex $his 0]
+        list $timed [llength $his] \
+             [lmap a [dict get $row content attachments] { dict get $a url }] \
+             [dict get $row content caption] [dict getdef $row ttl 0] \
+             [tacky ephemeral get_timer -acc $acc -jid bob@example.com]
+    } -result {2 1 {https://up.example/a.jpg https://up.example/b.png} hi 600 600}
+
 test album-paths-upload-one-after-another \
     {each file goes up under the row's id in turn, hashed before; the announcement waits for the last} \
     {*}$common -body {

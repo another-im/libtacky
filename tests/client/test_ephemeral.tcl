@@ -584,6 +584,23 @@ test ephemeral-a-fallback-over-part-of-the-body-is-a-message \
         lmap r [eph_rows 42@tg.example.com] { list [dict get $r content type] [dict getdef $r ttl 0] }
     } -result {{ephemeral_timer 0} {text 86400}}
 
+test ephemeral-a-bodiless-share-is-no-negotiation \
+    {a bodiless message under a timer that shares a file (XEP-0447, an album's announcement) is that share, not an implicit negotiation; without the share it is one} \
+    -body {
+        set share [j message -type chat -from alice@example.com/phone {
+            j store -ns urn:xmpp:hints
+            j file-sharing -ns urn:xmpp:sfs:0 -disposition inline -id sfs-1 {
+                j file -ns urn:xmpp:file:metadata:0 { j name -body a.jpg }
+            }
+            j ephemeral -ns $::NS_EPH -timer 600
+        }]
+        set bare [j message -type chat -from alice@example.com/phone {
+            j store -ns urn:xmpp:hints
+            j ephemeral -ns $::NS_EPH -timer 600
+        }]
+        list [ephemeral::negotiation $share] [ephemeral::negotiation $bare]
+    } -result {0 1}
+
 test ephemeral-a-gateways-messages-count-down-from-their-stamps \
     {once the contact's domain says it is a gateway, a received row counts down from its stamp unread, the one stored before the answer included (Telegram deletes from the send)} \
     {*}$eph_common -body {

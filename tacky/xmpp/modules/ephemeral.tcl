@@ -120,7 +120,8 @@ if 0 {
         ephemeral::negotiation msgNode
                                      -> 1 when the message is an implicit
                                         timer negotiation (an <ephemeral/> and
-                                        no <body/>, section 3.2), else 0
+                                        no <body/>, section 3.2, nor a
+                                        XEP-0447 share), else 0
         ephemeral::with stanza seconds
                                      -> the stanza with the element as a
                                         direct child, once
@@ -162,19 +163,29 @@ proc ephemeral::parse {msgNode} {
 # An implicit negotiation: a timer and no body (XEP-0466 3.2; it carries
 # XEP-0334's <store/> so offline clients see it), or a timer and a body
 # that is only its XEP-0428 fallback (a <fallback for='urn:xmpp:ephemeral:0'/>
-# covering the whole body: a gateway's words for the change).
+# covering the whole body: a gateway's words for the change). A bodiless
+# message that shares a file (a XEP-0447 <file-sharing/>: the announcement
+# of an album in anotherim-desktop's form, which every message under a
+# timer carries the timer on) is that share, not a negotiation: until
+# 1.2.0-beta1 it was dropped as one, and the album's sources and caption
+# had nothing to attach to (the ejabberd rig's album-int-desktop-form,
+# whenever test_ephemeral had left romeo and juliet's chat under a timer).
 proc ephemeral::negotiation {msgNode} {
     variable NS
     if {[ephemeral::parse $msgNode] eq ""} { return 0 }
     set body ""
     set hasBody 0
+    set shares 0
     foreach child [dict getdef $msgNode children {}] {
-        if {[dict get $child tag] eq "body"} {
+        set tag [dict get $child tag]
+        if {$tag eq "body"} {
             set hasBody 1
             set body [dict getdef $child body ""]
+        } elseif {$tag eq "file-sharing" && [dict getdef $child ns ""] eq "urn:xmpp:sfs:0"} {
+            set shares 1
         }
     }
-    if {!$hasBody} { return 1 }
+    if {!$hasBody} { return [expr {!$shares}] }
     foreach child [dict getdef $msgNode children {}] {
         if {[dict get $child tag] ne "fallback" || [dict get $child ns] ne "urn:xmpp:fallback:0"
                 || [dict getdef [dict get $child attrs] for ""] ne $NS} continue
