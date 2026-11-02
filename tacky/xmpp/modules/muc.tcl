@@ -3382,7 +3382,7 @@ snit::type tacky_muc {
     # gives, rather than taken at its word. A join not yet echoed has
     # nothing to ping and gives up as before.
     method OnRoomError {roomJid stanza {fromOccupant 0}} {
-        $self FailRoomSend $roomJid $stanza
+        $self FailRoomSend $roomJid $stanza $fromOccupant
         set mucX [lindex [xsearch $stanza x \
             -ns http://jabber.org/protocol/muc#user] 0]
         if {$mucX eq ""} return
@@ -3414,17 +3414,28 @@ snit::type tacky_muc {
     # (the stale room left, the bookmark joining it again), which the room
     # answers not-acceptable as from a non-occupant although it took the
     # first copy; the row stays as it was, for the catch-up to settle.
-    method FailRoomSend {roomJid stanza} {
+    # Only the room's bare JID refuses a message to the room: an error from
+    # room/nick is that occupant's word (a service relaying an occupant's
+    # own errors lets any of them write one, and every occupant saw our
+    # message's id), and fails only our private message to that nick, the
+    # room/nick chat's row with that id (the audit of 2026-11-02, W2-1).
+    method FailRoomSend {roomJid stanza {fromOccupant 0}} {
         set id [xsearch $stanza -get @id]
         if {$id eq ""} return
         if {![dict get $Rooms($roomJid) joined]} {
             jlog debug "$roomJid: an error for $id while not joined; the row is left as it is"
             return
         }
+        set chat $roomJid?join
+        if {$fromOccupant} {
+            set nick [jid resource [xsearch $stanza -get @from]]
+            if {$nick eq ""} return
+            set chat $roomJid/$nick
+        }
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
-        if {[catch {$client message MarkOutgoingFailed $roomJid?join $id \
+        if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {
             jlog debug "$roomJid: a refused send not marked: $err"
         }
