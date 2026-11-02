@@ -56,13 +56,14 @@ to no device's account.
 
 ## vodozemac 0.10, not 0.11
 
-The crate pins vodozemac 0.10.0. 0.11 raised its minimum Rust to 1.89 (its
-aes 0.9 and the RustCrypto releases with it); the build images carry
-Debian's rustc 1.85, the floor every crate here claims. Nothing this crate
-calls changed between the two: 0.11 added HPKE, a skip-3DH session
-constructor and a `precomputed-tables` switch, and fixed a libolm-pickle
-import this crate does not do (`libolm-compat` is off in the library). Move
-to 0.11 when the floor moves.
+The crate pins vodozemac 0.10.0. 0.11 needs Rust 1.89 (its aes 0.9 and the
+RustCrypto releases with it), above the 1.85 floor when this crate came in;
+the floor is 1.91 since libtacky 1.2.0, so 0.11 is within it. The pin stays
+because the move is a change of its own (a new RustCrypto stack in
+Cargo.lock to review and audit) for nothing this crate calls: 0.11 added
+HPKE, a skip-3DH session constructor and a `precomputed-tables` switch, and
+fixed a libolm-pickle import this crate does not do (`libolm-compat` is off
+in the library).
 
 One fault of both, which the fuzz target found:
 `Ed25519PublicKey::from_base64` lets 44 characters of unpadded base64 through

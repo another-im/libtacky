@@ -16,12 +16,16 @@
 # no Cargo workspace here since the restructure of 2026-10-07, and deps.mk
 # builds this one by its own manifest into the shared CARGO_TARGET_DIR.
 #
-# vodozemac 0.10.0, not the 0.11 line: 0.11 raised its minimum Rust to 1.89
-# for the aes 0.9 crate, and the build images carry Debian's rustc 1.85, the
-# floor every crate here claims. What 0.11 added (HPKE, a skip-3DH session
-# constructor, a `precomputed-tables` switch, a libolm-pickle import fix) is
-# nothing this crate calls: libolm-compat is off and there are no libolm
-# pickles to read. Move to 0.11 with the floor.
+# vodozemac 0.10.0, not yet the 0.11 line. 0.11 needs Rust 1.89 (for the
+# aes 0.9 crate and the RustCrypto releases with it), which was above the
+# 1.85 floor when this crate came in; the floor is 1.91 since 1.2.0 (the
+# rust-version below), so 0.11 is within it. The pin stays because the move
+# is a change of its own: a new RustCrypto stack in Cargo.lock to review and
+# audit, for nothing this crate calls (0.11 added HPKE, a skip-3DH session
+# constructor, a `precomputed-tables` switch and a libolm-pickle import fix;
+# libolm-compat is off and there are no libolm pickles to read). Nor does it
+# mend the one fault src/ffi.rs works around: Ed25519PublicKey::from_base64
+# panics on 44 unpadded characters in 0.11.1 as in 0.10.0.
 [workspace]
 
 [package]
