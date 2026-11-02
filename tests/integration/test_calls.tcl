@@ -272,11 +272,18 @@ namespace eval ::test::calls_int {
             tacky calls accept -acc $JULIET -sid $sid
 
             # Loopback DTLS lands well under 10s; the rest is slack for
-            # a cold backend's init.
-            waitUntil {
+            # a cold backend's init. A timeout names the states each side
+            # went through (the flake beside a second rig, audit
+            # 2026-11-02: which side stopped where).
+            if {[catch {waitUntil {
                 "active" in [set ::test::calls_int::RomeoStates] &&
                 "active" in [set ::test::calls_int::JulietStates]
-            } 30000
+            } 30000} err]} {
+                error "$err; Romeo [set ::test::calls_int::RomeoStates],\
+                    Juliet [set ::test::calls_int::JulietStates],\
+                    warnings [set ::test::calls_int::RomeoWarnings]\
+                    [set ::test::calls_int::JulietWarnings]"
+            }
 
             tacky calls hangup -acc $ROMEO -sid $sid
 

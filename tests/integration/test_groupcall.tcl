@@ -128,6 +128,14 @@ namespace eval ::test::groupcall_int {
     }
 
     # The args of every $event $acc saw, in order.
+    # The <PeerLeft> events of a leave (not of a leg ending before it).
+    proc leftTheCall {acc} {
+        lmap e [events $acc <PeerLeft>] {
+            if {[dict get $e -reason] ne "left the call"} continue
+            set e
+        }
+    }
+
     proc events {acc event} {
         variable Events
         set out {}
@@ -524,9 +532,14 @@ namespace eval ::test::groupcall_int {
             variable JULIET
             set sid [liveCall]
             leaveCall $JULIET
-            waitUntil {[llength [events $ROMEO <PeerLeft>]] > 0
+            # Juliet's muji-less presence goes through the room and her
+            # session-terminate straight to Romeo: the terminate may come
+            # first, a <PeerLeft> "session ended" for the leg before the
+            # leave's own (audit 2026-11-02, the "session ended" flake).
+            # The leave is the one that names it.
+            waitUntil {[llength [leftTheCall $ROMEO]] > 0
                        && [dict get [status $ROMEO] count] == 1}
-            set pl [lindex [events $ROMEO <PeerLeft>] 0]
+            set pl [lindex [leftTheCall $ROMEO] 0]
             list [dict get $pl -nick] [dict get $pl -reason] \
                 [expr {[dict get $pl -sid] eq $sid}] \
                 [has $JULIET <Left>] [joined $JULIET] [joined $ROMEO] \

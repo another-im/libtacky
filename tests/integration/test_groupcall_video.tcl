@@ -348,9 +348,13 @@ namespace eval ::test::groupcall_video {
             foreach row [tacky calls list -acc $TEST] {
                 lappend videoLegs [dict get $row video_local]
             }
-            list [grows [list incoming $ROMEO juliet@example.local]] \
-                [grows [list incoming $JULIET romeo@example.local]] \
-                [has $TEST <VideoPreview>] [lsort -unique $videoLegs] \
+            set flows [list [grows [list incoming $ROMEO juliet@example.local]] \
+                [grows [list incoming $JULIET romeo@example.local]]]
+            # The mesh is live before every sender has taken the camera: its
+            # users are read once they settle (audit 2026-11-02, the flake
+            # of this case), not at the first look.
+            catch {waitUntil {[dict get [camera] users] == 4} 10000}
+            list {*}$flows [has $TEST <VideoPreview>] [lsort -unique $videoLegs] \
                 [dict get [camera] users]
         } -result {1 1 0 0 4}
 
