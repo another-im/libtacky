@@ -168,3 +168,16 @@ test mav-the-joins-answer-is-no-message \
         tacky unlisten $tag
         set ::changed
     } -result 0
+
+# An item whose jid is no JID (the room's word, but read with care): left
+# out of the list, never an error out of the presence or message handler
+# that kills the rest of it (the audit of 2026-11-02, W2-6).
+test mav-an-item-that-names-no-jid-is-left-out \
+    {a full answer with an item whose jid is not a JID keeps the others and raises nothing} \
+    {*}$mav_env -body {
+        seed "" {}
+        c muc join -jid $ROOM -nick me
+        set e [catch {c.conn feed [mav_message "" v1 {a@b@c member alice@x.example member}]}]
+        c.conn feed [self_presence v1]
+        list $e [members_now]
+    } -result {0 {0 {{alice@x.example member}}}}

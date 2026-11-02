@@ -571,6 +571,30 @@ test rooms-spaces-reads-a-rooms-parent \
             [::tacky::spaces::parent [px {<iq type='result'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>}]]
     } -result {{service megacorp-pubsub.example.com node dev} {service megacorp-pubsub.example.com node legacy} {}}
 
+# muc#roomconfig_pubsub is XEP-0045's associated node, which a room may
+# name for anything: it is the space only in a room that says it takes part
+# in spaces (urn:xmpp:spaces:0), and a parent whose service is no JID is
+# none (the audit of 2026-11-02, W2-4).
+test rooms-spaces-a-pubsub-node-alone-is-no-parent \
+    {muc#roomconfig_pubsub in a room without the spaces feature names no space; a parent naming no JID is none} \
+    -body {
+        set plain {<iq type='result'><query xmlns='http://jabber.org/protocol/disco#info'>
+  <x xmlns='jabber:x:data' type='result'>
+    <field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/muc#roominfo</value></field>
+    <field var='muc#roomconfig_pubsub'><value>xmpp:pubsub.example.com?;node=blog</value></field>
+  </x>
+</query></iq>}
+        set bad {<iq type='result'><query xmlns='http://jabber.org/protocol/disco#info'>
+  <feature var='urn:xmpp:spaces:0'/>
+  <x xmlns='jabber:x:data' type='result'>
+    <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:spaces:0</value></field>
+    <field var='parent'><value>xmpp:a@b@c?;node=dev</value></field>
+  </x>
+</query></iq>}
+        list [::tacky::spaces::parent [px $plain]] [::tacky::spaces::parent [px $bad]] \
+            [::tacky::spaces::parse_uri {xmpp:a@b@c?;node=dev}]
+    } -result {{} {} {}}
+
 test rooms-spaces-the-node-uri-round-trips \
     {uri writes xmpp:SERVICE?;node=NODE and parse_uri reads it back; a join URI names no node} \
     -body {

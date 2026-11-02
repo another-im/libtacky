@@ -18,7 +18,8 @@
 #                                          any other message, for one not from
 #                                          a bare JID R, one whose forwarded
 #                                          message is not a groupchat message
-#                                          from an occupant of R, or a
+#                                          from an occupant of R (a valid JID
+#                                          R/nick), or a
 #                                          notification with no forwarded message
 #   ::tacky::mucmention::wrap ROOM TO MESSAGE ?STAMP?
 #                                       -> the notification a room sends TO
@@ -51,7 +52,7 @@ proc ::tacky::mucmention::parse {message} {
     set innerFrom [dict getdef [dict get $inner attrs] from ""]
     if {$room eq "" || [jid resource $outerFrom] ne ""
         || [dict getdef [dict get $inner attrs] type ""] ne "groupchat"
-        || ![jid matches-bare $innerFrom $room]
+        || ![jid valid $innerFrom] || ![jid matches-bare $innerFrom $room]
         || [jid resource $innerFrom] eq ""} {
         return ""
     }
