@@ -222,6 +222,86 @@ fn happy_eyeballs_moves_to_the_next_priority_when_the_group_fails() {
     assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("happy eyeballs over 2 target(s)"))), "{logs:?}");
 }
 
+/// The name a raced SRV target's certificate is verified for: the XMPP
+/// domain, never the target (RFC 6120 §13.7.2.1, RFC 6125's reference
+/// identity is the source domain), on direct TLS and STARTTLS alike, as
+/// the walk without the race does. The relay's certificate names
+/// 127.0.0.1, the targets' address, and not the domain: were the target's
+/// name handed to the TLS, the race would open; it is refused, and the
+/// refusal names the domain. With the domain on the certificate the race
+/// opens. Two targets of one priority, so that the race runs.
+#[test]
+fn happy_eyeballs_verifies_the_winners_certificate_for_the_domain_not_the_target() {
+    for (mode, direct) in [(Mode::Direct, true), (Mode::StartTls, false)] {
+        for named in [false, true] {
+            let mut rc = RelayConfig::echo(mode);
+            rc.domain = "chat.example".into();
+            if named {
+                rc.names.push("chat.example".into());
+            }
+            let r = relay::spawn(rc);
+            let mut cfg = Config::new("chat.example", Endpoint::Srv, TlsPolicy::Required);
+            cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+            cfg.happy_eyeballs = true;
+            cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), direct), record("127.0.0.1", r.port, direct)]));
+            let mut s = Stream::new(None);
+            s.connect(cfg).unwrap();
+            let (ev, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+            assert!(
+                logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("happy eyeballs"))),
+                "{mode:?}: the race did not run: {logs:?}"
+            );
+            match (named, ev) {
+                (true, Event::Open(link)) => {
+                    assert_eq!((link.direct_tls, link.encrypted), (direct, true), "{mode:?}");
+                    assert_eq!(link.certificate.as_ref().map(|c| c.host.as_str()), Some("chat.example"), "{mode:?}");
+                }
+                (false, Event::Closed(code, reason)) => {
+                    assert_eq!(code, ClosedCode::Cert, "{mode:?}: {reason}");
+                    assert!(reason.contains("chat.example"), "{mode:?}: {reason}");
+                }
+                (_, ev) => panic!("{mode:?} named={named}: {ev:?} after {logs:?}"),
+            }
+        }
+    }
+}
+
+/// XEP-0156 lets host-meta name a WebSocket on another host: its TLS is
+/// verified for that host (the URL's, whose certificate here does not
+/// name the XMPP domain), the stream's own checks stay the domain's (the
+/// header's `from`, SASL: the session's), and the document itself only
+/// counts when it came over HTTPS with a certificate for the domain.
+#[test]
+fn host_meta_may_name_a_websocket_on_another_host_verified_for_that_host() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Wss));
+    let (hm_port, hm_cert) = host_meta_server_named(&format!("wss://localhost:{}/xmpp-websocket", r.port), false, "chat.example");
+    let pem = format!("{}{}", r.cert_pem, relay::pem_of(&hm_cert));
+    let mut cfg = Config::new("chat.example", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&pem).unwrap();
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), hm_port));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(link) = open else { panic!("{open:?} after {logs:?}") };
+    assert_eq!((link.transport, link.endpoint_source, link.host.as_str()), ("websocket", "host-meta", "localhost"));
+    assert_eq!(link.certificate.as_ref().map(|c| c.host.as_str()), Some("localhost"));
+    // The same document from a server whose certificate is for another
+    // name than the domain is not read: the walk ends with nothing open.
+    let (hm_port, hm_cert) = host_meta_server_named(&format!("wss://localhost:{}/xmpp-websocket", r.port), false, "evil.example");
+    let pem = format!("{}{}", r.cert_pem, relay::pem_of(&hm_cert));
+    let mut cfg = Config::new("chat.example", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&pem).unwrap();
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), hm_port));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (ev, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    assert!(matches!(ev, Event::Closed(..)), "{ev:?} after {logs:?}");
+}
+
 /// An HTTPS server on loopback with a certificate of its own for
 /// `localhost`, answering one request for host-meta with an XRD naming
 /// `url`; its port and its certificate, DER.
@@ -233,7 +313,12 @@ fn host_meta_server(url: &str) -> (u16, Vec<u8>) {
 /// document alone (XEP-0156 §3): the XML request answered 404, the next
 /// connection's request for host-meta.json with a JRD naming `url`.
 fn host_meta_server_with(url: &str, json: bool) -> (u16, Vec<u8>) {
-    let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    host_meta_server_named(url, json, "localhost")
+}
+
+/// [`host_meta_server_with`], its certificate for `name` (and 127.0.0.1).
+fn host_meta_server_named(url: &str, json: bool, name: &str) -> (u16, Vec<u8>) {
+    let mut params = rcgen::CertificateParams::new(vec![name.to_string()]).unwrap();
     params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])));
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = params.self_signed(&key).unwrap();
