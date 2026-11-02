@@ -165,6 +165,25 @@ Accounts
   disables the account's declared push targets on the server (XEP-0357)
   before the stream closes.
 
+Review
+- The release's review round fixed, in Matrix's end-to-end encryption, two
+  Critical and five High findings: a user's verified state without a master
+  key, an encrypted chat falling back to the clear, the sender, replay and
+  routing checks, placeholders, plain call events in an encrypted DM, the
+  SAS key binding, and the deletion of an Olm session by a forged message.
+- OTR: the SMP flood is bounded, and a chat whose peer's fingerprint
+  changed is held; while the main tier is locked an OTR message's sealed
+  notice is of kind `secret`.
+- XEP-0450: trust messages go to authenticated devices only.
+- Microblog retractions and comments check their nodes; WebXDC updates are
+  refused in encrypted chats.
+- An OMEMO message is resent after a restart; a room's error is laid to the
+  right message; push targets are disabled and enabled again with the
+  account; a payment is no longer armed by a chat state; the scheduler's
+  results are handled; the camera share's races are closed.
+- With polls Fluux-only, 1.1.x poll votes (`poll_vote`) are dropped when a
+  store opens.
+
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now
