@@ -56,6 +56,7 @@ proc ::tacky::xmpp::session::stream::Dial {S} {
     Set $S authenticated 0
     Set $S negstate ""
     Set $S heldtrace ""
+    iap::Done $S
     if {[catch {tacky::core::stream connect $h [ConnectDict $S]} err]} {
         session::End $S transport "cannot dial: $err"
     }
@@ -226,6 +227,9 @@ proc ::tacky::xmpp::session::stream::Open {S} {
     }
     Set $S opened 1
     console::Header $S out $attrs
+    # XEP-0509: the first header of a dial may carry the authentication
+    # behind it, before the features are read (iap.tcl).
+    if {[iap::Wanted $S]} { iap::Pipeline $S }
 }
 
 # The header this session opens with: to the domain, version 1.0, from the
@@ -317,6 +321,9 @@ proc ::tacky::xmpp::session::stream::OnHeader {S node} {
             return
         }
     }
+    # A pipelined authentication (XEP-0509) is already under way: its
+    # answer, and the features before it, are sasl.tcl's.
+    if {[iap::Pipelining $S]} return
     Phase $S features
 }
 
@@ -364,6 +371,7 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
         return
     }
     if {![Get $S authenticated]} {
+        iap::Learn $S $node
         # sasl::Begin says `authenticating` itself once it has a mechanism:
         # a policy that refuses every one never says it.
         if {![sasl::Begin $S $node]} {

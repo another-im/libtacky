@@ -1035,6 +1035,12 @@ snit::type tacky_type {
         if {[string is true -strict [tacky_setting_get $self happy_eyeballs 0]]} {
             lappend extra -happy-eyeballs 1
         }
+        # XEP-0509 (since 1.2.0): the installation setting `iap` "1" sends a
+        # redial's authentication with the stream open where the server
+        # advertised a config version.
+        if {[string is true -strict [tacky_setting_get $self iap 0]]} {
+            lappend extra -iap 1
+        }
         if {$options(-device-name) ne ""} {
             lappend extra -device-name $options(-device-name)
         }

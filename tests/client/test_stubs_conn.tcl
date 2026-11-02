@@ -1,8 +1,9 @@
 # The connection, discovery and trust skeletons of 1.1.6: XEP-0390 Entity
 # Capabilities 2.0 (tacky/xmpp/caps2.tcl, spoken by the caps module since
-# 1.2.0), XEP-0509 Initial Authentication
-# Pipelining (tacky/xmpp/session/iap.tcl), XEP-0495 Happy Eyeballs
-# (tacky/xmpp/session/eyeballs.tcl), XEP-0401 account invitations
+# 1.2.0), XEP-0509 Initial Authentication Pipelining
+# (tacky/xmpp/session/iap.tcl; spoken since 1.2.0, test_session_iap.tcl),
+# XEP-0495 Happy Eyeballs (tacky/xmpp/session/eyeballs.tcl; the core races
+# since 1.2.0), XEP-0401 account invitations
 # (tacky/xmpp/invite.tcl, `register invite` and `create_account`) and
 # XEP-0450 automatic trust management over XEP-0434 trust messages
 # (tacky/xmpp/atm.tcl, tm.tcl, `omemo set_auto_trust`, `auto_trust`,

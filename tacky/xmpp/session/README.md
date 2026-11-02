@@ -77,7 +77,9 @@ whose `-domain` is its own, is pinged only when it is set, the ping carries
 no `<resume/>`, on either path. `-iap` (XEP-0509 Initial Authentication
 Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
 booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
-priority's targets (since 1.2.0).
+priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
+with the stream open where an earlier stream advertised a config version
+(both since 1.2.0).
 
 ## Files and owners
 
