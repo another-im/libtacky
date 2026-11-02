@@ -748,7 +748,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0401.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Ad-hoc Account Invitation Generation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

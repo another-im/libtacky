@@ -420,25 +420,83 @@ snit::type tacky_register {
         return $filled
     }
 
-    # -- reserved: XEP-0401 Ad-hoc Account Invitation (0.9.9-alpha6) ----
+    # -- XEP-0401 Ad-hoc Account Invitation Generation (since 1.2.0) ------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): answers
-    # "not implemented: register invite (XEP-0401; ...)", sends nothing and
-    # advertises nothing. What it will do: run the server's
-    # urn:xmpp:invite#invite ad-hoc command for -acc and answer the
-    # xmpp:<inviter>?roster;preauth=<token>;ibr=y URI it hands back, with
-    # which someone without an account registers one on that server
-    # (connect/submit above carry the token) and is added to the inviter's
-    # roster. `create_account` (since 1.1.6) is the same over the
-    # urn:xmpp:invite#create-account command, its form filled with
-    # -username and -roster, answering xmpp:<user>@<server>?register;preauth=..
-    # The requests and the reading of the answers are tacky/xmpp/invite.tcl's
-    # (a skeleton since 1.1.6), unused until then.
-    tackymethod invite {args} {
-        tacky_not_implemented "register invite" XEP-0401
+    # invite runs the account's server's urn:xmpp:invite#invite ad-hoc
+    # command and answers the xmpp:<inviter>?roster;preauth=<token>;ibr=y
+    # URI it hands back, with which someone without an account registers
+    # one on that server (connect -preauth, or account add_from_uri) and is
+    # added to the inviter's roster. create_account runs
+    # urn:xmpp:invite#create-account, its form filled with -username and
+    # -roster (roster-subscription), and answers the
+    # xmpp:<user>@<server>?register;preauth=.. URI. Through the account's
+    # adhoc module (XEP-0050), so a command the server answers with a form
+    # gets it back filled under its session; tacky/xmpp/invite.tcl reads
+    # the invitation. A refusal (the server lets no one, or only its
+    # admins) reaches the caller in words. Nothing is advertised.
+    method invite {args} {
+        $self RunInvite $args invite {}
     }
-    tackymethod create_account {args} {
-        tacky_not_implemented "register create_account" XEP-0401 1.1.6
+
+    method create_account {args} {
+        set values {}
+        if {[dict exists $args -username] && [dict get $args -username] ne ""} {
+            lappend values username [dict get $args -username]
+        }
+        if {[dict exists $args -roster] && [dict get $args -roster] ne ""} {
+            set r [dict get $args -roster]
+            if {![string is boolean -strict $r]} { error "register create_account: -roster is 0 or 1" }
+            lappend values roster-subscription [expr {$r ? 1 : 0}]
+        }
+        $self RunInvite $args create-account $values
+    }
+
+    method RunInvite {argv command values} {
+        array set opts {-command "" -onerror ""}
+        array set opts $argv
+        set client [$options(-owner) client $opts(-acc)]
+        set domain [jid domain [$client cget -jid]]
+        set node [::tacky::invite::CommandNode $command]
+        $client adhoc execute -jid $domain -node $node -action execute \
+            -command [mymethod OnInviteStage $client $domain $node $values 0 \
+                $opts(-command) $opts(-onerror)] \
+            -onerror [mymethod InviteRefused $opts(-onerror)]
+    }
+
+    method OnInviteStage {client domain node values submitted command onerror stage} {
+        set status [dict get $stage status]
+        set form [dict get $stage form]
+        if {$status eq "executing" && !$submitted} {
+            set action [expr {"complete" in [dict get $stage actions] ? "complete"
+                : [dict get $stage default]}]
+            set ex [list -jid $domain -node $node -sessionid [dict get $stage sessionid] \
+                -action $action]
+            if {$form ne ""} {
+                lappend ex -form $form -values $values
+            } else {
+                lappend ex -values $values
+            }
+            $client adhoc execute {*}$ex \
+                -command [mymethod OnInviteStage $client $domain $node $values 1 $command $onerror] \
+                -onerror [mymethod InviteRefused $onerror]
+            return
+        }
+        foreach n [dict get $stage notes] {
+            if {[dict get $n type] eq "error"} {
+                $self InviteRefused $onerror [dict get $n text]
+                return
+            }
+        }
+        set uri [::tacky::invite::uri_of $form]
+        if {$status ne "completed" || $uri eq ""} {
+            $self InviteRefused $onerror "The server handed out no invitation"
+            return
+        }
+        if {$command ne ""} { {*}$command $uri }
+    }
+
+    method InviteRefused {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "register: $text" }
     }
 }
 

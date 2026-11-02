@@ -3403,7 +3403,7 @@ snit::type tacky_muc {
         }
         set nick $opts(-nick)
         if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
-        if {$nick eq ""} { set nick [jid node [$client account_id]] }
+        if {$nick eq ""} { set nick [jid node [$client cget -jid]] }
         $self join -jid $room -nick $nick -password [dict get $u token] \
             -command [list apply {{cmd room r} { if {$cmd ne ""} { {*}$cmd $room } }} $opts(-command) $room] \
             -onerror $opts(-onerror)

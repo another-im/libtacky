@@ -14,10 +14,6 @@ set acc user@example.com
 
 # module method {wire arguments besides acc} reference
 set stubs {
-    muc      create_invite_link  {jid room@muc.example.com expires 3600 reusable 1} XEP-0488
-    muc      revoke_invite_link  {jid room@muc.example.com token t0k}        XEP-0488
-    muc      join_by_link        {uri xmpp:room@muc.example.com?join;token=t0k nick me} XEP-0488
-    register invite              {}                                          XEP-0401
     omemo    set_auto_trust      {enabled 1}                                 XEP-0450
     omemo    auto_trust          {}                                          XEP-0450
     stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501

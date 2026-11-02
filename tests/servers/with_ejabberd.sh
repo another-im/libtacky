@@ -420,6 +420,10 @@ ${SCHEDULE_YAML}
         persist_items: true
         max_items: 1
         access_model: open
+  # XEP-0401 (integration/test_register_invite.tcl): any local user runs
+  # urn:xmpp:invite#invite and #create-account.
+  mod_invites:
+    access_create_account: all
   mod_register:
     ip_access: all
     captcha_protected: true

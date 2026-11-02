@@ -9599,7 +9599,7 @@
             "username": {"type": "string", "required": false, "doc": "The user name of the account set aside; the server picks one when left out, or lets the invitee choose."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: register create_account (XEP-0401; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Since 1.2.0. Runs urn:xmpp:invite#create-account, sending its form back filled (username, roster-subscription) under the server's session, and reads the invitation's uri. ejabberd 26.09 lets the users its access_create_account rule names; Prosody 13 keeps it to its admins."
         },
         "form": {
           "kind": "request",
@@ -9618,7 +9618,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: register invite (XEP-0401; reserved in the API at 0.9.9-alpha6)\" and sends nothing. A skeleton since 1.1.6 (tacky/xmpp/invite.tcl): the command, its request and the reading of the answer exist, unused."
+          "notes": "Since 1.2.0. Runs urn:xmpp:invite#invite at the account's server through the account's XEP-0050 commands and reads the invitation form's uri (FORM_TYPE urn:xmpp:invite#invitation, or none, as Prosody writes it); a refusal reaches the error in words. ejabberd 26.09 (mod_invites) and Prosody 13 (mod_invites_adhoc, allow_user_invites) hand them out."
         },
         "media": {
           "kind": "request",
