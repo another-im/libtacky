@@ -207,6 +207,18 @@ test disco-shared-a-form-offer-cannot-write-is-refused {a form ::tacky::forms::o
     list $c [string match form:* $e] [::disco nodes]
 } -result {1 1 {}}
 
+test disco-shared-remove-form-drops-its-form-type-alone {remove form drops the forms whose FORM_TYPE it names, on the entity or a node, and leaves the others} -setup mkent -cleanup cleanup -body {
+    mkdisco
+    ::disco form [dict create type result fields [list [dict create var FORM_TYPE type hidden value urn:test:x]]]
+    ::disco form [dict create type result fields [list [dict create var FORM_TYPE type hidden value urn:test:y]]]
+    ::disco form [dict create type result fields [list [dict create var FORM_TYPE type hidden value urn:test:x]]] -node n1
+    ::disco remove form urn:test:x
+    ::disco remove form urn:test:none -node absent
+    set root [lmap x [xsearch [q [info? $D]] x -ns jabber:x:data] { xsearch $x field value -get body }]
+    set node [lmap x [xsearch [::disco query -node n1] x -ns jabber:x:data] { xsearch $x field value -get body }]
+    list $root $node
+} -result {urn:test:y urn:test:x}
+
 # -- nodes -------------------------------------------------------------------------
 
 test disco-shared-a-node-answers-only-its-own {a node answers its own identities, features and listing with its node attribute, never the root's defaults; one nobody registered is item-not-found both ways} {*}$common -body {

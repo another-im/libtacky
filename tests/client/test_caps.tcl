@@ -441,6 +441,47 @@ test caps-version-private-is-refused {with software_version_private 1, even a co
     set out
 } -result {error 1 {} 0 0}
 
+# -- XEP-0232 / XEP-0128: our software information form -------------------------
+
+# The fields of our own disco#info's softwareinfo form, {} when it has none.
+proc caps_softwareinfo {} {
+    set out {}
+    foreach x [xsearch [$::_client caps BuildQueryNode] x -ns jabber:x:data] {
+        set vars [xsearch $x field -gather @var]
+        if {[xsearch $x field @var FORM_TYPE value -get body] ne "urn:xmpp:dataforms:softwareinfo"} continue
+        foreach v $vars {
+            lappend out $v [xsearch $x field @var $v value -get body]
+        }
+    }
+    return $out
+}
+
+test caps-softwareinfo-is-off-by-default {with software_info_public unset our disco#info carries no XEP-0232 form} {*}$caps_account -body {
+    tacky setting set -key software_info_public -value ""
+    caps_softwareinfo
+} -result {}
+
+test caps-softwareinfo-public-publishes-the-form {software_info_public 1 puts a XEP-0128 form of FORM_TYPE urn:xmpp:dataforms:softwareinfo (software and version, never the OS) in our disco#info, answered to a stranger, and the caps ver hashes it; back at 0 it goes and the ver is what it was} {*}$caps_account -body {
+    tacky setting set -key software_info_public -value ""
+    set ver0 [xsearch [$::_client caps cNode] -get @ver]
+    tacky setting set -key software_info_public -value 1
+    set fields [caps_softwareinfo]
+    set ver1 [xsearch [$::_client caps cNode] -get @ver]
+    $::_client.conn clear
+    $::_client.conn feed [j iq -type get -from stranger@example.net/x -id d1 {
+        j query -ns http://jabber.org/protocol/disco#info
+    }]
+    set r [lindex [$::_client.conn get_written] end]
+    set told [xsearch $r query x field @var software value -get body]
+    set verString [$::_client caps VerificationString [$::_client caps BuildQueryNode]]
+    tacky setting set -key software_info_public -value ""
+    set ver2 [xsearch [$::_client caps cNode] -get @ver]
+    list [dict get $fields FORM_TYPE] [dict get $fields software] \
+        [expr {[dict getdef $fields software_version ""] ne ""}] [dict exists $fields os] \
+        $told [expr {$ver1 ne $ver0}] [expr {$ver2 eq $ver0}] [caps_softwareinfo] \
+        [string match "*<urn:xmpp:dataforms:softwareinfo<software<Tacky<software_version<*" $verString]
+} -result {urn:xmpp:dataforms:softwareinfo Tacky 1 0 Tacky 1 1 {} 1}
+
 test caps-software-version-parses-the-answer {software_version hands -command the name, version and os, trimmed, with "" for what is missing} {*}$caps_common -body {
     set ::sv {}
     c.conn clear
