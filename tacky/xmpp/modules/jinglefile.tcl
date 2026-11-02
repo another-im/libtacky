@@ -1833,7 +1833,23 @@ snit::type tacky_jinglefile {
     # <checksum/> from the sender, <received/> from the receiver. A
     # checksum is only the receiving side's to hear; one that comes after
     # the last byte is what the file has been waiting for (Verify).
+    # XEP-0166 §7.2.10: an empty session-info is a ping, acked; one whose
+    # payload is not XEP-0234's <checksum/> or <received/> is refused
+    # unsupported-info, as calls.tcl refuses one a call does not know.
     method HandleSessionInfo {stanza jingle sid from} {
+        set kids [dict get $jingle children]
+        if {[llength $kids] > 0} {
+            set known 0
+            foreach k $kids {
+                if {[dict get $k ns] eq $NS_FT && [dict get $k tag] in {checksum received}} {
+                    set known 1
+                }
+            }
+            if {!$known} {
+                $self IqError $stanza unsupported-info
+                return
+            }
+        }
         $self AckIq $stanza
         set s [dict get $Sessions $sid]
         set checksum [xsearch $jingle checksum -ns $NS_FT -get node]
@@ -1889,6 +1905,15 @@ snit::type tacky_jinglefile {
     method HandleTransportReplace {stanza jingle sid from} {
         set s [dict get $Sessions $sid]
         if {[dict get $s initiator]} {
+            # Crossing replaces (XEP-0166 §7.2.16): ours, in flight, is the
+            # initiator's and wins; the responder's is refused tie-break,
+            # and the responder takes ours (its own branch below, which
+            # answers an initiator's replace whatever it asked meanwhile).
+            if {[dict get $s state] eq "replacing"} {
+                jlog inform "direct transfer $sid: the peer's transport-replace crossed ours; tie-break"
+                $self IqError $stanza tie-break
+                return
+            }
             set ibb [xsearch $jingle content transport -ns $NS_IBB -get node]
             if {[dict get $s state] ne "offering" || [dict get $s direction] ne "send"
                     || [dict get $s transport] ne "datachannel"
@@ -3781,12 +3806,14 @@ snit::type tacky_jinglefile {
 
     # XEP-0166 §8: a Jingle condition (urn:xmpp:jingle:errors:1) rides
     # beside the stanza condition it refines -- out-of-order with
-    # unexpected-request, unknown-session with item-not-found; any other
+    # unexpected-request, unknown-session with item-not-found, tie-break
+    # with conflict; any other
     # condition is a stanza one alone.
     typevariable JINGLE_ERRORS {
         out-of-order     {unexpected-request wait}
         unknown-session  {item-not-found cancel}
         unsupported-info {feature-not-implemented modify}
+        tie-break        {conflict cancel}
     }
 
     method IqError {stanza condition} {
