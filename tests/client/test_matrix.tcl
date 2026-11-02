@@ -987,3 +987,93 @@ test matrix-a-known-encrypted-chat-never-goes-in-the-clear \
         }]
         lappend out $clear [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] server_status]
     } -result {{} failed {} failed}
+
+# @mallory:evil.org, a Matrix user of the gateway's making with one device:
+# an Olm session to c's device and a Megolm session of ROOM shared with it
+# (legitimately: the key is hers); answers {account group}.
+proc ::mxg::mallory {room} {
+    set m @mallory:evil.org
+    set acc [::tacky::olm account new]
+    dict set ::mxg::Devices $m MALLORYDEV [::mxg::M device_keys $acc $m MALLORYDEV]
+    set odev [::mxg::devOf c]
+    lassign [dict get [::mxg::peer::ours] $odev] curve ed
+    lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+    set h [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+    set g [::tacky::olm group new]
+    set me [::tacky::olm account identity $acc]
+    set plain [::mxg::M olm_wrap $m [dict get $me ed25519] $::mxg::ME $ed m.room_key \
+        [::mxg::M room_key $room [::tacky::olm group id $g] [::tacky::olm group session_key $g]]]
+    set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+    ::tacky::olm session free $h
+    ::mxg::toDevice $odev m.room.encrypted $m \
+        [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+    ::mxg::pump
+    list $acc $g
+}
+# A Megolm event of session G (device DEV, account ACC) in ROOM saying TEXT,
+# on a stanza of TYPE from FROM, the gateway naming SENDER ("" for none) and
+# event id EVID ("" for none).
+proc ::mxg::forged {acc dev g room text type from sender evid} {
+    set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message \
+        [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr $text]]]]]
+    set ev [::mxg::M megolm_event [dict get [::tacky::olm account identity $acc] curve25519] $dev \
+        [::tacky::olm group id $g] $ct]
+    set attrs [list -type m.room.encrypted -room $room -body [::mxg::M jtext $ev]]
+    if {$sender ne ""} { lappend attrs -sender $sender }
+    if {$evid ne ""} { lappend attrs -id $evid }
+    j message -type $type -from $from -to [::mxg::full c] -id x$evid {
+        j body -body "Encrypted message (Matrix)"
+        j event -ns $::mxg::NS {*}$attrs
+    }
+}
+
+test matrix-a-megolm-event-stands-only-under-its-keys-sender \
+    {W2-3: mallory's own (legitimate) room key does not let the gateway show her Megolm events as bob's: in bob's DM with no sender named or with hers, in a room under bob's nick, or without an event id; bob's own events still read} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "real bob"
+        ::mxg::pump
+        lassign [::mxg::mallory $room] acc g
+        foreach {sender evid} [list "" {$f1} @mallory:evil.org {$f2} @bob:matrix.org {$f3}] {
+            c conn feed [::mxg::forged $acc MALLORYDEV $g $room "forged $evid" chat $::mxg::BOBJID $sender $evid]
+            ::mxg::pump
+        }
+        set rjid !grp%matrix.org@mx.example
+        set groom [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join @mallory:evil.org join]]
+        lassign [::mxg::mallory $groom] acc2 g2
+        set n [c matrix decryptRoom $rjid [::mxg::forged $acc2 MALLORYDEV $g2 $groom "in the room" groupchat \
+            $rjid/bob:matrix.org @mallory:evil.org {$f4}]]
+        set n2 [c matrix decryptRoom $rjid [::mxg::forged $acc2 MALLORYDEV $g2 $groom "hers" groupchat \
+            $rjid/mallory:evil.org @mallory:evil.org {$f5}]]
+        # Bob's own event again with no event id (a replay the gateway strips).
+        c conn feed [dict replace $::mxg::LastStanza children [lmap ch [dict get $::mxg::LastStanza children] {
+            if {[dict get $ch tag] eq "event"} { dict set ch attrs [dict remove [dict get $ch attrs] id] }
+            set ch
+        }]]
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        ::tacky::olm account free $acc2
+        list [::mxg::bodies c $::mxg::BOBJID] [expr {$n eq ""}] [xsearch $n2 body -get body]
+    } -result {{{real bob}} 1 hers}
+
+test matrix-a-late-key-does-not-bypass-the-checks-of-an-edit \
+    {W2-4: bob's m.replace of OUR message, sent before its key, is decrypted in place when the key comes: its own row says what it said, and our message is not rewritten} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "hello"
+        ::mxg::pump
+        set ts [c message send -chat $::mxg::BOBJID -body "mine"]
+        ::mxg::pump
+        set ours [lindex [dict get $::mxg::Sent [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] own_id]] 0]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "* rewritten" [list {m.new_content} \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "rewritten"]] \
+            {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $ours]]] 0
+        ::mxg::pump
+        ::mxg::peer::outbound BOBPHONEAA $room
+        ::mxg::pump
+        list [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] body] \
+            [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] edited_ts]
+    } -result {mine 0}

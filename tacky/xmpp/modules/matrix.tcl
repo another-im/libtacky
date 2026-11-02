@@ -515,6 +515,12 @@ snit::type tacky_matrix {
                 if {$m ne $own} { return $m }
             }
         }
+        JidMxid $b
+    }
+
+    # The MXID a gateway user's bare JID names (u%srv@G, the localpart
+    # XEP-0106-escaped), "" for a JID of no such shape.
+    proc JidMxid {b} {
         if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
         set node $e(username)
         set at [string last % $node]
@@ -2938,30 +2944,18 @@ snit::type tacky_matrix {
             if {[dict get $r verdict] eq "crypto"} { return [$self Placeholder $stanza $evid] }
             return ""
         }
-        # A replay: the same index under another event.
         set idx [dict get $r index]
-        set seen [dict getdef $rec seen {}]
-        if {[dict exists $seen $idx] && [dict get $seen $idx] ne $evid && $evid ne ""} {
+        lassign [$self Refusal $stanza $f $chat $room $rec $idx] why text
+        if {$why eq "replay"} {
             jlog inform "matrix: a Megolm index replayed in $chat dropped"
             return ""
         }
-        if {$evid ne "" && ![dict exists $seen $idx]} {
-            dict set seen $idx $evid
-            if {[dict size $seen] > $::tacky::xmpp::client::matrix::SEEN_MAX} {
-                set seen [dict remove $seen [lindex [dict keys $seen] 0]]
-            }
-            dict set rec seen $seen
-            $self Put $k $rec
-        }
-        # The sender: the device the session came from (rule 3); a sender
-        # the gateway names otherwise is refused.
-        set sender [dict get $f sender]
-        set sm [dict get $rec mxid]
-        if {$sender ne "" && $sm ne "" && $sender ne $sm} {
-            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check \
-                -text "A message claimed another sender than its key's."
+        if {$why ne ""} {
+            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -text $text
             return ""
         }
+        $self NoteSeen $k $rec $idx $evid
+        set sm [dict get $rec mxid]
         if {$sm ne "" && [dict get $rec device] ne ""} {
             set dk device/$sm/[dict get $rec device]
             set d [$self Get $dk]
@@ -2971,6 +2965,60 @@ snit::type tacky_matrix {
             }
         }
         $self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] $ctx
+    }
+
+    # Why a decrypted Megolm event may not stand as its stanza has it, as
+    # {why text} ({} when it may): `replay` for its index seen under another
+    # event id; `check` for a room bound to another chat, an event with no
+    # id that is not our own carbon, a sender the gateway names otherwise
+    # than the key's, or a stanza whose author (the DM's peer, the room
+    # occupant, us) is not the user whose device sent the room key (rule
+    # 3: the row must not show one user's words under another's name).
+    method Refusal {stanza f chat room rec idx} {
+        set evid [dict get $f id]
+        set sm [dict get $rec mxid]
+        set from [xsearch $stanza -get @from]
+        set me [jid norm [jid bare [$client cget -jid]]]
+        set fromOwn [expr {![catch {jid norm [jid bare $from]} fb] && $fb eq $me}]
+        set rr [$self Get room/$room]
+        if {$rr ne "" && [dict getdef $rr jid ""] ne "" && [dict get $rr jid] ne [Bare $chat]} {
+            return [list check "This message names another chat's room."]
+        }
+        set seen [dict getdef $rec seen {}]
+        if {$evid ne "" && [dict exists $seen $idx] && [dict get $seen $idx] ne $evid} {
+            return [list replay ""]
+        }
+        if {$evid eq "" && !$fromOwn} {
+            return [list check "A message came without its event id."]
+        }
+        set sender [dict get $f sender]
+        if {$sender ne "" && $sm ne "" && $sender ne $sm} {
+            return [list check "A message claimed another sender than its key's."]
+        }
+        if {$sm eq ""} { return {} }
+        if {$fromOwn} {
+            set author [$self OwnMxid]
+        } elseif {[xsearch $stanza -get @type] eq "groupchat"} {
+            set author "@[jid resource $from]"
+        } else {
+            set author [JidMxid [jid norm [jid bare $from]]]
+        }
+        if {$author ne $sm} {
+            return [list check "A message came under another sender's name than its key's."]
+        }
+        return {}
+    }
+
+    # Index IDX of the inbound session at KEY seen as event EVID.
+    method NoteSeen {k rec idx evid} {
+        set seen [dict getdef $rec seen {}]
+        if {$evid eq "" || [dict exists $seen $idx]} return
+        dict set seen $idx $evid
+        if {[dict size $seen] > $::tacky::xmpp::client::matrix::SEEN_MAX} {
+            set seen [dict remove $seen [lindex [dict keys $seen] 0]]
+        }
+        dict set rec seen $seen
+        $self Put $k $rec
     }
 
     # The room an inbound session SID is of, "" when it is not here.
@@ -3131,6 +3179,15 @@ snit::type tacky_matrix {
             $self PlaceholderText $chat $evid [dict get $r text]
             return
         }
+        # The checks of a live event (Refusal), which a late key must not
+        # bypass.
+        set k megolm_in/$room/[dict get $b session_id]
+        lassign [$self Refusal $stanza $f $chat $room $rec [dict get $r index]] why text
+        if {$why ne ""} {
+            $self PlaceholderText $chat $evid [expr {$why eq "replay" ? "This message repeats an earlier one." : $text}]
+            return
+        }
+        $self NoteSeen $k $rec [dict get $r index] [dict get $f id]
         set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [dict get $rec ed25519] inplace]
         if {$node eq ""} return
         set body [xsearch $node body -get body]
@@ -3149,6 +3206,15 @@ snit::type tacky_matrix {
         # An edit that waited: applied to its message too.
         if {$replace ne ""} {
             set target [$client message messagestore rowByTarget $chat $replace]
+            # Authorized as a live correction is (message.tcl
+            # CorrectionAllowed): the same author, the same encryption and
+            # sending device.
+            if {$target ne ""} {
+                set sender [$client message resolveSender $chat $node]
+                dict set sender from [xsearch $node -get @from]
+                set corr [dict create sender $sender encryption matrix sender_fp [dict get $rec ed25519]]
+                if {![$client message CorrectionAllowed $chat $corr $target]} { set target "" }
+            }
             if {$target ne ""} {
                 set t [$client message messagestore applyEditAt $chat [dict get $target timestamp] $body \
                     [::tacky::core::xml::write $node] [dict get $row timestamp] \
