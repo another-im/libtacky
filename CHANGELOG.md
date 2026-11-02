@@ -150,6 +150,12 @@ Polls
   1.1.x votes in backups and stores read as reactions. The poll protocol's
   votes and closes no longer carry `urn:tacky:push-hint:0`.
 
+Accounts
+- The installation-wide offline mode is gone: the `offline` setting is no
+  longer read, and `account disable` is the offline mode, per account; it
+  disables the account's declared push targets on the server (XEP-0357)
+  before the stream closes.
+
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now

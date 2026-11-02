@@ -284,65 +284,66 @@ snit::type tacky_client {
             $iq configure -refuse [expr {$options($opt) ? "" : "account disabled"}]
         }
         # An account enabled again is a client with a life ahead: the next
-        # disable's shutdown must run in full (the flag it set is cleared).
-        if {$options($opt)} { set Closed 0 }
+        # disable's shutdown must run in full (the flag it set is cleared),
+        # and a disable still waiting on the server's push answers is called
+        # off (DisableClose).
+        if {$options($opt)} {
+            set Closed 0
+            set Disabling 0
+        }
     }
 
-    # A disabled account does not dial, nor any while the installation is
-    # offline (the backend's `offline` setting).
+    # A disabled account does not dial.
     method connect {} {
-        if {!$options(-enabled) || [$self Offline]} return
+        if {!$options(-enabled)} return
         $conn connect
     }
 
-    # Whether the owner holds the installation offline; an owner without
-    # the word (a test's, a component's) never does.
-    method Offline {} {
-        return [expr {![catch {$options(-owner) offline} v] && $v eq "1"}]
-    }
-
-    # The installation went offline (backend OfflineChanged): what the
-    # account has going ends as a shutdown ends it -- <Closing> -reason R
-    # first, so calls hang up and transfers fail while the link is up, then
-    # the stream closes politely, then every request still out is answered
-    # with R -- but the client stays enabled and keeps its outbox, so what
-    # is written while offline goes at the next connect, and nothing redials
-    # until the backend lets go.
+    # The account is being disabled (account disable): what it has going
+    # ends as a shutdown ends it -- <Closing> -reason R first, so calls
+    # hang up and transfers fail while the link is up, then the stream
+    # closes politely, the client goes off the network and every request
+    # still out is answered with R -- and nothing dials until the account
+    # is enabled again.
     #
     # Before any of that, while the stream is up, every push target the
     # account declared is disabled on the server (tacky_push Unregister),
     # so the server stops waking the device through its push service for
-    # as long as nothing here answers; the targets stay declared, and the
-    # first fresh session after going online enables them again with the
-    # rest (push FlushAllTargets at <Ready>). The wait is bounded
-    # (HOLD_PUSH_MS): a server that does not answer does not keep the
-    # stream open. Offline lifted meanwhile, the stream stays and the
-    # targets are enabled again at once.
-    typevariable HOLD_PUSH_MS 2000
-    variable Holding 0
+    # an account nothing here answers for; the targets stay declared, and
+    # the first fresh session after `account enable` enables them again
+    # with the rest (push FlushAllTargets at <Ready>). The wait is bounded
+    # (DISABLE_PUSH_MS): a server that does not answer does not keep the
+    # stream open. Enabled again meanwhile (SetEnabled), the stream stays
+    # and the targets are enabled again at once. Since 1.2.0, when the
+    # installation-wide `offline` setting went: this is the offline mode,
+    # per account (the user, 2026-11-02: "it should go away and we should
+    # have disconnect (offline mode) per account").
+    typevariable DISABLE_PUSH_MS 2000
+    # The run of the disable under way, 0 when none (or when an enable
+    # called it off).
+    variable Disabling 0
+    variable DisableSeq 0
 
-    method hold {reason} {
-        if {$Holding} return
-        set Holding 1
+    method disable {reason} {
+        if {$Closed || $Disabling} return
+        set run [incr DisableSeq]
+        set Disabling $run
         if {[$self has push] && ![catch {
-            $self push Unregister $HOLD_PUSH_MS [mymethod HoldClose $reason]
+            $self push Unregister $DISABLE_PUSH_MS [mymethod DisableClose $run $reason]
         }]} {
             return
         }
-        $self HoldClose $reason
+        $self DisableClose $run $reason
     }
 
-    method HoldClose {reason} {
-        set Holding 0
-        # The owner says offline is off again (and not merely: an owner
-        # without the word is taken at the hold's own word).
-        if {![catch {$options(-owner) offline} v] && $v eq "0"} {
+    method DisableClose {run reason} {
+        if {$Disabling != $run} {
+            # Enabled again before the server answered: the stream stays.
             catch {$self push FlushAllTargets}
             return
         }
-        $self PublishStanza <Closing> -reason $reason
-        $self disconnect
-        $iq failAll $reason
+        set Disabling 0
+        $self shutdown $reason
     }
 
     # -- the entity interface ---------------------------------------------------
@@ -547,7 +548,7 @@ snit::type tacky_client {
         return [$conn suspend]
     }
     method resume {args} {
-        if {[$self Offline]} { return 0 }
+        if {!$options(-enabled)} { return 0 }
         return [$conn resume]
     }
     method network_changed {args} {
@@ -799,7 +800,7 @@ snit::type tacky_client {
         set acc [jid bare $options(-jid)]
         set new [$options(-owner) account reroll_resource -acc $acc]
         $conn configure -resource $new
-        if {[$self Offline]} return
+        if {!$options(-enabled)} return
         $conn connect
     }
 

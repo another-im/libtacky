@@ -403,8 +403,8 @@ snit::type tacky_push {
             -command $command
     }
 
-    # The host is going offline (tacky_client hold): every declared target
-    # is disabled on the server while the stream is still up, and DONE runs
+    # The account is being disabled (tacky_client disable): every declared
+    # target is disabled on the server while the stream is still up, and DONE runs
     # once the server has answered them all or after TIMEOUT_MS, whichever
     # comes first -- at once when there is no session, no target, or no
     # push support. The targets stay declared (and persisted): the next
@@ -700,7 +700,7 @@ snit::type tacky_push {
     method MuteFire {} {
         set MuteTimer ""
         set lists [$self MuteLists]
-        # Going offline (Unregister): nothing is enabled again meanwhile.
+        # Being disabled (Unregister): nothing is enabled again meanwhile.
         if {!$Ready || $Support eq "unsupported" || [dict size $Unregistering]} return
         set sent 0
         dict for {key target} $Targets {
