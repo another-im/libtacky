@@ -1295,3 +1295,26 @@ test matrix-ended-verifications-are-let-go-and-a-rebind-is-drawn-once \
             rename ::mxg::gw::deviceReal ::mxg::gw::device
         }
     } -result {1 0 2}
+
+test matrix-a-megolm-index-let-go-by-the-replay-record-is-not-taken-again \
+    {W2-17: with the replay record at three indexes, bob's first event (index 0, let go once a fourth came) delivered again under a new event id is refused, not shown a second time} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set max $::tacky::xmpp::client::matrix::SEEN_MAX
+        set ::tacky::xmpp::client::matrix::SEEN_MAX 3
+        try {
+            ::mxg::peer::say BOBPHONEAA $room "m0"
+            ::mxg::pump
+            set first $::mxg::LastStanza
+            foreach t {m1 m2 m3 m4} { ::mxg::peer::say BOBPHONEAA $room $t; ::mxg::pump }
+            c conn feed [dict replace $first children [lmap ch [dict get $first children] {
+                if {[dict get $ch tag] eq "event"} { dict set ch attrs [dict replace [dict get $ch attrs] id {$again}] }
+                set ch
+            }]]
+            ::mxg::pump
+        } finally {
+            set ::tacky::xmpp::client::matrix::SEEN_MAX $max
+        }
+        ::mxg::bodies c $::mxg::BOBJID
+    } -result {m0 m1 m2 m3 m4}

@@ -3083,6 +3083,12 @@ snit::type tacky_matrix {
         if {$evid ne "" && [dict exists $seen $idx] && [dict get $seen $idx] ne $evid} {
             return [list replay ""]
         }
+        # An index at or below the highest one the record let go is not
+        # known any more: refused as a replay could not be told from it.
+        set floor [dict getdef $rec seen_floor -1]
+        if {$evid ne "" && ![dict exists $seen $idx] && $idx <= $floor} {
+            return [list replay ""]
+        }
         if {$evid eq "" && !$fromOwn} {
             return [list check "A message came without its event id."]
         }
@@ -3110,7 +3116,10 @@ snit::type tacky_matrix {
         if {$evid eq "" || [dict exists $seen $idx]} return
         dict set seen $idx $evid
         if {[dict size $seen] > $::tacky::xmpp::client::matrix::SEEN_MAX} {
-            set seen [dict remove $seen [lindex [dict keys $seen] 0]]
+            # The lowest index let go, the floor below which none is taken.
+            set low [lindex [lsort -integer [dict keys $seen]] 0]
+            set seen [dict remove $seen $low]
+            if {$low > [dict getdef $rec seen_floor -1]} { dict set rec seen_floor $low }
         }
         dict set rec seen $seen
         $self Put $k $rec
