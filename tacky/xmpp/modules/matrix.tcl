@@ -890,36 +890,68 @@ snit::type tacky_matrix {
         set now [clock milliseconds]
         set ops {}
         set user [$self Get user/$mxid]
+        set dks [::tacky::xmpp::matrix::jget $obj device_keys]
+        set fresh [expr {[xsearch $u -get @fresh] ne "0"}]
+        # A non-answer: the gateway could not refresh the user (fresh='0'),
+        # or names no device at all. What we hold stays as it is -- devices,
+        # their trust, the master key -- and is asked again at the next send
+        # (fetched_at untouched); only a user we hold nothing of takes it,
+        # stale, to be asked again soon (B9, and B1's first step: an empty
+        # answer was taken as "no master key", after which any master key
+        # passed for the verified one).
+        if {!$fresh || ![llength [::tacky::xmpp::matrix::jkeys $dks]]} {
+            if {$user ne "" || [llength [$self Keys device/$mxid/*]]} {
+                jlog inform "matrix: keys of $mxid not refreshed (fresh [expr {$fresh}]); the copy here kept"
+                return
+            }
+        }
         set master [::tacky::xmpp::matrix::jget $obj master_key]
         set self_ [::tacky::xmpp::matrix::jget $obj self_signing_key]
         set mpub ""
         set spub ""
         if {$master ne "" && ![catch {::tacky::xmpp::matrix::check_csk $master $mxid master} p]} { set mpub $p }
+        set oldMaster [dict getdef $user master ""]
+        if {$mpub eq "" && $oldMaster ne "" && $mxid ne [$self OwnMxid]} {
+            # A master key cannot be taken away in Matrix, only replaced:
+            # one missing from an answer is not a change (the one held stays,
+            # with its self-signing key), so it can neither clear the user's
+            # verification nor let the next master key pass for this one.
+            # Our own user is verified by our seeds alone, and a gateway that
+            # lost our master key is given it again (MaybeBootstrap).
+            set mpub $oldMaster
+            set mj [dict getdef $user master_json ""]
+            set master [expr {$mj eq "" ? "" : [::tacky::xmpp::matrix::jparse $mj]}]
+            set sj [dict getdef $user self_json ""]
+            if {$self_ eq "" && $sj ne ""} { set self_ [::tacky::xmpp::matrix::jparse $sj] }
+        }
         if {$mpub ne "" && $self_ ne "" && ![catch {::tacky::xmpp::matrix::check_csk $self_ $mxid self_signing} p]
                 && [::tacky::xmpp::matrix::verify_json $self_ $mxid ed25519:$mpub $mpub]} {
             set spub $p
         }
-        set oldMaster [dict getdef $user master ""]
-        if {$oldMaster ne "" && $mpub ne "" && $oldMaster ne $mpub} {
-            # A new master key: the user is not verified any more.
-            dict set user verified 0
+        set wasVerified [dict getdef $user verified 0]
+        # Verified only while the master key is the one verified: kept when
+        # unchanged, else re-derived from our own verification of it
+        # (synced) or, for our own user, from our own seeds; any change of
+        # the master key of a verified user clears it and is told.
+        set verified [expr {$wasVerified && $oldMaster ne "" && $oldMaster eq $mpub}]
+        set xv [$self Get xsign_verified/$mxid]
+        if {$xv ne "" && [dict getdef $xv master ""] eq $mpub && $mpub ne ""} { set verified 1 }
+        if {$mxid eq [$self OwnMxid] && $mpub ne "" && $mpub eq [dict getdef [$self XsignPublic] master ""]} {
+            set verified 1
         }
+        if {$wasVerified && !$verified} {
+            jlog inform "matrix: the master key of $mxid changed; the user is no longer verified"
+            $client emit matrix <KeyChanged> -mxid $mxid -device ""
+        }
+        dict set user verified $verified
         dict set user master $mpub
-        dict set user master_json [expr {$master eq "" ? "" : [::tacky::xmpp::matrix::jtext $master]}]
+        dict set user master_json [expr {$master eq "" || $mpub eq "" ? "" : [::tacky::xmpp::matrix::jtext $master]}]
         dict set user self $spub
         dict set user self_json [expr {$spub eq "" ? "" : [::tacky::xmpp::matrix::jtext $self_]}]
         dict set user stream_id [xsearch $u -get @stream_id]
-        dict set user fetched_at $now
-        dict set user fresh [expr {[xsearch $u -get @fresh] ne "0"}]
-        if {![dict exists $user verified]} { dict set user verified 0 }
-        # Our own verification of their master key (synced).
-        set xv [$self Get xsign_verified/$mxid]
-        if {$xv ne "" && [dict getdef $xv master ""] eq $mpub && $mpub ne ""} { dict set user verified 1 }
-        if {$mxid eq [$self OwnMxid] && $mpub ne "" && $mpub eq [dict getdef [$self XsignPublic] master ""]} {
-            dict set user verified 1
-        }
+        dict set user fetched_at [expr {$fresh ? $now : 0}]
+        dict set user fresh $fresh
         lappend ops [$self PutOp user/$mxid $user]
-        set dks [::tacky::xmpp::matrix::jget $obj device_keys]
         set seen {}
         foreach dev [::tacky::xmpp::matrix::jkeys $dks] {
             set dk [::tacky::xmpp::matrix::jget $dks $dev]

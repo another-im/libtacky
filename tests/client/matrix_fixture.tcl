@@ -61,6 +61,11 @@ proc ::mxg::reset {} {
     set ::mxg::FailPut 0
     set ::mxg::NextBlob 0
     set ::mxg::Calls 1
+    # Users the gateway answers as it does when it cannot refresh them:
+    # fresh='0', no device keys, no master key.
+    set ::mxg::Stale {}
+    # Queries the gateway leaves unanswered (their tags).
+    set ::mxg::Silent {}
 }
 
 # ---- the gateway's delivery to our devices -----------------------------------
@@ -241,6 +246,7 @@ proc ::mxg::iq {cl s} {
         return
     }
     set tag [dict get $q tag]
+    if {$tag in $::mxg::Silent} return
     if {[dict exists $::mxg::Refuse $tag]} {
         refuse $cl $s {*}[dict get $::mxg::Refuse $tag]
         return
@@ -318,6 +324,10 @@ proc ::mxg::gw::keys-query {cl s q to} {
     set users [xsearch $q user -gather @id]
     ::mxg::answer $cl $s result [j keys-query -ns $::mxg::NS {
         foreach u $users {
+            if {$u in $::mxg::Stale} {
+                j user -id $u -stream_id 1 -fresh 0 -body [::mxg::M jtext [::mxg::M jobj device_keys [::mxg::M jobj]]]
+                continue
+            }
             set o [::mxg::M jobj]
             set dk [::mxg::M jobj]
             dict for {dev t} [dict getdef $::mxg::Devices $u {}] { set dk [::mxg::M jput $dk $dev $t] }
