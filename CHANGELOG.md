@@ -188,12 +188,26 @@ Review
   store opens.
 - Happy Eyeballs' race checks the TLS name of the domain on every target,
   and a host-meta's WebSocket endpoint on another host is refused.
-- Performance: every store keeps 100 prepared statements (the sqlite3
-  package's default was 10); `chatlist get` reads each installation setting
-  once and counts unread rows by a seek per chat; `setting get_many` asks
-  several settings in one request; the stream reader, the wire's JSON
-  converter and the client's start are faster; the browser build stages a
-  smaller Tcl library (every single-byte encoding kept).
+
+Performance (measured at user scale)
+- A day's catch-up (15 pages of 250 on a keyed 60k store) 3237 -> 2788 ms,
+  its SQL halved (408 -> 192 ms): every store keeps 100 prepared
+  statements, the sqlite3 package's default was 10.
+- `chatlist get` over 60 chats on a 60k store 25.8 -> 8.9 ms warm, 30.5 ->
+  14.2 ms cold: unread rows counted by a seek per chat, each installation
+  setting read once per list.
+- The stream reader on big WebSocket reads 439 -> 39 µs a 7.6 KB stanza
+  (the input was drained per parser event); JSON to the host about 30 %
+  faster; Matrix keys queries faster.
+- `setting get_many` answers several settings in one request (the
+  sixty settings a host reads at start: 740 -> 169 µs in the backend).
+- The backend's start 331 -> 302 ms; the browser build's file system 2.58
+  -> 1.84 MB gzipped (every single-byte encoding kept).
+
+Link previews
+- A page declaring its charset by its IANA name (windows-1251, iso-8859-2,
+  KOI8-R, Shift_JIS, EUC-JP and the like) is read in that charset on every
+  platform instead of as UTF-8.
 
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
