@@ -151,6 +151,23 @@ test webxdc-an-update-past-the-payload-bound-is-dropped \
             [expr {[llength [wx_written]] - $before}] $::wx_events
     } -result {0 1 0 {}}
 
+test webxdc-an-encrypted-chat-gets-no-update-in-the-clear \
+    {with OMEMO on for the chat, send_update and send_realtime refuse ({WEBXDC ENCRYPTED}) and write nothing, file nothing; OMEMO off again, the update goes (audit 2026-11-02 W3-1)} \
+    {*}$wx_common -body {
+        $::_client omemo set_enabled -jid juliet@capulet.lit -value 1
+        set before [llength [wx_written]]
+        set c1 [catch {tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP \
+            -payload {{"secret":1}} -info "Romeo moved."} e1 o1]
+        set c2 [catch {tacky webxdc send_realtime -acc $acc -jid juliet@capulet.lit -app_id $APP \
+            -data secret} e2 o2]
+        set wrote [expr {[llength [wx_written]] - $before}]
+        set filed [llength [wx_updates juliet@capulet.lit]]
+        $::_client omemo set_enabled -jid juliet@capulet.lit -value 0
+        set c3 [catch {tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload {{}}}]
+        list $c1 [dict get $o1 -errorcode] $c2 [dict get $o2 -errorcode] $wrote $filed $c3 \
+            [llength [wx_updates juliet@capulet.lit]]
+    } -result {1 {WEBXDC ENCRYPTED} 1 {WEBXDC ENCRYPTED} 0 0 0 1}
+
 test webxdc-realtime-data-is-told-live-and-never-stored \
     {the XEP's realtime example from a contact is told as <Realtime> with its bytes; the same with a <delay/> (held offline) is not; neither is a row or an update} \
     {*}$wx_common -body {

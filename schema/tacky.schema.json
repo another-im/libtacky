@@ -12106,7 +12106,7 @@
       }
     },
     "webxdc": {
-      "doc": "XEP-0491 WebXDC apps in a chat, since 1.2.0 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6). An app is a .xdc file share whose message carries a <thread/>: that thread is the instance's app_id. A received app is an ordinary Message whose `media` names `webxdc` (beside `file`) and whose `thread` is the app_id. Its state updates are XEP-0491 messages of the thread (<x xmlns='urn:xmpp:webxdc:0'/>: document, summary, the XEP-0335 JSON payload, the info as the body), never chat rows: each is filed in the webxdc_update table, numbered per instance in arrival order, deduplicated on its message id and sender, and told as <Update>; `message clear_history` clears them with the chat. Realtime data (XEP-0491 section 8) is told live as <Realtime> and never stored. Missing: updates and realtime data go in the clear, in an OMEMO chat too; the host renders and sandboxes the app.",
+      "doc": "XEP-0491 WebXDC apps in a chat, since 1.2.0 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6). An app is a .xdc file share whose message carries a <thread/>: that thread is the instance's app_id. A received app is an ordinary Message whose `media` names `webxdc` (beside `file`) and whose `thread` is the app_id. Its state updates are XEP-0491 messages of the thread (<x xmlns='urn:xmpp:webxdc:0'/>: document, summary, the XEP-0335 JSON payload, the info as the body), never chat rows: each is filed in the webxdc_update table, numbered per instance in arrival order, deduplicated on its message id and sender, and told as <Update>; `message clear_history` clears them with the chat. Realtime data (XEP-0491 section 8) is told live as <Realtime> and never stored. In a chat whose OMEMO is on, send_update and send_realtime refuse (error code WEBXDC ENCRYPTED) rather than go in the clear. Missing: updates and realtime data in an OMEMO chat (no envelope for them); the host renders and sandboxes the app.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/webxdc.tcl"],
       "methods": {
@@ -12124,7 +12124,7 @@
         },
         "send_realtime": {
           "kind": "request",
-          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 section 8): a headline message (a groupchat one in a room) of the instance's thread with <no-store/> and the data in base64, never archived or stored. Answers the message's id.",
+          "doc": "Send ephemeral realtime data of an app instance to the peers online now (a WebXDC realtime channel, XEP-0491 section 8): a headline message (a groupchat one in a room) of the instance's thread with <no-store/> and the data in base64, never archived or stored. Answers the message's id. Refused (WEBXDC ENCRYPTED) in a chat whose OMEMO is on.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12136,7 +12136,7 @@
         },
         "send_update": {
           "kind": "request",
-          "doc": "Send a state update of an app instance to the chat: a message of the instance's thread carrying <x xmlns='urn:xmpp:webxdc:0'/> with the payload in XEP-0335 <json/>, the document and summary, and the info as its body. It is filed as ours at once (<Update>). Answers the message's id.",
+          "doc": "Send a state update of an app instance to the chat: a message of the instance's thread carrying <x xmlns='urn:xmpp:webxdc:0'/> with the payload in XEP-0335 <json/>, the document and summary, and the info as its body. It is filed as ours at once (<Update>). Answers the message's id. Refused (WEBXDC ENCRYPTED) in a chat whose OMEMO is on: nothing is sent in the clear there.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
