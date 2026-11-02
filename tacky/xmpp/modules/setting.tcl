@@ -31,6 +31,9 @@
 # does not ask per keystroke.
 
 snit::type tacky_setting {
+    # tacky_setting_memo's: its depth, and {client key} -> {failed value}.
+    typevariable MemoDepth 0
+    typevariable Memo {}
     option -store -default ""
     option -owner -default ""
     # Storage account id, or "" for installation-wide settings.
@@ -98,6 +101,7 @@ snit::type tacky_setting {
             return [$other set {*}$args]
         }
         array set opts $args
+        set ::tacky_setting::Memo {}
         # Committed rather than merely submitted: a setting has no ack to gate,
         # and a UI that writes a preference and immediately reads it back must
         # not see the old value.
@@ -203,9 +207,37 @@ snit::type tacky_setting {
 # The backend-level (per-process, not per-account) setting a client module reads
 # through its client's backend object: $default when unset or unreadable.
 proc tacky_setting_get {client key {default ""}} {
+    if {$::tacky_setting::MemoDepth > 0} {
+        # Inside tacky_setting_memo: each installation setting read once.
+        set k [list $client $key]
+        if {![dict exists $::tacky_setting::Memo $k]} {
+            dict set ::tacky_setting::Memo $k \
+                [list [catch {[$client cget -owner] setting get -key $key} value] $value]
+        }
+        lassign [dict get $::tacky_setting::Memo $k] failed value
+        if {$failed || $value eq ""} { return $default }
+        return $value
+    }
     if {[catch {[$client cget -owner] setting get -key $key} value]} {
         return $default
     }
     if {$value eq ""} { return $default }
     return $value
+}
+
+# Runs $script in the caller's frame with tacky_setting_get reading each
+# installation setting once: `chatlist get` builds a row per chat, and the
+# matrix, mtproto and otr modules each ask whether they are on for every
+# row, a read of the installation's store each (2.7 ms of a 60-chat list's
+# 10.4). Nothing in such a call writes a setting, and a write clears the
+# memo all the same (tacky_setting set); it ends with the outermost script.
+proc tacky_setting_memo {script} {
+    incr ::tacky_setting::MemoDepth
+    try {
+        uplevel 1 $script
+    } finally {
+        if {[incr ::tacky_setting::MemoDepth -1] == 0} {
+            set ::tacky_setting::Memo {}
+        }
+    }
 }

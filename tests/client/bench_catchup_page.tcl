@@ -671,7 +671,12 @@ test bench-catchup-page {the account and its rooms catch up a night's archive, t
                 say "keyed store header plaintext? [string match {SQLite format 3*} $hdr]; client store [[$::_client store] db]: cache_size [[[$::_client store] db] onecolumn {PRAGMA cache_size}] cipher [catch {[[$::_client store] db] onecolumn {PRAGMA cipher_version}} cv] $cv"
                 say "keyed store: $H history rows in [expr {[clock milliseconds] - $h0}] ms, [file size $keyedPath] bytes"
             }
-            set us [expr {[clock microseconds] - 30 * 86400 * 1000000}]
+            # The archive's stamps: a month back, or for the dump's mix two
+            # hours, since its OMEMO 2 envelopes carry the <time/> they were
+            # made at (now), and one a day or more after its archive stamp
+            # is refused as a replay (omemo.tcl OpenEnvelope, SCE_AHEAD):
+            # a month back, the mix's own and peer messages never opened.
+            set us [expr {[clock microseconds] - ($DUMP ? 2 * 3600 : 30 * 86400) * 1000000}]
             set rooms {}
             for {set r 0} {$r < $NR} {incr r} { lappend rooms room$r@muc.test.example.com }
             if {$DUMP} { dumpSetup }
