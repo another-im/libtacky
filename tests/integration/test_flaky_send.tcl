@@ -356,7 +356,11 @@ namespace eval ::test::flaky {
             -command [list apply {{dv rv result} { set $rv $result; set $dv 1 }} ${v}_done $v]
         wait_var ${v}_done 10000
         foreach m [set $v] {
-            puts stderr "  $acc row: ts=[dict get $m timestamp] out=[dict get $m is_outgoing] enc=[dict get $m encryption] status=[dict get $m server_status] origin=[dict get $m origin_id] content=[dict get $m content] notice=[dict getdef $m notice {}] unreadable=[dict getdef $m unreadable {}]"
+            # A row with no content (a retracted one, or one whose end a
+            # disappearing timer passed) is printed as such rather than
+            # throwing out of the diagnostic (seen 2026-11-02 on the whole
+            # set: eight cases lost their result to this line).
+            puts stderr "  $acc row: ts=[dict get $m timestamp] out=[dict get $m is_outgoing] enc=[dict get $m encryption] status=[dict get $m server_status] origin=[dict get $m origin_id] retracted=[dict getdef $m retracted {}] ttl=[dict getdef $m ttl {}] content=[dict getdef $m content {NO CONTENT}] notice=[dict getdef $m notice {}] unreadable=[dict getdef $m unreadable {}]"
         }
     }
 

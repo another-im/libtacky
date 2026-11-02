@@ -35,6 +35,11 @@ namespace eval ::test::album_int {
         # In the clear: the album's form is the plaintext one.
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+        # The wire both ways, for the timeout note of the first case
+        # (album-int-desktop-form), which the whole set's runs of
+        # 2026-11-02 failed 4 times in 5 as the first suite on a fresh rig
+        # beside a second rig starting, and no run alone has since.
+        foreach a [list $ROMEO $JULIET] { [tacky client $a] conn console_backlog 400 }
     }
 
     proc cleanup {} {
@@ -127,7 +132,17 @@ namespace eval ::test::album_int {
                     puts stderr "album-int juliet row: ts=[dict get $m timestamp] type=[dict getdef $m content type -] caption=[dict getdef $m content caption -] body=[string range [dict getdef $m content body -] 0 120] encryption=[dict getdef $m encryption -] atts=[llength [dict getdef $m content attachments {}]]"
                 }
                 set mine [lindex [dict get [[tacky client $::test::album_int::ROMEO] message messagestore get latest $::test::album_int::JULIET] messages] end]
-                puts stderr "album-int romeo newest: status=[dict getdef $mine server_status -] fail=[dict getdef $mine fail_reason -] type=[dict getdef $mine content type -] mark=$::test::album_int::mark now=[clock microseconds]"
+                puts stderr "album-int romeo newest: status=[dict getdef $mine server_status -] fail=[dict getdef $mine fail_reason -] type=[dict getdef $mine content type -] atts=[lmap x [dict getdef $mine content attachments {}] {expr {[dict get $x url] ne ""}}] attach=[dict getdef $mine attach -] mark=$::test::album_int::mark now=[clock microseconds]"
+                # The album's stanzas as each side saw them: the announcement
+                # (file-sharing), the sources and the caption (attach-to).
+                foreach who [list $::test::album_int::ROMEO $::test::album_int::JULIET] {
+                    foreach e [[tacky client $who] conn console 1] {
+                        set xml [dict get $e xml]
+                        if {![string match "*file-sharing*" $xml] && ![string match "*attach-to*" $xml]
+                                && ![string match "*our trip*" $xml]} continue
+                        puts stderr "album-int wire [string range $who 0 5] [dict get $e dir]: [string range $xml 0 400]"
+                    }
+                }
             }
             set rows [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
                 if {[dict get $m timestamp] <= $mark} continue

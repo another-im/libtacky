@@ -33,6 +33,8 @@ namespace eval ::fs {
     # The next submit is taken, but its answer is lost: a transient error
     # comes back instead (the link dropped, the iq timed out).
     variable LoseNext 0
+    # 1: the next submit is answered with a bare result, no <scheduled/>.
+    variable EmptyNext 0
 }
 
 proc ::fs::reset {} {
@@ -44,6 +46,7 @@ proc ::fs::reset {} {
     set ::fs::Hold 0
     set ::fs::Plain {}
     set ::fs::LoseNext 0
+    set ::fs::EmptyNext 0
 }
 
 proc ::fs::answer {iq type {payload ""}} {
@@ -130,6 +133,11 @@ proc ::fs::handle {iq el entity} {
                     j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 }]
                 answer $iq error $e
+                return
+            }
+            if {$::fs::EmptyNext} {
+                set ::fs::EmptyNext 0
+                answer $iq result
                 return
             }
             answer $iq result [j scheduled -ns $::fs::NS -id $sid -at [FormatTimestampISO $at]]
@@ -519,6 +527,24 @@ test schedule-a-refused-submit-fails-the-row-with-the-reason {a submit the sched
         set row [lindex [sch_list] 0]
         list [dict get $row server_status] [dict get $row error] [dict get $row schedule_id]
     } -result {failed too-many {}}
+
+test schedule-a-result-without-scheduled-fails-the-row {a scheduler's result carrying no <scheduled/> is its bad answer: the row fails with bad-answer and nothing throws out of the stanza dispatcher} \
+    {*}$sch_env -body {
+        sch_ready
+        set ::fs::EmptyNext 1
+        set ::__sched_errors {}
+        set ::__sched_bg [interp bgerror {}]
+        interp bgerror {} [list apply {{m o} { lappend ::__sched_errors $m }}]
+        try {
+            tacky message send -acc $acc -chat alice@example.com -body x -at [expr {[clock microseconds] + $hour}]
+            ::fs::serve
+            update
+        } finally {
+            interp bgerror {} $::__sched_bg
+        }
+        set row [lindex [sch_list] 0]
+        list [dict get $row server_status] [dict get $row error] [dict get $row schedule_id] $::__sched_errors
+    } -result {failed {the scheduler answered no id} {} {}}
 
 test schedule-a-redirect-goes-to-the-named-scheduler {a server that passes a gateway's contacts through answers redirect, and the submit goes to the gateway it names, asked afresh} \
     {*}$sch_env -body {

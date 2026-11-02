@@ -315,7 +315,25 @@ namespace eval ::test::mtg_int {
         }
     }
 
-    proc cleanup {} { catch {tacky destroy} }
+    # Romeo's subscription to the gateway goes with the suite: it lives in
+    # the server's roster, and a later suite on the same rig
+    # (test_schedule's not-registered case) found him registered with the
+    # component's domain through it (the whole set of 2026-11-02, both
+    # servers); test_matrix_gateway's cleanup does the same.
+    proc cleanup {} {
+        catch {
+            set acc [tacky client romeo@example.local]
+            if {[$acc roster subscription -jid [gw]] ne ""} {
+                $acc roster remove -jid [gw]
+                set end [expr {[clock milliseconds] + 3000}]
+                while {[clock milliseconds] < $end && [$acc roster subscription -jid [gw]] ne ""} {
+                    after 100 {set ::test::mtg_int::_tick 1}
+                    vwait ::test::mtg_int::_tick
+                }
+            }
+        }
+        catch {tacky destroy}
+    }
 
     proc bodies {acc chat} {
         lmap r [$acc message messagestore rows $chat] {

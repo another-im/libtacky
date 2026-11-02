@@ -540,8 +540,12 @@ snit::type tacky_schedule {
         if {$r eq "" || [dict get $r state] ne "submitting"} return
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
         if {[xsearch $stanza -get @type] eq "result"} {
+            # A result with no <scheduled/> in it: before 2026-11-02 the
+            # id was asked of an empty node, which threw out of the IQ
+            # dispatcher (a bgerror) and left the row `submitting` for
+            # good; it is the scheduler's bad answer, as an id-less one is.
             set el [lindex [xsearch $stanza scheduled -ns $NS] 0]
-            set id [xsearch $el -get @id]
+            set id [expr {$el eq "" ? "" : [xsearch $el -get @id]}]
             if {$id eq "" || [string length $id] > 256} {
                 $self Fail $chatJid $oid bad-answer "the scheduler answered no id"
                 return
