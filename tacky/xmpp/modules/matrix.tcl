@@ -70,7 +70,10 @@
 #                         device forwarded seen alts}, alts the same session id
 #                         from other devices {curve {pickle sender_key ...}}
 #   room/<room>           {jid direct encrypted algorithm rotation_period_ms
-#                         rotation_period_msgs members power version}
+#                         rotation_period_msgs members power version redact
+#                         powers fetched_at}, powers {mxid level} and redact
+#                         the level a redaction of another's event needs
+#                         ("" from a gateway that does not say)
 #   user/<mxid>           {stream_id master self verified fetched_at}
 #   device/<mxid>/<dev>   {keys curve25519 ed25519 signed_by_ssk trust
 #                         verified_by first_seen last_used name}
@@ -86,6 +89,9 @@
 # Rules kept:
 #   1. A row is never deleted: a redaction retracts it with its content kept
 #      as a revision (messagestore applyRetractAt), ours sends <redact/>.
+#      A forwarded redaction is applied only from the row's sender or a
+#      member at the room's redact level per its last <room-info/> (asked
+#      again when stale; AUDIT2 L4/B18).
 #   2. A placeholder (Message.unreadable matrix_key) waits for its key and is
 #      decrypted in place (<Edited>) when an m.room_key or an own verified
 #      device's m.forwarded_room_key brings it.
@@ -596,6 +602,12 @@ snit::type tacky_matrix {
                 if {$m ne $own} { return $m }
             }
         }
+        JidMxid $b
+    }
+
+    # The MXID the gateway made JID of (u%srv@G, the localpart XEP-0106-
+    # escaped), "" for a JID of no such shape.
+    proc JidMxid {b} {
         if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
         set node $e(username)
         set at [string last % $node]
@@ -1870,10 +1882,17 @@ snit::type tacky_matrix {
         }
         set old [$self Get room/$id]
         set members [dict create]
+        set powers [dict create]
         xsearch $ri member -script m {
             set mx [xsearch $m -get @id]
-            if {$mx ne ""} { dict set members $mx [xsearch $m -get @membership] }
+            if {$mx ne ""} {
+                dict set members $mx [xsearch $m -get @membership]
+                set p [xsearch $m -get @power]
+                if {[string is entier -strict $p]} { dict set powers $mx $p }
+            }
         }
+        set redact [xsearch $ri -get @redact]
+        if {![string is entier -strict $redact]} { set redact "" }
         set alg [xsearch $ri -get @encryption]
         set r [dict create jid [Bare $chat] direct [expr {[xsearch $ri -get @direct] eq "1"}] \
             version [xsearch $ri -get @version] \
@@ -1882,6 +1901,7 @@ snit::type tacky_matrix {
             rotation_period_ms [xsearch $ri -get @rotation_period_ms] \
             rotation_period_msgs [xsearch $ri -get @rotation_period_msgs] \
             power [xsearch $ri -get @power] members $members \
+            powers $powers redact $redact \
             fetched_at [clock milliseconds]]
         set wasEnc [dict getdef $old encrypted 0]
         $self Put room/$id $r
@@ -3561,29 +3581,90 @@ snit::type tacky_matrix {
     }
 
     # m.room.redaction: the row it names is retracted, what it said kept as
-    # its revision (rule 1); the gateway enforced Matrix's rules for who may.
-    method Redaction {chat f} {
+    # its revision (rule 1) -- when the redactor may (AUDIT2 L4/B18: the
+    # gateway forwards a redaction of an event it does not hold unjudged):
+    # the row's own sender, or a member at the room's redact level per its
+    # last <room-info/>, asked again first when it is five minutes old or
+    # says no levels. A reaction event the same way, its sender for the
+    # row's.
+    method Redaction {chat f {asked 0}} {
         set target [dict get $f redacts]
         if {$target eq "" && [dict get $f content] ne ""} {
             set target [::tacky::xmpp::matrix::jval [dict get $f content] redacts]
         }
         if {$target eq ""} return
+        set redactor [dict get $f sender]
+        set room [dict get $f room]
+        if {$room eq ""} { set room [dict getdef $JidRoom [Bare $chat] ""] }
         if {[$self Has reactev/$target]} {
             # A reaction event of this chat's only (the id was looked up
             # across every chat, AUDIT-B B3).
-            set rc [dict getdef [$self Get reactev/$target] chat ""]
+            set re [$self Get reactev/$target]
+            set rc [dict getdef $re chat ""]
             if {$rc ne "" && $rc ne [Bare $chat]} return
-            $self Unreact $chat $target
-            return
+            set author [dict getdef $re mxid ""]
+            set undo [list $self Unreact $chat $target]
+        } else {
+            set row [$client message messagestore rowByTarget $chat $target]
+            if {$row eq ""} {
+                jlog debug "matrix: a redaction of an event not here ($target in $chat)"
+                return
+            }
+            if {[dict get $row retracted]} return
+            set author [$self RowMxid $chat $row]
+            set undo [list $self RetractRow $chat [dict get $row timestamp]]
         }
-        set row [$client message messagestore rowByTarget $chat $target]
-        if {$row eq ""} {
-            jlog debug "matrix: a redaction of an event not here ($target in $chat)"
-            return
+        switch -- [$self MayRedact $room $redactor $author $asked] {
+            1 { {*}$undo }
+            0 {
+                jlog inform "matrix: a redaction of $target in $chat by $redactor refused: not its sender, under the room's redact level"
+            }
+            ask {
+                $self RoomInfo $chat [mymethod OnRedactionRoomInfo $chat $f]
+            }
         }
-        if {[dict get $row retracted]} return
-        set ts [$client message Retract $chat [dict get $row timestamp]]
+    }
+
+    # RoomInfo's answer (whatever it was) for a redaction waiting on it: the
+    # redaction judged again with the room's facts as they are now.
+    method OnRedactionRoomInfo {chat f args} {
+        $self Redaction $chat $f 1
+    }
+
+    # The row at TS retracted, and said so.
+    method RetractRow {chat ts} {
+        set ts [$client message Retract $chat $ts]
         if {$ts ne ""} { $client message EmitRetracted $chat $ts }
+    }
+
+    # Whether REDACTOR may redact an event of AUTHOR's in ROOM: 1, 0, or
+    # ask (the room's levels are stale or unknown and were not asked yet).
+    method MayRedact {room redactor author asked} {
+        if {$redactor eq ""} { return 0 }
+        if {$author ne "" && $redactor eq $author} { return 1 }
+        if {$room eq ""} { return 0 }
+        set r [$self Get room/$room]
+        set level [dict getdef $r redact ""]
+        set fresh [expr {$r ne "" && [clock milliseconds] - [dict getdef $Fresh $room 0] < 300000}]
+        if {($level eq "" || !$fresh) && !$asked} { return ask }
+        if {$level eq ""} { return 0 }
+        expr {[dict getdef [dict getdef $r powers {}] $redactor 0] >= $level}
+    }
+
+    # The MXID a row was sent by: ours for our own, a room occupant's nick
+    # (the MXID without its @, as the gateway makes it), else the MXID the
+    # sender's JID was made of.
+    method RowMxid {chat row} {
+        set from [dict get $row from_jid]
+        set me [jid norm [jid bare [$client cget -jid]]]
+        if {![catch {jid norm [jid bare $from]} fb] && $fb eq $me} { return [$self OwnMxid] }
+        if {[string match {*\?join} $chat] || [RoomShaped [Bare $chat]]} {
+            set nick [dict get $row from_resource]
+            if {[string first : $nick] > 0} { return @$nick }
+            return ""
+        }
+        if {[catch {jid norm [jid bare $from]} fb]} { return "" }
+        JidMxid $fb
     }
 
     # Whether a row's sending device is not trusted now (messagestore's

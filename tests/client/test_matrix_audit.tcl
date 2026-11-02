@@ -632,4 +632,89 @@ test matrix-audit-b24-items-for-a-retired-device-id-are-taken-and-dropped \
             [xsearch $::mxg::Answers($d) error not-mine -get tag] [c matrix OwnDevice]
     } -match glob -result {1 result result not-mine *}
 
+# ---- AUDIT2 L4/B18: who may redact -------------------------------------------
+
+# A DM with bob whose <room-info/> says levels: juliet and bob 100, carol (a
+# third member) 0, redact 50.
+proc ::mxg::leveledDm {} {
+    set room [::mxg::dm]
+    dict set ::mxg::Rooms $room powers [dict create $::mxg::ME 100 $::mxg::BOB 100 @carol:matrix.org 0]
+    dict set ::mxg::Rooms $room redact 50
+    dict set ::mxg::Rooms $room members [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
+    return $room
+}
+
+proc ::mxg::roomInfoAsks {} {
+    llength [lmap g $::mxg::Got { if {[dict get [lindex [dict get [lindex $g 1] children] 0] tag] ne "room-info"} continue; set g }]
+}
+
+test matrix-audit2-l4-a-redaction-under-the-redact-level-is-refused \
+    {carol (level 0) redacts bob's message and juliet's: neither row is retracted, the room's levels asked once; bob (level 100) redacting juliet's message retracts it} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::leveledDm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "keep this"]
+        set ts [c message send -chat $::mxg::BOBJID -body "mine"]
+        ::mxg::pump
+        set mine [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        set asks [::mxg::roomInfoAsks]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $ev] sender @carol:matrix.org]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $mine] sender @carol:matrix.org]
+        ::mxg::pump
+        set out [list [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r retracted }] \
+            [expr {[::mxg::roomInfoAsks] - $asks <= 1}]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $mine]]
+        ::mxg::pump
+        set row [c message messagestore rowAt $::mxg::BOBJID $ts]
+        lappend out [dict get $row retracted] [expr {"mine" in [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp $ts] { dict get $r body }]}]
+    } -result {{0 0} 1 1 1}
+
+test matrix-audit2-l4-a-stale-room-is-asked-before-a-redaction-is-judged \
+    {a redaction by another than the row's sender with the room's levels unknown asks <room-info/> first and is judged by its answer (bob's level 100 then; an older gateway's answer without levels: refused)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ts1 [c message send -chat $::mxg::BOBJID -body "one"]
+        set ts2 [c message send -chat $::mxg::BOBJID -body "two"]
+        ::mxg::pump
+        set ids [lmap x [lsearch -inline -index 0 -all $::mxg::Events message] { lindex $x 4 }]
+        # an older gateway: no levels in its answer
+        set before [::mxg::roomInfoAsks]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts [lindex $ids end-1]]]
+        ::mxg::pump
+        set out [list [expr {[::mxg::roomInfoAsks] > $before}] \
+            [dict get [c message messagestore rowAt $::mxg::BOBJID $ts1] retracted]]
+        # the gateway now says levels: the next one asks again and applies
+        dict set ::mxg::Rooms $room powers [dict create $::mxg::ME 100 $::mxg::BOB 100]
+        dict set ::mxg::Rooms $room redact 50
+        set before [::mxg::roomInfoAsks]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts [lindex $ids end]]]
+        ::mxg::pump
+        lappend out [expr {[::mxg::roomInfoAsks] > $before}] \
+            [dict get [c message messagestore rowAt $::mxg::BOBJID $ts2] retracted]
+    } -result {1 0 1 1}
+
+test matrix-audit2-l4-a-reaction-is-taken-back-only-by-its-sender-or-the-level \
+    {carol (level 0) redacting bob's reaction event leaves his reaction; bob's own redaction of it takes it back} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::leveledDm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "react to me"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction \
+            [::mxg::M jobj m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.annotation] \
+                event_id [::mxg::M jstr $ev] key [::mxg::M jstr 👍]]] $g
+        ::mxg::pump
+        set rev "\$b$::mxg::EvSeq"
+        set out [list [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $rev] sender @carol:matrix.org]
+        ::mxg::pump
+        lappend out [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $rev]]
+        ::mxg::pump
+        lappend out [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]
+    } -result {👍 👍 {}}
+
 cleanupTests

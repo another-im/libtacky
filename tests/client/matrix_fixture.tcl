@@ -416,12 +416,22 @@ proc ::mxg::roomOfJid {jid} {
     return ""
 }
 
+# A room's <room-info/>; a room with `powers` {mxid level} and `redact`
+# also says each member's level and the redact level (AUDIT2 L4/B18), as
+# the gateway does since; one without them is an older gateway's.
 proc ::mxg::roomInfo {id} {
     set r [dict get $::mxg::Rooms $id]
     j room-info -ns $::mxg::NS -id $id -version 9 -direct [dict get $r direct] -power 100 \
         {*}[expr {[dict get $r encrypted] ? [list -encryption m.megolm.v1.aes-sha2 \
-            -rotation_period_ms 604800000 -rotation_period_msgs [dict get $r rotation_msgs]] : {}}] {
-        dict for {m st} [dict get $r members] { j member -id $m -membership $st }
+            -rotation_period_ms 604800000 -rotation_period_msgs [dict get $r rotation_msgs]] : {}}] \
+        {*}[expr {[dict exists $r redact] ? [list -redact [dict get $r redact]] : {}}] {
+        dict for {m st} [dict get $r members] {
+            if {[dict exists $r powers]} {
+                j member -id $m -membership $st -power [dict getdef [dict get $r powers] $m 0]
+            } else {
+                j member -id $m -membership $st
+            }
+        }
     }
 }
 
@@ -551,7 +561,7 @@ proc ::mxg::bobStanza {room type content evid extra} {
             } elseif {[dict exists $extra body]} {
                 j body -body [dict get $extra body]
             }
-            j event -ns $::mxg::NS -type $type -id $evid -room $room -sender $::mxg::BOB \
+            j event -ns $::mxg::NS -type $type -id $evid -room $room -sender [dict getdef $extra sender $::mxg::BOB] \
                 -ts 1761390000000 {*}[dict getdef $extra attrs {}] \
                 -body [expr {$content eq "" ? "" : [::mxg::M jtext $content]}]
             j x -ns p1:matrix -room_id $room

@@ -75,7 +75,7 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
 | get | `<keys-query><user id/>…</keys-query>` (at most 50) | `<keys-query><user id stream_id fresh='1\|0'>JSON {device_keys, master_key?, self_signing_key?}</user>…</keys-query>` | `resource-constraint` |
 | get | `<keys-claim><key user device algorithm='signed_curve25519'/>…</keys-claim>` | `<keys-claim><key user device algorithm id fallback='0\|1'>JSON KeyObject</key>…<missing user device/>…</keys-claim>` | |
 | set | `<to-device type txn><user id><device id>JSON</device>…</user>…</to-device>` | empty | `not-acceptable` + `<too-large/>` |
-| get | `<room-info/>` to the chat | `<room-info id version encryption? rotation_period_ms rotation_period_msgs direct power><member id membership/>…</room-info>` | `item-not-found` (a DM not created) |
+| get | `<room-info/>` to the chat | `<room-info id version encryption? rotation_period_ms rotation_period_msgs direct power redact?><member id membership power?/>…</room-info>` | `item-not-found` (a DM not created) |
 | set | `<encryption algorithm='m.megolm.v1.aes-sha2'/>` to the chat | `<room-info/>` as above | `forbidden`, `not-acceptable` |
 | set | `<redact event='$id' reason?/>` to the chat | `<sent event='$newid'/>` | `forbidden`, `item-not-found` |
 | get | `<event-id id='XMPP-ID'/>` | `<event-id event room/>` | `item-not-found` |
@@ -182,8 +182,13 @@ On the device:
   (or from our own devices) puts its code's words in the placeholder's
   text, never the sender's free text. Nothing is deleted.
 - `m.room.redaction` retracts the row it names; what it said is kept as a
-  revision. Our own retraction is `<redact/>` to the chat, then the row is
-  retracted here the same way.
+  revision. It is applied only when its sender is the row's sender, or a
+  member whose level (`<member power/>` of the room's last `<room-info/>`)
+  is at least the room's `redact` level; a `<room-info/>` over five minutes
+  old, or one that says no levels (an older gateway), is asked again before
+  judging, and a redaction still not judged so is refused (logged). The
+  same holds for a reaction event's redaction. Our own retraction is
+  `<redact/>` to the chat, then the row is retracted here the same way.
 
 ## Gateway to device (iq set from G to the device's full JID)
 
