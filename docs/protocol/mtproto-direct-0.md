@@ -1,6 +1,6 @@
 # urn:tacky:mtproto-direct:0 — Telegram-style secret chats between two XMPP devices
 
-Status: Implemented, **experimental** (since 1.1.5). Code:
+Status: Implemented, **experimental** (since 1.2.0). Code:
 `tacky/xmpp/modules/mtproto.tcl` (the device, beside the gateway mode of
 [mtproto-e2e-0.md](mtproto-e2e-0.md)), `tacky/xmpp/mtproto.tcl` (the
 end-to-end protocol, unchanged), `tacky::crypto::mtproto::*` (the

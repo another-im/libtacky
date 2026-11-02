@@ -64,7 +64,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `urn:tacky:mtproto-e2e:0` | Telegram secret chats relayed by a gateway: the DH halves and MTProto 2.0 ciphertext between Telegram and the one device that owns a chat, iq by iq; the offline nudge; files by XEP-0363 | Implemented (the device side) | v1.1.3 | [mtproto-e2e-0.md](mtproto-e2e-0.md) |
-| `urn:tacky:mtproto-direct:0` | Telegram-style secret chats between two XMPP devices: the DH halves (fixed group) and MTProto 2.0 ciphertext iq by iq between the two full JIDs, no gateway; experimental | Implemented (WIP, experimental) | v1.1.5 | [mtproto-direct-0.md](mtproto-direct-0.md) |
+| `urn:tacky:mtproto-direct:0` | Telegram-style secret chats between two XMPP devices: the DH halves (fixed group) and MTProto 2.0 ciphertext iq by iq between the two full JIDs, no gateway; experimental | Implemented (WIP, experimental) | v1.2.0 | [mtproto-direct-0.md](mtproto-direct-0.md) |
 
 ## Presence, services and files
 

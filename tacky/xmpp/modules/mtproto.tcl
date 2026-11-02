@@ -102,7 +102,7 @@
 #      (messagestore clearChat, ArchiveAll). The peer is still sent what
 #      Telegram's protocol says, and its app deletes as Telegram's do.
 #  11. The direct mode (urn:tacky:mtproto-direct:0, docs/protocol/
-#      mtproto-direct-0.md, experimental, since 1.1.5): the same engine and
+#      mtproto-direct-0.md, experimental, since 1.2.0): the same engine and
 #      rows between two XMPP devices, no gateway. The chat JID is local,
 #      <peer bare>/mtproto-<C>, and the chat's `device` is the peer's full
 #      JID, which every iq of the chat goes to and the only sender taken;
