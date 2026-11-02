@@ -158,6 +158,22 @@ test disable-push-enabled-again-at-the-next-session {after account enable the fi
         lmap x [lrange [push_iqs a@example.com] $n end] {lrange $x 0 1}
     } -result {{enable tok-1}}
 
+# Disabled, enabled and disabled again before the server answered the
+# first disable: the first run's answer must not enable the targets again
+# under the second (the audit of 2026-11-02, W2-2).
+test disable-enable-disable-keeps-the-targets-off {a disable called off by an enable and followed by a second disable sends no enable when the first one's answer comes} \
+    {*}$common -body {
+        push_up
+        set before [llength [push_iqs a@example.com]]
+        tacky account disable -acc a@example.com
+        tacky account enable -acc a@example.com
+        tacky account disable -acc a@example.com
+        set sent [lrange [push_iqs a@example.com] $before end]
+        foreach x $sent { push_result a@example.com [lindex $x 2] }
+        list [lmap x [lrange [push_iqs a@example.com] $before end] {lindex $x 0}] \
+            [[conn_of a@example.com] get_closed] [lsort [tacky account list -enabled 1]]
+    } -result {{disable disable} 1 b@example.com}
+
 test disable-then-remove-while-push-waits {an account removed while its disable waits on the server goes cleanly} \
     {*}$common -body {
         push_up

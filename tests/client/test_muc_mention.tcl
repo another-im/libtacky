@@ -82,3 +82,16 @@ test mmn-a-notification-from-an-occupant-is-no-notification \
         dict set n attrs from $ROOM/alice
         told { c.conn feed $n }
     } -result {}
+
+# A forwarded message whose from is no JID: no notification, and no error
+# out of the message handler (the audit of 2026-11-02, W2-5). Any sender
+# at a bare JID (a server, a component) reaches the parser.
+test mmn-a-forwarded-message-from-no-jid-is-dropped \
+    {a notification whose forwarded message's from is not a JID is none, and raises nothing} \
+    {*}$mmn_env -body {
+        c muc join -jid $ROOM -nick me
+        set ::e ""
+        set r [told { set ::e [catch {c.conn feed [notification $ROOM a@b@c/x]}] }]
+        list $::e $r
+    } -result {0 {}}
+

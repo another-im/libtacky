@@ -3668,6 +3668,55 @@ test muc-error-while-rejoining-fails-nothing {a room's error with the id of our 
             [c message messagestore count room@muc.example.com]
     } -result {pending {} 0}
 
+# An occupant's error naming the id of our message to the room is no
+# refusal by the room: a service that relays occupants' errors lets any of
+# them write one, and every occupant saw the id (audit 2026-11-02 W2-1).
+# The room's refusal of a groupchat send comes from its bare JID.
+test muc-error-from-an-occupant-fails-no-room-row {an occupant's error with the id of our room message leaves the row as it was} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "hello all"
+        set sent ""
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @type] eq "groupchat"} { set sent $w }
+        }
+        c.conn feed [j message -type error -from room@muc.example.com/mallory -id [xsearch $sent -get @id] {
+            j body -body "hello all"
+            j error -type cancel {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Your message was refused"
+            }
+        }]
+        set row [lindex [c message messagestore rows room@muc.example.com?join] end]
+        list [dict get $row server_status] [dict get $row fail_reason] \
+            [c muc is_joined -jid room@muc.example.com]
+    } -result {pending {} 1}
+
+# Our private message to an occupant, bounced by the room from that
+# occupant's JID (gone, or refusing PMs): its row in the PM chat fails.
+test muc-error-from-an-occupant-fails-our-private-message {an error from room/nick with the id of our private message to that nick fails the PM row} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c message send -chat room@muc.example.com/bob -body "psst"
+        set sent ""
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq "room@muc.example.com/bob"} { set sent $w }
+        }
+        c.conn feed [j message -type error -from room@muc.example.com/bob -id [xsearch $sent -get @id] {
+            j body -body "psst"
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set row [lindex [c message messagestore rows room@muc.example.com/bob] end]
+        list [dict get $row server_status] [dict get $row fail_reason] \
+            [c muc is_joined -jid room@muc.example.com]
+    } -result {failed item-not-found 1}
+
 test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
     {*}$muc_common \
     -body {

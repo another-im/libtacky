@@ -338,8 +338,12 @@ snit::type tacky_client {
 
     method DisableClose {run reason} {
         if {$Disabling != $run} {
-            # Enabled again before the server answered: the stream stays.
-            catch {$self push FlushAllTargets}
+            # Enabled again before the server answered: the stream stays
+            # and the targets go back on -- unless a later disable is under
+            # way meanwhile, whose own answer closes the stream: enabled now
+            # they stayed on at the server for an account nothing answers
+            # for (the audit of 2026-11-02, W2-2).
+            if {$Disabling == 0} { catch {$self push FlushAllTargets} }
             return
         }
         set Disabling 0

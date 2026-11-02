@@ -427,6 +427,7 @@ snit::type tacky_message {
         # judges that (RetryPending). And what the session just replayed
         # onto a stream without SM is in the same case from now on.
         $self RefreshSmHolds
+        set ArchiveJudged {}
         set replayed {}
         dict for {oid held} $WiredNow {
             if {!$held} {
@@ -3019,6 +3020,12 @@ snit::type tacky_message {
     # WiredNow: after a restart RetryPending sends what is pending in
     # order. Entries whose row is no longer waiting are pruned on sight.
     variable Held {}
+    # own_id -> 1 for a pending OMEMO send that left the device (not
+    # NeverLeft) and that this session's RetryPending (or a room's
+    # FlushRoomRetry) has judged, after the archive, to send again: the
+    # keys' events may retry it from then on (PendingSends' omemo scopes),
+    # not before. Emptied at each fresh stream (OnReady), memory-only.
+    variable ArchiveJudged {}
     # chat_jid -> 1 while FlushHeld walks that chat (a send it makes
     # flushes nothing again).
     variable Flushing {}
@@ -5448,11 +5455,20 @@ snit::type tacky_message {
 
     # Pending sends as RetrySend-shaped dicts, by scope:
     #   all          every pending row (reconnect retry)
-    #   parked-omemo pending OMEMO not currently in flight
+    #   parked-omemo pending OMEMO not in flight that never left
+    #                (NeverLeft), or that this session's RetryPending judged
+    #                to send again (ArchiveJudged)
     #   peer-omemo   parked-omemo narrowed to $peerJid
     # The omemo scopes drop rows SM is still holding: re-sending one would
     # duplicate it. That's a WiredNow lookup rather than a WHERE clause -
-    # in-flight is per-connection state, so it isn't in the table.
+    # in-flight is per-connection state, so it isn't in the table. They drop
+    # too a row whose stanza was built and went (omemo_profiles set) but is
+    # not wired now -- a restart's or a fresh session's -- until
+    # RetryPending judged it: whether the server has it is the archive's to
+    # say (after the catch-up), and
+    # the keys' events of the new connection sent it again before the walk
+    # had found it, so the peer read it twice (the audit of 2026-11-02,
+    # F3-6; test_flaky_send.tcl flaky-omemo-restart-while-out).
     method PendingSends {scope {peerJid ""}} {
         switch $scope {
             all          { set rows [$messagestore pendingSends] }
@@ -5461,7 +5477,9 @@ snit::type tacky_message {
         }
         set pending {}
         foreach row $rows {
-            if {$scope ne "all" && [$self IsWired [dict get $row own_id]]} continue
+            if {$scope ne "all" && ([$self IsWired [dict get $row own_id]]
+                    || (![NeverLeft $row]
+                        && ![dict exists $ArchiveJudged [dict get $row own_id]]))} continue
             lappend pending [dict create \
                 chat_jid [dict get $row chat_jid] body [dict get $row body] \
                 own_id [dict get $row own_id] encryption [dict get $row encryption] \
@@ -5519,6 +5537,7 @@ snit::type tacky_message {
                 set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
                 if {($joined && ![dict exists $CatchupInFlight $chatJid])
                         || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
+                    dict set ArchiveJudged [dict get $msg own_id] 1
                     $self RetrySend $msg
                 } else {
                     set PendingRetry($roomJid) 1
@@ -5533,6 +5552,7 @@ snit::type tacky_message {
                 $self MarkOutgoingFailed $chatJid [dict get $msg own_id] delivery
                 continue
             }
+            dict set ArchiveJudged [dict get $msg own_id] 1
             $self RetrySend $msg
         }
     }
@@ -5634,6 +5654,7 @@ snit::type tacky_message {
         foreach msg [$self PendingSends all] {
             if {[dict get $msg chat_jid] ne $roomChatJid} continue
             if {[$self IsWired [dict get $msg own_id]]} continue
+            dict set ArchiveJudged [dict get $msg own_id] 1
             $self RetrySend $msg
         }
     }
@@ -9223,8 +9244,9 @@ snit::type tacky_message {
     # occupant id, and in a room that vouches for none (neither carries
     # one) the same nick (the user's answer of 2026-10-26, Q9: weaker, so
     # only where there is nothing better); in a room's private chat the same
-    # occupant; in a 1:1 the same bare JID. An encrypted target takes only
-    # an encrypted attachment, from the device that sent it when known.
+    # occupant; in a 1:1 the same bare JID. An encrypted target (OMEMO or
+    # Matrix) takes only an attachment in its own encryption, from the
+    # device that sent it when known.
     method AttachAuthorOk {chatJid cap target} {
         set capOwn [expr {[dict get $cap own_id] ne ""}]
         set tOwn [expr {[dict get $target own_id] ne ""}]
@@ -9249,7 +9271,10 @@ snit::type tacky_message {
         } elseif {[jid norm [jid bare [dict get $cap from_jid]]] ne [jid norm [jid bare [dict get $target from_jid]]]} {
             return 0
         }
-        if {[dict get $target encryption] eq "omemo" && [dict get $cap encryption] ne "omemo"} { return 0 }
+        # A Matrix target likewise (matrix.tcl): its gateway carries the
+        # chat and could write a plaintext attachment as the peer.
+        if {[dict get $target encryption] in {omemo matrix}
+                && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
         if {$fp ne "" && [dict get $cap sender_fp] ne $fp} { return 0 }
         return 1
@@ -9872,7 +9897,8 @@ snit::type tacky_message {
         set author [dict create own_id [expr {[dict get $sender is_own] ? "own" : ""}] \
             occupant_id [$self OccupantIdOf $msgNode] \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
-            encryption [expr {[dict exists $plainNode decrypted] ? "omemo" : ""}] \
+            encryption [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
+                : [dict exists $plainNode decrypted] ? "omemo" : ""}] \
             sender_fp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]]
         set v [dict create target_id $targetId sources $sources author $author \
             sender [dict replace $sender from $rawFrom]]

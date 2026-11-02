@@ -26,8 +26,9 @@
 #                                            with until alone: the 110
 #                                            self-presence's statement);
 #                                            an item without jid or affiliation,
-#                                            or with an affiliation XEP-0045 does
-#                                            not name, is left out
+#                                            with a jid that is not a JID or with
+#                                            an affiliation XEP-0045 does not
+#                                            name, is left out
 #   ::tacky::mucaffver::apply CACHE DIFF  -> the {jid affiliation ..} dict CACHE
 #                                            with a parsed DIFF laid over it
 #                                            (a full response replaces it,
@@ -66,7 +67,7 @@ proc ::tacky::mucaffver::parse {stanza} {
         set a [dict get $item attrs]
         set j [dict getdef $a jid ""]
         set aff [dict getdef $a affiliation ""]
-        if {$j eq "" || $aff ni $Affiliations} continue
+        if {$j eq "" || $aff ni $Affiliations || ![jid valid $j]} continue
         lappend items [dict create jid $j affiliation $aff \
             role [dict getdef $a role ""]]
     }

@@ -1697,6 +1697,52 @@ test message-pendingsends-omemo-scope-excludes-in-flight \
         }
     } -result {o-parked}
 
+# An OMEMO send that left the device (a stanza was built: omemo_profiles
+# set) and is pending after a restart is RetryPending's to judge by the
+# archive, never the keys' events': a session ready (or our own lists
+# settling) on the new connection used to send it again before the
+# catch-up had found the server's copy, and the peer read it twice
+# (integration test_flaky_send.tcl flaky-omemo-restart-while-out; the audit
+# of 2026-11-02, F3-6).
+test message-omemo-ready-leaves-a-sent-row-to-the-archive \
+    {the keys' events retry only OMEMO sends that never left; one that left waits for RetryPending} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid bob@example.com body sent \
+            from_jid $acc own_id o-left server_status pending \
+            encryption omemo omemo_profiles v2 timestamp 1000000]]
+        msg_store [list [msg_msg chat_jid bob@example.com body parked \
+            from_jid $acc own_id o-parked server_status pending \
+            encryption omemo timestamp 2000000]]
+        set ::_retried {}
+        set cmd ::tacky_message::Snit_methodRetrySend
+        set tr [list apply {{argv op} { lappend ::_retried [dict get [lindex $argv end] own_id] }}]
+        trace add execution $cmd enter $tr
+        try {
+            $::_client message OnOmemoSessionReady -jid bob@example.com
+            $::_client message OnOmemoSelfReady
+        } finally {
+            trace remove execution $cmd enter $tr
+        }
+        list [lsort -unique $::_retried] \
+            [lmap m [$::_client message PendingSends parked-omemo] { dict get $m own_id }] \
+            [lmap m [$::_client message PendingSends all] { dict get $m own_id }]
+    } -result {o-parked o-parked {o-left o-parked}}
+
+# Once RetryPending has judged such a row (the archive did not have it) and
+# its retry waits for keys, the keys' events take it as before.
+test message-omemo-ready-retries-a-sent-row-the-archive-judged \
+    {after RetryPending sent it on, a left OMEMO row parked for keys is the keys' events' again} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid bob@example.com body sent \
+            from_jid $acc own_id o-left server_status pending \
+            encryption omemo omemo_profiles v2 timestamp 1000000]]
+        $::_client message RetryPending
+        list [lmap m [$::_client message PendingSends peer-omemo bob@example.com] { dict get $m own_id }] \
+            [dict get [msg_row {own_id o-left}] server_status]
+    } -result {o-left pending}
+
 # encrypt() holds a send until every announced device is warm, so a peer
 # with several devices coming online produces several NOT_READY retries in
 # a row. None of them may fail the message: warming ends on its own (omemo's
