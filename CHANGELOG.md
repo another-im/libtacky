@@ -12,6 +12,11 @@ Secret chats
   (`urn:tacky:mtproto-direct:0`): `mtproto start` on an ordinary contact,
   `mtproto devices`, `mtproto verify`; ChatEntry `mtproto_direct`,
   `mtproto_direct_capable`, `mtproto_device`, `mtproto_verified`.
+- OTR is announced: `urn:tacky:otr:0` in disco#info and caps while
+  otr_enabled is on (docs/protocol/otr-0.md). ChatEntry `otr_capable` (a
+  device online announces it) and `otr_tagged` (a message of theirs carried
+  OTR's v3 whitespace tag, remembered); `otr start` with a bare JID asks a
+  device that announces OTR first.
 
 Tags
 - TagFilter `chats` (always shown) and `exclude` (never shown), and the

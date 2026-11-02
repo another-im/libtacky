@@ -81,12 +81,12 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols (ephemeral messages, XEP-0466, are implemented since 1.1.9): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
+    {our disco features name none of the reserved protocols (ephemeral messages, XEP-0466, are implemented since 1.1.9): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (pins are implemented, chatsync's urn:tacky:pins:0+notify; polls and contact cards since 1.1.5), XEP-0364 OTR's own namespace (OTR is announced by urn:tacky:otr:0 since 1.2.0), XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*mmn* *link-metadata* *ogp.me*
-                         *rdf-syntax* *reporting* *webxdc* *otr* *bytestreams*
+                         *rdf-syntax* *reporting* *webxdc* *xmpp:otr* *bytestreams*
                          *payment* *markup:emoji*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }

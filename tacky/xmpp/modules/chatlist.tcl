@@ -181,6 +181,10 @@ snit::type tacky_chatlist {
     # tell a presence change that moved one of them from the many that
     # did not.
     variable Callable -array {}
+    # bare JID -> {otr_capable mtproto_direct_capable} as its row last
+    # said them: a caps answer that moves either re-emits the row
+    # (OnPresenceChanged), though the show and callable stay.
+    variable Offers -array {}
     variable Shown -array {}
 
     destructor {
@@ -562,6 +566,18 @@ snit::type tacky_chatlist {
         # mode (mtproto.tcl DirectCapable): "Telegram-style secret chat".
         dict set entry mtproto_direct_capable [expr {$direct && [string first @ $chatJid] >= 0
             && ![catch {$client mtproto DirectCapable $chatJid} c] && $c}]
+        # Whether the contact announced OTR v3: a device online with
+        # urn:tacky:otr:0 in its caps (otr.tcl capable), or a message of
+        # theirs that carried OTR's whitespace tag (otr.tcl tagged).
+        set contact [expr {$direct && [string first @ $chatJid] >= 0}]
+        dict set entry otr_capable [expr {$contact
+            && ![catch {$client otr capable $chatJid} c] && $c}]
+        dict set entry otr_tagged [expr {$contact
+            && ![catch {$client otr tagged $chatJid} c] && $c}]
+        if {$direct} {
+            set Offers($chatJid) [list [dict get $entry otr_capable] \
+                [dict get $entry mtproto_direct_capable]]
+        }
         # The show of the best resource, for the same bare JIDs a call
         # would reach; a room's occupants and a PM's nick have no dot.
         # Beside it the contact's XEP-0319 idle time, which a front end
@@ -900,8 +916,12 @@ snit::type tacky_chatlist {
             foreach {bare shown} [array get Shown] {
                 if {$shown ne [list "" 0] && $bare ni $were} { lappend were $bare }
             }
+            foreach {bare o} [array get Offers] {
+                if {"1" in $o && $bare ni $were} { lappend were $bare }
+            }
             array unset Callable *
             array unset Shown *
+            array unset Offers *
             foreach bare $were { $self EmitIfChat $bare }
             return
         }
@@ -912,12 +932,15 @@ snit::type tacky_chatlist {
         if {[info exists Shown($bare)]} { set shown $Shown($bare) }
         set now [list [$self ShowOf $bare] [$client presence idle -jid $bare]]
         set callable [$client caps callable $bare]
-        if {$callable == $was && $now eq $shown} return
+        set offers [$self OffersOf $bare]
+        set offered [expr {[info exists Offers($bare)] ? $Offers($bare) : {0 0}}]
+        if {$callable == $was && $now eq $shown && $offers eq $offered} return
         # Kept for a JID that turns out to be no chat as well, so a
         # stranger's next presence with the same show is not looked up
         # again; a row built for it later (MakeEntry) writes its own.
         set Callable($bare) $callable
         set Shown($bare) $now
+        set Offers($bare) $offers
         $self EmitIfChat $bare
     }
 
@@ -926,6 +949,14 @@ snit::type tacky_chatlist {
     method OnStatus {args} {
         set jid [dict getdef $args -jid ""]
         if {$jid ne ""} { $self EmitIfChat $jid }
+    }
+
+    # The secret chats a contact's devices online announce, as a row's
+    # otr_capable and mtproto_direct_capable say them.
+    method OffersOf {bare} {
+        if {[string first @ $bare] < 0} { return {0 0} }
+        list [expr {![catch {$client otr capable $bare} c] && $c}] \
+            [expr {![catch {$client mtproto DirectCapable $bare} c] && $c}]
     }
 
     method EmitIfChat {chatJid} {
