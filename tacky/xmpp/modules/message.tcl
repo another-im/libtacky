@@ -8935,6 +8935,14 @@ snit::type tacky_message {
         set rowTs [dict getdef $verdict target_ts \
             [$messagestore resolveTargetTs $chatJid $targetId]]
         if {$rowTs eq ""} return
+        # This very correction came before (its ids are the row's aliases
+        # already): a replay after a lost <a/>, or our own back from the
+        # archive or as a carbon. Applied again it was a second revision
+        # with the same words (2026-11-02).
+        if {[$messagestore aliasesRow $chatJid $rowTs [dict getdef $verdict alias_ids {}]]} {
+            jlog debug "edit $chatJid: correction [dict getdef $verdict alias_ids {}] applied already, ignored"
+            return
+        }
         # A poll's close is for good (polls MergePoll).
         set columns [dict getdef $verdict columns {}]
         if {[dict exists $columns poll]} {

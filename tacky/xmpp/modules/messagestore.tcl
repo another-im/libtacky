@@ -1761,6 +1761,23 @@ snit::type tacky_messagestore {
         return
     }
 
+    # Whether a correction with these wire ids ($ids, its stanza-id, our
+    # own id for ours, its origin-id) was applied to the row at $targetTs
+    # already: one of them is an alias of that row (addAlias, filed when a
+    # correction is applied, or made, here). The same correction delivered
+    # again -- replayed by a fresh session after its <a/> was lost, or our
+    # own back from the archive or as a carbon -- is no new edit.
+    method aliasesRow {chatJid targetTs ids} {
+        set targetTs [Int $targetTs]
+        foreach id $ids {
+            if {$id eq ""} continue
+            set orig [One $db {SELECT target_id FROM message_alias
+                WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$id}]
+            if {$orig ne "" && [DirectTargetTs $db $account $chatJid $orig] == $targetTs} { return 1 }
+        }
+        return 0
+    }
+
     # A correction or retraction whose target is not stored, kept for when it
     # is (message.tcl ApplyPendingPatches). At most MaxPendingPatches per
     # chat: past it the oldest go, as a correction to a message no page ever

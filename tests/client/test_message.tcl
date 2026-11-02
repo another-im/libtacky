@@ -6786,6 +6786,63 @@ test message-revisions-every-correction-in-order \
             }]
     } -result {b {a c b}}
 
+# A correction can come twice: the server replays it to the peer when our
+# stream dies before its <a/> and the resume does not come in time (the fresh
+# session sends everything unacknowledged again), and our own comes back to
+# us from our archive after a reconnect, or as a carbon. It was applied
+# again each time, a second "edit" with the same words in the message's
+# history (2026-11-02, a send on a bad link: test_flaky_send.tcl).
+test message-revisions-a-correction-twice-is-one-edit \
+    {the same correction delivered twice, the second copy with a stanza-id and stamp of its own, keeps one edit} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago 300]
+            j body -body "helo"
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        foreach {sid ago} {s2a 200 s2b 100} {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+                j origin-id -ns urn:xmpp:sid:0 -id m2
+                j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id $sid
+                j replace -ns urn:xmpp:message-correct:0 -id m1
+                j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago $ago]
+                j body -body "hello"
+            }]
+        }
+        list [dict get [lindex [msg_store_latest alice@example.com] 0] content body] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {hello {{original helo} {edit hello}}}
+
+test message-revisions-own-correction-echoed-is-one-edit \
+    {our own correction coming back (a carbon of it, as our archive brings it after a reconnect) keeps the one edit it made here} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        set target [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set corr [lindex [$::_client conn get_written] end]
+        set cid [xsearch $corr -get @id]
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id $cid -from $::acc/other -to alice@example.com {
+                        j origin-id -ns urn:xmpp:sid:0 -id $cid
+                        j replace -ns urn:xmpp:message-correct:0 -id $target
+                        j body -body "hello"
+                    }
+                }
+            }
+        }]
+        list [dict get [lindex [msg_store_latest alice@example.com] 0] content body] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {hello {{original helo} {edit hello}}}
+
 test message-history-on-by-default \
     {with preserve_history unset the switch reads on, and so does any value but 0} \
     {*}$msg_common -body {
