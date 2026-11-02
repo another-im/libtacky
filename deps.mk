@@ -901,7 +901,7 @@ test-olm: olm $(FAULT_SHIM)
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
 ##   reaches (its index provides tacky::crypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/crypto
-TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
+TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-crypto: crypto
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto.tcl $(abspath $(EXT_DIR)/crypto)
 	mkdir -p $(TACKYCRYPTO_FAULTS)

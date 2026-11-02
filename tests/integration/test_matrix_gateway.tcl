@@ -51,7 +51,8 @@ namespace eval ::test::mx_int {
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
         set G [dict create devices {} otks {} device "" full "" room "" encrypted 0 seq 0 \
-            texts {} sent {} evseq 0]
+            texts {} sent {} evseq 0 media {} blobs {} mxcs {}]
+        set ::test::mx_int::Fetched {}
         set acc [::tacky::olm account new]
         ::tacky::olm account generate_one_time_keys $acc 3
         set otks [M one_time_keys_json $acc $::test::mx_int::BOB BOBDEVICEX]
@@ -109,8 +110,85 @@ namespace eval ::test::mx_int {
                 tacky::xmpp::component reply $h $req [j event-id -ns $NS -event [dict get $G sent $id] \
                     -room [dict get $G room]]
             }
+            media-fetch {
+                # Where the gateway's copy of a file is: here, a blob the
+                # test's own HTTP server gives out (the rig has no upload
+                # store; a real gateway re-hosts on the server's).
+                set mxc [attr $q mxc]
+                if {![dict exists $G media $mxc]} { tacky::xmpp::component fail item-not-found }
+                lappend ::test::mx_int::Fetched $mxc
+                tacky::xmpp::component reply $h $req [j media-fetch -ns $NS -url [dict get $G media $mxc] \
+                    -size [string length [dict get $G blobs [dict get $G media $mxc]]]]
+            }
+            media-id {
+                set url [attr $q url]
+                if {![dict exists $G mxcs $url]} { dict set G mxcs $url "mxc://example.local/[dict size [dict get $G mxcs]]" }
+                tacky::xmpp::component reply $h $req [j media-id -ns $NS -mxc [dict get $G mxcs $url]]
+            }
             default { tacky::xmpp::component fail feature-not-implemented }
         }
+    }
+
+    # The test's HTTP server, standing in for the server's upload store:
+    # GET /<path> answers the blob stored under that url.
+    variable Http ""
+    variable HttpPort 0
+    variable Fetched {}
+    proc httpUp {} {
+        variable Http
+        variable HttpPort
+        if {$Http ne ""} return
+        set Http [socket -server [namespace current]::httpAccept -myaddr 127.0.0.1 0]
+        set HttpPort [lindex [fconfigure $Http -sockname] 2]
+    }
+    proc httpDown {} {
+        variable Http
+        catch {close $Http}
+        set Http ""
+    }
+    proc httpAccept {ch addr port} {
+        fconfigure $ch -translation binary -blocking 0
+        fileevent $ch readable [list [namespace current]::httpRead $ch]
+    }
+    proc httpRead {ch} {
+        variable G
+        variable HttpPort
+        if {[catch {gets $ch line} n] || $n < 0} {
+            if {[eof $ch]} { catch {close $ch} }
+            return
+        }
+        if {![regexp {^GET (\S+) } $line -> path]} return
+        # The headers to the blank line, then the answer.
+        while {[gets $ch h] > 0} {}
+        set url http://127.0.0.1:$HttpPort$path
+        if {[dict exists $G blobs $url]} {
+            set body [dict get $G blobs $url]
+            puts -nonewline $ch "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: [string length $body]\r\nConnection: close\r\n\r\n$body"
+        } else {
+            puts -nonewline $ch "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        }
+        catch {flush $ch}
+        catch {close $ch}
+    }
+
+    # Bob sends the file NAME of BYTES: Element's EncryptedFile (AES-CTR
+    # under a fresh key, the SHA-256 of the ciphertext) inside his Megolm
+    # event, the ciphertext a blob of the test's HTTP server the gateway's
+    # <media-fetch/> names.
+    proc bobSendsFile {name bytes mime} {
+        variable Bob
+        variable G
+        variable HttpPort
+        set enc [M encrypt_file $bytes]
+        set n [dict size [dict get $G media]]
+        set mxc mxc://matrix.org/bobfile$n
+        set url http://127.0.0.1:$HttpPort/bob/$n/$name
+        dict set G blobs $url [dict get $enc ciphertext]
+        dict set G media $mxc $url
+        set fileObj [M jput [dict get $enc file] url [M jstr $mxc]]
+        set content [M media_content [expr {[string match image/* $mime] ? "image" : "file"}] $name $mime \
+            [string length $bytes] 0 0 0 $fileObj]
+        bobEvent m.room.message $content
     }
 
     proc roomInfo {} {
@@ -259,14 +337,25 @@ namespace eval ::test::mx_int {
                     -sender $::test::mx_int::BOB -message_id m[dict get $G seq] -body [M jtext $content]
             }] -command [list apply {{args} { lappend ::test::mx_int::IqAnswers $args }}]
         }
+        set evid [bobEvent m.room.message [M jobj msgtype [M jstr m.text] body [M jstr $text]]]
+        dict set G bobEvents $text $evid
+    }
+
+    # Bob's Megolm event of TYPE and CONTENT to romeo (his session shared
+    # first: bobSays makes it); the event id.
+    proc bobEvent {type content} {
+        variable Bob
+        variable G
+        variable C
+        variable NS
+        if {[dict get $Bob out] eq ""} { bobSays "" }
         set g [dict get $Bob out]
         set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [M megolm_wrap [dict get $G room] \
-            m.room.message [M jobj msgtype [M jstr m.text] body [M jstr $text]]]]]
+            $type $content]]]
         set me [::tacky::olm account identity [dict get $Bob acc]]
         set ev [M megolm_event [dict get $me curve25519] BOBDEVICEX [::tacky::olm group id $g] $ct]
         dict incr G evseq
         set evid "\$b[dict get $G evseq]"
-        dict set G bobEvents $text $evid
         tacky::xmpp::component send $C [j message -type chat -to $::test::mx_int::ROMEO -from [bobJid] -id x$evid {
             j body -body "Encrypted message (Matrix)"
             j encryption -ns urn:xmpp:eme:0 -namespace $NS -name Matrix
@@ -274,6 +363,7 @@ namespace eval ::test::mx_int {
                 -sender $::test::mx_int::BOB -body [M jtext $ev]
             j store -ns urn:xmpp:hints
         }]
+        return $evid
     }
 
     proc onPresence {h node} {
@@ -338,6 +428,7 @@ namespace eval ::test::mx_int {
         variable HOST
         variable ROMEO
         reset
+        httpUp
         componentUp
         server_tacky
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
@@ -362,7 +453,10 @@ namespace eval ::test::mx_int {
         }
     }
 
-    proc cleanup {} { catch {tacky destroy} }
+    proc cleanup {} {
+        catch {tacky destroy}
+        httpDown
+    }
 
     proc rows {acc chat} {
         lmap r [$acc message messagestore rows $chat] {
@@ -438,6 +532,43 @@ namespace eval ::test::mx_int {
             list $got [expr {[llength [rows $acc [bobJid]]] == $n}] \
                 [lindex [lmap v [$acc message revisions -chat [bobJid] -timestamp [dict get $row timestamp]] { dict get $v body }] 0]
         } -result {1 1 {echo: but soft}}
+
+    test matrix-int-a-file-from-bob-is-fetched-and-decrypted \
+        {bob's m.file with an EncryptedFile inside Megolm: romeo's row carries the share (its name, size and type, the mxc with the key), and file download asks the gateway where the copy is (<media-fetch/>), fetches it from there, checks the SHA-256 and decrypts it to bob's bytes; a copy changed on the way is refused} \
+        {*}$common \
+        -body {
+            variable G
+            variable ROMEO
+            set acc [tacky client $ROMEO]
+            $acc message send -chat [bobJid] -body "send me the letter"
+            until { expr {"echo: send me the letter" in [bodies $acc [bobJid]]} } 1
+            set bytes [string repeat "Romeo, Romeo! " 300]
+            bobSendsFile letter.txt $bytes text/plain
+            set n [llength [rows $acc [bobJid]]]
+            until { llength [rows $acc [bobJid]] } [expr {$n + 1}]
+            set row [lindex [rows $acc [bobJid]] end]
+            set att [lindex [dict getdef $row attachments {}] 0]
+            set out [list [dict get $row encryption] [dict getdef $att name ""] [dict getdef $att size ""] \
+                [dict getdef $att mime ""] [regexp {^mxc://matrix.org/bobfile[0-9]+#[0-9a-f]{160}$} [dict getdef $att url ""]]]
+            set ::test::mx_int::landed ""
+            $acc file download -url [dict get $att url] \
+                -command {set ::test::mx_int::landed} -onerror {set ::test::mx_int::landed}
+            until { expr {$::test::mx_int::landed ne ""} } 1
+            set fh [open $::test::mx_int::landed rb]; set back [read $fh]; close $fh
+            lappend out [expr {$back eq $bytes}] [llength $::test::mx_int::Fetched]
+            # A second file, its stored ciphertext changed.
+            bobSendsFile doc.pdf [string repeat "pdf " 100] application/pdf
+            until { llength [rows $acc [bobJid]] } [expr {$n + 2}]
+            set att2 [lindex [dict get [lindex [rows $acc [bobJid]] end] attachments] 0]
+            set url [dict get $G media [dict get [M media_parse [dict get $att2 url]] mxc]]
+            set b [dict get $G blobs $url]
+            dict set G blobs $url [string replace $b 10 10 [expr {[string index $b 10] eq "a" ? "b" : "a"}]]
+            set ::test::mx_int::landed ""
+            $acc file download -url [dict get $att2 url] \
+                -command {set ::test::mx_int::landed} -onerror {set ::test::mx_int::landed}
+            until { expr {$::test::mx_int::landed ne ""} } 1
+            lappend out $::test::mx_int::landed
+        } -result {matrix letter.txt 4200 text/plain 1 1 1 {decrypt: the file's SHA-256 does not match}}
 
     componentDown
 }

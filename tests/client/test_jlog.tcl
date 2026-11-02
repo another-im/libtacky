@@ -220,6 +220,27 @@ test jlog-record-carries-no-aesgcm-key \
         unset -nocomplain ::jlog_seen
     } -result {0 0 0 0 0 1}
 
+# A Matrix file's mxc:// url carries its key the same way (matrix.tcl).
+test jlog-record-carries-no-mxc-key \
+    {an mxc:// fragment in a record's text or stanza is redacted like an aesgcm:// one} \
+    {*}$probe -body {
+        set frag [string repeat 0a 16][string repeat 1b 32][string repeat 2c 32]
+        set stanza [j message -from romeo@montague.lit/garden -type chat {
+            j body -body "mxc://matrix.org/abc#$frag"
+            j url-data -ns http://jabber.org/protocol/url-data -target "MXC://matrix.org/abc#$frag"
+        }]
+        jprobe setLevel ::c verbose
+        jprobe log debug "download of mxc://matrix.org/abc#$frag failed" -obj ::c -stanza $stanza
+        set recs $::jlog_seen
+        set lines [lmap r $recs {jprobe FormatLine $r}]
+        set dumps [lmap r $recs {expr {[dict exists $r -stanza] ? [::tacky::core::xml::write [dict get $r -stanza]] : ""}}]
+        list [regexp $frag $recs] [regexp $frag $dumps] [regexp $frag $lines] \
+            [regexp {mxc://matrix.org/abc#<redacted>} $lines]
+    } -cleanup {
+        jprobe destroy
+        unset -nocomplain ::jlog_seen
+    } -result {0 0 0 1}
+
 # A debug line quoting a storage request names the host's device keys: K1
 # as -key and -deviceKey, and on a store split into two tiers (2026-10-20)
 # the main tier's K2 as -mainKey and -mainDeviceKey, which with data.keys

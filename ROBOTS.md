@@ -722,7 +722,17 @@ runs two devices against a fake gateway whose Matrix user is scripted over
 `tacky::olm` and the protocol package; `test_matrix_protocol.tcl` holds the
 libolm vectors (which caught the SAS emoji read six bits low);
 `tests/client/matrix_olm_standin.tcl` stands in for `tacky::olm` when no
-binding loads.
+binding loads. Files (phase 2, the same day: "Please let the two Fable in
+parallel implement calls 1:1 and media in mod_matrix_gw and its support in
+libtacky"): Matrix's EncryptedFile, encrypted on the device
+(`encrypt_file`, AES-256-CTR by `tacky::crypto::aes_ctr`), the ciphertext
+uploaded to the account's own XEP-0363 store as plain bytes and named by an
+mxc the gateway mints (`<media-id/>`), the key inside the Megolm event; a
+received file is a XEP-0447 share whose `mxc://` url carries the key in its
+fragment (redacted from logs like aesgcm's) and which file.tcl resolves
+through the module (`<media-fetch/>`: the gateway re-hosts a remote file on
+the store once), checks and decrypts into the attachments store. The
+gateway holds no key; the store holds ciphertext.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

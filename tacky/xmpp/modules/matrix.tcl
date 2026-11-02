@@ -46,6 +46,16 @@
 #   Sealed NODE             1 when the node carries a Matrix event to open
 #   Routes CHAT             1 when `message send` goes through Send
 #   Send / Resend / Edit / Retract
+#   SendFile / RetryUpload   message send_file and retry_upload on an
+#                           encrypted Matrix chat (the Matrix EncryptedFile:
+#                           AES-256-CTR under a fresh key, the ciphertext on
+#                           the account's upload service under an mxc the
+#                           gateway mints, the key inside the Megolm event)
+#   FetchFile URL CMD       file.tcl's download of an mxc:// url: the
+#                           gateway's re-hosted copy (<media-fetch/>)
+#   OpenFile PART KEY IV SHA256   the fetched ciphertext checked against
+#                           its hash and decrypted: the plaintext, which
+#                           file.tcl keeps at rest as the mode says
 #   senderUntrusted FROM FP whether a row's sending device is not trusted
 #   entryOf CHAT            ChatEntry.matrix, "" on a chat that is none
 #   IsMatrix CHAT           1 for a chat through a Matrix gateway
@@ -116,6 +126,8 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable ROTATION_MSGS 100
     # How many (index -> event) a session remembers against replays.
     variable SEEN_MAX 4096
+    # A thumbnail up to this many bytes goes with a file (thumbnail_file).
+    variable THUMB_MAX 65536
     variable QuerySeq 0
     variable QueryState
     array set QueryState {}
@@ -1550,7 +1562,10 @@ snit::type tacky_matrix {
     }
 
     # message.tcl's words for what it refuses, as the errorcode's last word.
+    # A file and an album are carried since phase 2 (SendFile): message.tcl
+    # routes them here before it asks, so they are not refused.
     method RefuseWrite {what} {
+        if {$what in {"a file" "an album"}} return
         set word [dict getdef {"a reaction" reaction "an album" album forwarding forward
             "a file" file} $what $what]
         return -code error -errorcode [list MATRIX REFUSED $word] \
@@ -1590,6 +1605,13 @@ snit::type tacky_matrix {
         }
         set row [$client message messagestore rowByOwnId $chat $oid]
         if {$row eq "" || [dict get $row server_status] ne "pending"} return
+        if {[llength [dict getdef $row attachments {}]]} {
+            set content [$self ContentOfRow $row]
+            if {$content ne ""} {
+                $self Enqueue $chat [dict create kind file oid $oid content $content]
+            }
+            return
+        }
         set reply ""
         if {[dict get $row reply_id] ne "" && [string index [dict get $row reply_id] 0] eq "\$"} {
             set reply [dict get $row reply_id]
@@ -1662,6 +1684,345 @@ snit::type tacky_matrix {
     }
 
     # =====================================================================
+    # Files (phase 2): EncryptedFile over the account's upload store
+    # =====================================================================
+
+    # message send_file on an encrypted Matrix chat (message.tcl routes it
+    # here, as it routes a Telegram secret chat's to mtproto): the row first
+    # (uploading, the local path on its attachment, as any share), then the
+    # file -- and the thumbnail the host gave, when any -- AES-256-CTR
+    # encrypted under a fresh key to a temporary file (the protocol
+    # package's encrypt_file: the Matrix EncryptedFile), uploaded as plain
+    # bytes to the account's own upload service, named by an mxc the gateway
+    # mints for that url (<media-id/>), and sent as an m.image, m.file,
+    # m.audio or m.video whose EncryptedFile rides inside the Megolm
+    # plaintext (a job of kind file). The row's attachment url is the mxc
+    # with the key, iv and hash in its fragment (media_url), which is how
+    # this device and the account's others fetch it back (FetchFile); the
+    # gateway never sees a key and the store holds ciphertext alone.
+    method SendFile {args} {
+        array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" -thumb "" -thumb-width 0
+            -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -thread "" -thread_parent ""}
+        array set opts $args
+        set chat $opts(-chat)
+        if {$opts(-path) eq ""} {
+            return -code error -errorcode {MATRIX REFUSED file} \
+                "a file without a path cannot be encrypted for a Matrix chat"
+        }
+        if {![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
+            error "send_file: the file is empty or not readable: [file tail $opts(-path)]"
+        }
+        set att [ShareAttachment -path $opts(-path) -name $opts(-name) -mime $opts(-mime) \
+            -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) -thumb-height $opts(-thumb-height) \
+            -kind $opts(-kind) -duration $opts(-duration) -width $opts(-width) \
+            -height $opts(-height) -desc $opts(-desc)]
+        if {$opts(-mime) ne ""} { dict set att mime $opts(-mime) }
+        if {$opts(-name) ne ""} { dict set att name $opts(-name) }
+        set ts [clock microseconds]
+        set me [$client cget -jid]
+        set row [dict create timestamp $ts chat_jid $chat \
+            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body "" \
+            server_id "" own_id $ts origin_id $ts reply_id "" reply_to "" raw_xml "" \
+            server_status uploading encryption matrix sender_fp "" fail_reason "" \
+            attachments [list [dict replace $att url ""]] \
+            thread $opts(-thread) thread_parent $opts(-thread_parent)]
+        $client message messagestore store [list $row]
+        $client message HandleInsertion $chat [list $ts]
+        # Its place in the chat's queue is taken now (the job waits for its
+        # content), so a caption sent after it follows it on the wire.
+        $self Enqueue $chat [dict create kind file oid $ts content ""]
+        $self FileJob $chat $ts $att $opts(-path)
+        return $ts
+    }
+
+    # message retry_upload on a failed file of ours: the same row uploading
+    # again from its local copy (nothing is deleted).
+    method RetryUpload {chat ts} {
+        set row [$client message messagestore rowAt $chat $ts]
+        if {$row eq "" || [dict get $row server_status] ne "failed"} return
+        set att [lindex [dict getdef $row attachments {}] 0]
+        set path [dict getdef $att path ""]
+        if {$path eq "" || ![file isfile $path]} {
+            error "retry_upload: the file is no longer here"
+        }
+        $client message messagestore markUploading $chat [dict get $row own_id]
+        $client emit message <Status> -jid $chat -timestamp $ts -server_status uploading -fail_reason ""
+        $self Enqueue $chat [dict create kind file oid $ts content ""]
+        $self FileJob $chat $ts $att $path
+    }
+
+    # A file job's upload failed: the row is failed (FailUpload), the job
+    # leaves the queue.
+    method FailFile {chat ts why} {
+        $client message FailUpload $chat $ts $ts $why
+        foreach job [dict getdef $SendQ $chat {}] {
+            if {[dict get $job oid] eq $ts} {
+                $self Done $chat $job
+                break
+            }
+        }
+    }
+
+    # The job's content is here: filled in where it waits, and the queue
+    # goes on when it was waiting at the head.
+    method FillFile {chat ts content} {
+        set q [dict getdef $SendQ $chat {}]
+        set i -1
+        foreach job $q { incr i; if {[dict get $job oid] eq $ts} break }
+        if {$i < 0 || $i >= [llength $q] || [dict get [lindex $q $i] oid] ne $ts} return
+        set job [lindex $q $i]
+        dict set job content $content
+        dict set SendQ $chat [lreplace $q $i $i $job]
+        if {$i == 0} { dict set SendBusy $chat 0 }
+        $self Pump $chat
+    }
+
+    # The file at PATH encrypted and, with the thumbnail ATT carries when it
+    # is small enough, uploaded: the thumbnail first.
+    method FileJob {chat ts att path} {
+        if {[catch {$self EncryptToTemp $path} enc]} {
+            $self FailFile $chat $ts "encrypt: $enc"
+            return
+        }
+        lassign $enc tmp fileObj
+        set job [dict create ts $ts att $att path $path tmp $tmp file $fileObj thumb "" thumb_url ""]
+        lassign [thumb_data_parts [dict getdef $att thumb ""]] tMime tData
+        if {$tData ne "" && ![catch {binary decode base64 $tData} tBytes] && [string length $tBytes] > 0
+                && [string length $tBytes] <= $::tacky::xmpp::client::matrix::THUMB_MAX
+                && ![catch {$self EncryptToTemp "" $tBytes} tenc]} {
+            lassign $tenc ttmp tObj
+            dict set job thumb [dict create tmp $ttmp file $tObj mime $tMime \
+                w [dict getdef $att thumb_width 0] h [dict getdef $att thumb_height 0] \
+                size [string length $tBytes]]
+            $client file upload -id ${ts}t -path $ttmp -encrypt 0 \
+                -command [mymethod OnThumbUp $chat $job] -onerror [mymethod OnThumbUp $chat $job ""]
+            return
+        }
+        $self UploadMain $chat $job
+    }
+
+    # The thumbnail's upload over, well or not: the file goes without one
+    # when it failed.
+    method OnThumbUp {chat job url {why ""}} {
+        file delete -- [dict get $job thumb tmp]
+        if {$url eq ""} {
+            jlog inform "matrix: a thumbnail was not uploaded ($why); the file goes without one"
+            dict set job thumb ""
+        } else {
+            dict set job thumb_url $url
+        }
+        $self UploadMain $chat $job
+    }
+
+    method UploadMain {chat job} {
+        $client file upload -id [dict get $job ts] -path [dict get $job tmp] -encrypt 0 \
+            -command [mymethod OnFileUp $chat $job] -onerror [mymethod OnFileUpError $chat $job]
+    }
+
+    method OnFileUpError {chat job why} {
+        file delete -- [dict get $job tmp]
+        $self FailFile $chat [dict get $job ts] $why
+    }
+
+    # The ciphertext is up: the gateway names it, and the thumbnail's.
+    method OnFileUp {chat job url} {
+        file delete -- [dict get $job tmp]
+        set ts [dict get $job ts]
+        if {$url eq ""} {
+            $self FailFile $chat $ts "upload failed"
+            return
+        }
+        set asks [list [list main $url]]
+        if {[dict get $job thumb_url] ne ""} { lappend asks [list thumb [dict get $job thumb_url]] }
+        $self MediaIds $chat $job $asks {}
+    }
+
+    # <media-id/> for each uploaded url in turn, then the job is queued.
+    method MediaIds {chat job asks got} {
+        if {![llength $asks]} {
+            $self QueueFile $chat $job $got
+            return
+        }
+        lassign [lindex $asks 0] which url
+        $self Iq get [$self A gw] [j media-id -ns $::tacky::xmpp::client::matrix::NS -url $url \
+            -mime application/octet-stream] \
+            [mymethod OnMediaId $chat $job [lrange $asks 1 end] $got $which]
+    }
+
+    method OnMediaId {chat job asks got which verdict answer} {
+        set ts [dict get $job ts]
+        if {$verdict ne "ok"} {
+            $self FailFile $chat $ts "the gateway gave the file no address: [ErrorText $answer]"
+            return
+        }
+        set mxc [xsearch $answer media-id -get @mxc]
+        if {[::tacky::xmpp::matrix::media_parse $mxc] eq ""} {
+            $self FailFile $chat $ts "the gateway answered no mxc address"
+            return
+        }
+        dict set got $which $mxc
+        $self MediaIds $chat $job $asks $got
+    }
+
+    # The event's content made, the row uploaded (pending, its attachment
+    # named by the mxc with its key), and the job queued behind the chat's.
+    method QueueFile {chat job got} {
+        set ts [dict get $job ts]
+        set att [dict get $job att]
+        set fileObj [::tacky::xmpp::matrix::jput [dict get $job file] url \
+            [::tacky::xmpp::matrix::jstr [dict get $got main]]]
+        set thumb ""
+        set rowAtt [dict replace $att url [::tacky::xmpp::matrix::media_url [dict get $got main] $fileObj]]
+        if {[dict exists $got thumb]} {
+            set t [dict get $job thumb]
+            set tObj [::tacky::xmpp::matrix::jput [dict get $t file] url \
+                [::tacky::xmpp::matrix::jstr [dict get $got thumb]]]
+            set thumb [dict create src $tObj w [dict get $t w] h [dict get $t h] \
+                mime [dict get $t mime] size [dict get $t size]]
+            dict set rowAtt thumb_url [::tacky::xmpp::matrix::media_url [dict get $got thumb] $tObj]
+        }
+        set content [$self MediaContent $rowAtt $fileObj $thumb]
+        $client message messagestore markUploaded $chat $ts "" "" [list $rowAtt] matrix
+        $client message EmitMessagePatch $chat $ts
+        $client emit message <Status> -jid $chat -timestamp $ts -server_status pending
+        $self FillFile $chat $ts $content
+    }
+
+    # The m.image/m.file/m.audio/m.video content of a row's attachment ATT
+    # with its EncryptedFile SRC and THUMB ({src w h mime size} or "").
+    method MediaContent {att src thumb} {
+        set args [list [dict getdef $att type file] [dict get $att name] [dict getdef $att mime ""] \
+            [dict getdef $att size ""] [dict getdef $att width 0] [dict getdef $att height 0] \
+            [dict getdef $att duration 0] $src]
+        if {$thumb ne ""} { lappend args $thumb }
+        ::tacky::xmpp::matrix::media_content {*}$args
+    }
+
+    # A row's content again, from its attachment (a resend after a
+    # reconnect: the key, iv and hash are the url's fragment; the
+    # thumbnail's its thumb_url), "" when the attachment names no mxc.
+    method ContentOfRow {row} {
+        set att [lindex [dict getdef $row attachments {}] 0]
+        if {$att eq ""} { return "" }
+        set p [::tacky::xmpp::matrix::media_parse [dict getdef $att url ""]]
+        if {$p eq "" || [dict get $p key] eq ""} { return "" }
+        set src [::tacky::xmpp::matrix::encrypted_file [dict get $p mxc] [dict get $p key] \
+            [dict get $p iv] [dict get $p sha256]]
+        set thumb ""
+        set tp [::tacky::xmpp::matrix::media_parse [dict getdef $att thumb_url ""]]
+        if {$tp ne "" && [dict get $tp key] ne ""} {
+            lassign [thumb_data_parts [dict getdef $att thumb ""]] tMime tData
+            set thumb [dict create src [::tacky::xmpp::matrix::encrypted_file [dict get $tp mxc] \
+                    [dict get $tp key] [dict get $tp iv] [dict get $tp sha256]] \
+                w [dict getdef $att thumb_width 0] h [dict getdef $att thumb_height 0] \
+                mime [expr {$tMime ne "" ? $tMime : "image/jpeg"}] \
+                size [expr {$tData ne "" ? [string length [binary decode base64 $tData]] : 0}]]
+        }
+        $self MediaContent $att $src $thumb
+    }
+
+    # {tmp fileObject}: the bytes (PATH's, or BYTES) encrypted whole under a
+    # fresh key to a temporary file in the cache, the EncryptedFile object
+    # without its url.
+    method EncryptToTemp {path {bytes ""}} {
+        if {$path ne ""} {
+            set fh [open $path rb]
+            try { set bytes [read $fh] } finally { close $fh }
+        }
+        set enc [::tacky::xmpp::matrix::encrypt_file $bytes]
+        set tmp [file join [$client cget -cache-dir] attachments upload \
+            "[clock microseconds][incr TmpSeq].mxc"]
+        file mkdir [file dirname $tmp]
+        set out [open $tmp wb]
+        try { puts -nonewline $out [dict get $enc ciphertext] } finally { close $out }
+        set fileObj [dict get $enc file]
+        unset -nocomplain bytes enc
+        return [list $tmp $fileObj]
+    }
+    variable TmpSeq 0
+
+    # file.tcl's download of an mxc:// url: the gateway asked for the
+    # re-hosted copy's url (<media-fetch/>: the ciphertext's for an
+    # encrypted file, fetched as any download under the user's gates). CMD
+    # hears {ok {url U key K iv I sha256 S size N}} (key, iv and sha256 ""
+    # for a plain mxc) or {error TEXT}.
+    method FetchFile {url cmd} {
+        set p [::tacky::xmpp::matrix::media_parse $url]
+        if {$p eq ""} {
+            {*}$cmd error "not a Matrix media url"
+            return
+        }
+        if {![$self Enabled] || [$self A gw] eq ""} {
+            {*}$cmd error "no Matrix gateway serves this account"
+            return
+        }
+        $self Iq get [$self A gw] [j media-fetch -ns $::tacky::xmpp::client::matrix::NS \
+            -mxc [dict get $p mxc]] [mymethod OnMediaFetched $p $cmd]
+    }
+
+    method OnMediaFetched {p cmd verdict answer} {
+        if {$verdict ne "ok"} {
+            {*}$cmd error "the gateway could not fetch the file: [ErrorText $answer]"
+            return
+        }
+        set u [xsearch $answer media-fetch -get @url]
+        if {![string match -nocase https://* $u] && ![string match -nocase http://* $u]} {
+            {*}$cmd error "the gateway answered no http(s) url"
+            return
+        }
+        set size [xsearch $answer media-fetch -get @size]
+        {*}$cmd ok [dict create url $u key [dict get $p key] iv [dict get $p iv] \
+            sha256 [dict get $p sha256] size [expr {[string is entier -strict $size] ? $size : 0}]]
+    }
+
+    # The downloaded ciphertext at PART checked against its hash and
+    # decrypted: the plaintext (file.tcl keeps it as the at-rest mode says,
+    # KeepMtproto, and deletes PART).
+    method OpenFile {part key iv sha256} {
+        set fh [open $part rb]
+        try { set ct [read $fh] } finally { close $fh }
+        return [::tacky::xmpp::matrix::decrypt_file \
+            [::tacky::xmpp::matrix::encrypted_file "" $key $iv $sha256] $ct]
+    }
+
+    # The XEP-0447 share of a media event (media_of's dict): the XEP-0446
+    # metadata and one <url-data/> source, the mxc with its key when
+    # encrypted, which message.tcl ingests as any share's attachment.
+    proc MediaShare {m} {
+        set fileKids {}
+        if {[dict get $m mime] ne ""} { lappend fileKids [Node media-type {} {} [dict get $m mime]] }
+        if {[dict get $m name] ne ""} { lappend fileKids [Node name {} {} [dict get $m name]] }
+        foreach k {width height} {
+            set v [dict get $m $k]
+            if {[string is entier -strict $v] && $v > 0} { lappend fileKids [Node $k {} {} $v] }
+        }
+        set size [dict get $m size]
+        if {[string is entier -strict $size] && $size > 0} { lappend fileKids [Node size {} {} $size] }
+        set d [dict get $m duration]
+        if {[string is entier -strict $d] && $d > 0} { lappend fileKids [Node length {} {} $d] }
+        set src [Node sources {} [list [Node url-data [dict create target [dict get $m url]] {} "" \
+            http://jabber.org/protocol/url-data]] "" urn:xmpp:sfs:0]
+        set disp [expr {[dict get $m kind] eq "image" ? "inline" : "attachment"}]
+        Node file-sharing [dict create disposition $disp] \
+            [list [Node file {} $fileKids "" urn:xmpp:file:metadata:0] $src] "" urn:xmpp:sfs:0
+    }
+
+    # A media event that came in the clear (its `file` or `url` inside a
+    # plain m.room.message the gateway forwarded as JSON): the share's
+    # message for message.tcl, the body the url as any share's.
+    method MediaNode {stanza f chat m} {
+        set kids [Kept $stanza]
+        lappend kids [MediaShare $m]
+        lappend kids [Node body {} {} [dict get $m url]]
+        if {[dict get $f id] ne ""} {
+            lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
+        }
+        set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    # =====================================================================
     # The send queue: one job at a time per chat
     # =====================================================================
 
@@ -1684,7 +2045,7 @@ snit::type tacky_matrix {
         set i [lsearch -exact $q $job]
         if {$i >= 0} { dict set SendQ $chat [lreplace $q $i $i] }
         dict set SendBusy $chat 0
-        if {$why ne "" && [dict get $job kind] eq "message"} {
+        if {$why ne "" && [dict get $job kind] in {message file}} {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
         }
@@ -1692,6 +2053,8 @@ snit::type tacky_matrix {
     }
 
     method Plan {chat job} {
+        # A file still being encrypted and uploaded: the queue waits for it.
+        if {[dict get $job kind] eq "file" && [dict get $job content] eq ""} return
         set room [dict getdef $JidRoom [Bare $chat] ""]
         # The room's members are asked again when five minutes old (a room's
         # joins and leaves reach a device as MUC presence, not as state).
@@ -1752,6 +2115,13 @@ snit::type tacky_matrix {
                 j store -ns urn:xmpp:hints
             }]
             $self Done $chat $job
+            return
+        }
+        if {[dict get $job kind] eq "file"} {
+            # Encrypted for a room that turned out unencrypted (its room
+            # first heard of here): never in the clear; the user sends it
+            # again, which now goes the plain way (Routes).
+            $self Done $chat $job "the chat is not end-to-end encrypted; send the file again"
             return
         }
         if {[dict get $job kind] ne "message"} {
@@ -1932,6 +2302,11 @@ snit::type tacky_matrix {
                 set etype [dict get $job type]
                 set c [dict get $job content]
             }
+            file {
+                set etype m.room.message
+                set c [::tacky::xmpp::matrix::jput [dict get $job content] net.process-one.xmpp-id \
+                    [::tacky::xmpp::matrix::jstr $oid]]
+            }
         }
         set g [::tacky::olm group from_bytes [binary decode base64 [dict get $o pickle]]]
         set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::tacky::xmpp::matrix::megolm_wrap $room $etype $c]]]
@@ -1956,7 +2331,7 @@ snit::type tacky_matrix {
             $self Done $chat $job "not written: $err"
             return
         }
-        if {[dict get $job kind] eq "message"} {
+        if {[dict get $job kind] in {message file}} {
             set row [$client message messagestore rowByOwnId $chat $oid]
             if {$row ne ""} {
                 $client message messagestore setRawXml $chat $oid [::tacky::core::xml::write $stanza]
@@ -2160,6 +2535,13 @@ snit::type tacky_matrix {
                 if {$content ne "" && [::tacky::xmpp::matrix::jval $content msgtype] eq "m.key.verification.request"} {
                     if {$ctx ne "archive"} { $self SasRoom $chat $room $f m.room.message $content }
                     return ""
+                }
+                # A media event in the clear whose file is encrypted (or
+                # whose mxc the gateway did not re-host): forwarded as its
+                # JSON, opened here as the share it is.
+                if {$content ne "" && [::tacky::xmpp::matrix::jval $content msgtype] in {m.image m.file m.audio m.video}} {
+                    set m [::tacky::xmpp::matrix::media_of $content]
+                    if {$m ne ""} { return [$self MediaNode $stanza $f $chat $m] }
                 }
                 # The gateway's plain mapping: its event id becomes the row's
                 # origin-id, so a redaction and an edit can name it.
@@ -2382,11 +2764,22 @@ snit::type tacky_matrix {
                 set body [StripReplyFallback $body]
             }
         }
+        # A file (phase 2): its share, the body the url as any share's; a
+        # media message with neither url nor file is named and no more.
+        set media ""
+        if {$msgtype in {m.image m.file m.audio m.video}} {
+            set media [::tacky::xmpp::matrix::media_of $c]
+        }
         switch -- $msgtype {
             m.text - m.notice - "" {}
             m.emote { set body "/me $body" }
             default {
-                set body [string trim "\[$msgtype\] $body"]
+                if {$media ne ""} {
+                    lappend kids [MediaShare $media]
+                    set body [dict get $media url]
+                } else {
+                    set body [string trim "\[$msgtype\] $body"]
+                }
             }
         }
         lappend kids [Node body {} {} $body]
@@ -2445,7 +2838,14 @@ snit::type tacky_matrix {
         set replace [xsearch $node replace -ns urn:xmpp:message-correct:0 -get @id]
         set ts [$client message messagestore matrixOpened $chat [dict get $row timestamp] $body \
             [dict get $rec ed25519] [::tacky::core::xml::write $node] $replyId]
-        if {$ts ne ""} { $client message EmitMessagePatch $chat $ts }
+        if {$ts ne ""} {
+            # A file's share: its attachment on the row too.
+            set atts [ExtractSfsAttachments $node $body]
+            if {[llength $atts]} {
+                $client message messagestore setP2pRow $chat $ts -attachments $atts
+            }
+            $client message EmitMessagePatch $chat $ts
+        }
         # An edit that waited: applied to its message too.
         if {$replace ne ""} {
             set target [$client message messagestore rowByTarget $chat $replace]

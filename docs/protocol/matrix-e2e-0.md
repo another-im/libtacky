@@ -1,6 +1,6 @@
 # urn:tacky:matrix-e2e:0 — Matrix end-to-end encryption through a gateway
 
-Status: Implemented, the device side (since 1.2.0). Code:
+Status: Implemented, the device side (since 1.2.0, files included). Code:
 `tacky/xmpp/modules/matrix.tcl` (the device), `tacky/xmpp/matrix.tcl` (the
 protocol, no XMPP), `tacky::olm` (Olm, Megolm, SAS and Ed25519 over
 vodozemac, `ext/olm`). A gateway that speaks this extension is any XMPP
@@ -74,6 +74,8 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
 | set | `<redact event='$id' reason?/>` to the chat | `<sent event='$newid'/>` | `forbidden`, `item-not-found` |
 | get | `<event-id id='XMPP-ID'/>` | `<event-id event room/>` | `item-not-found` |
 | set | `<resume/>` | `<resume device queued count/>` | `not-authorized` |
+| get | `<media-id url='https://…' name? mime? size?/>` | `<media-id mxc='mxc://server/id'/>` (the same mxc for the same url) | `not-allowed` (the url is not the server's upload store's), `resource-constraint` |
+| get | `<media-fetch mxc='mxc://server/id'/>` | `<media-fetch url='https://…' name? mime? size?/>` (where the gateway's copy of that file is: a url of the server's upload store) | `item-not-found`, `resource-constraint` (over the gateway's size limit), `remote-server-timeout`, `remote-server-not-found` |
 
 `fresh` is 0 when the gateway served a copy it could not refresh. An
 `<encryption/>` on a DM that does not exist creates it with
@@ -233,9 +235,48 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   `urn:tacky:matrix-verified:0`. Both nodes are whitelist PEP nodes; their
   namespaces are ours (no XEP covers them).
 
+## Media
+
+A file in an encrypted room is Matrix's `EncryptedFile`: the bytes
+AES-256-CTR encrypted under a fresh key with a 16-byte iv whose low eight
+bytes are zero, the SHA-256 of the ciphertext, the key as a JWK
+(`A256CTR`, `k` base64url), and the ciphertext's `mxc://` address, inside
+the Megolm plaintext's `m.image`, `m.file`, `m.audio` or `m.video` content
+(`file` in place of `url`, `info.thumbnail_file` in place of
+`info.thumbnail_url`). The gateway never holds a key and stores no
+plaintext of an encrypted file.
+
+- Sending: the device encrypts the file (and the thumbnail its host gave,
+  when any) and uploads the ciphertext to its own server's XEP-0363 store
+  as plain bytes, then asks the gateway for an mxc for that url
+  (`<media-id/>`), which the gateway serves to the federation from the
+  store; the content goes inside the Megolm event like a text's. The row's
+  attachment url is the mxc with the key, iv and hash in its fragment
+  (`mxc://server/id#<hex iv><hex key><hex sha256>`, 160 hex digits), the
+  shape in which the key is kept on the device and in the account's
+  archive, as an `aesgcm://` url's is; it is redacted from every log. An
+  album is each file as its own event, then its caption as a text.
+- Receiving: a media content's `file` (or a plain `url`) becomes a
+  XEP-0447 share on the row (the XEP-0446 metadata from `info`, one
+  `url-data` source naming the mxc), fetched when the host asks or
+  automatically: the device asks the gateway where its copy is
+  (`<media-fetch/>`: the gateway fetches a remote file through the
+  federation's authenticated media once and keeps it in the server's upload
+  store, so the url is the account's own server's and the usual autofetch
+  gates pass as for any upload), downloads it, checks the SHA-256 of the
+  ciphertext before anything else, decrypts, and keeps the plaintext in the
+  attachments store as any attachment. A hash that does not match fails
+  the download; a placeholder decrypted late gets its share then.
+- A media event in a plain room whose file is encrypted (`file` in the
+  clear) is forwarded as `<event type='m.room.message'>` with its JSON
+  beside a `<body/>` naming the file; the device opens it on the same path.
+  Plain media in plain rooms is the gateway's own mapping (a share with an
+  https url) and nothing of the device's.
+
 ## Not here
 
-Key backup (Matrix's `m.megolm_backup.v1`), files and media, reactions and
-read receipts inside encrypted rooms. A new device reads history from
-before it existed only when an older device of the account answers its key
+Key backup (Matrix's `m.megolm_backup.v1`), reactions, forwards and read
+receipts inside encrypted rooms, thumbnails the gateway would make
+(the original stands in). A new device reads history from before it
+existed only when an older device of the account answers its key
 requests.

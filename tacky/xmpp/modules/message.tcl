@@ -4170,6 +4170,11 @@ snit::type tacky_message {
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto SendFile {*}[array get opts]]
         }
+        # An encrypted Matrix chat carries files its own way (the Matrix
+        # EncryptedFile inside the Megolm event, matrix.tcl SendFile).
+        if {[$self MatrixRoutes $chatJid]} {
+            return [$client matrix SendFile {*}[array get opts]]
+        }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
@@ -4332,7 +4337,9 @@ snit::type tacky_message {
         set room [IsRoomChatJid $chatJid]
         set referable [expr {!$room || ([$client muc MayHave $toJid urn:xmpp:sid:0]
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
-        if {$at eq "" && ($encMode ne "" || $hashless || !$referable)} {
+        # An encrypted Matrix chat likewise: each file its own event.
+        if {$at eq "" && ($encMode ne "" || $hashless || !$referable
+                || [$self MatrixRoutes $chatJid])} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
             set n [llength $files]
@@ -5332,6 +5339,9 @@ snit::type tacky_message {
         set chatJid $opts(-chat)
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto RetryUpload $chatJid $opts(-timestamp)]
+        }
+        if {[$self MatrixRoutes $chatJid]} {
+            return [$client matrix RetryUpload $chatJid $opts(-timestamp)]
         }
         $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
@@ -9264,9 +9274,10 @@ snit::type tacky_message {
     method RefuseSecret {chatJid what} {
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { $client $private RefuseWrite $what }
-        # An encrypted Matrix chat carries text, replies, edits and
-        # retractions in this version (matrix.tcl): a file, a reaction or a
-        # forward is refused rather than sent beside the Megolm events.
+        # An encrypted Matrix chat carries text, replies, edits, retractions
+        # and, since phase 2, files (matrix.tcl SendFile, routed before this
+        # is asked): a reaction or a forward is refused rather than sent
+        # beside the Megolm events.
         if {[$self MatrixRoutes $chatJid]} { $client matrix RefuseWrite $what }
     }
 

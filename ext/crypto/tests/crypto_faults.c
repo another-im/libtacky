@@ -6,7 +6,7 @@
  * in for it at run time. deps.mk's test-crypto links the same
  * tackycrypto.o a second time, into _build/fault/tackycrypto/, with this file
  * and -Wl,--wrap for the calls no input makes fail -- the generator
- * (tacky_crypto_random), the key derivation, GCM both ways, the digest (in one
+ * (tacky_crypto_random), the key derivation, GCM both ways, AES-CTR, the digest (in one
  * call and streamed), HMAC and PBKDF2 -- and each wrapper answers a tacky-crypto error code while the
  * environment variable TACKYCRYPTO_FAULT names its function (a space-separated
  * list; Tcl's env array is the process environment), and otherwise calls
@@ -56,6 +56,11 @@ WRAP(tacky_crypto_aes_gcm_open, TACKY_CRYPTO_E_INVALID,
       const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t in_len,
       uint8_t *out, size_t out_cap, size_t *out_len),
      (key, key_len, nonce, nonce_len, aad, aad_len, in, in_len, out, out_cap, out_len))
+
+WRAP(tacky_crypto_aes_encrypt, TACKY_CRYPTO_E_INVALID,
+     (int mode, const uint8_t *key, size_t key_len, const uint8_t iv[16],
+      const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len),
+     (mode, key, key_len, iv, in, in_len, out, out_cap, out_len))
 
 WRAP(tacky_crypto_digest, TACKY_CRYPTO_E_INVALID,
      (int hash, const uint8_t *data, size_t len, uint8_t *out, size_t out_len),
