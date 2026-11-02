@@ -1,0 +1,31 @@
+# tacky-olm's fuzz target (fuzz.mk, `make fuzz-olm`; not part of the gate).
+#
+# A staticlib whose `tacky_fuzz_olm` takes libFuzzer's input; tools/fuzz/shim.c
+# names it as LLVMFuzzerTestOneInput and clang's -fsanitize=fuzzer links the
+# two, as tacky-omemo/fuzz does (its Cargo.toml says why there is no
+# cargo-fuzz). Its own workspace root, beside the crate's, so the crate's
+# builds never see it; its Cargo.lock is the crate's with this package added.
+[workspace]
+
+[package]
+name = "tacky-olm-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+tacky-olm = { path = ".." }
+
+# Optimised, with every check a debug build makes: an overflow is a
+# finding. A panic aborts, which libFuzzer reports as the crash it is (the
+# C ABI's catch_unwind catches nothing under panic=abort, so a panic inside
+# vodozemac is a crash here, not TACKY_OLM_E_INTERNAL).
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+panic = "abort"

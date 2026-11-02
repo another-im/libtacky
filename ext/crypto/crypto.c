@@ -49,6 +49,13 @@
  *       key is the caller's duty (GCM under a repeated IV gives the key's
  *       authentication away), so a caller draws a fresh one with `random`
  *       for each seal, or a fresh key.
+ *   tacky::crypto::aes_ctr KEY IV BYTES        -> BYTES
+ *       AES-CTR, AES-128 or AES-256 by KEY's length (16 or 32 bytes), the
+ *       16-byte IV the initial counter block (a big-endian 128-bit counter,
+ *       as Matrix's EncryptedFile and SP 800-38A have it), any length in and
+ *       the same length out: the one call encrypts and decrypts. No
+ *       integrity: the caller checks a hash or a MAC over the ciphertext,
+ *       and never counts twice through one key and IV.
  *   tacky::crypto::random N                     -> N random bytes (1 to 65536)
  *   tacky::crypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
  *       XEP-0158's SHA-256 hashcash (mod_register_pow): the first counter
@@ -428,6 +435,33 @@ AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     scratch_free(out, cap);
     return ok ? TCL_OK
               : fail(interp, TACKYCRYPTO_E_CRYPTO, encrypt ? "sealing failed" : "authentication failed");
+}
+
+/* ---- aes_ctr ---------------------------------------------------------------- */
+
+static int
+AesCtrCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *key, *iv, *in;
+    Tcl_Size keyLen, ivLen, inLen;
+    size_t outLen = 0;
+    unsigned char *out;
+    int ok;
+    (void) cd;
+
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "key iv bytes");
+    if ((key = atcl_bytes(interp, objv[1], &keyLen)) == NULL) return TCL_ERROR;
+    if ((iv = atcl_bytes(interp, objv[2], &ivLen)) == NULL) return TCL_ERROR;
+    if ((in = atcl_bytes(interp, objv[3], &inLen)) == NULL) return TCL_ERROR;
+    if (keyLen != 16 && keyLen != 32) return fail(interp, TACKYCRYPTO_E_ARG, "the key is 16 or 32 bytes");
+    if (ivLen != 16) return fail(interp, TACKYCRYPTO_E_ARG, "the iv is 16 bytes");
+    out = scratch((size_t) inLen);
+    ok = tacky_crypto_aes_encrypt(TACKY_CRYPTO_AES_CTR, key, (size_t) keyLen, iv, in, (size_t) inLen,
+                                  out, (size_t) inLen, &outLen) == 0
+         && outLen == (size_t) inLen;
+    if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, outLen));
+    scratch_free(out, (size_t) inLen);
+    return ok ? TCL_OK : fail(interp, TACKYCRYPTO_E_CRYPTO, "aes-ctr failed");
 }
 
 /* ---- random --------------------------------------------------------------- */
@@ -1493,6 +1527,7 @@ Tackycrypto_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::box_open", BoxOpenCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_seal", AeadCmd, (void *) 1, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::aead_open", AeadCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::aes_ctr", AesCtrCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::random", RandomCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::hashcash_solve", HashcashSolveCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::digest", DigestCmd, NULL, NULL);

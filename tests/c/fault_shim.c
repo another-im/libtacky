@@ -4,7 +4,8 @@
  *
  * The core extension calls the FFI through the one shared
  * libtacky_core.so beside it (deps.mk: tackycore.so's RUNPATH), tackyomemo calls the
- * ratchet's ABI it links in and exports, and the profile lock calls libc's
+ * ratchet's ABI it links in and exports, tackyolm likewise tacky-olm's, and
+ * the profile lock calls libc's
  * flock: dynamic calls, so a library preloaded ahead of all of them
  * (LD_PRELOAD) answers them first. This one passes every call through to the
  * real function (dlsym RTLD_NEXT) unless the environment variable
@@ -42,6 +43,7 @@
 #include "../../tacky-core/include/tacky_core.h"
 #include "../../tacky-core/include/tacky_ffi.h"
 #include "../../tacky-omemo/include/tacky_omemo.h"
+#include "../../tacky-olm/include/tacky_olm.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int
@@ -61,13 +63,13 @@ fault(const char *name, int *code)
 }
 
 /* The real function: libc's are next in the global scope, the FFI's are in
- * libtacky_core.so and the ratchet's in tackyomemo.so, which Tcl's `load`
- * brought in with RTLD_LOCAL (out of RTLD_NEXT's sight) and which are found
+ * libtacky_core.so, the ratchet's in tackyomemo.so and Olm's in tackyolm.so,
+ * which Tcl's `load` brought in with RTLD_LOCAL (out of RTLD_NEXT's sight) and which are found
  * by their sonames. */
 static void *
 real_fn(const char *name)
 {
-    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so"};
+    static const char *const libs[] = {"libtacky_core.so", "tackyomemo.so", "tackyolm.so"};
     void *f = dlsym(RTLD_NEXT, name);
     size_t i;
     for (i = 0; f == NULL && i < sizeof libs / sizeof libs[0]; i++) {
@@ -328,4 +330,59 @@ tacky_omemo_payload_seal(const uint8_t *plaintext, size_t len, uint8_t iv[12], u
     REAL(tacky_omemo_payload_seal);
     if (fault(__func__, &code)) return code;
     return real(plaintext, len, iv, key_material, out, out_cap, out_len);
+}
+
+int
+tacky_olm_account_new(tacky_olm_account_t **out)
+{
+    int code;
+    REAL(tacky_olm_account_new);
+    if (fault(__func__, &code)) return code;
+    return real(out);
+}
+
+int
+tacky_olm_account_ed25519(const tacky_olm_account_t *a, char out[43])
+{
+    int code;
+    REAL(tacky_olm_account_ed25519);
+    if (fault(__func__, &code)) return code;
+    return real(a, out);
+}
+
+int
+tacky_olm_group_session_key(const tacky_olm_group_t *g, uint8_t *out, size_t cap, size_t *len)
+{
+    int code;
+    REAL(tacky_olm_group_session_key);
+    if (fault(__func__, &code)) return code;
+    return real(g, out, cap, len);
+}
+
+int
+tacky_olm_session_encrypt(tacky_olm_session_t *s, const uint8_t *plain, size_t n, int *type,
+                          uint8_t *out, size_t cap, size_t *len)
+{
+    int code;
+    REAL(tacky_olm_session_encrypt);
+    if (fault(__func__, &code)) return code;
+    return real(s, plain, n, type, out, cap, len);
+}
+
+int
+tacky_olm_sas_bytes(const tacky_olm_sas_t *s, const uint8_t *info, size_t n, uint8_t out[6])
+{
+    int code;
+    REAL(tacky_olm_sas_bytes);
+    if (fault(__func__, &code)) return code;
+    return real(s, info, n, out);
+}
+
+int
+tacky_olm_keypair_new(tacky_olm_keypair_t **out)
+{
+    int code;
+    REAL(tacky_olm_keypair_new);
+    if (fault(__func__, &code)) return code;
+    return real(out);
 }

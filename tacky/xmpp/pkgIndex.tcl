@@ -32,3 +32,7 @@ package ifneeded tacky::xmpp::otr 0.1 [list source [file join $dir otr.tcl]]
 # and one chat's state machine over tacky::crypto's mtproto commands; no
 # XMPP in it, the state a dict its caller keeps.
 package ifneeded tacky::xmpp::mtproto 0.1 [list source [file join $dir mtproto.tcl]]
+# Matrix's end-to-end encryption, the device's side (matrix.tcl): canonical
+# JSON and signing, device and cross-signing keys, the Olm and Megolm payload
+# checks and the SAS verification, over tacky::olm; no XMPP in it.
+package ifneeded tacky::xmpp::matrix 0.1 [list source [file join $dir matrix.tcl]]

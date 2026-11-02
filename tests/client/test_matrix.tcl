@@ -1,0 +1,919 @@
+# tacky_matrix (tacky/xmpp/modules/matrix.tcl): Matrix end-to-end encryption
+# through a gateway speaking urn:tacky:matrix-e2e:0
+# (docs/protocol/matrix-e2e-0.md), on the fixture of matrix_fixture.tcl: two
+# clients on mock connections -- juliet's devices c (balcony) and e (tomb) --
+# a fake gateway at mx.example and a scripted Matrix user @bob:matrix.org
+# with two devices whose crypto is tacky::olm itself.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::matrixfixture
+package require tacky::olm
+package require tacky::xmpp::matrix
+
+set ::mxg::common [::mxg::makeEnv]
+
+# ---- registration and keys -------------------------------------------------------
+
+test matrix-registers-the-device-and-uploads-its-keys \
+    {at <Ready>: the gateway's disco, <device> with ten upper-case letters, the self-signed device keys, 50 one-time keys and a fallback key, then <resume/>} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set reg [lindex [::mxg::sent c device] 0]
+        set dev [xsearch $reg device -get @id]
+        set up [lindex [::mxg::sent c keys-upload] 0]
+        set dk [::mxg::M jparse [xsearch $up keys-upload device-keys -get body]]
+        set own [c matrix own_keys]
+        list [regexp {^[A-Z]{10}$} $dev] [xsearch $reg -get @to] \
+            [dict exists [::mxg::M check_device_keys $dk $::mxg::ME $dev] ed25519] \
+            [llength [dict get $::mxg::Otks "$::mxg::ME $dev"]] [dict exists $::mxg::Fallback "$::mxg::ME $dev"] \
+            [llength [::mxg::sent c resume]] [dict get $own mxid] [expr {[dict get $own device_id] eq $dev}] \
+            [expr {[dict get $own ed25519] eq [::mxg::M jval $dk keys ed25519:$dev]}]
+    } -result [list 1 mx.example 1 50 1 1 @juliet:capulet.lit 1 1]
+
+test matrix-keys-count-tops-up-the-one-time-keys \
+    {<keys-count count=10/> from the gateway: 40 more one-time keys uploaded; a used fallback key replaced} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set dev [::mxg::devOf c]
+        dict set ::mxg::Otks "$::mxg::ME $dev" [lrange [dict get $::mxg::Otks "$::mxg::ME $dev"] 0 9]
+        set fb [lindex [dict get $::mxg::Fallback "$::mxg::ME $dev"] 0]
+        set before [llength [::mxg::sent c keys-upload]]
+        ::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -algorithm signed_curve25519 -count 10 -fallback_used 1]
+        ::mxg::pump
+        set up [lindex [::mxg::sent c keys-upload] end]
+        list [expr {[llength [::mxg::sent c keys-upload]] - $before}] \
+            [llength [::mxg::M jkeys [::mxg::M jparse [xsearch $up keys-upload one-time-keys -get body]]]] \
+            [llength [dict get $::mxg::Otks "$::mxg::ME $dev"]] \
+            [expr {[lindex [dict get $::mxg::Fallback "$::mxg::ME $dev"] 0] ne $fb}]
+    } -result {1 40 50 1}
+
+# ---- a DM ------------------------------------------------------------------------------
+
+test matrix-first-send-in-a-new-dm-creates-it-encrypted-and-shares-the-key \
+    {message send to bob with no room yet: <encryption/> creates the DM, keys of both users asked, one-time keys claimed, the room key Olm-encrypted to bob's two devices and our other device in one <to-device/>, then the Megolm <event/>; bob reads it; <sent/> confirms the row} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set ts [c message send -chat $::mxg::BOBJID -body "hello bob"]
+        ::mxg::pump
+        set td [lindex [::mxg::sent c to-device] 0]
+        set rcpts {}
+        xsearch $td to-device user -script u {
+            foreach d [xsearch $u device -gather @id] { lappend rcpts "[xsearch $u -get @id]/$d" }
+        }
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [llength [::mxg::sent c encryption]] [xsearch $td to-device -get @type] [llength $rcpts] \
+            [lsort [lmap r $rcpts { lindex [split $r /] 0 }]] \
+            [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }] \
+            [lmap g [::mxg::peer::read BOBLAPTOPB] { ::mxg::M jval [lindex $g 1] body }] \
+            [dict get $row body] [dict get $row encryption] [dict get $row server_status] \
+            [dict get [c matrix entryOf $::mxg::BOBJID] encrypted]
+    } -result {1 m.room.encrypted 3 {@bob:matrix.org @bob:matrix.org @juliet:capulet.lit} {{hello bob}} {{hello bob}} {hello bob} matrix {} 1}
+
+test matrix-our-other-device-reads-the-carbon-with-the-shared-key \
+    {e, given the room key with bob's devices, reads c's send through its carbon as our own row} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "from the balcony"
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        list [dict get $row body] [dict get $row encryption] [expr {[dict get $row own_id] ne ""}] \
+            [dict get $row unreadable] [dict get $row from_jid]
+    } -result {{from the balcony} matrix 1 {} juliet@capulet.lit}
+
+test matrix-a-message-from-the-peer-is-decrypted-on-both-devices \
+    {bob shares his session to both of our devices and writes: each stores the text, encryption matrix, sender_fp his device's Ed25519 key, origin_id the event id} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "hi juliet"]
+        ::mxg::pump
+        set ed [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+        set out {}
+        foreach cl {c e} {
+            set row [lindex [::mxg::rows $cl $::mxg::BOBJID] 0]
+            lappend out [dict get $row body] [dict get $row encryption] [expr {[dict get $row sender_fp] eq $ed}] \
+                [expr {[dict get $row origin_id] eq $ev}] [dict get $row unreadable]
+        }
+        return $out
+    } -result {{hi juliet} matrix 1 1 {} {hi juliet} matrix 1 1 {}}
+
+test matrix-olm-checks-refuse-a-forged-room-key \
+    {a room key whose Olm plaintext names another recipient, another recipient key, another sender or another sending key is dropped: the message stays a placeholder} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set out {}
+        foreach tamper [list [list recipient @eve:capulet.lit] [list recipient_keys [string repeat A 43]] \
+                [list sender @eve:matrix.org] [list keys [string repeat B 43]]] {
+            set g [::tacky::olm group new]
+            ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.room_key [::mxg::M room_key $room \
+                [::tacky::olm group id $g] [::tacky::olm group session_key $g]] $tamper
+            set ev [::mxg::peer::sayContent BOBPHONEAA $room m.room.message \
+                [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr secret]] $g]
+            ::mxg::pump
+            set row [c message messagestore rowByTarget $::mxg::BOBJID $ev]
+            lappend out [dict get $row unreadable]
+        }
+        lappend out [lsort -unique [::mxg::bodies c $::mxg::BOBJID]]
+    } -result {matrix_key matrix_key matrix_key matrix_key {{Waiting for the key to this message.}}}
+
+test matrix-megolm-room-check-refuses-another-rooms-plaintext \
+    {a Megolm plaintext naming another room is refused (<DecryptFailed> check) and stores nothing} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        ::mxg::peer::sayContent BOBPHONEAA $room m.room.message \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr moved]] $g "!other:matrix.org"
+        ::mxg::pump
+        list [llength [::mxg::rows c $::mxg::BOBJID]] [dict get [::mxg::last matrix <DecryptFailed>] -reason]
+    } -result {0 check}
+
+test matrix-a-placeholder-is-decrypted-in-place-when-its-key-comes \
+    {a message whose room key has not come is a placeholder row (unreadable matrix_key, the event kept); the key's arrival decrypts it in place (<Edited> with the text) and no row is added or removed} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        set ev [::mxg::peer::sayContent BOBPHONEAA $room m.room.message \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "late key"]] $g]
+        ::mxg::pump
+        set before [::mxg::rows c $::mxg::BOBJID]
+        set out [list [llength $before] [dict get [lindex $before 0] unreadable] \
+            [dict get [::mxg::last matrix <DecryptFailed>] -reason]]
+        set ::_emitted {}
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        set after [::mxg::rows c $::mxg::BOBJID]
+        set ed [::mxg::last message <Edited>]
+        lappend out [llength $after] [dict get [lindex $after 0] body] [dict get [lindex $after 0] unreadable] \
+            [expr {[dict get [lindex $after 0] timestamp] == [dict get [lindex $before 0] timestamp]}] \
+            [dict exists [dict get $ed -message] unreadable] [dict get [dict get $ed -message] content body]
+    } -result {1 matrix_key no_key 1 {late key} {} 1 0 {late key}}
+
+# ---- own devices: key requests -------------------------------------------------------
+
+test matrix-a-missing-key-is-asked-of-our-own-verified-device \
+    {bob shares with c only: e stores a placeholder; with each trusting the other, request_keys sends m.room_key_request to c, c answers m.forwarded_room_key, e decrypts in place} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set cdev [::mxg::devOf c]
+        set edev [::mxg::devOf e]
+        ::mxg::peer::outbound BOBPHONEAA $room 1 [list $cdev]
+        ::mxg::pump
+        set ev [::mxg::peer::say BOBPHONEAA $room "for c only" {} 0]
+        ::mxg::pump
+        set out [list [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] unreadable] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] body]]
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix request_keys -jid $::mxg::BOBJID
+        ::mxg::pump
+        set types [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice"} continue; lindex $x 3 }]
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        lappend out [expr {"m.room_key_request" in $types}] [dict get $row body] [dict get $row unreadable]
+    } -result {matrix_key {for c only} 1 {for c only} {}}
+
+test matrix-a-key-request-from-an-unverified-own-device-is-withheld \
+    {c does not trust e: e's request gets m.room_key.withheld m.unauthorised and e's placeholder says why} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set cdev [::mxg::devOf c]
+        ::mxg::peer::outbound BOBPHONEAA $room 1 [list $cdev]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "still for c" {} 0
+        ::mxg::pump
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix request_keys -jid $::mxg::BOBJID
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        list [dict get $row unreadable] [string match "*may not have the key*" [dict get $row body]] \
+            [dict get [::mxg::last matrix <DecryptFailed>] -reason]
+    } -result {matrix_key 1 withheld}
+
+test matrix-a-forwarded-key-is-refused-from-another-user \
+    {an m.forwarded_room_key from bob (not our own verified device) is dropped: the placeholder stays} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        set key0 [dict get $::mxg::peer::Out "BOBPHONEAA $room" key0]
+        ::mxg::peer::say BOBPHONEAA $room "forwarded?" {} 0
+        set h [::tacky::olm inbound new $key0]
+        set exp [::tacky::olm inbound export $h 0]
+        ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.forwarded_room_key [::mxg::M forwarded_room_key \
+            $room [::tacky::olm group id $g] $exp [string repeat A 43] [string repeat B 43]]
+        ::mxg::pump
+        dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] unreadable
+    } -result matrix_key
+
+# ---- rotation ---------------------------------------------------------------------------
+
+test matrix-the-outbound-session-rotates-at-its-count-and-when-a-member-leaves \
+    {101 sends: the 101st under a new session; a member's leave makes the next send rotate again} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        for {set i 1} {$i <= 101} {incr i} {
+            c message send -chat $::mxg::BOBJID -body "m$i"
+            ::mxg::pump
+        }
+        set sids [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "message"} continue
+            ::mxg::M jval [lindex $x 5] session_id
+        }]
+        set out [list [llength $sids] [llength [lsort -unique [lrange $sids 0 99]]] \
+            [expr {[lindex $sids 100] ne [lindex $sids 99]}]]
+        dict set ::mxg::Rooms $room members [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
+        ::mxg::fromBob $room m.room.member [::mxg::M jobj membership [::mxg::M jstr join] \
+            state_key [::mxg::M jstr @carol:matrix.org]] "" {}
+        ::mxg::fromBob $room m.room.member [::mxg::M jobj membership [::mxg::M jstr leave] \
+            state_key [::mxg::M jstr @carol:matrix.org]] "" {}
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body after
+        ::mxg::pump
+        set last [lindex [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; ::mxg::M jval [lindex $x 5] session_id }] end]
+        lappend out [expr {$last ne [lindex $sids 100]}] \
+            [lmap g [lrange [::mxg::peer::read BOBLAPTOPB] end-1 end] { ::mxg::M jval [lindex $g 1] body }]
+    } -result {101 1 1 1 {m101 after}}
+
+# ---- redactions, retractions, edits ------------------------------------------------------
+
+test matrix-a-redaction-retracts-the-row-and-keeps-its-history \
+    {bob redacts his message: the row is retracted (<Retracted>), its text kept as a revision, no row deleted} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "regret this"]
+        ::mxg::pump
+        set n [llength [::mxg::rows c $::mxg::BOBJID]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts $ev]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set revs [c message revisions -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]]
+        list $n [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $row retracted] \
+            [expr {"regret this" in [lmap r $revs { dict get $r body }]}] \
+            [expr {[::mxg::last message <Retracted>] ne ""}]
+    } -result {1 1 1 1 1}
+
+test matrix-our-retraction-sends-a-redaction \
+    {message retract of our own sent message: <redact event=$id/> to the chat, then the row retracted here with its history} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "take it back"]
+        ::mxg::pump
+        set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] 0 4]
+        c message retract -chat $::mxg::BOBJID -timestamp $ts
+        ::mxg::pump
+        set red [lindex [lsearch -inline -index 0 -all $::mxg::Events redact] 0]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [lindex $red 1] [expr {[lindex $red 2] eq $evid}] [dict get $row retracted] \
+            [llength [c message revisions -chat $::mxg::BOBJID -timestamp $ts]]
+    } -result {bob%matrix.org@mx.example 1 1 2}
+
+test matrix-an-edit-by-event-id-is-applied \
+    {bob's m.replace naming his message's event id corrects the row (edited, the old text a revision); one naming our message is refused} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "typo"]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "* typo fixed" [list {m.new_content} \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "typo fixed"]] \
+            {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $ev]]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $row body] [expr {[dict get $row edited_ts] != 0}] \
+            [lmap r [c message revisions -chat $::mxg::BOBJID -timestamp [dict get $row timestamp]] { dict get $r body }]
+    } -result {1 {typo fixed} 1 {typo {typo fixed}}}
+
+test matrix-our-edit-goes-as-an-m-replace \
+    {message edit of our message: an m.replace with m.new_content naming its event id, read by bob; the row corrected here} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "frist"]
+        ::mxg::pump
+        set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] 0 4]
+        c message edit -chat $::mxg::BOBJID -timestamp $ts -body "first"
+        ::mxg::pump
+        set g [lindex [::mxg::peer::read BOBPHONEAA] end 1]
+        list [::mxg::M jval $g m.new_content body] [::mxg::M jval $g m.relates_to rel_type] \
+            [expr {[::mxg::M jval $g m.relates_to event_id] eq $evid}] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] body]
+    } -result {first m.replace 1 first}
+
+test matrix-a-withheld-key-says-why-on-the-placeholder \
+    {m.room_key.withheld m.blacklisted for the session of a placeholder: its body says so, <DecryptFailed> withheld} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::say BOBPHONEAA $room "you are blocked" {} 0
+        ::mxg::pump
+        ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld $::mxg::BOB [::mxg::M withheld $room \
+            [::tacky::olm group id $g] [dict get [::mxg::peer::id BOBPHONEAA] curve25519] m.blacklisted]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [dict get $row unreadable] [dict get $row body] [dict get [::mxg::last matrix <DecryptFailed>] -reason]
+    } -result {matrix_key {The key to this message was withheld: the sender's device has blocked this device.} withheld}
+
+test matrix-a-blocked-device-is-withheld-the-room-key \
+    {trust blocked on bob's laptop: the next send's room key goes to his phone only, the laptop gets withheld m.blacklisted} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "first"
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::BOB -device BOBLAPTOPB -trust blocked
+        c message send -chat $::mxg::BOBJID -body "second"
+        ::mxg::pump
+        set wh [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice" || [lindex $x 3] ne "m.room_key.withheld"} continue
+            list [lindex $x 2] [::mxg::M jval [lindex $x 4] code] }]
+        list [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }] \
+            [lmap g [::mxg::peer::read BOBLAPTOPB] { ::mxg::M jval [lindex $g 1] body }] $wh
+    } -result {{first second} first {{BOBLAPTOPB m.blacklisted}}}
+
+# ---- SAS --------------------------------------------------------------------------------
+
+# Bob's side of a to-device verification, his engine fed what c sends and
+# its answers sent back, until both rest.
+proc ::mxg::sasBob {} {
+    set moved 1
+    while {$moved} {
+        set moved 0
+        ::mxg::pump
+        set keep {}
+        foreach g $::mxg::peer::Got {
+            lassign $g dev type content
+            if {![string match m.key.verification.* $type]} { lappend keep $g; continue }
+            set moved 1
+            set txn [::mxg::M jval $content transaction_id]
+            if {$type eq "m.key.verification.request"} {
+                set ::mxg::B [::mxg::M sas new responder to_device $txn \
+                    [dict create user $::mxg::BOB device $dev] \
+                    [dict create user $::mxg::ME device [::mxg::M jval $content from_device]] [clock milliseconds]]
+                set r [::mxg::M sas ready $::mxg::B]
+            } else {
+                set r [::mxg::M sas receive $::mxg::B $type $content [clock milliseconds]]
+            }
+            set ::mxg::B [dict get $r state]
+            foreach o [dict get $r out] {
+                lassign $o t c
+                ::mxg::toDevice [::mxg::devOf c] $t $::mxg::BOB $c
+            }
+        }
+        set ::mxg::peer::Got $keep
+    }
+}
+
+proc ::mxg::bobKeys {} {
+    dict create ed25519:BOBPHONEAA [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+}
+proc ::mxg::cKeys {} {
+    set dev [::mxg::devOf c]
+    dict create ed25519:$dev [dict get [c matrix own_keys] ed25519]
+}
+
+test matrix-sas-to-device-verifies-the-peers-device \
+    {verify_user -device: request, ready, start, accept, keys; the same seven emoji (as SasEmoji) on both sides; sas_match and bob's MAC: done, his device verified} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set s [c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA]
+        set txn [dict get $s txn]
+        ::mxg::sasBob
+        set ev [::mxg::last matrix <Sas>]
+        set ours [lmap e [dict get $ev -emoji] { dict get $e emoji }]
+        set theirs [lmap i [dict get $::mxg::B emoji] { lindex $::tacky_calls::SAS_EMOJI $i 0 }]
+        set out [list [dict get $s stage] [dict get $ev -stage] [expr {$ours eq $theirs}] [llength $ours] \
+            [dict exists [lindex [dict get $ev -emoji] 0] name] [llength [dict get $ev -decimal]]]
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        foreach o [dict get $r out] { ::mxg::toDevice [::mxg::devOf c] {*}[lrange $o 0 0] $::mxg::BOB [lindex $o 1] }
+        ::mxg::sasBob
+        set d [lsearch -inline -index 1 [lmap x [c matrix devices -mxid $::mxg::BOB] { list x [dict get $x device_id] [dict get $x trust] }] BOBPHONEAA]
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [dict get $::mxg::B stage] [lindex $d 2] \
+            [dict get $::mxg::B verified]
+    } -match glob -result {requested keys 1 7 1 3 done done verified ed25519:*}
+
+test matrix-sas-an-incoming-request-is-accepted-and-a-mismatch-cancels \
+    {bob's request reaches c as <Sas stage requested>; sas_accept answers ready; at the emoji sas_mismatch cancels with m.mismatched_sas, which bob hears} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set dev [::mxg::devOf c]
+        set ::mxg::B [::mxg::M sas new requester to_device T42 [dict create user $::mxg::BOB device BOBPHONEAA] \
+            [dict create user $::mxg::ME device $dev] [clock milliseconds]]
+        set r [::mxg::M sas request $::mxg::B]
+        set ::mxg::B [dict get $r state]
+        ::mxg::toDevice $dev m.key.verification.request $::mxg::BOB [lindex [dict get $r out] 0 1]
+        ::mxg::pump
+        set ev [::mxg::last matrix <Sas>]
+        set out [list [dict get $ev -stage] [dict get $ev -txn] [dict get $ev -mxid] [dict get $ev -device]]
+        c matrix sas_accept -txn T42
+        ::mxg::sasBob
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage]
+        c matrix sas_mismatch -txn T42
+        ::mxg::sasBob
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [dict get [::mxg::last matrix <Sas>] -reason] \
+            [dict get $::mxg::B stage] [dict get $::mxg::B code]
+    } -result {requested T42 @bob:matrix.org BOBPHONEAA keys cancelled m.mismatched_sas cancelled m.mismatched_sas}
+
+# ---- cross-signing -------------------------------------------------------------------------
+
+test matrix-cross-signing-is-made-once-and-signs-every-own-device \
+    {the first device finds no master key: it makes the three keys, uploads master and self-signing, and its device keys come back cross-signed; the second waits, and takes the seeds from the sealed list: its keys are signed too and it is verified on the first} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set out [list [dict exists $::mxg::Xsign $::mxg::ME] [dict get [c matrix own_keys] cross_signing_ready]]
+        set mpub [dict get [c matrix own_keys] master_key]
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        lappend out [dict get [e matrix own_keys] master_key] [llength [::mxg::sent e signing-keys]]
+        lassign [c matrix SecretsItem] ts xml
+        e matrix ApplySecrets $ts $xml ""
+        ::mxg::pump
+        set edev [::mxg::devOf e]
+        set dk [dict get $::mxg::Devices $::mxg::ME $edev]
+        set spub [::mxg::M check_csk [dict get $::mxg::Xsign $::mxg::ME self] $::mxg::ME self_signing]
+        lappend out [expr {[dict get [e matrix own_keys] master_key] eq $mpub}] \
+            [::mxg::M verify_json $dk $::mxg::ME ed25519:$spub $spub] [dict get [e matrix own_keys] cross_signing_ready]
+        c matrix QueryOwn
+        ::mxg::pump
+        set d [lindex [lmap x [c matrix devices -mxid $::mxg::ME] { if {[dict get $x device_id] ne $edev} continue; set x }] 0]
+        lappend out [dict get $d signed_by_ssk] [dict get $d trust]
+    } -result {1 1 {} 0 1 1 1 1 verified}
+
+# ---- the store, the switch -----------------------------------------------------------------
+
+test matrix-the-store-keeps-the-device-and-its-sessions \
+    {e destroyed and made again over its store: the same device id and keys, and bob's next message under the same session reads} \
+    {*}$::mxg::common -body {
+        ::mxg::up e
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "before"
+        ::mxg::pump
+        set k1 [e matrix own_keys]
+        # A new module over the same store, as a restart builds it.
+        e matrix destroy
+        tacky_matrix e.matrix2 -client e
+        lappend ::mxg::Deaf e
+        ::mxg::peer::say BOBPHONEAA $room "after"
+        set node [e.matrix2 Open $::mxg::LastStanza live]
+        set k2 [e.matrix2 own_keys]
+        list [expr {[dict get $k1 device_id] eq [dict get $k2 device_id]}] \
+            [expr {[dict get $k1 ed25519] eq [dict get $k2 ed25519]}] [::mxg::bodies e $::mxg::BOBJID] \
+            [xsearch $node body -get body] [dict get $node sender_fp] \
+            [expr {[dict get $node sender_fp] eq [dict get [::mxg::peer::id BOBPHONEAA] ed25519]}]
+    } -match glob -result {1 1 before after * 1}
+
+test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
+    {matrix_e2e_enabled 0: the feature leaves our caps, nothing is registered, a gateway iq is answered service-unavailable, a send goes as the ordinary path} \
+    {*}$::mxg::common -body {
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
+        c matrix OnSetting matrix_e2e_enabled 0
+        ::mxg::up c
+        set id [::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -count 1]]
+        ::mxg::pump
+        list [expr {$::mxg::NS in [set [lindex [c.caps info vars features] 0]]}] \
+            [llength [::mxg::sent c device]] [xsearch $::mxg::Answers($id) error service-unavailable -get tag] \
+            [c matrix Routes $::mxg::BOBJID] [c matrix entryOf $::mxg::BOBJID]
+    } -result {0 0 service-unavailable 0 {}}
+
+# ---- the chat list, a backup, the wire ---------------------------------------------------
+
+test matrix-chat-entry-backup-and-state \
+    {ChatEntry.matrix says encrypted and the trust in a word; a backup carries the device and user rows but no Olm account, session or seed; matrix state lists the members and their devices} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hello"
+        ::mxg::pump
+        set entry ""
+        foreach e [c chatlist get] { if {[dict get $e jid] eq $::mxg::BOBJID} { set entry $e } }
+        set xml [::tacky_backup::WriteUser [c store] [dict create jid juliet@capulet.lit enabled 1 password ""] 0]
+        set keys {}
+        foreach el [regexp -all -inline {<module-state[^>]*>} $xml] {
+            if {![regexp {module=.matrix.} $el] || ![regexp {key=.([^'"]*)} $el -> k]} continue
+            lappend keys [lindex [split $k /] 0]
+        }
+        set st [c matrix state -jid $::mxg::BOBJID]
+        set bob [lsearch -inline -index 1 [lmap m [dict get $st members] { list x [dict get $m mxid] [llength [dict get $m devices]] }] $::mxg::BOB]
+        list [dict get $entry matrix] [lsort -unique $keys] [string match *hello* $xml] \
+            [dict get $st encrypted] [dict get $st direct] [lindex $bob 2] [regexp {^![^:]+:} [dict get $st room_id]]
+    } -result {{encrypted 1 trust unverified} {device user} 1 1 1 2 1}
+
+test matrix-wire-methods-answer \
+    {own_keys, devices, members, pull and the refusals of an unknown chat or verification} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "x"
+        ::mxg::pump
+        set ::_emitted {}
+        c matrix pull -event State -jid $::mxg::BOBJID
+        list [llength [c matrix devices -mxid $::mxg::BOB]] [llength [c matrix members -jid $::mxg::BOBJID]] \
+            [dict get [::mxg::last matrix <State>] -encrypted] \
+            [::mxg::code {c matrix state -jid romeo@montague.lit}] [::mxg::code {c matrix sas_match -txn nope}] \
+            [::mxg::code {c matrix pull -event Nope}]
+    } -result {2 2 1 {MATRIX NO_CHAT} {MATRIX NO_SAS} {MATRIX ARG}}
+
+# Bob's side of an in-room verification in the DM: what c sends in the room
+# (Megolm, read by his phone) into his engine, his answers as his own room
+# events.
+proc ::mxg::sasBobRoom {room} {
+    upvar #0 ::mxg::SeenReads seen
+    if {![info exists seen]} { set seen 0 }
+    set moved 1
+    while {$moved} {
+        set moved 0
+        ::mxg::pump
+        set reads [::mxg::peer::read BOBPHONEAA]
+        foreach g [lrange $reads $seen end] {
+            incr seen
+            lassign $g type content evid
+            set msgtype [::mxg::M jval $content msgtype]
+            if {$type eq "m.room.message" && $msgtype eq "m.key.verification.request"} {
+                set ::mxg::B [::mxg::M sas new responder room $evid \
+                    [dict create user $::mxg::BOB device BOBPHONEAA] \
+                    [dict create user $::mxg::ME device [::mxg::M jval $content from_device]] [clock milliseconds]]
+                set r [::mxg::M sas ready $::mxg::B]
+            } elseif {[string match m.key.verification.* $type]} {
+                set r [::mxg::M sas receive $::mxg::B $type $content [clock milliseconds]]
+            } else {
+                continue
+            }
+            set moved 1
+            set ::mxg::B [dict get $r state]
+            foreach o [dict get $r out] {
+                lassign $o t c
+                ::mxg::peer::sayContent BOBPHONEAA $room $t $c [::mxg::peer::outbound BOBPHONEAA $room]
+            }
+        }
+    }
+}
+
+test matrix-sas-in-the-dm-verifies-the-user \
+    {verify_user without -device: the request is an m.room.message in the DM (Megolm), every step relates to its event id; at the emoji both agree, and the MACs make bob's device verified} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        set room [lindex [dict keys $::mxg::Rooms] 0]
+        set s [c matrix verify_user -mxid $::mxg::BOB]
+        set txn [dict get $s txn]
+        set ::mxg::SeenReads 0
+        ::mxg::sasBobRoom $room
+        set ev [::mxg::last matrix <Sas>]
+        set ours [lmap e [dict get $ev -emoji] { dict get $e emoji }]
+        set theirs [lmap i [dict get $::mxg::B emoji] { lindex $::tacky_calls::SAS_EMOJI $i 0 }]
+        set out [list [dict get $ev -stage] [dict get $ev -device] [expr {$ours eq $theirs && [llength $ours] == 7}]]
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        foreach o [dict get $r out] {
+            ::mxg::peer::sayContent BOBPHONEAA $room {*}$o [::mxg::peer::outbound BOBPHONEAA $room]
+        }
+        ::mxg::sasBobRoom $room
+        set d [lindex [lmap x [c matrix devices -mxid $::mxg::BOB] { if {[dict get $x device_id] ne "BOBPHONEAA"} continue; set x }] 0]
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [dict get $d trust] \
+            [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {keys BOBPHONEAA 1 done verified 1}
+
+test matrix-a-room-event-is-opened-for-the-room-path \
+    {decryptRoom (muc.tcl's hook) opens a room's Megolm groupchat event to its plaintext, keeping the room's occupant from; a plain groupchat stanza passes unchanged} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set rjid !abc%matrix.org@mx.example
+        set room [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "to the room"]]]]]
+        set me [::mxg::peer::id BOBPHONEAA]
+        set ev [::mxg::M megolm_event [dict get $me curve25519] BOBPHONEAA [::tacky::olm group id $g] $ct]
+        set st [j message -type groupchat -from $rjid/bob:matrix.org -to [::mxg::full c] -id g1 {
+            j body -body "Encrypted message (Matrix)"
+            j event -ns $::mxg::NS -type m.room.encrypted -id {$r9} -room $room -sender $::mxg::BOB \
+                -body [::mxg::M jtext $ev]
+        }]
+        set n [c matrix decryptRoom $rjid $st]
+        set plain [j message -type groupchat -from $rjid/bob:matrix.org -to [::mxg::full c] { j body -body hi }]
+        list [xsearch $n body -get body] [xsearch $n -get @from] [xsearch $n origin-id -get @id] \
+            [dict get $n matrix_decrypted] [expr {[c matrix decryptRoom $rjid $plain] eq $plain}]
+    } -result {{to the room} !abc%matrix.org@mx.example/bob:matrix.org {$r9} 1 1}
+
+test matrix-an-encrypted-event-marks-its-room-encrypted \
+    {a room first heard of through an m.room.encrypted event (an archived one with no key here) is encrypted: the next send is Megolm, never in clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        ::mxg::peer::say BOBPHONEAA $room "unread" {} 0
+        ::mxg::pump
+        set out [list [c matrix Routes $::mxg::BOBJID] [dict get [c matrix entryOf $::mxg::BOBJID] encrypted]]
+        c message send -chat $::mxg::BOBJID -body "secret"
+        ::mxg::pump
+        lappend out [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 3] \
+            [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] encryption]
+    } -result {1 1 m.room.encrypted matrix}
+
+test matrix-a-device-list-change-reaches-the-new-device \
+    {bob adds a device: <devices-changed/> makes the device ask his keys again, the outbound session rotates, and the new device gets the next room key} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "before"
+        ::mxg::pump
+        set acc3 [::tacky::olm account new]
+        ::tacky::olm account generate_one_time_keys $acc3 2
+        set ::mxg::peer::Acc(BOBTABLETC) $acc3
+        dict set ::mxg::Devices $::mxg::BOB BOBTABLETC [::mxg::M device_keys $acc3 $::mxg::BOB BOBTABLETC]
+        set otks [::mxg::M one_time_keys_json $acc3 $::mxg::BOB BOBTABLETC]
+        foreach k [::mxg::M jkeys $otks] { dict lappend ::mxg::Otks "$::mxg::BOB BOBTABLETC" [list $k [::mxg::M jget $otks $k]] }
+        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq 1 { j user -id $::mxg::BOB -stream_id 2 }]
+        ::mxg::pump
+        set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
+        c message send -chat $::mxg::BOBJID -body "after"
+        ::mxg::pump
+        set keys [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "todevice" || [lindex $x 3] ne "m.room.encrypted"} continue
+            lindex $x 2
+        }]
+        set sids [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; ::mxg::M jval [lindex $x 5] session_id }]
+        lappend out [expr {"BOBTABLETC" in $keys}] [expr {[lindex $sids 0] ne [lindex $sids 1]}] \
+            [llength [::mxg::sent c keys-query]]
+    } -match glob -result {3 1 1 *}
+
+test matrix-a-thousand-events-with-rotations-and-late-keys \
+    {the timeline gate: bob sends 1,000 Megolm events to both devices, his session rotating every 100 and every fifth session's key held back until its ten events came; all 1,000 rows on each device end decrypted, in order, none lost or doubled} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set texts {}
+        for {set s 0} {$s < 10} {incr s} {
+            ::mxg::peer::rotate BOBPHONEAA $room
+            set late [expr {$s % 5 == 4}]
+            ::mxg::peer::outbound BOBPHONEAA $room [expr {!$late}]
+            for {set i 0} {$i < 100} {incr i} {
+                set t "m[expr {$s * 100 + $i}]"
+                lappend texts $t
+                ::mxg::peer::say BOBPHONEAA $room $t {} 0
+                if {$i % 25 == 24} { ::mxg::pump }
+            }
+            if {$late} { ::mxg::peer::outbound BOBPHONEAA $room 1 }
+            ::mxg::pump
+        }
+        set out {}
+        foreach cl {c e} {
+            set bodies [::mxg::bodies $cl $::mxg::BOBJID]
+            lappend out [llength $bodies] [expr {$bodies eq $texts}] \
+                [llength [lsearch -all [::mxg::field $cl $::mxg::BOBJID unreadable] matrix_key]]
+        }
+        return $out
+    } -result {1000 1 0 1000 1 0}
+
+test matrix-what-an-encrypted-matrix-chat-cannot-carry-is-refused \
+    {a location into an encrypted Matrix chat is refused {MATRIX REFUSED <what>}, nothing sent in clear; a file and (since 1.2.0) a reaction are carried} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "x"]
+        ::mxg::pump
+        set n [llength [lsearch -all -index 0 $::mxg::Events message]]
+        list [::mxg::code {c message send -chat $::mxg::BOBJID -body here -location {lat 1 lon 2 accuracy {} text {}}}] \
+            [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
+            [string is entier -strict [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.txt hello]]]
+    } -result {{MATRIX REFUSED location} 1 1}
+
+# ---- reactions (since 1.2.0) --------------------------------------------------------
+
+test matrix-our-reaction-is-an-annotation-and-goes-back-by-redaction \
+    {a reaction in the encrypted DM is an m.reaction inside Megolm (m.annotation of the message's event, the emoji its key) that bob reads, ours at once on the row and on our other device through the carbon; taking it back redacts that reaction event, and a second emoji is a second event} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set ts [c message send -chat $::mxg::BOBJID -body "react to me"]
+        ::mxg::pump
+        set target [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        ::mxg::pump
+        set r [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set rel [::mxg::M jget [lindex $r 1] m.relates_to]
+        set mine [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set theirs [e message messagestore reactionsForMessage $::mxg::BOBJID [dict get $erow timestamp]]
+        set out [list [lindex $r 0] [::mxg::M jval $rel rel_type] [expr {[::mxg::M jval $rel event_id] eq $target}] \
+            [::mxg::M jval $rel key] [dict keys $mine] [dict get $mine 👍 mine] [dict keys $theirs] [dict get $theirs 👍 mine]]
+        set reactEv [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji ❤
+        ::mxg::pump
+        lappend out [::mxg::M jval [lindex [::mxg::peer::read BOBPHONEAA] end 1] m.relates_to key]
+        c message react -chat $::mxg::BOBJID -timestamp $ts -emoji 👍
+        ::mxg::pump
+        lappend out [expr {[list redact $::mxg::BOBJID $reactEv] in $::mxg::Events}] \
+            [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [llength [lsearch -all -index 0 $::mxg::Events redact]]
+    } -result {m.reaction m.annotation 1 👍 👍 1 👍 1 ❤ 1 ❤ 1}
+
+test matrix-a-reaction-from-bob-shows-and-goes-when-he-redacts-it \
+    {bob's m.reaction inside Megolm is his reaction on the row (one set of every emoji he gave it), and his redaction of one reaction event takes that emoji alone back; the message itself is untouched} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "hello"]
+        ::mxg::pump
+        set ts [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        proc ann {key} [string map [list @EV@ $ev] {
+            ::mxg::M jobj m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.annotation] \
+                event_id [::mxg::M jstr {@EV@}] key [::mxg::M jstr $key]]
+        }]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [ann 👍] $g
+        ::mxg::pump
+        set thumbsEv $::mxg::EvSeq
+        ::mxg::peer::sayContent BOBPHONEAA $room m.reaction [ann 🎉] $g
+        ::mxg::pump
+        set agg [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]
+        set out [list [dict keys $agg] [dict get $agg 👍 mine] [llength [::mxg::rows c $::mxg::BOBJID]]]
+        ::mxg::fromBob $room m.room.redaction [::mxg::M jobj] "" [list attrs [list -redacts "\$b$thumbsEv"]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        lappend out [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
+            [dict get $row retracted] [llength [::mxg::rows c $::mxg::BOBJID]] \
+            [expr {[::mxg::last message <Reactions>] ne ""}]
+    } -result {{👍 🎉} 0 1 🎉 0 1 1}
+
+# ---- files (phase 2) ------------------------------------------------------------
+
+test matrix-a-file-is-encrypted-uploaded-and-sent-as-an-encrypted-file \
+    {send_file in the encrypted DM: the ciphertext (not the bytes) PUT on the account's store, <media-id/> asked for its url, an m.file with the EncryptedFile inside Megolm that bob decrypts to the same bytes; the row's attachment names the mxc with its key; our other device reads the carbon's share and fetches it back through <media-fetch/>} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        set path [::mxg::mkfile letter.txt $bytes]
+        set ts [c message send_file -chat $::mxg::BOBJID -path $path -mime text/plain]
+        ::mxg::pump
+        set asked [lsearch -all -inline -index 0 $::mxg::Events media-id]
+        set putUrl [lindex [lindex $asked 0] 2]
+        set out [list [llength $asked] [expr {$::mxg::Blobs($putUrl) ne $bytes}] \
+            [expr {[string length $::mxg::Blobs($putUrl)] == [string length $bytes]}]]
+        set got [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set c [lindex $got 1]
+        set fileObj [::mxg::M jget $c file]
+        lappend out [::mxg::M jval $c msgtype] [::mxg::M jval $c body] [::mxg::M jval $c info mimetype] \
+            [::mxg::M jval $c info size] [::mxg::M jval $fileObj url] \
+            [expr {[::mxg::M decrypt_file $fileObj $::mxg::Blobs($putUrl)] eq $bytes}]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set att [lindex [dict get $row attachments] 0]
+        lappend out [regexp {^mxc://capulet.lit/m[0-9]+#[0-9a-f]{160}$} [dict get $att url]] \
+            [dict get $row server_status] [dict get $row encryption] [dict get $att name]
+        # Our own device: the carbon's share, fetched back and decrypted.
+        set erow [lindex [::mxg::rows e $::mxg::BOBJID] 0]
+        set eatt [lindex [dict getdef $erow attachments {}] 0]
+        lappend out [expr {[dict getdef $eatt url ""] eq [dict get $att url]}] [dict get $erow encryption]
+        lappend out [expr {[::mxg::fetchBytes e [dict get $eatt url]] eq $bytes}] \
+            [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+    } -result {1 1 1 m.file letter.txt text/plain 4200 mxc://capulet.lit/m1 1 1 {} matrix letter.txt 1 matrix 1 1}
+
+test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
+    {bob's m.image with an EncryptedFile: an attachment row (image, its name, size and type) whose mxc url is fetched automatically (the gateway's copy is on the account's own store), checked against its SHA-256 and decrypted to his bytes; a copy whose ciphertext was changed is refused on the hash} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set pic [string repeat "\x89PNG picture bytes " 50]
+        ::mxg::peer::sendFile BOBPHONEAA $room pic.png $pic image/png 1 640 480
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set att [lindex [dict getdef $row attachments {}] 0]
+        set out [list [dict get $row encryption] [dict get $att type] [dict get $att name] \
+            [dict get $att size] [dict get $att mime] [dict get $att width] [dict get $att height] \
+            [regexp {^mxc://matrix.org/bob[0-9]+#[0-9a-f]{160}$} [dict get $att url]]]
+        lappend out [expr {[::mxg::fetchBytes e [dict get $att url] 1] eq $pic}] [string match "*#<redacted>*" [log_url [dict get $att url]]]
+        # Kept sealed at rest (the default mode), under a key row of its own.
+        set disk [::mxg::readb [e file AttachPath [dict get $att url]]]
+        lappend out [expr {$disk ne $pic && [string length $disk] > 0}] \
+            [llength [e file AttachKeyRow [e file UrlHash [dict get $att url]]]]
+        # A second file whose stored ciphertext was tampered with.
+        ::mxg::peer::sendFile BOBPHONEAA $room doc.pdf [string repeat "pdf " 100] application/pdf
+        ::mxg::pump
+        set att2 [lindex [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments] 0]
+        set url [dict get $::mxg::MxcUrl [dict get [::mxg::M media_parse [dict get $att2 url]] mxc]]
+        set b $::mxg::Blobs($url)
+        set ::mxg::Blobs($url) [string replace $b 10 10 [expr {[string index $b 10] eq "a" ? "b" : "a"}]]
+        lappend out [::mxg::fetch e [dict get $att2 url]]
+    } -result {matrix image pic.png 950 image/png 640 480 1 1 1 1 2 {failed: decrypt: the file's SHA-256 does not match}}
+
+test matrix-a-file-at-rest-follows-the-mode \
+    {an encrypted Matrix file fetched is AES-256-GCM ciphertext at rest under a key row of its own by default, read opens it; with its key row gone it is not sealed a second time (the bytes do not encrypt to the url's hash) and opens again with its row; keep_attachments_decrypted 1 makes it plaintext, 0 seals it again; a plain mxc is kept as it came} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set bytes [string repeat "matrix secret " 40]
+        ::mxg::peer::sendFile BOBPHONEAA $room rest.bin $bytes application/octet-stream
+        ::mxg::pump
+        set url [dict get [lindex [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments] 0] url]
+        set out [list [expr {[::mxg::fetchBytes e $url] eq $bytes}]]
+        set full [e file AttachPath $url]
+        set disk [::mxg::readb $full]
+        set hash [e file UrlHash $url]
+        lappend out [string first "matrix secret" $disk] [llength [e file AttachKeyRow $hash]] \
+            [mxc_plain $url $bytes] [mxc_plain $url $disk]
+        set row [e file AttachKeyRow $hash]
+        e file DropAttachKey $hash
+        e file ReadCacheClear
+        catch {e file read -url $url}
+        lappend out [expr {[::mxg::readb $full] eq $disk}]
+        e file StoreAttachKey $hash {*}$row
+        lappend out [expr {[e file read -url $url] eq $bytes}]
+        [c cget -owner] setting set -key keep_attachments_decrypted -value 1
+        e file OnSetting keep_attachments_decrypted 1
+        while {[e file Sweeping]} { update }
+        lappend out [expr {[::mxg::readb $full] eq $bytes}] [llength [e file AttachKeyRow $hash]]
+        [c cget -owner] setting set -key keep_attachments_decrypted -value 0
+        e file OnSetting keep_attachments_decrypted 0
+        while {[e file Sweeping]} { update }
+        lappend out [string first "matrix secret" [::mxg::readb $full]] [expr {[e file read -url $url] eq $bytes}]
+    } -cleanup [concat {catch {[c cget -owner] setting set -key keep_attachments_decrypted -value ""};} [dict get $::mxg::common -cleanup]] \
+    -result {1 -1 2 1 0 1 1 1 0 -1 1}
+
+test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
+    {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event and the caption a text after them} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set thumb [string repeat "\xff\xd8 jpeg " 20]
+        set path [::mxg::mkfile pic.png [string repeat "PNG" 200]]
+        c message send_file -chat $::mxg::BOBJID -path $path -width 800 -height 600 \
+            -thumb "data:image/jpeg;base64,[binary encode base64 $thumb]" -thumb-width 80 -thumb-height 60
+        ::mxg::pump
+        set got [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set c [lindex $got 1]
+        set tObj [::mxg::M jget $c info thumbnail_file]
+        set tUrl [dict get $::mxg::MxcUrl [::mxg::M jval $tObj url]]
+        set out [list [llength [lsearch -all -index 0 $::mxg::Events media-id]] [::mxg::M jval $c msgtype] \
+            [::mxg::M jval $c info w] [::mxg::M jval $c info thumbnail_info w] \
+            [expr {[::mxg::M decrypt_file $tObj $::mxg::Blobs($tUrl)] eq $thumb}]]
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        c message send_album -chat $::mxg::BOBJID -caption "two files" -files [list \
+            [dict create path [::mxg::mkfile a.txt aaaa]] [dict create path [::mxg::mkfile b.txt bbbb]]]
+        ::mxg::pump
+        set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
+        lappend out [lmap r $reads { ::mxg::M jval [lindex $r 1] msgtype }] \
+            [lmap r $reads { ::mxg::M jval [lindex $r 1] body }]
+    } -result {2 m.image 800 80 1 {m.file m.file m.text} {a.txt b.txt {two files}}}
+
+test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
+    {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ::mxg::FailPut 1
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile r.txt retry]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        set out [list [dict get $row server_status] [dict get $row fail_reason]]
+        c message retry_upload -chat $::mxg::BOBJID -timestamp $ts
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        lappend out [dict get $row server_status] [::mxg::M jval [lindex [lindex [::mxg::peer::read BOBPHONEAA] end] 1] body]
+        # A plain DM the device has not heard of yet.
+        set plain carol%matrix.org@mx.example
+        ::mxg::newRoom $plain 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        set n [llength [lsearch -all -index 0 $::mxg::Events message]]
+        set ts2 [c message send_file -chat $plain -path [::mxg::mkfile p.txt plain]]
+        ::mxg::pump
+        set row [lindex [::mxg::rows c $plain] 0]
+        lappend out [dict get $row server_status] [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}]
+    } -result {failed upload {} r.txt failed 1}
+
+test matrix-a-media-event-in-the-clear-and-a-late-key-make-shares \
+    {an m.image with an EncryptedFile forwarded as JSON in a plain DM is an attachment row; bob's file sent before its key is a placeholder that gets its attachment when the key comes} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set plain carol%matrix.org@mx.example
+        set proom [::mxg::newRoom $plain 1 0 [dict create $::mxg::ME join @carol:matrix.org join]]
+        set enc [::mxg::M encrypt_file "clear room bytes"]
+        set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr mxc://matrix.org/clear1]]
+        set content [::mxg::M media_content image shot.png image/png 16 10 10 0 $fileObj]
+        c conn feed [j message -type chat -from $plain -to juliet@capulet.lit -id xclear {
+            j body -body "shot.png"
+            j event -ns $::mxg::NS -type m.room.message -id {$clear1} -room $proom -sender @carol:matrix.org \
+                -ts 1761390000000 -body [::mxg::M jtext $content]
+            j x -ns p1:matrix -room_id $proom
+        }]
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows c $plain] end] attachments {}] 0]
+        set out [list [dict getdef $att name ""] [dict getdef $att type ""] \
+            [regexp {^mxc://matrix.org/clear1#[0-9a-f]{160}$} [dict getdef $att url ""]]]
+        # The late key.
+        set room [::mxg::dm]
+        ::mxg::peer::sendFile BOBLAPTOPB $room late.txt "late bytes" text/plain 0
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        lappend out [dict get $row unreadable] [llength [dict getdef $row attachments {}]]
+        ::mxg::peer::outbound BOBLAPTOPB $room
+        ::mxg::pump
+        set row [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set att [lindex [dict getdef $row attachments {}] 0]
+        lappend out [dict get $row unreadable] [dict getdef $att name ""] \
+            [expr {[::mxg::fetchBytes e [dict get $att url]] eq "late bytes"}]
+    } -result {shot.png image 1 matrix_key 0 {} late.txt 1}
+

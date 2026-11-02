@@ -1,5 +1,5 @@
 # tackycrypto with tacky-crypto failing where no input makes it fail: no
-# entropy, a key derivation, GCM either way, a digest (in one call or
+# entropy, a key derivation, GCM either way, AES-CTR, a digest (in one call or
 # streamed), an HMAC or a PBKDF2 that does not complete. Each command must fail closed -- the error
 # {TACKY tacky::crypto 2 CRYPTO} and its words, no bytes -- and work again once
 # tacky-crypto does. Runs against the tackycrypto.so deps.mk's
@@ -41,6 +41,7 @@ puts "-- no cipher"
 check "aead_seal fails closed" {[faulted tacky_crypto_aes_gcm_seal {tacky::crypto::aead_seal $key $iv "" hello}] eq [list $CRYPTO "sealing failed"]}
 set sealed [tacky::crypto::aead_seal $key $iv "" hello]
 check "aead_open fails closed, never as a wrong tag's success" {[faulted tacky_crypto_aes_gcm_open {tacky::crypto::aead_open $key $iv "" $sealed}] eq [list $CRYPTO "authentication failed"]}
+check "aes_ctr fails closed" {[faulted tacky_crypto_aes_encrypt {tacky::crypto::aes_ctr $key [string repeat i 16] hello}] eq [list $CRYPTO "aes-ctr failed"]}
 check "box_seal fails closed after the key agreement" {[faulted tacky_crypto_aes_gcm_seal {tacky::crypto::box_seal lbl $pub hello}] eq [list $CRYPTO "sealing failed"]}
 check "box_open fails closed" {[faulted tacky_crypto_aes_gcm_open {tacky::crypto::box_open lbl $priv $box}] eq [list $CRYPTO "envelope authentication failed"]}
 
@@ -55,6 +56,7 @@ check "pbkdf2 fails closed" {[faulted tacky_crypto_pbkdf2 {tacky::crypto::pbkdf2
 puts "-- and all of it works again"
 check "a box seals and opens" {[tacky::crypto::box_open lbl $priv [tacky::crypto::box_seal lbl $pub hello]] eq "hello"}
 check "aead opens what it sealed" {[tacky::crypto::aead_open $key $iv "" $sealed] eq "hello"}
+check "aes_ctr answers" {[tacky::crypto::aes_ctr $key [string repeat i 16] [tacky::crypto::aes_ctr $key [string repeat i 16] hello]] eq "hello"}
 check "random and digest answer" {[string length [tacky::crypto::random 16]] == 16 && [binary encode hex [tacky::crypto::digest sha-256 abc]] eq "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
 check "digest_file answers" {[tacky::crypto::digest_file sha-256 [info script]] eq [tacky::crypto::digest sha-256 [readFile [info script] binary]]}
 check "hmac and pbkdf2 answer" {[string length [tacky::crypto::hmac sha-256 k d]] == 32 && [string length [tacky::crypto::pbkdf2 sha-256 p s 1 32]] == 32}

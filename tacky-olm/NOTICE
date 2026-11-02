@@ -1,0 +1,35 @@
+tacky-olm
+Copyright the libtacky authors. GPL-3.0-or-later (see LICENSE at the
+repository's root).
+
+This crate is built on, and every build of libtacky that contains it
+includes, vodozemac (https://github.com/matrix-org/vodozemac), version
+0.10.0, licensed under the Apache License, Version 2.0:
+
+    Copyright 2021, 2022 Damir Jelić
+    Copyright 2021 Damir Jelić, Denis Kasak
+    Copyright 2021-2024 The Matrix.org Foundation C.I.C.
+    Copyright 2016 OpenMarket Ltd
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+        http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+vodozemac carries code from the RustCrypto and dalek-cryptography projects
+(MIT or Apache-2.0, at the user's option, and BSD-3-Clause for the dalek
+curves) through its dependencies, whose licences come with their crates.
+vodozemac's base64 helpers include code Copyright (c) 2018-2020 Lewin
+Bormann and Copyright (c) 2016 Google Inc., under the same Apache licence.
+
+The Apache License, Version 2.0 is compatible with the GNU General Public
+License version 3 in one direction: Apache-2.0 code may be included in a
+GPLv3 work, as it is here. Nothing in this crate changes vodozemac's own
+licence for vodozemac's code.

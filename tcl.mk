@@ -4,7 +4,7 @@
 # a zipfs image, and `lib`: libtacky.a -- the shim (LIB_SHIM_SRC,
 # embed/tacky.c), the image parked in .rodata, and every static archive merged
 # into one file a host links: the interpreter's and the ones the Makefile
-# names in EXTRA_LIBS (our extensions, the Rust core, OMEMO, LibreSSL).
+# names in EXTRA_LIBS (our extensions, the Rust core, OMEMO, Olm, LibreSSL).
 #
 # Where it runs: included by the Makefile for the machine's own target (linux,
 # or macos on a Mac), and driven recursively with TARGET_OS=windows|android|ios

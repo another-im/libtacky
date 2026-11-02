@@ -266,7 +266,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         conference_user {endpoints {list conference_endpoint}}
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}}}
+        matrix_device {signed_by_ssk bool first_seen int last_used int}
+        matrix_member {verified bool devices {list matrix_device}}
+        matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
@@ -372,6 +375,11 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/set_ttl         int
         mtproto/devices         {list {dict {}}}
         mtproto/verify          bool
+        matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
+        matrix/members          {list matrix_member}
+        matrix/devices          {list matrix_device}
+        matrix/verify_user      matrix_sas
+        matrix/own_keys         {dict {cross_signing_ready bool}}
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}
         chats/pinned_messages   {list pinned_message}
@@ -618,6 +626,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool direct bool}}
         mtproto/<Request>       {dict {date int direct bool}}
         mtproto/<Screenshot>    {dict {ids list}}
+        matrix/<State>          {dict {encrypted bool attention int}}
+        matrix/<Sas>            {dict {emoji {list {dict {}}} decimal {list int}}}
         blocking/<Changed>      {dict {list list}}
         blocking/<GatewayError> {dict {jids list}}
         ephemeral/<TimerChanged> {dict {seconds int}}

@@ -316,6 +316,47 @@ foreach {what key hex} {
 set rc [catch {tacky::crypto::aead_open $gKey $gIv ""} msg]
 check "aead_open wants four arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
 
+# -- aes_ctr: NIST SP 800-38A F.5.1 (CTR-AES128) and F.5.5 (CTR-AES256) --------
+set cIv [binary decode hex f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff]
+set cPt [binary decode hex 6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710]
+foreach {what key ct} {
+    F.5.1 2b7e151628aed2a6abf7158809cf4f3c
+          874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee
+    F.5.5 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4
+          601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6
+} {
+    set key [binary decode hex $key]
+    check "aes_ctr encrypts SP 800-38A $what" {[binary encode hex [tacky::crypto::aes_ctr $key $cIv $cPt]] eq $ct}
+    check "aes_ctr decrypts SP 800-38A $what with the same call" {[tacky::crypto::aes_ctr $key $cIv [binary decode hex $ct]] eq $cPt}
+    check "aes_ctr over a part block is the keystream's prefix ($what)" \
+        {[binary encode hex [tacky::crypto::aes_ctr $key $cIv [string range $cPt 0 36]]] eq [string range $ct 0 73]}
+}
+# The counter is the whole 128-bit block, big-endian: ff..ff wraps to 00..00
+# (Python's cryptography, OpenSSL, gives the same 48 bytes).
+check "aes_ctr counts over all 128 bits and wraps" \
+    {[binary encode hex [tacky::crypto::aes_ctr [string repeat \x00 16] [string repeat \xff 16] [string repeat \x00 48]]] eq "3f5b8cc9ea855a0afa7347d23e8d664e66e94bd4ef8a2c3b884cfa59ca342b2e58e2fccefa7e3061367f1d57a4e7455a"}
+set k32 [tacky::crypto::random 32]
+set i16 [tacky::crypto::random 16]
+set big [tacky::crypto::random 65536]
+check "aes_ctr round trips 64 KiB under a random key" \
+    {[tacky::crypto::aes_ctr $k32 $i16 [tacky::crypto::aes_ctr $k32 $i16 $big]] eq $big
+     && [tacky::crypto::aes_ctr $k32 $i16 $big] ne $big}
+check "aes_ctr of nothing is nothing" {[tacky::crypto::aes_ctr $k32 $i16 ""] eq ""}
+foreach n {0 15 24 33} {
+    set rc [catch {tacky::crypto::aes_ctr [string repeat k $n] $i16 x} msg]
+    check "aes_ctr: a key of $n bytes is an ARG error" \
+        {$rc == 1 && $::errorCode eq {TACKY tacky::crypto 1 ARG} && $msg eq "the key is 16 or 32 bytes"}
+}
+foreach n {0 8 12 15 17 32} {
+    set rc [catch {tacky::crypto::aes_ctr $k32 [string repeat i $n] x} msg]
+    check "aes_ctr: an iv of $n bytes is an ARG error" \
+        {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "the iv is 16 bytes"}
+}
+set rc [catch {tacky::crypto::aes_ctr $k32 $i16} msg]
+check "aes_ctr wants three arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+set rc [catch {tacky::crypto::aes_ctr $k32 $i16 "\u0100"} msg]
+check "aes_ctr refuses a character above \\xff" {$rc == 1}
+
 # -- hmac: RFC 4231 (SHA-256, SHA-512) and RFC 2202 (SHA-1) -------------------
 set key1 [string repeat \x0b 20]
 set key6 [string repeat \xaa 131]

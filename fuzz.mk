@@ -58,12 +58,14 @@ FUZZ_RUST_TRIPLE ?= x86_64-unknown-linux-gnu
 FUZZ_RUST_LIBS := -lpthread -ldl -lm -lgcc_s -lrt -lutil
 
 # ---- the targets ----------------------------------------------------------
-# Rust: <crate>_<what>, the crate tacky-<crate>, the function tacky_fuzz_<target>.
+# Rust: <crate>_<what> (or <crate> alone, a crate with one target), the crate
+# tacky-<crate>, the function tacky_fuzz_<target>.
 FUZZ_RUST_TARGETS := \
     omemo_protobuf omemo_wire omemo_store omemo_session_record omemo_decrypt \
     core_xml_reader core_xml_element core_hostmeta core_srv \
     keyring_file keyring_envelope \
-    crypto_ffi crypto_otr crypto_mtproto
+    crypto_ffi crypto_otr crypto_mtproto \
+    olm
 # C: tacky-media/fuzz/fuzz_<target>.c, all of them against tacky-media's
 # build tree (the `tacky-media` goal's: libdatachannel, Opus, libvpx).
 FUZZ_C_TARGETS := rtcmv_rtp rtcmv_frame_reader rtcma_sdp rtcma_recv tacky_media_sdp
@@ -86,7 +88,7 @@ fuzz-build: $(addprefix fuzz-build-,$(FUZZ_TARGETS))
 fuzz-list:
 	@for t in $(FUZZ_TARGETS); do echo $$t; done
 
-# The four fuzz staticlibs, one cargo build each into the one target tree
+# The five fuzz staticlibs, one cargo build each into the one target tree
 # (cargo's lock on it serialises them). --locked --offline: each fuzz/
 # Cargo.lock is its crate's with the fuzz package added, and every crate in
 # it is in CARGO_HOME's registry already.

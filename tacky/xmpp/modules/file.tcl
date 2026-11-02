@@ -874,6 +874,41 @@ snit::type tacky_file {
             return
         }
 
+        # A Matrix file (`mxc://`, matrix.tcl): the cached copy, else the
+        # gateway asked where its re-hosted copy is (FetchFile), that url
+        # judged under the autofetch gates once known (it is the account's
+        # own upload service, so an automatic fetch passes as any upload
+        # does), fetched, and when the url carries a key, checked and
+        # decrypted in OnDownloaded.
+        if {[is_mxc_url $url]} {
+            set full [$self AttachPath $url]
+            if {[file isfile $full]} {
+                $self ServeCached $srcKey $full $cmd $err
+                return
+            }
+            set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+            set id [$self NewTransfer download $srcKey "" $max]
+            $self AddWaiter $id $cmd $err
+            dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
+            dict set Transfers($id) from $opts(-from)
+            if {$opts(-auto) && [tacky_setting_get $client attachment_autofetch \
+                    $AUTOFETCH_DEFAULT] eq "never"} {
+                $self Terminal $id idle autofetch-blocked
+                return
+            }
+            set DownloadByUrl($srcKey) $id
+            dict set Transfers($id) tmpfile $full.part
+            $self EmitUpdate $id
+            if {![$client has matrix]} {
+                $self Terminal $id failed "download: no Matrix module"
+                return
+            }
+            if {[catch {$client matrix FetchFile $url [mymethod OnMatrixSource $id $full]} why]} {
+                $self Terminal $id failed "download: $why"
+            }
+            return
+        }
+
         # Past the local file a url is the only source left, including for a
         # send whose file has since been deleted. One we cannot fetch ends here.
         if {![is_remote_attachment_url $url]} {
@@ -995,6 +1030,40 @@ snit::type tacky_file {
         $self StartFetch $id $full
     }
 
+    # The gateway's answer for a Matrix file: the https url of its copy
+    # (the ciphertext's for an encrypted one), judged now under the gates
+    # an automatic fetch has (the host rule and the size cap, the size the
+    # gateway's), with the key, iv and hash OnDownloaded checks and
+    # decrypts it with (matrix.tcl OpenFile).
+    method OnMatrixSource {id full verdict answer} {
+        if {![info exists Transfers($id)]} return
+        if {$verdict ne "ok"} {
+            $self Terminal $id failed $answer
+            return
+        }
+        set t $Transfers($id)
+        set u [dict get $answer url]
+        if {[dict get $t auto]} {
+            set refusal [$self AutofetchRefusal $u [dict get $t from]]
+            if {$refusal ne ""} {
+                $self Terminal $id idle $refusal
+                return
+            }
+            if {[dict get $t maxbytes] > 0 && [dict get $answer size] > [dict get $t maxbytes]} {
+                $self Terminal $id idle autofetch-too-large
+                return
+            }
+        }
+        dict set Transfers($id) fetchurl $u
+        if {[dict get $answer key] ne ""} {
+            dict set Transfers($id) mxckey [dict get $answer key]
+            dict set Transfers($id) mxciv [dict get $answer iv]
+            dict set Transfers($id) mxcsha [dict get $answer sha256]
+        }
+        file mkdir [file dirname $full]
+        $self StartFetch $id $full
+    }
+
     # The user asked for a file an automatic fetch is already getting: the
     # fetch becomes the user's, with no size cap and no foreign-host rule
     # (the audit of 2026-10-08, N13). The backend was given those gates with
@@ -1092,6 +1161,38 @@ snit::type tacky_file {
             }
             unset plain
             $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] $ige
+            $self Finish $id $full
+            return
+        }
+        # A Matrix file: the ciphertext checked against the hash its event
+        # carried and opened in memory (the key, iv and hash are the row's
+        # url's), then kept at rest as the mode says, as a secret chat's
+        # (KeepMtproto: on the fly sealed under a key row of its own, so
+        # `file read` answers it); a plain mxc is kept as it came, as any
+        # plain share.
+        if {[is_mxc_url [dict get $Transfers($id) url]]} {
+            set key [dict getdef $Transfers($id) mxckey ""]
+            if {$key eq ""} {
+                if {[catch {file rename -force -- $full.part $full} why]} {
+                    $self Terminal $id failed "at rest: $why"
+                    return
+                }
+                $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 0
+                $self Finish $id $full
+                return
+            }
+            if {[catch {
+                set plain [$client matrix OpenFile $full.part $key \
+                    [dict get $Transfers($id) mxciv] [dict get $Transfers($id) mxcsha]]
+                $self KeepMtproto [dict get $Transfers($id) url] $full $plain
+                file delete -- $full.part
+            } why]} {
+                unset -nocomplain plain
+                $self Terminal $id failed "decrypt: $why"
+                return
+            }
+            unset plain
+            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] 1
             $self Finish $id $full
             return
         }
@@ -1313,7 +1414,8 @@ snit::type tacky_file {
             if {$row ne {}} { $self Unseal $hash $full $row $url }
             return
         }
-        if {![is_aesgcm_url $url] && ![string match -nocase mtproto:* $url]} return
+        if {![is_aesgcm_url $url] && ![string match -nocase mtproto:* $url]
+                && ![is_mxc_keyed_url $url]} return
         set hash [$self UrlHash $url]
         set row [$self AttachKeyRow $hash]
         if {[$self OnTheFly]} {
@@ -1337,12 +1439,22 @@ snit::type tacky_file {
         # An MTProto secret chat's file: its url carries no key, so a
         # plaintext one is sealed under a fresh key (KeepMtproto), unless
         # another account's row opens it already.
-        if {[string match -nocase mtproto:* $url]} {
+        # An encrypted Matrix file likewise: its url's key and iv are the
+        # Matrix EncryptedFile's, not an at-rest key, and the bytes on disk
+        # are the plaintext only when they encrypt (AES-256-CTR) to the
+        # ciphertext whose SHA-256 the url names (mxc_plain).
+        if {[string match -nocase mtproto:* $url] || [is_mxc_keyed_url $url]} {
             set data [read_file $full]
             # Only a plaintext: one of the reference's plaintext size. A
             # sealed file whose key row is gone is ciphertext of another
             # size (the tag), and sealing it again would lose it: left.
-            if {![catch {$client mtproto PlainSize $url} want] && $want ne ""
+            if {[is_mxc_keyed_url $url]} {
+                if {![mxc_plain $url $data]} {
+                    unset data
+                    jlog warn "attachment seal: a Matrix file is no plaintext and has no key: left"
+                    return
+                }
+            } elseif {![catch {$client mtproto PlainSize $url} want] && $want ne ""
                     && [string length $data] != $want} {
                 unset data
                 jlog warn "attachment seal: an MTProto secret chat's file is no plaintext and has no key: left"
@@ -1611,7 +1723,8 @@ snit::type tacky_file {
             foreach att $atts {
                 if {![dict exists $att url]} continue
                 set url [dict get $att url]
-                if {[is_aesgcm_url $url] || [string match -nocase mtproto:* $url]} {
+                if {[is_aesgcm_url $url] || [string match -nocase mtproto:* $url]
+                        || [is_mxc_keyed_url $url]} {
                     dict set out [$self UrlHash $url] $url
                 }
             }
@@ -2648,10 +2761,37 @@ proc is_aesgcm_url {url} {
 # Whether an attachment url off the wire is one we will fetch. A bare path, a
 # UNC share, file:// and data: are not.
 proc is_remote_attachment_url {url} {
-    foreach scheme {http:// https:// aesgcm://} {
+    foreach scheme {http:// https:// aesgcm:// mxc://} {
         if {[string match -nocase "$scheme*" $url]} { return 1 }
     }
     return 0
+}
+
+# A Matrix file's url (`mxc://server/id`, with the key, iv and hash of an
+# encrypted one in its fragment: tacky::xmpp::matrix media_url), fetched
+# through the Matrix module, which asks the gateway where its copy is.
+proc is_mxc_url {url} {
+    return [string match -nocase "mxc://*" $url]
+}
+
+# An encrypted Matrix file's url: an mxc with the key, iv and hash in its
+# fragment (160 hex digits). Such a file is kept at rest as the mode says,
+# as an OMEMO or MTProto one is; a plain mxc as any plain share.
+proc is_mxc_keyed_url {url} {
+    return [regexp -nocase {^mxc://[^#]+#[0-9a-f]{160}$} $url]
+}
+
+# Whether DATA is the plaintext of the encrypted Matrix file URL names:
+# AES-256-CTR under the url's key and iv gives the ciphertext whose SHA-256
+# the url carries (CTR is its own inverse, so this is the upload's own
+# encryption done again).
+proc mxc_plain {url data} {
+    set b [binary decode hex [lindex [split $url #] end]]
+    set iv [string range $b 0 15]
+    set key [string range $b 16 47]
+    set sha [string range $b 48 79]
+    ::tacky::crypto::equal [::tacky::crypto::digest sha-256 \
+        [::tacky::crypto::aes_ctr $key $iv $data]] $sha
 }
 
 # A url that names a cached copy by hash: a remote one, or a direct

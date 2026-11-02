@@ -2634,6 +2634,12 @@ snit::type tacky_message {
     # of a 1:1 sender (a room's row names an occupant, which omemo looks
     # past).
     method SenderUntrusted {fromJid fp} {
+        # A Matrix device's key is 43 characters of base64 (matrix.tcl),
+        # an OMEMO fingerprint hex.
+        if {[string length $fp] == 43 && ![string is xdigit $fp]} {
+            if {![$client has matrix] || [catch {$client matrix senderUntrusted $fromJid $fp} r]} { return 0 }
+            return $r
+        }
         if {[catch {$client omemo senderUntrusted [jid bare $fromJid] $fp} r]} { return 0 }
         return $r
     }
@@ -3766,6 +3772,11 @@ snit::type tacky_message {
         }
         set private [$self PrivateChat $opts(-chat)]
         if {$private ne ""} { return [$client $private Send {*}[array get opts]] }
+        # An encrypted Matrix chat (matrix.tcl): Megolm through its gateway.
+        if {[$self MatrixRoutes $opts(-chat)]} {
+            set opts(-body) [XmlText $opts(-body)]
+            return [$client matrix Send {*}[array get opts]]
+        }
         set opts(-body) [XmlText $opts(-body)]
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
@@ -4159,6 +4170,11 @@ snit::type tacky_message {
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto SendFile {*}[array get opts]]
         }
+        # An encrypted Matrix chat carries files its own way (the Matrix
+        # EncryptedFile inside the Megolm event, matrix.tcl SendFile).
+        if {[$self MatrixRoutes $chatJid]} {
+            return [$client matrix SendFile {*}[array get opts]]
+        }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
@@ -4321,7 +4337,9 @@ snit::type tacky_message {
         set room [IsRoomChatJid $chatJid]
         set referable [expr {!$room || ([$client muc MayHave $toJid urn:xmpp:sid:0]
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
-        if {$at eq "" && ($encMode ne "" || $hashless || !$referable)} {
+        # An encrypted Matrix chat likewise: each file its own event.
+        if {$at eq "" && ($encMode ne "" || $hashless || !$referable
+                || [$self MatrixRoutes $chatJid])} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
             set n [llength $files]
@@ -5322,6 +5340,9 @@ snit::type tacky_message {
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto RetryUpload $chatJid $opts(-timestamp)]
         }
+        if {[$self MatrixRoutes $chatJid]} {
+            return [$client matrix RetryUpload $chatJid $opts(-timestamp)]
+        }
         $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
         set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
@@ -5860,6 +5881,11 @@ snit::type tacky_message {
         set chatJid [dict get $msg chat_jid]
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { return [$client $private Resend $msg] }
+        if {[dict getdef $msg encryption ""] eq "matrix"
+                || [dict getdef [$messagestore rowByOwnId $chatJid [dict get $msg own_id]] encryption ""] eq "matrix"} {
+            if {[$client has matrix]} { return [$client matrix Resend $msg] }
+            return
+        }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -6604,6 +6630,7 @@ snit::type tacky_message {
         set private [$self PrivateChat $chatJid]
         if {$private eq "mtproto"} { $client mtproto RefuseWrite edit }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
+        if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         if {$targetId eq ""} return
         set newBody [XmlText $opts(-body)]
@@ -7030,6 +7057,9 @@ snit::type tacky_message {
         set chatJid $opts(-chat)
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { return [$client $private Retract {*}$args] }
+        # A Matrix chat's message is redacted through its gateway, and the
+        # row here retracted with its history kept (matrix.tcl).
+        if {[$self MatrixChat $chatJid]} { return [$client matrix Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -7237,9 +7267,18 @@ snit::type tacky_message {
         if {$targetId eq ""} return
         set ownId [$self OwnReactionSenderId $chatJid]
         set ownLabel [$self OwnReactionLabel $chatJid]
+        # An encrypted Matrix chat says each emoji added or taken back as a
+        # Megolm event of its own (matrix.tcl React), after the set is ours
+        # here.
+        set matrix [$self MatrixRoutes $chatJid]
+        if {$matrix} { set old [$messagestore ownReactions $chatJid $targetId $ownId] }
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
             $emojis [clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
+        if {$matrix} {
+            $client matrix React $chatJid $targetTs $old $emojis
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         $self SendReactions $toJid $msgType $targetId $emojis
     }
@@ -8365,7 +8404,8 @@ snit::type tacky_message {
         # inside an OMEMO 2 envelope (section 5) wins there, as on the live
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE; audit delta D2, 2026-10-27).
-        set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""}]
+        set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
+            || ([$client has matrix] && [$client matrix Sealed $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
@@ -8450,6 +8490,24 @@ snit::type tacky_message {
         # decrypted upstream, so this is a no-op there); ParseMessage returns
         # "" for a displayless one.
         set wireNode $msgNode
+        # A Matrix event (matrix.tcl) opened first: a plaintext node, a
+        # placeholder waiting for its key, or "" for what is no row.
+        if {[$client has matrix]} {
+            set msgNode [$client matrix decryptForwarded $msgNode $ts]
+            if {$msgNode eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            if {[dict getdef $msgNode matrix_unreadable ""] ne ""} {
+                set msg [$self ParseMessage $msgNode \
+                    -chat_jid $chatJid -timestamp $ts \
+                    -server_id $serverId -own_id $ownId -origin_id $originId]
+                if {$msg eq ""} {
+                    return [dict create verdict drop timestamp $ts]
+                }
+                dict set msg unreadable [dict get $msgNode matrix_unreadable]
+                return [dict create verdict new timestamp $ts msg $msg]
+            }
+        }
         set msgNode [$client omemo decryptForwarded $msgNode $ts $FirstWalkLive]
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
@@ -8754,7 +8812,8 @@ snit::type tacky_message {
             return [dict create drop 1]
         }
         dict set sender from [xsearch $msgNode -get @from]
-        set enc [expr {[dict exists $plainNode decrypted] ? "omemo" : ""}]
+        set enc [expr {[dict exists $plainNode matrix_decrypted] ? "matrix"
+            : [dict exists $plainNode decrypted] ? "omemo" : ""}]
         set senderFp [expr {[dict exists $plainNode sender_fp] \
             ? [dict get $plainNode sender_fp] : ""}]
         set corr [dict create target_id $targetId new_body $body \
@@ -8809,7 +8868,8 @@ snit::type tacky_message {
                 [expr {[dict get $row own_id] ne ""}]]} {
             return 0
         }
-        if {[dict get $row encryption] eq "omemo" && [dict get $corr encryption] ne "omemo"} { return 0 }
+        if {[dict get $row encryption] in {omemo matrix}
+                && [dict get $corr encryption] ne [dict get $row encryption]} { return 0 }
         set targetFp [dict get $row sender_fp]
         if {$targetFp ne "" && [dict get $corr sender_fp] ne $targetFp} { return 0 }
         return 1
@@ -9218,9 +9278,24 @@ snit::type tacky_message {
         expr {[$self PrivateChat $chatJid] ne ""}
     }
 
+    # A Matrix chat (matrix.tcl): one through a gateway that speaks
+    # urn:tacky:matrix-e2e:0; MatrixRoutes when its sends are Megolm's.
+    method MatrixChat {chatJid} {
+        expr {[$client has matrix] && ![catch {$client matrix IsMatrix $chatJid} m] && $m
+            && ![catch {$client matrix Enabled} e] && $e}
+    }
+    method MatrixRoutes {chatJid} {
+        expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
+    }
+
     method RefuseSecret {chatJid what} {
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { $client $private RefuseWrite $what }
+        # An encrypted Matrix chat carries text, replies, edits, retractions
+        # and, since phase 2, files (matrix.tcl SendFile, routed before this
+        # is asked): a reaction or a forward is refused rather than sent
+        # beside the Megolm events.
+        if {[$self MatrixRoutes $chatJid]} { $client matrix RefuseWrite $what }
     }
 
     method SecretArchived {msgNode} {
@@ -9556,7 +9631,8 @@ snit::type tacky_message {
         # attach to an unencrypted body, so it must not be read here.
         # (`unreadable:<namespace>`: a message encrypted with a method we
         # cannot read, which tacky_omemo replaced by a notice; no lock.)
-        set enc [expr {[dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
+        set enc [expr {[dict exists $msgNode matrix_decrypted] ? "matrix"
+            : [dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
         set senderFp [expr {[dict exists $msgNode sender_fp] \
             ? [dict get $msgNode sender_fp] : ""}]
         set originId [expr {[dict exists $args -origin_id] \

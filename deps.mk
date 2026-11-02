@@ -4,7 +4,8 @@
 # (LibreSSL, from a pinned tarball), tacky-crypto (the Rust crate that is
 # replacing it), the sqlite3 Tcl package (SQLCipher, from a pinned tarball,
 # over tacky-crypto), the Rust FFI archive (the keyring and session crates),
-# the OMEMO ratchet's archive (tacky-omemo), the one native media backend
+# the OMEMO ratchet's archive (tacky-omemo), Olm and Megolm's (tacky-olm,
+# over vodozemac), the one native media backend
 # MEDIA_BACKEND names (tacky-media's libtackymedia_webrtc or
 # libtackymedia, under the one binding ext/media), and the shared Tcl 9
 # extensions in _build/ext/ that the test suites load into the machine's own
@@ -161,7 +162,7 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 ##   the crates, the media backend MEDIA_BACKEND names, the
 ##   shared extensions in _build/ext/, and the load check. What this repository's `make`
 ##   builds before the archive itself.
-floor: rust tacky-crypto media sqlite3 core crypto omemo another-tacky
+floor: rust tacky-crypto media sqlite3 core crypto omemo olm another-tacky
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md, rule 2);
@@ -178,7 +179,7 @@ floor: rust tacky-crypto media sqlite3 core crypto omemo another-tacky
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-sqlite3 test-libressl test-core test-crypto \
-            test-omemo test-tclemnotify test-tclemnotify-native \
+            test-omemo test-olm test-tclemnotify test-tclemnotify-native \
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
@@ -215,10 +216,11 @@ floor-distclean: floor-clean
 	rm -rf $(TACKY_DIR)/_build
 
 # ---------------------------------------------------------------------------
-# The four Rust crates: the keyring (tacky-keyring), the stream core
+# The five Rust crates: the keyring (tacky-keyring), the stream core
 # (tacky-core, whose `ffi` module is the C ABI every host links),
-# tacky-crypto and the OMEMO ratchet (tacky-omemo), each built by its own
-# manifest into the one shared CARGO_TARGET_DIR.
+# tacky-crypto, the OMEMO ratchet (tacky-omemo) and Olm and Megolm
+# (tacky-olm), each built by its own manifest into the one shared
+# CARGO_TARGET_DIR.
 
 # No crate here is a Cargo workspace member: since the restructure of
 # 2026-10-07 there is no root Cargo.toml, and each crate is its own
@@ -297,6 +299,18 @@ $(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS)
 	$(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
+# tacky-olm, Olm and Megolm over vodozemac (Matrix's end-to-end encryption),
+# a workspace root of its own like tacky-omemo, into the same
+# CARGO_TARGET_DIR, always release for the same reason. It shares no crate of
+# ours: vodozemac brings its own RustCrypto stack.
+TACKY_OLM_DIR          := $(TACKY_DIR)/tacky-olm
+TACKY_OLM_A            := $(CARGO_TARGET_DIR)/release/libtacky_olm.a
+TACKY_OLM_SRCS         := $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock
+
+$(TACKY_OLM_A): $(TACKY_OLM_SRCS)
+	$(CARGO) build --manifest-path $(TACKY_OLM_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+	touch $@
+
 .PHONY: rust tacky-crypto tls-test-server stream-relay test-rust test-rust-full \
         headers check-headers check-native-neutral doc
 
@@ -336,7 +350,7 @@ STREAM_RELAY := $(RUST_TARGET)/examples/stream-relay
 stream-relay:
 	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) --example stream-relay
 
-## test-rust: the short suite -- all four crates, each by its own manifest
+## test-rust: the short suite -- all five crates, each by its own manifest
 ##   (none is a Cargo workspace member), with the keyring crate's key
 ##   derivation at the test cost (`fast-kdf`: Argon2id 8 MiB x 1 instead of
 ##   64 MiB x 3, which in a debug build is a second per derivation and dozens of
@@ -353,12 +367,14 @@ test-rust:
 	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
 	$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle
+	$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR))
 
 test-rust-full:
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
 	$(CARGO) test $(TACKY_CORE_CARGO)
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
 	$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle
+	$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR))
 
 ## headers: regenerate tacky-core/include/tacky_ffi.h with cbindgen
 ##   The C ABI header is derived from the Rust doc comments and signatures,
@@ -450,7 +466,7 @@ doc: check-headers
 
 # ---------------------------------------------------------------------------
 # The Tcl 9 extensions in _build/ext/: the sqlite3 package (SQLCipher over
-# tacky-crypto), core, crypto and omemo, the
+# tacky-crypto), core, crypto, omemo and olm, the
 # fault shim their fault suites run under, and the load check
 # (another-tacky). Each extension's own suite sits beside the rules it
 # tests.
@@ -460,7 +476,8 @@ doc: check-headers
 #   ext/<name>        the bindings of this repository's own components --
 #                     core (the package tacky::core, the keyring's commands
 #                     with it) over the FFI, and omemo over the
-#                     ratchet's, on the shared header layer in ext/common.h;
+#                     ratchet's, and olm over tacky-olm's, on the shared
+#                     header layer in ext/common.h;
 #                     ext/core/tests also holds the sqlite3 package's suites;
 #   ext/crypto   the `tacky::crypto` package over tacky-crypto;
 #   sqlite3           the `sqlite3` Tcl package itself, with no directory
@@ -532,8 +549,8 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_tacky_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: sqlite3 sqlcipher-sources core crypto omemo libtacky \
-        test-sqlite3 test-core test-crypto test-omemo
+.PHONY: sqlite3 sqlcipher-sources core crypto omemo olm libtacky \
+        test-sqlite3 test-core test-crypto test-omemo test-olm
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29): the
@@ -702,15 +719,31 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/incl
 	printf 'package ifneeded tacky::omemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
 	    > $(EXT_DIR)/omemo/pkgIndex.tcl
 
+## olm: the `tackyolm` Tcl 9 extension over tacky-olm -> _build/ext/olm/
+##   One command per function of tacky-olm's C ABI (ext/olm/README.md): Olm
+##   and Megolm for the Matrix chats; Matrix above the ratchets is
+##   tacky/xmpp/matrix.tcl's. Linked statically like omemo, its ABI exported
+##   for the fault shim (test-olm) by the soname.
+olm: $(EXT_DIR)/olm/tackyolm.so
+
+$(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_olm.h $(EXT_COMMON_H) $(TACKY_OLM_A)
+	mkdir -p $(EXT_DIR)/olm
+	printf '{ global: Tackyolm_Init; tacky_olm_*; local: *; };\n' > $(EXT_DIR)/olm/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OLM_DIR)/include -o $@.new $(EXT_SRC)/olm/olm.c \
+	    $(TACKY_OLM_A) $(TCL9_STUB) -lpthread -ldl -lm \
+	    -Wl,-soname,tackyolm.so -Wl,--version-script,$(EXT_DIR)/olm/exports.map && mv -f $@.new $@
+	printf 'package ifneeded tacky::olm 0.1 [list load [file join $$dir tackyolm[info sharedlibextension]] Tackyolm]\n' \
+	    > $(EXT_DIR)/olm/pkgIndex.tcl
+
 ## libtacky: Tcl library -- verify every package loads
 ##   Needs the sqlite3, core and omemo extensions: backend requires them at load time.
 # The extensions deps.mk builds, by name: the load check puts these on
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
+EXT_NAMES := sqlite3 core crypto omemo olm $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
 
-another-tacky: rust sqlite3 core crypto omemo
+another-tacky: rust sqlite3 core crypto omemo olm
 	@printf 'lappend auto_path [file normalize %s/tacky]\n' \
 	    "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
@@ -731,7 +764,8 @@ another-tacky: rust sqlite3 core crypto omemo
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
+$(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h \
+               $(TACKY_OLM_DIR)/include/tacky_olm.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@.new $< -ldl && mv -f $@.new $@
 
@@ -842,6 +876,21 @@ endef
 test-omemo: omemo $(FAULT_SHIM)
 	$(call tackyomemo-suite,$(abspath $(EXT_DIR)/omemo))
 
+## test-olm: Olm and Megolm's extension (ext/olm/tests): every command and
+##   every refusal, an Olm conversation both ways, a Megolm session shared,
+##   exported and imported, a SAS between two handles, the cross-signing
+##   keypairs, every handle put away and restored, libolm's vectors
+##   (tests/client/fixtures/matrix) through the Tcl commands alone; then,
+##   under the fault shim, the statuses no input makes the ABI give.
+# tackyolm-suite: $(call tackyolm-suite,DIR), as tackyomemo-suite.
+define tackyolm-suite
+	$(TCLSH9) $(EXT_SRC)/olm/tests/test_olm.tcl $(1) $(abspath $(TACKY_DIR)/tests/client/fixtures/matrix)
+	$(FAULT_RUN) $(EXT_SRC)/olm/tests/test_olm_faults.tcl $(1)
+endef
+
+test-olm: olm $(FAULT_SHIM)
+	$(call tackyolm-suite,$(abspath $(EXT_DIR)/olm))
+
 ## test-crypto: the tacky::crypto package (ext/crypto/tests): keypair
 ##   shape, a fixed real-envelope vector decrypts, and the failure paths
 ##   (short/wrong-version envelope, wrong key, tampered ciphertext/tag) all
@@ -852,7 +901,7 @@ test-omemo: omemo $(FAULT_SHIM)
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
 ##   reaches (its index provides tacky::crypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/crypto
-TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
+TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-crypto: crypto
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto.tcl $(abspath $(EXT_DIR)/crypto)
 	mkdir -p $(TACKYCRYPTO_FAULTS)
@@ -1267,15 +1316,16 @@ test-tacky: another-tacky stream-relay
 # into COV_DIR only, so the ordinary trees and _build/ext/ are untouched.
 #
 ## coverage: coverage-rust, coverage-c and coverage-tcl, then the table
-## coverage-rust: all four crates' tests, each by its own manifest (none is a
+## coverage-rust: all five crates' tests, each by its own manifest (none is a
 ##   Cargo workspace member), with -C instrument-coverage (cargo's own target
 ##   tree under COV_DIR), merged with llvm-profdata and summarised by
 ##   llvm-cov export over every crate's test binaries; the image has
 ##   the toolchain's own llvm-tools (ANOTHER_IM_RUST_LLVM_BIN, rustc's LLVM;
 ##   llvm-19 where it is not set) and no cargo-llvm-cov. Measures
-##   tacky-crypto and tacky-omemo too now, not only the keyring and the core.
-## coverage-c: core, crypto,
-##   and omemo rebuilt -O0 --coverage into COV_DIR/ext, their own
+##   tacky-crypto, tacky-omemo and tacky-olm too now, not only the keyring and
+##   the core.
+## coverage-c: core, crypto, omemo
+##   and olm rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACKY_COVER set: each suite records which
 ##   procedures of tacky/ it called (tests/cov.tcl), and a procedure counts once
@@ -1289,7 +1339,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 LLVM_PROFDATA ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-profdata) $(if $(shell command -v llvm-profdata-19 2>/dev/null),llvm-profdata-19,llvm-profdata))
 LLVM_COV      ?= $(firstword $(wildcard $(ANOTHER_IM_RUST_LLVM_BIN)/llvm-cov) $(if $(shell command -v llvm-cov-19 2>/dev/null),llvm-cov-19,llvm-cov))
 GCOV          ?= gcov
-COV_EXTS      := core crypto omemo
+COV_EXTS      := core crypto omemo olm
 
 .PHONY: coverage coverage-rust coverage-c coverage-tcl coverage-tclemnotify
 
@@ -1318,6 +1368,7 @@ coverage-rust:
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
 	$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle)
+	$(call cov-rust-crate,$(TACKY_OLM_DIR),)
 	$(LLVM_PROFDATA) merge -sparse $(COV_DIR)/rust/prof/*.profraw -o $(COV_DIR)/rust/merged.profdata
 	$(LLVM_COV) export -summary-only -instr-profile=$(COV_DIR)/rust/merged.profdata \
 	    '--ignore-filename-regex=(/\.cargo/|/rustc/|/tests/|/target/)' \
@@ -1333,6 +1384,7 @@ coverage-c: tls-test-server stream-relay $(FAULT_SHIM)
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto
 	$(call tackyomemo-suite,$(COV_DIR)/ext/omemo)
+	$(call tackyolm-suite,$(COV_DIR)/ext/olm)
 	for e in $(COV_EXTS); do \
 	    ( cd $(COV_DIR)/ext/$$e && $(GCOV) -n *.gcda ) > $(COV_DIR)/c/$$e.gcov.txt 2>&1 || exit 1; \
 	done

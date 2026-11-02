@@ -138,6 +138,11 @@
 # secret: the propose goes to the bare JID, so all of the peer's
 # resources and every server on the path see it.
 #
+# Matrix calls: a call with a Matrix user through a gateway (matrix.tcl)
+# is one of these calls with the Matrix VoIP module's events as its
+# signalling, translated by the driver in matrixcall.tcl through the seam
+# below ("The signalling seam"); its sid is the Matrix call_id.
+#
 # Group-call legs: tacky_groupcall (XEP-0272 Muji) runs one session per
 # pair of participants through this module. A leg skips JMI -- the room's
 # presence is the ring -- and goes to the participant's real full JID; it
@@ -416,12 +421,18 @@ snit::type tacky_calls {
         calls_require_media start
 
         set bare [jid bare $opts(-to)]
+        # A Matrix chat is rung only through a gateway that carries calls
+        # (matrix.tcl callable): an invite to one that does not would ring
+        # into silence.
+        if {[$self IsMatrixPeer $bare] && ![$client matrix Callable $bare]} {
+            error "start: $bare is a Matrix chat whose gateway takes no calls"
+        }
         set sid [$self NewSid]
         set wantVideo [expr {$opts(-video) ? 1 : 0}]
         dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
         $self ArmRingTimer $sid
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
-        $client write [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
+        $self SendJmi $bare $sid [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
         return $sid
     }
 
@@ -435,7 +446,80 @@ snit::type tacky_calls {
         return "calls are unavailable while the account's connections go through a proxy"
     }
 
+    # =========================================================================
+    # The signalling seam (the Matrix call driver, matrixcall.tcl)
+    # =========================================================================
+    #
+    # A call with a Matrix user through a gateway (matrix.tcl IsMatrix) is
+    # this module's call in every respect -- the same record, states,
+    # methods and events -- except that its signalling is the Matrix VoIP
+    # module's room events (m.call.invite, candidates, answer, hangup ...)
+    # and not JMI and Jingle on the stream. Every JMI message and every
+    # Jingle iq of a call leaves through SendJmi / SendJingle, which hand a
+    # Matrix call's to the driver (`matrix Calls`), and the driver feeds
+    # synthesized JMI messages and Jingle iqs back through OnMessage and
+    # OnJingleIq, marked `matrix_call` so AckIq and IqError put nothing on
+    # the wire for them. A description the driver feeds carries the peer's
+    # SDP as it came (`remote_sdp`), which the handlers apply in place of
+    # jinglesdp's rendering once the Jingle checks passed, and our own SDP
+    # is kept on the call (`local_sdp`) for the driver to send as it is.
+    # (matrix-e2ee-design.md §10.2.)
+
+    # Whether a peer is a Matrix chat: its domain is a gateway speaking
+    # urn:tacky:matrix-e2e:0. The call tier has no matrix module.
+    method IsMatrixPeer {peer} {
+        if {![$client has matrix]} { return 0 }
+        expr {![catch {$client matrix IsMatrix [jid bare $peer]} m] && $m == 1}
+    }
+
+    # A JMI message of call SID to PEER: the stream's, or the driver's.
+    method SendJmi {peer sid stanza} {
+        if {[$self IsMatrixPeer $peer]} {
+            $client matrix Calls Jmi $sid $stanza
+            return
+        }
+        $client write $stanza
+    }
+
+    # A Jingle iq of call SID to its peer; CB hears the answer (the
+    # driver answers a Matrix call's at once, with a bare result).
+    method SendJingle {sid jingle {cb ""}} {
+        if {[dict exists $Calls $sid] && [dict get $Calls $sid matrix]} {
+            $client matrix Calls Jingle $sid $jingle $cb
+            return
+        }
+        set args [list -type set -to [dict get $Calls $sid peer] -payload $jingle]
+        if {$cb ne ""} { lappend args -command $cb }
+        $client iq request {*}$args
+    }
+
+    # The driver's questions: our last SDP, and where a call stands.
+    method LocalSdp {sid} {
+        if {![dict exists $Calls $sid]} { return "" }
+        dict get $Calls $sid local_sdp
+    }
+
+    # {state S initiator B jingle B accepted B video B} or "" for no call.
+    method MatrixState {sid} {
+        if {![dict exists $Calls $sid]} { return "" }
+        set call [dict get $Calls $sid]
+        dict create state [dict get $call state] initiator [dict get $call initiator] \
+            jingle [dict get $call jingle] accepted [dict get $call accepted] \
+            video [expr {[dict get $call video_local] || [dict get $call video_remote]}]
+    }
+
+    # The driver ends a call without a word to the peer: another device of
+    # ours took it (the caller's select_answer named another party), or
+    # ours lost a glare to the peer's call.
+    method ForeignEnd {sid outcome {reason ""}} {
+        if {![dict exists $Calls $sid]} return
+        $self TeardownMedia $sid
+        $self Finish $sid $outcome $reason
+    }
+
     # Per-call state dict. peer is bare until proceeded, then full JID.
+    # matrix       : 1 for a call signalled through the Matrix call driver
+    # local_sdp    : our last local description, as the backend made it
     # video_local  : 1 if this side offered/wants to send video
     # video_remote : 1 if the peer's propose advertised media=video
     # vtrack       : media handle of the video track, -1 when absent
@@ -454,7 +538,7 @@ snit::type tacky_calls {
     method NewCallDict {peer initiator state wantVideo {group ""}} {
         return [dict create \
             peer $peer initiator $initiator state $state peer_ringing 0 \
-            group $group \
+            group $group matrix [$self IsMatrixPeer $peer] local_sdp "" \
             pc -1 track -1 jingle 0 accepted 0 contents {} \
             local_ice {} remote_ice {} remote_jingle "" restarting 0 restart_answer "" \
             ice_restarts 0 media_up 0 \
@@ -546,7 +630,7 @@ snit::type tacky_calls {
                 && [dict get $call group] eq ""
                 && [jid resource [dict get $call peer]] ne ""} {
             set why [expr {$outcome eq "failed" ? "connectivity-error" : "success"}]
-            $client write [$self BuildJmiMessage [dict get $call peer] finish $sid 0 0 $why]
+            $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] finish $sid 0 0 $why]
         }
         $self Cleanup $sid
         # A group call's leg is one of many, and the call is groupcall's to
@@ -626,6 +710,18 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid]} return
         dict set Calls $sid ring_timer ""
         if {[dict get $Calls $sid state] ni {proceeded new connecting}} return
+        # A Matrix callee is rung by the invite itself (the driver proceeds
+        # our propose at once), so an invite nobody answered within the
+        # setup watch is a ring that ran out, not a media path that failed:
+        # unanswered, and the peer's devices told to stop ringing
+        # (<expired/> is the driver's invite_timeout).
+        set call [dict get $Calls $sid]
+        if {[dict get $call matrix] && [dict get $call initiator] && ![dict get $call accepted]} {
+            $self TeardownMedia $sid
+            $self SendTerminate $sid [dict get $call peer] expired
+            $self Finish $sid unanswered "rang out"
+            return
+        }
         $self FailCall $sid \
             "no media path within [expr {$SETUP_TIMEOUT_MS / 1000}] s" timeout
     }
@@ -638,12 +734,12 @@ snit::type tacky_calls {
             ringing  {
                 # XEP-0353 §4: a <reject/> with <timeout/>, so the caller
                 # learns at once rather than when its own ring runs out.
-                $client write [$self BuildJmiMessage [dict get $call peer] reject $sid 0 0 timeout]
+                $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] reject $sid 0 0 timeout]
                 $self NoteMissed $sid [dict get $call peer] [dict get $call video_remote] timeout
                 $self Finish $sid missed "rang out"
             }
             proposed {
-                $client write [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
+                $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
                 $self Finish $sid unanswered "rang out"
             }
         }
@@ -663,7 +759,7 @@ snit::type tacky_calls {
             # JMI: tell the caller we're picking up; flip to proceeded.
             # Media setup is deferred until session-initiate arrives.
             set peer [dict get $call peer]
-            $client write [$self BuildJmiMessage $peer proceed $opts(-sid) 0]
+            $self SendJmi $peer $opts(-sid) [$self BuildJmiMessage $peer proceed $opts(-sid) 0]
             dict set Calls $opts(-sid) state proceeded
             $self ArmSetupTimer $opts(-sid)
             return
@@ -682,7 +778,7 @@ snit::type tacky_calls {
         if {$state eq "ringing"} {
             set peer [dict get $call peer]
             set why [expr {$opts(-reason) in {busy decline} ? $opts(-reason) : "decline"}]
-            $client write [$self BuildJmiMessage $peer reject $opts(-sid) 0 0 $why]
+            $self SendJmi $peer $opts(-sid) [$self BuildJmiMessage $peer reject $opts(-sid) 0 0 $why]
             $self Finish $opts(-sid) declined
             return
         }
@@ -926,7 +1022,7 @@ snit::type tacky_calls {
         }]
         dict set jingle attrs action session-info
         dict set jingle attrs sid $sid
-        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+        $self SendJingle $sid $jingle
     }
 
     # Hot-swap mic / speaker for a live call. Empty id = system default.
@@ -1245,6 +1341,7 @@ snit::type tacky_calls {
         }
 
         jlog debug "SDP $sdpType to [dict get $call peer] (sid=$sid)\n$sdp"
+        dict set Calls $sid local_sdp $sdp
 
         # SDP->Jingle (creator stays "initiator" on both sides — the
         # responder echoes the initiator's content names verbatim).
@@ -1354,8 +1451,7 @@ snit::type tacky_calls {
         } else {
             set cb [mymethod OnAcceptAck $sid]
         }
-        $client iq request -type set -to [dict get $call peer] \
-            -payload $jingle -command $cb
+        $self SendJingle $sid $jingle $cb
     }
 
     # =========================================================================
@@ -1663,13 +1759,18 @@ snit::type tacky_calls {
         } else {
             dict set jingle attrs responder $me
         }
-        $client iq request -type set -to [dict get $call peer] -payload $jingle
+        $self SendJingle $sid $jingle
     }
 
     # Informational only — kept for visibility / future logging hooks. No
     # wire effect; the SDP ships from OnLocalDescription and candidates
     # trickle via OnLocalCandidate.
     method OnGatheringState {sid state} {
+        # A Matrix peer is told when no more candidates come (the VoIP
+        # module's end-of-candidates); Jingle has no word for it.
+        if {$state eq "complete" && [dict exists $Calls $sid] && [dict get $Calls $sid matrix]} {
+            catch {$client matrix Calls GatheringDone $sid}
+        }
         return
     }
 
@@ -2096,7 +2197,7 @@ snit::type tacky_calls {
         # as missed so the user learns someone tried.
         if {[$self Blocked] ne ""} {
             jlog inform "call propose $sid from [jid bare $from] refused: the account's connections go through a proxy"
-            $client write [$self BuildJmiMessage $from reject $sid 0 0 unsupported-transports]
+            $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 unsupported-transports]
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
             $self NoteMissed $sid $from $hasVideo proxy
@@ -2117,7 +2218,7 @@ snit::type tacky_calls {
                 set cmp [string compare [jid norm [$client cget -jid]] [jid norm $from]]
             }
             if {$cmp < 0} {
-                $client write [$self BuildJmiMessage $from reject $sid 0 0 expired 1]
+                $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 expired 1]
                 return
             }
             $self Finish $ours unanswered tie-break
@@ -2128,7 +2229,7 @@ snit::type tacky_calls {
         # away with <busy/> (XEP-0353 §4) and never rings; it is missed,
         # and the caller knows why at once.
         if {[dict size $Calls] > 0} {
-            $client write [$self BuildJmiMessage $from reject $sid 0 0 busy]
+            $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 busy]
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
             $self NoteMissed $sid $from $hasVideo busy
@@ -2146,7 +2247,7 @@ snit::type tacky_calls {
         $self ArmRingTimer $sid
 
         # XEP-0353 §4: tell the initiator this device is alerting the user.
-        $client write [$self BuildJmiMessage $from ringing $sid 0]
+        $self SendJmi $from $sid [$self BuildJmiMessage $from ringing $sid 0]
         $client emit calls <Incoming> -sid $sid -from [jid bare $from] \
             -video $hasVideo
     }
@@ -2201,7 +2302,7 @@ snit::type tacky_calls {
         if {[dict get $call initiator] && $state ne "proposed"
                 && [jid matches-bare $from [dict get $call peer]]
                 && [jid resource $from] ne "" && $from ne [dict get $call peer]} {
-            $client write [$self BuildJmiMessage $from retract $sid 0 0 cancel]
+            $self SendJmi $from $sid [$self BuildJmiMessage $from retract $sid 0 0 cancel]
             return
         }
         if {$state eq "proposed" && [dict get $call initiator]} {
@@ -2885,7 +2986,7 @@ snit::type tacky_calls {
         }]
         dict set jingle attrs action $action
         dict set jingle attrs sid $sid
-        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+        $self SendJingle $sid $jingle
     }
 
     method HandleSessionInitiate {stanza jingle sid from} {
@@ -2980,6 +3081,9 @@ snit::type tacky_calls {
             $self Finish $sid failed "malformed session-initiate: $sdp" Failed
             return
         }
+        # A Matrix peer's offer is applied as it came, the Jingle view
+        # having passed the checks above (the seam, "The signalling seam").
+        if {[dict exists $stanza remote_sdp]} { set sdp [dict get $stanza remote_sdp] }
         jlog debug "SDP offer from $from (sid=$sid)\n$sdp"
         dict set Calls $sid peer $from
         dict set Calls $sid state new
@@ -3106,6 +3210,7 @@ snit::type tacky_calls {
         # running, so OnMediaError warns rather than failing it, and we
         # answer with an IQ error instead of AckIq so a retrying peer
         # stops.
+        if {[dict exists $stanza remote_sdp]} { set sdp [dict get $stanza remote_sdp] }
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
         if {![dict exists $Calls $sid]} return
         if {[$self TakeSdpError $sid] ne ""} {
@@ -3293,7 +3398,7 @@ snit::type tacky_calls {
         }]
         dict set jingle attrs action transport-info
         dict set jingle attrs sid $sid
-        $client iq request -type set -to [dict get $call peer] -payload $jingle
+        $self SendJingle $sid $jingle
     }
 
     method NoteRemoteIce {sid jingle} {
@@ -3448,6 +3553,8 @@ snit::type tacky_calls {
     # Bare <iq type='result'/> ack. Built by hand because $client iq respond
     # currently requires a -payload.
     method AckIq {stanza} {
+        # The driver's synthesized iq: nothing to answer on the wire.
+        if {[dict exists $stanza matrix_call]} return
         lassign [xsearch $stanza -get {@from @id}] from id
         set ackArgs [list -type result -id $id]
         if {$from ne ""} { lappend ackArgs -to $from }
@@ -3465,6 +3572,14 @@ snit::type tacky_calls {
     }
 
     method IqError {stanza condition} {
+        # The driver's synthesized iq: the refusal is the driver's to act
+        # on (a hangup to the Matrix peer), not the wire's.
+        if {[dict exists $stanza matrix_call]} {
+            set sid [xsearch $stanza jingle -ns urn:xmpp:jingle:1 -get @sid]
+            jlog debug "call $sid: a Matrix peer's action refused: $condition"
+            catch {$client matrix Calls Refused $sid $condition}
+            return
+        }
         set jcond ""
         set type cancel
         if {[dict exists $JINGLE_ERRORS $condition]} {
@@ -3494,7 +3609,7 @@ snit::type tacky_calls {
     }
 
     method RetractProposed {sid peer} {
-        $client write [$self BuildJmiMessage $peer retract $sid 0]
+        $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
         $self Finish $sid unanswered
     }
 
@@ -3530,8 +3645,7 @@ snit::type tacky_calls {
     }
 
     method SendTerminate {sid peer reason {text ""}} {
-        $client iq request -type set -to $peer \
-            -payload [jingle_terminate_payload $sid $reason $text]
+        $self SendJingle $sid [jingle_terminate_payload $sid $reason $text]
     }
 
     # Bare match while peer is still a bare JID (the JMI window: we
