@@ -315,7 +315,8 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # a dict {chat nick kind encrypted silent} for notify <Sealed>. A message with a
 # body, an OMEMO payload or an OTR body from someone else: a 1:1 (`chat`),
 # a room's private message (`pm`, the room's bare JID and the nick), a
-# room's message (`groupchat`). Never a copy of our own send, a receipt, a
+# room's message (`groupchat`), an OTR body (`secret`, the sender's full
+# JID: the secret chat's, since 1.2.0). Never a copy of our own send, a receipt, a
 # marker, a chat state, a pubsub event, an error or a headline.
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
@@ -330,7 +331,8 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         set enc [xsearch $stanza encrypted -ns $ns -get node]
         if {$enc ne "" && [xsearch $enc payload -get node] ne ""} { set encrypted 1 }
     }
-    if {[string match ?OTR* $body]} { set encrypted 1 }
+    set otr [string match ?OTR* $body]
+    if {$otr} { set encrypted 1 }
     if {!$encrypted && [string trim $body] eq ""} { return "" }
     set bare [jid norm [jid bare $from]]
     set res [jid resource $from]
@@ -358,6 +360,14 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     }
     if {$res ne "" && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user -get node] ne ""} {
         return [dict create chat $bare nick $res kind pm encrypted $encrypted silent $silent {*}$ids]
+    }
+    # An OTR body (a Data Message or a query, otr.tcl) is a secret chat's,
+    # keyed by the sender's full JID as the open tier keys it: kind `secret`,
+    # so a host tells of it as the open tier's notice does ("Secret chat",
+    # no one named, the contact's ordinary chat not opened) rather than as
+    # a message of the contact's chat (audit 2026-11-02 UI2-2).
+    if {$otr && $res ne ""} {
+        return [dict create chat $bare/$res nick "" kind secret encrypted 1 silent $silent {*}$ids]
     }
     dict create chat $bare nick "" kind chat encrypted $encrypted silent $silent {*}$ids
 }
