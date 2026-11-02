@@ -73,6 +73,8 @@
 #   user/<mxid>           {stream_id master self verified fetched_at}
 #   device/<mxid>/<dev>   {keys curve25519 ed25519 signed_by_ssk trust
 #                         verified_by first_seen last_used name}
+#   devgone/<mxid>/<dev>  a device the gateway stopped listing: {ed25519
+#                         curve25519 trust verified_by first_seen last_used}
 #   pending/<room>/<sid>  the placeholders waiting for that session's key
 #   react/<event>         the reactions to an event {mxid {key evid ...}}
 #   reactev/<evid>        a reaction event {target mxid key attrs kids ns fp}
@@ -923,6 +925,12 @@ snit::type tacky_matrix {
             }
             lappend seen $dev
             set old [$self Get device/$mxid/$dev]
+            if {$old eq "" && [$self Has devgone/$mxid/$dev]} {
+                # A device the gateway left out of an answer before: what we
+                # knew of it comes back (its key checked as for any row).
+                set old [$self Get devgone/$mxid/$dev]
+                lappend ops [$self DelOp devgone/$mxid/$dev]
+            }
             set ssk [expr {$spub ne "" && [::tacky::xmpp::matrix::verify_json $dk $mxid ed25519:$spub $spub]}]
             set d [dict create keys [::tacky::xmpp::matrix::jtext $dk] \
                 curve25519 [dict get $keys curve25519] ed25519 [dict get $keys ed25519] \
@@ -946,12 +954,19 @@ snit::type tacky_matrix {
             }
             lappend ops [$self PutOp device/$mxid/$dev $d]
         }
-        # Devices the gateway no longer lists are gone (their rows go; trust
-        # rows of a device that comes back start again).
+        # Devices the gateway no longer lists are gone (their rows go), but
+        # their key and trust are kept (devgone/): a device that comes back
+        # is the one we knew, a blocked one stays blocked and another key
+        # under its id is a changed key, whatever the gateway left out
+        # between.
         foreach k [$self Keys device/$mxid/*] {
             set dev [lindex [split $k /] end]
             if {$dev ni $seen && !($mxid eq [$self OwnMxid] && $dev eq [$self OwnDevice])} {
-                lappend ops [$self DelOp $k]
+                set gone [$self Get $k]
+                lappend ops [$self DelOp $k] [$self PutOp devgone/$mxid/$dev [dict create \
+                    ed25519 [dict get $gone ed25519] curve25519 [dict get $gone curve25519] \
+                    trust [dict get $gone trust] verified_by [dict getdef $gone verified_by ""] \
+                    first_seen [dict getdef $gone first_seen 0] last_used [dict getdef $gone last_used 0]]]
                 $self DevicesChangedFor $mxid
             }
         }

@@ -1150,3 +1150,27 @@ test matrix-a-replayed-pre-key-message-does-not-remake-its-session \
         list $fb [dict get $enc type] [llength [c matrix Keys olm/[dict get $me curve25519]/*]] \
             [expr {[dict get [c matrix Get $k] pickle] eq $before}]
     } -result {1 0 1 1}
+
+test matrix-a-device-left-out-and-listed-again-keeps-what-we-knew \
+    {W2-8: bob's laptop blocked by the user, then left out of one keys answer and listed again, is still blocked; his phone, verified by hand, left out and listed again under another key is a changed key (blocked, <KeyChanged>), not a fresh unverified device} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::BOB -device BOBLAPTOPB -trust blocked
+        c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust verified
+        set saved [dict get $::mxg::Devices $::mxg::BOB]
+        dict set ::mxg::Devices $::mxg::BOB [dict create]
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
+        set acc [::tacky::olm account new]
+        dict set ::mxg::Devices $::mxg::BOB [dict create BOBLAPTOPB [dict get $saved BOBLAPTOPB] \
+            BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]]
+        set ::_emitted {}
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        lappend out [::mxg::trustOf c $::mxg::BOB BOBLAPTOPB] [::mxg::trustOf c $::mxg::BOB BOBPHONEAA] \
+            [lmap e [::mxg::events matrix <KeyChanged>] { dict get $e -device }]
+    } -result {0 blocked blocked BOBPHONEAA}
