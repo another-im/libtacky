@@ -1537,8 +1537,10 @@ audit:
 ##   release or a docs commit (tools/stats.py --readme --check says whether
 ##   they are current) and are not a gate
 ## doap: schema/tacky.doap (XEP-0453), generated from docs/features.md's feature
-##   table by tools/doap.py; `python3 tools/doap.py --check` says whether it
-##   is current. Part of `docs`; like stats, not a gate
+##   table, the README's version and tools/xep-versions.tsv (each XEP's
+##   version, `tools/doap.py --refresh XEPLIST` from xmpp.org's xeplist.xml)
+##   by tools/doap.py; `python3 tools/doap.py --check` says whether it is
+##   current. Part of `docs`; like stats, not a gate
 ## handbook: dist/HANDBOOK.md, the schema's methods and events with the
 ##   prose under docs/ (tools/api/api.py handbook); a build output, not
 ##   tracked in git, and not a gate

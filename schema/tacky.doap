@@ -29,10 +29,16 @@
         <location rdf:resource="ssh://git@dev.another.im:3022/another-im/libtacky.git"/>
       </GitRepository>
     </repository>
+    <release>
+      <Version>
+        <revision>1.1.20</revision>
+      </Version>
+    </release>
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0004.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.13.2</xmpp:version>
         <xmpp:note>Data Forms</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -40,6 +46,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0012.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.0</xmpp:version>
         <xmpp:note>Last Activity</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -47,6 +54,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0030.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.5.0</xmpp:version>
         <xmpp:note>Service Discovery</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -54,6 +62,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0045.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.35.5</xmpp:version>
         <xmpp:note>Multi-User Chat</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -61,6 +70,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0047.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.0.1</xmpp:version>
         <xmpp:note>In-Band Bytestreams</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -68,6 +78,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0048.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2</xmpp:version>
         <xmpp:note>Bookmarks</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -75,6 +86,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0049.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2</xmpp:version>
         <xmpp:note>Private XML Storage</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -82,6 +94,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0050.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.3.0</xmpp:version>
         <xmpp:note>Ad-Hoc Commands</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -89,6 +102,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0054.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.3.0</xmpp:version>
         <xmpp:note>vcard-temp</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -96,6 +110,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0055.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.3</xmpp:version>
         <xmpp:note>Jabber Search</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -103,6 +118,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0059.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Result Set Management</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -110,6 +126,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0060.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>1.30.0</xmpp:version>
         <xmpp:note>Publish-Subscribe</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -117,6 +134,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0065.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.8.2</xmpp:version>
         <xmpp:note>SOCKS5 Bytestreams</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -124,6 +142,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0066.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.6</xmpp:version>
         <xmpp:note>Out of Band Data</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -131,6 +150,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0068.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.3.0</xmpp:version>
         <xmpp:note>Field Standardization for Data Forms</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -138,6 +158,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0077.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.4</xmpp:version>
         <xmpp:note>In-Band Registration</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -153,6 +174,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0082.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.1</xmpp:version>
         <xmpp:note>Date and Time Profiles</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -160,6 +182,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0084.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.5</xmpp:version>
         <xmpp:note>User Avatar</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -167,6 +190,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0085.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.1</xmpp:version>
         <xmpp:note>Chat State Notifications</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -174,6 +198,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0092.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1</xmpp:version>
         <xmpp:note>Software Version</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -181,6 +206,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0100.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Gateway Interaction</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -188,6 +214,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0103.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.4.1</xmpp:version>
         <xmpp:note>URL Address Information</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -211,6 +238,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0114.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.6</xmpp:version>
         <xmpp:note>Jabber Component Protocol</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -218,6 +246,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0115.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.6.0</xmpp:version>
         <xmpp:note>Entity Capabilities</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -232,7 +261,8 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0128.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.1</xmpp:version>
         <xmpp:note>Service Discovery Extensions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -240,6 +270,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0147.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>1.2</xmpp:version>
         <xmpp:note>XMPP URI Query Components</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -247,6 +278,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0153.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.1</xmpp:version>
         <xmpp:note>vCard-Based Avatars</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -254,6 +286,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0156.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>1.4.0</xmpp:version>
         <xmpp:note>Alternative Connection Methods</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -261,6 +294,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0158.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.1</xmpp:version>
         <xmpp:note>CAPTCHA Forms</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -268,6 +302,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0163.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2.2</xmpp:version>
         <xmpp:note>Personal Eventing Protocol</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -275,6 +310,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0166.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>1.1.2</xmpp:version>
         <xmpp:note>Jingle</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -282,6 +318,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0167.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>1.2.3</xmpp:version>
         <xmpp:note>Jingle RTP Sessions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -289,6 +326,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0172.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1</xmpp:version>
         <xmpp:note>User Nickname</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -296,6 +334,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0176.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.1</xmpp:version>
         <xmpp:note>Jingle ICE-UDP</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -303,6 +342,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0184.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.4.0</xmpp:version>
         <xmpp:note>Delivery Receipts</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -310,6 +350,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0191.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.3</xmpp:version>
         <xmpp:note>Blocking Command</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -317,6 +358,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0198.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.6.3</xmpp:version>
         <xmpp:note>Stream Management</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -324,6 +366,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0199.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.0.1</xmpp:version>
         <xmpp:note>XMPP Ping</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -331,6 +374,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0201.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Message Threads</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -338,6 +382,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0202.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>2.0</xmpp:version>
         <xmpp:note>Entity Time</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -345,6 +390,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0203.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>2.0</xmpp:version>
         <xmpp:note>Delayed Delivery</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -352,6 +398,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0215.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>External Service Discovery</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -359,6 +406,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0221.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Data Forms Media Element</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -366,6 +414,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0223.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.1</xmpp:version>
         <xmpp:note>Private PEP storage</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -373,6 +422,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0227.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1</xmpp:version>
         <xmpp:note>Portable Import/Export</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -380,13 +430,23 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0231.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1</xmpp:version>
         <xmpp:note>Bits of Binary</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0232.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.3</xmpp:version>
+        <xmpp:note>Software Information</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0234.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.19.1</xmpp:version>
         <xmpp:note>Jingle File Transfer</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -394,6 +454,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0237.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.3</xmpp:version>
         <xmpp:note>Roster Versioning</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -401,6 +462,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0245.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>The /me Command</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -408,6 +470,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0249.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2</xmpp:version>
         <xmpp:note>Direct MUC Invitations</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -415,6 +478,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0260.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.3</xmpp:version>
         <xmpp:note>Jingle SOCKS5 Bytestreams Transport</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -422,6 +486,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0261.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Jingle IBB Transport</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -429,6 +494,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0264.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.4.2</xmpp:version>
         <xmpp:note>Thumbnails</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -436,6 +502,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0272.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Multiparty Jingle (Muji)</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -443,6 +510,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0277.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.6.5</xmpp:version>
         <xmpp:note>Microblogging over XMPP</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -450,6 +518,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0280.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.1</xmpp:version>
         <xmpp:note>Message Carbons</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -465,6 +534,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0293.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.2</xmpp:version>
         <xmpp:note>RTP Feedback</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -472,6 +542,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0294.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.2</xmpp:version>
         <xmpp:note>RTP Header Extensions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -479,6 +550,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0297.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Stanza Forwarding</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -486,6 +558,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0298.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.2</xmpp:version>
         <xmpp:note>Coin</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -493,6 +566,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0300.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>Hash Functions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -500,6 +574,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0308.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2.1</xmpp:version>
         <xmpp:note>Last Message Correction</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -507,6 +582,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0313.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.3</xmpp:version>
         <xmpp:note>Message Archive Management</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -522,6 +598,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0319.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.2</xmpp:version>
         <xmpp:note>Last User Interaction</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -529,6 +606,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0320.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>DTLS-SRTP in Jingle</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -536,6 +614,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0333.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>Chat Markers</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -543,6 +622,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0334.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>Message Processing Hints</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -550,6 +630,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0338.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>Jingle Grouping</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -557,6 +638,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0339.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.1</xmpp:version>
         <xmpp:note>Source-Specific Media</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -564,6 +646,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0343.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.1</xmpp:version>
         <xmpp:note>WebRTC Data Channels in Jingle</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -571,6 +654,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0352.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>Client State Indication</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -578,6 +662,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0353.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.8.0</xmpp:version>
         <xmpp:note>Jingle Message Initiation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -585,6 +670,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0357.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.4.1</xmpp:version>
         <xmpp:note>Push Notifications</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -592,6 +678,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0358.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.4</xmpp:version>
         <xmpp:note>Publishing Available Jingle Sessions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -599,6 +686,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0359.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.7.0</xmpp:version>
         <xmpp:note>Stanza IDs</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -606,6 +694,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0363.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2.0</xmpp:version>
         <xmpp:note>HTTP File Upload</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -613,6 +702,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0364.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.2</xmpp:version>
         <xmpp:note>OTR</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -620,6 +710,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0367.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3</xmpp:version>
         <xmpp:note>Message Attaching</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -627,6 +718,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0368.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.0</xmpp:version>
         <xmpp:note>SRV for Direct TLS</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -642,6 +734,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0372.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.5.0</xmpp:version>
         <xmpp:note>References</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -657,6 +750,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0379.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.3</xmpp:version>
         <xmpp:note>Pre-Authenticated Subscription</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -664,6 +758,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0380.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.4.0</xmpp:version>
         <xmpp:note>Explicit Message Encryption</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -671,7 +766,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0384.html"/>
         <xmpp:status>partial</xmpp:status>
-        <xmpp:version>0.3</xmpp:version>
+        <xmpp:version>0.9.1</xmpp:version>
         <xmpp:note>OMEMO</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -679,6 +774,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0385.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.1</xmpp:version>
         <xmpp:note>SIMS</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -686,6 +782,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0386.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.0</xmpp:version>
         <xmpp:note>Bind 2</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -693,6 +790,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0388.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.4</xmpp:version>
         <xmpp:note>SASL2</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -700,6 +798,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0390.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.3.2</xmpp:version>
         <xmpp:note>Entity Capabilities 2.0</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -707,6 +806,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0391.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.2</xmpp:version>
         <xmpp:note>Jingle Encrypted Transports</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -714,6 +814,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0392.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.1</xmpp:version>
         <xmpp:note>Consistent Color Generation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -721,6 +822,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0393.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.1</xmpp:version>
         <xmpp:note>Message Styling</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -728,6 +830,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0394.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.0</xmpp:version>
         <xmpp:note>Message Markup</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -735,6 +838,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0396.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>JET-OMEMO</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -742,6 +846,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0398.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>Avatar to vCard Conversion</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -749,6 +854,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0401.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.6.0</xmpp:version>
         <xmpp:note>Ad-hoc Account Invitation Generation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -756,6 +862,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0402.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.2.0</xmpp:version>
         <xmpp:note>PEP Native Bookmarks</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -811,13 +918,15 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0410.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.0</xmpp:version>
         <xmpp:note>MUC Self-Ping</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0420.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.5.0</xmpp:version>
         <xmpp:note>Stanza Content Encryption</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -825,6 +934,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0421.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.1</xmpp:version>
         <xmpp:note>Occupant IDs</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -832,6 +942,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0424.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.5.0</xmpp:version>
         <xmpp:note>Message Retraction</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -839,6 +950,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0425.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.1</xmpp:version>
         <xmpp:note>Message Moderation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -846,6 +958,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0426.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.0</xmpp:version>
         <xmpp:note>Character Counting</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -853,6 +966,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0428.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.1</xmpp:version>
         <xmpp:note>Fallback Indication</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -860,6 +974,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0431.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Full Text Search in MAM</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -867,6 +982,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0434.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.6.0</xmpp:version>
         <xmpp:note>Trust Messages</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -882,6 +998,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0440.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0.0</xmpp:version>
         <xmpp:note>SASL Channel-Binding Type Capability</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -897,6 +1014,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0444.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.1</xmpp:version>
         <xmpp:note>Message Reactions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -904,6 +1022,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0445.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Pre-Authenticated In-Band Registration</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -911,6 +1030,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0446.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>File Metadata</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -918,6 +1038,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0447.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.3.1</xmpp:version>
         <xmpp:note>Stateless File Sharing</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -925,6 +1046,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0448.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Encrypted File Sharing</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -940,6 +1062,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0450.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.4.0</xmpp:version>
         <xmpp:note>Automatic Trust Management</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -954,14 +1077,16 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0453.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.2</xmpp:version>
         <xmpp:note>DOAP usage in XMPP</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0454.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>OMEMO Media Sharing</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -969,6 +1094,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0455.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.4.0</xmpp:version>
         <xmpp:note>Service Outage Status</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -976,6 +1102,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0461.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.1</xmpp:version>
         <xmpp:note>Message Replies</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -999,6 +1126,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0469.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Bookmark Pinning</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1006,6 +1134,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0474.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.5.0</xmpp:version>
         <xmpp:note>SASL SCRAM Downgrade Protection</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1013,6 +1142,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0477.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Pubsub Targeted Encryption</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1020,6 +1150,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0478.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Stream Limits Advertisement</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1027,6 +1158,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0480.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>SASL Upgrade Tasks</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1034,6 +1166,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0482.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Call Invites</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1041,6 +1174,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0483.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>HTTP Online Meetings</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1048,6 +1182,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0484.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>FAST</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1055,6 +1190,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0486.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>MUC Avatars</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1070,6 +1206,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0490.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.1.0</xmpp:version>
         <xmpp:note>Message Displayed Sync</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1077,6 +1214,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0491.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.4</xmpp:version>
         <xmpp:note>WebXDC</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1084,6 +1222,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0492.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Chat Notification Settings</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1091,6 +1230,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0493.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.1</xmpp:version>
         <xmpp:note>OAuth Client Login</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1098,6 +1238,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0494.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Client Access Management</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1105,6 +1246,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0495.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Happy Eyeballs</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1112,6 +1254,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0501.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Pubsub Stories</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1127,6 +1270,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0507.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Jingle Content Category</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1134,6 +1278,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0509.html"/>
         <xmpp:status>planned</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Initial Authentication Pipelining</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1149,6 +1294,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0513.html"/>
         <xmpp:status>complete</xmpp:status>
+        <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Explicit Mentions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1156,6 +1302,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0514.html"/>
         <xmpp:status>wontfix</xmpp:status>
+        <xmpp:version>0.1.1</xmpp:version>
         <xmpp:note>Emoji Markup</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
