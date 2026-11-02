@@ -71,11 +71,14 @@ if 0 {
                                    XEP-0402 <conference/>
     ::tacky::spaces::parent DISCOINFO -> the space a room's disco#info names
                                    ({service S node N}), its urn:xmpp:spaces:0
-                                   form's `parent` first, then
-                                   muc#roomconfig_pubsub; "" for none
+                                   form's `parent` first, then, in a room
+                                   with the urn:xmpp:spaces:0 feature,
+                                   muc#roomconfig_pubsub; "" for none. The
+                                   room's claim: the space's items are not
+                                   asked whether they list the room
     ::tacky::spaces::uri SERVICE NODE -> xmpp:SERVICE?;node=NODE
     ::tacky::spaces::parse_uri URI  -> {service S node N}, "" when URI names no
-                                   pubsub node
+                                   pubsub node or its service is no bare JID
     ::tacky::spaces::ref JID        -> {service S node N} of a space's wire JID
                                    (SERVICE/NODE) or its xmpp: URI, an error
                                    for anything else
@@ -227,13 +230,19 @@ proc ::tacky::spaces::room_item {room {name ""}} {
     j item -id $room { j conference -ns $NS_BOOKMARK {*}$opts }
 }
 
+# muc#roomconfig_pubsub is XEP-0045's "associated node", which a room may
+# name for anything: it stands for the space (XEP-0503's backward
+# compatibility) only where the room says urn:xmpp:spaces:0.
 proc ::tacky::spaces::parent {iq} {
     variable NS
     variable NS_INFO
     set query [lindex [xsearch $iq query -ns $NS_INFO] 0]
     if {$query eq ""} { return "" }
-    foreach {formType var} [list $NS parent \
-            http://jabber.org/protocol/muc#roominfo muc#roomconfig_pubsub] {
+    set where [list $NS parent]
+    if {$NS in [xsearch $query feature -gather @var]} {
+        lappend where http://jabber.org/protocol/muc#roominfo muc#roomconfig_pubsub
+    }
+    foreach {formType var} $where {
         set v [lindex [dict getdef [FormValues $query $formType] $var {}] 0]
         if {$v ne ""} {
             set p [parse_uri $v]
@@ -252,10 +261,12 @@ proc ::tacky::spaces::uri {service node} {
 proc ::tacky::spaces::parse_uri {uri} {
     if {[catch {::tacky::XmppUri $uri} u]} { return "" }
     set node [dict getdef [dict get $u params] node ""]
-    if {[dict get $u action] ne "" || $node eq "" || [dict get $u jid] eq ""} {
+    set service [dict get $u jid]
+    if {[dict get $u action] ne "" || $node eq "" || $service eq ""
+            || ![jid valid $service] || [jid resource $service] ne ""} {
         return ""
     }
-    dict create service [dict get $u jid] node $node
+    dict create service $service node $node
 }
 
 proc ::tacky::spaces::wire_jid {service node} {
