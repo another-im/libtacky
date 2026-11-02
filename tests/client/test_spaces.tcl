@@ -282,3 +282,31 @@ test spaces-list-when-the-service-refuses-both \
         dict set ::fake refuse {subscriptions affiliations}
         list $a [call list]
     } -result {{} {ERROR: The service listed no spaces (forbidden)}}
+
+test spaces-a-rooms-parent-is-its-chat-rows-space \
+    {a room whose disco#info names its space (a urn:xmpp:spaces:0 form's parent) carries it on its chat-list row and keeps it} \
+    {*}$sp_env -body {
+        set ::spc 0
+        set tag [$::_client bus subscribe ::spc_probe muc:<Space> [list apply {{args} { incr ::spc }}]]
+        $::_client muc join -jid lobby@conference.example.com -nick me
+        set q ""
+        foreach st [$::_client.conn get_written] {
+            if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+        }
+        $::_client.conn feed [j iq -type result -from lobby@conference.example.com -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j feature -var http://jabber.org/protocol/muc
+                j feature -var urn:xmpp:spaces:0
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:spaces:0 }
+                    j field -var parent { j value -body {xmpp:pubsub.example.com?;node=dev} }
+                }
+            }
+        }]
+        $::_client bus unsubscribe ::spc_probe
+        list [$::_client muc SpaceOf lobby@conference.example.com] \
+            [dict getdef [$::_client chatlist MakeEntry lobby@conference.example.com?join bookmarks {} {} {unread 0 mentions 0} {} {}] space NONE] \
+            [[$::_client store] module_get_text [$::_client account_id] muc_space {lobby@conference.example.com}] \
+            $::spc
+    } -result {pubsub.example.com/dev pubsub.example.com/dev pubsub.example.com/dev 1}

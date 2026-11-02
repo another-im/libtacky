@@ -87,6 +87,7 @@
 #     ;# skipped) before anyone can enter; $cb gets the room JID, $ecb a
 #     ;# reason; a room that already exists is an error, and is left
 #   $client muc FindService -command $cb    ;# our server's MUC service, "" if none
+#   $client muc SpaceOf $room               ;# the XEP-0503 space its disco#info names, "" if none
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
 #   $client muc MentionIds $room $nick
 #     ;# {occupantId realBareJid} of the occupant here under $nick, for a
@@ -207,6 +208,8 @@ snit::type tacky_muc {
     # person (AddPersonField); the command that says who the members are
     # (SetMemberSource); roomJid -> the `after` of a <PeopleChanged> still
     # to go out.
+    # XEP-0503: room -> the space its disco#info names, as read (SpaceOf).
+    variable SpaceOfRoom -array {}
     # XEP-0452 notifications told already (room|id|body), the latest 256.
     variable MentionsTold {}
     variable PersonFields {}
@@ -466,6 +469,7 @@ snit::type tacky_muc {
         if {$info eq ""} return
         set trusted [$self TrustsOccupantId $roomJid]
         dict set Rooms($roomJid) info $info
+        if {![info exists Hidden($roomJid)]} { $self LearnSpace $roomJid $stanza }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
         if {![info exists Hidden($roomJid)]} { $self CheckAvatar $roomJid [dict get $info form] }
@@ -3347,6 +3351,40 @@ snit::type tacky_muc {
         unset -nocomplain Rooms($roomJid)
         unset -nocomplain JoinResults($roomJid)
         $self CancelJoinTimer $roomJid
+    }
+
+    # -- XEP-0503 a room's space (since 1.2.0) ------------------------------
+    #
+    # A room's disco#info may name the space it is in (spaces.tcl's parent:
+    # a urn:xmpp:spaces:0 form's `parent`, or muc#roomconfig_pubsub, as the
+    # node's xmpp: URI). Kept in the account's store (module state
+    # muc_space), so the chat list's row carries it (ChatEntry.space, as
+    # SERVICE/NODE) across restarts; a change is told on the bus as
+    # muc:<Space> -jid ROOM.
+    #   $client muc SpaceOf $room   -> the space's JID, "" for none
+
+    method LearnSpace {roomJid stanza} {
+        set p [::tacky::spaces::parent $stanza]
+        set space [expr {$p eq "" ? "" : [::tacky::spaces::wire_jid \
+            [jid norm [dict get $p service]] [dict get $p node]]}]
+        if {$space eq [$self SpaceOf $roomJid]} return
+        set SpaceOfRoom($roomJid) $space
+        catch {
+            set acct [$client account_id]
+            [$client store] commit [list [expr {$space eq ""
+                ? [::tacky::core::storage::op_module_delete $acct muc_space [list $roomJid]]
+                : [::tacky::core::storage::op_module_put_text $acct muc_space [list $roomJid] $space]}]]
+        }
+        $client bus publish muc:<Space> -jid $roomJid
+    }
+
+    method SpaceOf {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[info exists SpaceOfRoom($roomJid)]} { return $SpaceOfRoom($roomJid) }
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] muc_space [list $roomJid]]}
+        set SpaceOfRoom($roomJid) $v
+        return $v
     }
 
     # -- XEP-0452 MUC Mention Notifications (since 1.2.0) ------------------

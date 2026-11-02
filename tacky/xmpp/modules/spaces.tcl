@@ -43,9 +43,10 @@ if 0 {
                                         ;# through the methods above
 
     A refusal is the service's, in words. Nothing is advertised (a client
-    takes part in spaces, it does not host them). Not done yet: the space
-    node's own notifications are not read (spaces list asks again), and no
-    chat-list row carries ChatEntry.space.
+    takes part in spaces, it does not host them). A room's own disco#info
+    naming its space (parent below) is muc.tcl's to keep: ChatEntry.space
+    (muc SpaceOf). Not done yet: the space node's own notifications are not
+    read (spaces list asks again).
 
     The builders and parsers, pure procs over node dicts:
 
