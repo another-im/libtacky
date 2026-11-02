@@ -1375,7 +1375,10 @@ proc ::tacky::xmpp::mtproto::Process {st env done now itemsVar} {
             dict set item internal 1
         }
         decryptedMessageActionSetMessageTTL {
-            dict set st ttl [dict get $a ttl_seconds]
+            # The peer's int32: a negative one is passed on, never the
+            # chat's ttl (every later send carries it).
+            set v [dict get $a ttl_seconds]
+            if {[string is entier -strict $v] && $v >= 0} { dict set st ttl $v }
         }
     }
     lappend items $item
