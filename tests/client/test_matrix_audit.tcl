@@ -325,4 +325,32 @@ test matrix-audit-b8-registration-goes-to-our-own-gateway-and-a-room-info-cannot
             $taken [dict get [c matrix Get room/$room] jid] [lsort [dict keys [dict get [c matrix Get room/$room] members]]]
     } -result {mx.example mx.example 0 {} bob%matrix.org@mx.example {@bob:matrix.org @juliet:capulet.lit}}
 
+# ---- B5: a room's members while it is active -----------------------------------
+
+test matrix-audit-b5-a-leave-in-an-active-room-rotates-and-the-departed-get-no-key \
+    {an encrypted room with bob: a send shares the key with his devices; bob leaves (the gateway's members change, MUC unavailable for him) and the next send a moment later asks the room again, goes under a new session and gives bob's devices no key; a send with no presence in between asks nothing (B5)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set rjid !act%matrix.org@mx.example
+        set room [::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        c emit muc <Joined> -jid $rjid -nick juliet
+        ::mxg::pump
+        c message send -chat $rjid?join -body "one"
+        ::mxg::pump
+        set asked [llength [::mxg::sent c room-info]]
+        c message send -chat $rjid?join -body "two"
+        ::mxg::pump
+        set out [list [expr {[llength [::mxg::sent c room-info]] - $asked}]]
+        set keysBefore [llength [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice" || [lindex $x 1] ne $::mxg::BOB} continue; set x }]]
+        dict set ::mxg::Rooms $room members [dict create $::mxg::ME join $::mxg::BOB leave]
+        c emit muc <Unavailable> -jid $rjid -nick bob:matrix.org -reason "" -codes {} -occupant {}
+        c message send -chat $rjid?join -body "three"
+        ::mxg::pump
+        set sids [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; ::mxg::M jval [lindex $x 5] session_id }]
+        set keysAfter [llength [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice" || [lindex $x 1] ne $::mxg::BOB} continue; set x }]]
+        lappend out [expr {[llength [::mxg::sent c room-info]] - $asked}] [llength [lsort -unique [lrange $sids 0 1]]] \
+            [expr {[lindex $sids 2] ne [lindex $sids 1]}] [expr {$keysAfter - $keysBefore}] \
+            [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
+    } -result {0 1 1 1 0 {one two}}
+
 cleanupTests

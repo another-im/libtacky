@@ -210,6 +210,12 @@ snit::type tacky_matrix {
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self search:<Services> [mymethod OnServices]
         $client bus subscribe $self muc:<Joined> [mymethod OnRoomJoined]
+        # A Matrix room's joins and leaves reach the device as MUC presence
+        # (the gateway forwards m.room.member in DMs only): the members are
+        # asked again at the next send, and a leave rotates (AUDIT-B B5).
+        foreach ev {<Presence> <Unavailable> <Kicked> <Banned>} {
+            $client bus subscribe $self muc:$ev [mymethod OnRoomPresence $ev]
+        }
         if {[$self Enabled]} { $client caps addFeature $ns }
         catch {
             set SecretsList [$client pte_seal sync matrix-secrets \
@@ -436,8 +442,26 @@ snit::type tacky_matrix {
 
     method OnJoinedRoomInfo {jid verdict {room ""}} {
         if {$verdict ne "ok"} return
-        dict set Fresh $room [clock milliseconds]
         $self EmitState [Bare $jid]
+    }
+
+    # An occupant of a Matrix room came, changed or went: the room's
+    # <room-info/> is due at the next send; one gone (left, kicked, banned)
+    # also ends our outbound session, so what follows is under a key the
+    # departed member's devices never get.
+    method OnRoomPresence {ev args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || ![$self IsMatrix $jid]} return
+        set room [dict getdef $JidRoom [Bare $jid] ""]
+        if {$room eq ""} return
+        dict unset Fresh $room
+        if {$ev ne "<Presence>"} {
+            set o [$self Get megolm_out/$room]
+            if {$o ne "" && ![dict getdef $o members_changed 0]} {
+                dict set o members_changed 1
+                $self Put megolm_out/$room $o
+            }
+        }
     }
 
     method OnDisconnect {args} {
@@ -1709,6 +1733,7 @@ snit::type tacky_matrix {
         set ri [xsearch $answer room-info -ns $::tacky::xmpp::client::matrix::NS -get node]
         set id [$self TakeRoomInfo $chat $ri]
         if {$id eq ""} { {*}$cmd error "no room id"; return }
+        dict set Fresh $id [clock milliseconds]
         {*}$cmd ok $id
     }
 
@@ -2407,8 +2432,10 @@ snit::type tacky_matrix {
         # A file still being encrypted and uploaded: the queue waits for it.
         if {[dict get $job kind] eq "file" && [dict get $job content] eq ""} return
         set room [dict getdef $JidRoom [Bare $chat] ""]
-        # The room's members are asked again when five minutes old (a room's
-        # joins and leaves reach a device as MUC presence, not as state).
+        # The room's members are asked again when the last <room-info/>
+        # answer is five minutes old, or a MUC presence of the room came
+        # since (OnRoomPresence); a send of ours renews nothing (AUDIT-B B5:
+        # a room written to every five minutes was never asked again).
         if {$room ne "" && [clock milliseconds] - [dict getdef $Fresh $room 0] < 300000} {
             $self PlanRoom $chat $job ok $room
             return
@@ -2434,7 +2461,6 @@ snit::type tacky_matrix {
                 return
             }
         }
-        dict set Fresh $room [clock milliseconds]
         if {![dict getdef [$self Get room/$room] encrypted 0]} {
             $self Plain $chat $job
             return
@@ -2447,7 +2473,6 @@ snit::type tacky_matrix {
             $self Done $chat $job "the DM could not be created encrypted ($room)"
             return
         }
-        dict set Fresh $room [clock milliseconds]
         $self EmitState [Bare $chat]
         $self PlanDevices $chat $job $room
     }
