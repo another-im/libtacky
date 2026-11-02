@@ -1,7 +1,7 @@
 """The handbook, from schema/tacky.schema.json and the prose under docs/.
 
-A build output, not tracked in git: `make handbook` (`tools/api/api.py
-handbook`) writes it to dist/HANDBOOK.md by default.
+Generated but committed: `make handbook` (`tools/api/api.py handbook`)
+writes it to HANDBOOK.md at the repository root, which the README links.
 
 In order: a contents list; "Using the backend" (docs/using.md); the
 "Reference", one section per module with its methods and events as
@@ -21,7 +21,7 @@ import re
 import api as S
 import tclref
 
-OUT = 'dist/HANDBOOK.md'
+OUT = 'HANDBOOK.md'
 
 FRAGMENTS = os.path.join(S.ROOT, 'docs')
 

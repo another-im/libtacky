@@ -12,13 +12,16 @@ Version 1.2.0-beta1. Licence GPL-3.0.
 - `dist/tackyd-json`: the same library over stdin and stdout.
 - A wasm build for a browser worker (`make wasm`).
 - Builds for Linux, Windows, Android and iOS (`platforms/`).
-- Tcl packages under `tacky::*`: session, client, component, HTTP.
+- Tcl packages under `tacky::*`: session, client, component, HTTP, and
+  the OTR, MTProto and Matrix protocol layers.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
   tacky-omemo, tacky-olm, tacky-media.
 
-The API is described once, in `schema/tacky.schema.json`. The handbook
-(`make handbook`) and the host bindings are generated from it.
+The API is described once, in `schema/tacky.schema.json`: 72 modules, 638
+methods, 204 events, 198 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
+of it, with the Tcl reference and the guides under `docs/`. The handbook
+(`make handbook`) and the host bindings are generated from the schema.
 
 ## Features
 
@@ -26,15 +29,24 @@ The API is described once, in `schema/tacky.schema.json`. The handbook
 - A message is acknowledged only after it is stored
 - SASL2, Bind 2, FAST, SCRAM with channel binding
 - Stream management with resume, CSI, reconnects
+- Entity Capabilities 2.0, Happy Eyeballs, authentication pipelining
 - TLS through rustls, certificate pins, no plaintext fallback
 - STARTTLS, direct TLS and WebSocket
 - SOCKS5 proxy, Tor and I2P per account
 - OMEMO 0.3 and OMEMO 2 under one identity
-- OTR v3 secret chats with SMP
-- Telegram secret chats through a gateway
+- OMEMO automatic trust management (XEP-0450)
+- OTR v3 secret chats with SMP, announced to the contact's devices
+- Telegram secret chats through a gateway, and MTProto secret chats
+  directly between two XMPP devices (experimental)
+- Matrix end-to-end encryption (Olm, Megolm, SAS verification) through a
+  gateway
 - Group chats (MUC), bookmarks, archive (MAM) with catch-up
+- Room hats, mention notifications, invitation links, spaces
 - Replies, reactions, corrections, retractions, mentions
-- Polls, stickers, silent and scheduled messages
+- Polls (Fluux's `urn:fluux:poll:0`), stickers, silent and scheduled
+  messages
+- Publish-subscribe on any service, microblogging, stories
+- WebXDC apps, online meetings, payment requests (work in progress)
 - HTTP upload and Jingle file transfer, encrypted
 - Audio and video calls, group calls (Muji)
 - XEP-0114 components for gateways and bots
@@ -45,10 +57,11 @@ status. Our own extensions (`urn:tacky:*`) are specified under
 
 | status | meaning | specifications |
 |---|---|---:|
-| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 148 |
-| 🟡 WIP | partly implemented or partly tested | 17 |
-| 🔴 TODO | not implemented, at most reserved in the API | 22 |
+| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 171 |
+| 🟡 WIP | partly implemented or partly tested | 27 |
+| 🔴 TODO | not implemented, at most reserved in the API | 9 |
 | 🟢 DONE | checked by hand; set by a maintainer | 0 |
+| ⛔ NOT SUPPORTED | deliberately not implemented | 1 |
 
 ## How it fits together
 
@@ -85,22 +98,22 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,448 | 1,766 | 98.9 % procs |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,449 | 1,766 | 98.9 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 3,905 | 3,486 | 99.3 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,908 | 7,716 | 98.9 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,908 | 7,782 | 98.9 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,393 | 719 | 99.7 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,543 | 2,933 | 99.9 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,065 | 2,194 | 100.0 % procs |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,004 | 1,895 | 96.4 % procs |
-|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 9,886 | 10,476 | -- |
+|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 9,920 | 10,538 | -- |
 |  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 3,723 | 271 | -- |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,042 | 375 | 99.8 % lines |
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 921 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 1,983 | 3,943 | 100.0 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 82,734 | 131,416 | 99.0 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 82,654 | 132,324 | 99.0 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 10,616 | 5,440 | -- |
-| **total** (without *everything else*) | Tcl 87,251 · C/C++ 20,870 · Rust 18,261 | | **126,382** | **168,610** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
+| **total** (without *everything else*) | Tcl 87,172 · C/C++ 20,904 · Rust 18,261 | | **126,337** | **169,646** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-02 at commit `6a6b49de`.
 <!-- /stats:architecture -->
@@ -137,15 +150,15 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-126,382 lines of code, 168,610 lines of tests (14,307 of them integration suites), 9,790 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-02 at commit `6a6b49de`).
+126,337 lines of code, 169,646 lines of tests (14,349 of them integration suites), 9,835 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-02 at commit `6a6b49de`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 249 | 7307 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 248 | 7350 |
 | Tacky integration suites (tests/integration, need a server) | 57 | 300 |
-| Rust: tacky-core | 53 | 440 |
+| Rust: tacky-core | 53 | 442 |
 | Rust: tacky-keyring | 6 | 52 |
 | Rust: tacky-crypto | 21 | 134 |
 | Rust: tacky-omemo | 15 | 176 |
@@ -153,7 +166,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 21 | 1312 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **472** | **9790** |
+| **total** | **471** | **9835** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
@@ -182,6 +195,7 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 | `make coverage-all` | the coverage run behind the table above |
 | `make audit` | every `Cargo.lock` against the RustSec advisory database (`audit.toml` is the allow-list); in `make gate` |
 | `make docs` | handbook, README numbers, DOAP file, Rust API docs |
+| `make handbook` | [HANDBOOK.md](HANDBOOK.md), from the schema and `docs/` |
 | `make help` | every target |
 
 More in [docs/building.md](docs/building.md).
@@ -207,5 +221,5 @@ set h [tacky::xmpp::component new -domain gateway.example.org -secret $secret \
 tacky::xmpp::component connect $h
 ```
 
-`examples/component/echo.tcl` is a complete component. The handbook
-(`make handbook`) documents every method, event and Tcl command.
+`examples/component/echo.tcl` is a complete component. The handbook,
+[HANDBOOK.md](HANDBOOK.md), documents every method, event and Tcl command.

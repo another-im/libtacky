@@ -34,8 +34,8 @@ and field on one line, so a new method is a few lines in one place and a diff
 reads as one.
 
 handbook (`make handbook`) writes the handbook (docs.py) to FILE, default
-dist/HANDBOOK.md under the repository root: a build output, not tracked in
-git, created fresh (its directory too) each time.
+HANDBOOK.md at the repository root: generated, never edited by hand, but
+committed so the README can link it; `make docs` refreshes it.
 """
 import json
 import os
@@ -536,7 +536,8 @@ def check(schema):
 
 def outputs(schema):
     """-> {absolute path: text} for every file generated in this repository
-    (the handbook is a build output, not one of these; see `handbook`)."""
+    and held to the schema by `check` (the handbook is generated too, but
+    refreshed by `make docs` rather than checked; see `handbook`)."""
     return {os.path.join(ROOT, tcl.OUT): tcl.generate(schema)}
 
 

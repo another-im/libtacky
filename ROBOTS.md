@@ -4,8 +4,8 @@ The architecture first, then where things are, the rules (not optional),
 how a XEP is added, the decisions behind the current shape and the work in
 flight, how to work here efficiently, the open findings of the audits and
 probes, and the details the human docs leave out. The handbook of the API a
-host speaks is generated, not tracked: `make handbook` writes it to
-`dist/HANDBOOK.md`.
+host speaks is generated and committed: `make handbook` writes it to
+`HANDBOOK.md`.
 Dates are when a decision was made; check `git log` for what landed since.
 
 ## Architecture
@@ -232,8 +232,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; the handbook (the signatures from the schema, the prose from
-  `docs/`) comes from it, written by `make handbook` to `dist/HANDBOOK.md`,
-  not tracked.
+  `docs/`) comes from it, written by `make handbook` to `HANDBOOK.md` and
+  committed.
 - `docs/protocol/`: the specifications of our own `urn:tacky:*` extensions,
   one file each, indexed in `docs/protocol/README.md`; `docs/proposals/`:
   the ones written up for the XSF. Neither is part of the handbook, so
@@ -260,7 +260,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
    `make check-api` must pass. Every method is `snake_case` (the older camelCase
    ones were renamed before the API froze, and check-api refuses a new one),
    events `<PascalCase>`, types `PascalCase`. Generated files (`tacky/core/methods.tcl`,
-   `tacky_ffi.h`, the handbook at `dist/HANDBOOK.md`) are never edited by hand.
+   `tacky_ffi.h`, the handbook `HANDBOOK.md`) are never edited by hand.
    The handbook's Tcl reference is generated from the `tacky::*` package
    file headers (`tools/api/tclref.py`), and check-api fails when a public
    command is missing from its header or a header names one that does not

@@ -1551,7 +1551,7 @@ test-lib:
 # ---------------------------------------------------------------------------
 # The generated documentation: check-api and gen-api, stats (README.md's
 # generated sections), doap (schema/tacky.doap) and handbook
-# (dist/HANDBOOK.md), with docs the one goal that runs all of them and doc.
+# (HANDBOOK.md), with docs the one goal that runs all of them and doc.
 
 .PHONY: check-api gen-api
 
@@ -1597,9 +1597,10 @@ audit:
 ##   version, `tools/doap.py --refresh XEPLIST` from xmpp.org's xeplist.xml)
 ##   by tools/doap.py; `python3 tools/doap.py --check` says whether it is
 ##   current. Part of `docs`; like stats, not a gate
-## handbook: dist/HANDBOOK.md, the schema's methods and events with the
-##   prose under docs/ (tools/api/api.py handbook); a build output, not
-##   tracked in git, and not a gate
+## handbook: HANDBOOK.md at the root, the schema's methods and events with
+##   the prose under docs/ (tools/api/api.py handbook); generated but
+##   committed, so the README can link it. Like stats, refreshed by `make
+##   docs` for a release or a docs commit, and not a gate
 STATS_COV ?=
 .PHONY: stats doap docs handbook
 stats:
@@ -1609,7 +1610,7 @@ doap:
 	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR)
 
 handbook:
-	python3 $(TACKY_DIR)/tools/api/api.py handbook $(TACKY_DIR)/dist/HANDBOOK.md
+	python3 $(TACKY_DIR)/tools/api/api.py handbook $(TACKY_DIR)/HANDBOOK.md
 
 docs: gen-api doc stats doap handbook
 
