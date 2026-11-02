@@ -8,14 +8,14 @@
  * test camera, libwebrtc's dummy audio module (TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) and
  * its synthetic camera; both name the camera "test". Where the header lets
  * them differ the test asks the capability (autoAnswer: who makes the
- * answer; sharedCapture: one preview stream for every sender) rather than
+ * answer; preview: one preview stream for every sender) rather than
  * assume either.
  *
  *   open      tacky_media_open's refusals; an older minor accepted
  *   caps      capabilities, codecs, payload types and status agree
  *   handles   a live id is taken, a closed pc refuses, its id is free
  *             again, an unknown one is NULL; an ANSWERER opens no channel
- *   preview   one preview stream per sender, shared under sharedCapture,
+ *   preview   one preview stream per sender, one for all under preview,
  *             alive for the pc left after another closes
  *   ice       ICE server URLs as libtacky builds them (TURN credentials
  *             percent-encoded, IPv6) accepted, one nobody parses refused
@@ -513,7 +513,11 @@ static int previews(int from)
 static void t_preview(void)
 {
     int from = g_nrec;
-    int shared = tacky_media_capability(A.b, TACKY_MEDIA_CAP_SHARED_CAPTURE) == 1;
+    /* Both share one camera (sharedCapture); a backend with a preview of
+     * its own (webrtc) also shows it on one stream, libtackymedia on one
+     * per sender. */
+    int shared = tacky_media_capability(A.b, TACKY_MEDIA_CAP_PREVIEW) == 1;
+    CHECK(tacky_media_capability(A.b, TACKY_MEDIA_CAP_SHARED_CAPTURE) == 1);
     tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
     tacky_media_pc *p, *q;
     EQ(tacky_media_create_peer(A.b, "p", &c, &p), TACKY_MEDIA_OK);
@@ -532,7 +536,7 @@ static void t_preview(void)
     rec *qv = find(&A, "q", TACKY_MEDIA_EV_VIDEO_CHANNEL, from);
     CHECK(pv->i1 == TACKY_MEDIA_VIDEO_PREVIEW && pv->i2 == TACKY_MEDIA_CHANNEL_STREAM && strcmp(pv->a, "cam") == 0);
     CHECK(qv->i1 == TACKY_MEDIA_VIDEO_PREVIEW && qv->i2 == TACKY_MEDIA_CHANNEL_STREAM);
-    /* sharedCapture: one camera, one stream for every sender; else one each. */
+    /* preview: one stream for every sender; else one each. */
     EQ(strcmp(pv->text, qv->text) == 0, shared);
     printf("  preview: p %s, q %s\n", pv->text, qv->text);
 

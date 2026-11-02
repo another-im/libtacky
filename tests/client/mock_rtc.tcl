@@ -161,7 +161,7 @@ proc mockrtc::Dispatch {name args} {
         capabilities {
             return {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1
                 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1
-                sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1
+                sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1
                 iceRestart 0 preview 0 dataBackpressure 1}
         }
         codecs { return {audio opus video vp8} }

@@ -1209,6 +1209,18 @@ test media-peer-hold-and-mute-are-peer-state \
             [dict get $row peer_held] [dict get $row peer_audio_muted]
     } -result {result {{-held 1 -audio_muted 0 -video_muted 0} {-held 1 -audio_muted 1 -video_muted 0} {-held 0 -audio_muted 1 -video_muted 0} {-held 0 -audio_muted 0 -video_muted 0}} 0 1}
 
+# Movim's <mute/> and <unmute/> (src/Moxl/Stanza/Jingle.php, read
+# 2026-11-02) carry a name, the content's mid, and no creator.
+test media-peer-mute-without-creator-is-taken {a <mute/> naming a content without a creator, as Movim sends it, mutes that content, and its <unmute/> clears it} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        c.conn feed [media_info_in $sid {mute -name audio}]
+        set muted [dict get [lindex [c.calls list] 0] peer_audio_muted]
+        c.conn feed [media_info_in $sid {unmute -name audio}]
+        list [lsort -unique [lmap w [c.conn get_written] { xsearch $w -get @type }]] \
+            $muted [dict get [lindex [c.calls list] 0] peer_audio_muted]
+    } -result {result 1 0}
+
 test media-peer-mute-of-an-unknown-content-is-bad-request {a <mute/> naming a content the session lacks is bad-request and changes nothing} \
     {*}$media_env -body {
         set sid [media_live_caller]

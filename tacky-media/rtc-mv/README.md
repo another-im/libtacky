@@ -31,6 +31,14 @@ a host's renderer reading the stream. Verified against a real libdatachannel loo
 and, live, against Conversations. Windows/macOS camera backends aren't
 implemented yet.
 
+## One camera, several senders
+
+A sender opens its camera through `rtcmv_camshare.c`: every sender on the
+same device at the same size and rate shares one capture (a V4L2 device
+takes one streaming owner), started with the first sender started, stopped
+with the last, each frame handed to every started sender in turn on the
+capture thread. A mesh group call's legs all send the camera.
+
 ## Debugging
 
 `RTCMV_DUMP_IVF=<path>` writes every received VP8 frame handed to the decoder to

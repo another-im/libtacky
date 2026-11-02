@@ -612,6 +612,46 @@ static void test_enumerate(void)
     fake_reset();
 }
 
+/* One device shared by two senders (rtcmv_camshare.c): a driver takes one
+ * streaming owner (a second REQBUFS is EBUSY), so a camera per sender
+ * reached one leg of a mesh call; two shares open the device once, stream
+ * it once, both get every frame, and it closes with the last. */
+static void test_shared(void)
+{
+    fake_reset();
+    unsetenv("RTCMV_CAMERA");
+    F.fill = fill_yuyv;
+    g_fill_w = 64; g_fill_h = 48; g_fill_bpl = 128;
+    g_want_w = 64; g_want_h = 48;
+    RtcmvCam *a = rtcmv_cam_share_open("/dev/video6", 64, 48, 30, on_frame, &g_frames);
+    assert(a && F.opens == 1);
+    F.reqbufs_errno = EBUSY;                  /* the device has its owner */
+    assert(!open_cam("/dev/video6", 64, 48)); /* a camera of its own: refused */
+    const int opens = F.opens, closes = F.closes;
+    RtcmvCam *b = rtcmv_cam_share_open("/dev/video6", 64, 48, 30, on_frame, &g_frames);
+    assert(b && F.opens == opens && rtcmv_cam_share_count(b) == 2);
+    F.reqbufs_errno = 0;
+    atomic_store(&g_frames, 0); atomic_store(&g_bad, 0);
+    assert(rtcmv_cam_start(a) == 0 && rtcmv_cam_start(b) == 0);
+    assert(F.streamons == 1);
+    static const Step two[] = { { 0, 0, 1 << 20 }, { 0, 1, 1 << 20 } };
+    pthread_mutex_lock(&F_lock);
+    F.script = two; F.nscript = 2; F.pos = 0;
+    pthread_mutex_unlock(&F_lock);
+    wait_until(script_done, "the shared frame script");
+    usleep(10000);
+    assert(atomic_load(&g_frames) == 4);      /* each frame to both */
+    assert(atomic_load(&g_bad) == 0);
+    assert(rtcmv_cam_stop(a) == 0 && F.streamoffs == 0);
+    assert(rtcmv_cam_stop(b) == 0 && F.streamoffs == 1);
+    rtcmv_cam_close(a);
+    assert(F.closes == closes);
+    rtcmv_cam_close(b);
+    assert(F.closes == closes + 1 && F.unmapped == 4);
+    setenv("RTCMV_CAMERA", "test", 1);
+    fake_reset();
+}
+
 int main(void)
 {
     rtcmvInitLogger(RTCMV_LOG_DEBUG, NULL);
@@ -634,6 +674,7 @@ int main(void)
     test_start_errors();
     test_dispatch();
     test_enumerate();
+    test_shared();
 
     rtcmv_v4l2_sys = NULL;
     puts("test_camera_v4l2: ok");

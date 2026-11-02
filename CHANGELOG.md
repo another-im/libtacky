@@ -66,6 +66,10 @@ Matrix (through a gateway that speaks `urn:tacky:matrix-e2e:0`)
 - 1:1 calls with a Matrix user over the Matrix VoIP events (WIP).
 - The module asks disco#info only of transports we are registered with.
 
+- Group calls on the datachannel backend send the camera to every participant: rtc-mv shares one capture of a camera among every sender on it (a V4L2 device takes one streaming owner, so the camera reached the first leg only), and libtackymedia declares `sharedCapture`.
+- XEP-0166 for file transfers: a `session-info` with a payload a transfer does not know is refused `unsupported-info` (an empty one, a ping, acked); a responder's `transport-replace` crossing the initiator's own is refused `tie-break`, the initiator's staying in charge. The XEP-0166 row is MOSTLY.
+- Calls and group calls checked against Dino's, Movim's and Conversations' sources (unit tests in Dino's and Movim's wire shapes; tests/interop/calls.md says what was checked and how to run a live call); the gap found: a peer's `content-add` (how Dino and Conversations add video to an audio call) is still rejected.
+
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now

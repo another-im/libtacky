@@ -134,8 +134,9 @@
 # comes only from the participant's own initiate or their next arrival.
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
-# capability. Without it (datachannel) the camera reaches one leg, the
-# others only receive, and a <Warning> says so.
+# capability (webrtc, the host and remote backends, and datachannel since
+# 1.2.0). Without it the camera reaches one leg, the others only receive,
+# and a <Warning> says so.
 # The whole call's self-view is a media preview (`preview` capability:
 # tacky::media openPreview), held from joining to leaving; without it each
 # leg's calls <VideoPreview> is the self-view.

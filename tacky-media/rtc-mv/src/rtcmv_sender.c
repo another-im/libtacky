@@ -216,7 +216,7 @@ static void on_cam_lost(void *ud, const char *why)
 
 static RtcmvCam *open_cam(RtcmvSender *s)
 {
-    RtcmvCam *c = rtcmv_cam_open(s->cfg.device_id, s->cfg.width, s->cfg.height,
+    RtcmvCam *c = rtcmv_cam_share_open(s->cfg.device_id, s->cfg.width, s->cfg.height,
                                  s->cfg.fps, on_cam_frame, s);
     rtcmv_cam_on_lost(c, on_cam_lost, s);
     return c;

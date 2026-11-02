@@ -412,8 +412,11 @@ TACKY_MEDIA_API int tacky_media_set_log_level(tacky_media_backend *b, tacky_medi
 /* The TACKY_MEDIA_CAP_* bits this backend declares, and one of them: 1 or 0, TACKY_MEDIA_E_INVALID for a value that is not one flag.
  * libtackymedia: AUDIO_DEVICES AUDIO_VOLUME CAMERAS VIDEO_DEVICE VIDEO_CHANNEL
  * AUTO_ANSWER SDP_SANITIZE (unless TACKY_MEDIA_FLAG_SANITIZE_SDP) TRICKLE_ICE
- * DATA_CHANNEL AUDIO_CALLS VIDEO_CALLS DATA_BACKPRESSURE; not SHARED_CAPTURE
- * (a camera per pc), ICE_RESTART, PREVIEW (needs the shared camera).
+ * DATA_CHANNEL AUDIO_CALLS VIDEO_CALLS DATA_BACKPRESSURE SHARED_CAPTURE (since
+ * 1.2.0 one camera capture shared by every pc's sender, each sender keeping a
+ * preview stream of its own; a microphone per pc, which PipeWire, PulseAudio
+ * and ALSA's dmix/plug share and a bare hw: device does not); not
+ * ICE_RESTART, PREVIEW (tacky_media_open_preview is not there).
  * ICE_RESTART: libdatachannel's ICE agent (libjuice) refuses new ICE
  * credentials on a pc that is up ("ICE restart is not supported"), so a
  * restart is a new pc there; a caller asks this flag before it offers or
@@ -630,8 +633,8 @@ TACKY_MEDIA_API int tacky_media_set_video_device(tacky_media_pc *pc, const char 
  * declaring TACKY_MEDIA_CAP_PREVIEW: `name` shares the pc namespace and its events
  * (videoChannel direction preview, deviceFallback kind camera,
  * `error op openPreview fatal 1`) carry it as `pc`, with peer NULL and
- * pc_user `user`. libtackymedia: TACKY_MEDIA_E_UNSUPPORTED (a camera per pc, no shared
- * one to show). */
+ * pc_user `user`. libtackymedia: TACKY_MEDIA_E_UNSUPPORTED (its senders share one camera,
+ * but a preview with no pc is not there yet). */
 TACKY_MEDIA_API int tacky_media_open_preview(tacky_media_backend *b, const char *name,
                                  const char *device_id, void *user);
 TACKY_MEDIA_API int tacky_media_close_preview(tacky_media_backend *b, const char *name);

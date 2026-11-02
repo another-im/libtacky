@@ -329,6 +329,18 @@ int       rtcmv_cam_failed(const RtcmvCam *);
  * it starts. */
 void      rtcmv_cam_on_lost(RtcmvCam *, void (*fn)(void *ud, const char *why), void *ud);
 
+/* A share of one camera (rtcmv_camshare.c): every open of the same device
+ * at the same size and rate shares one capture, started with the first
+ * share started, stopped with the last, closed with the last; each frame
+ * goes to every started share. The sender opens its camera here, so one
+ * camera feeds several peer connections (sharedCapture). Close, start,
+ * stop, failed, geometry and on_lost work on a share as on a camera. */
+RtcmvCam *rtcmv_cam_share_open(const char *device_id, int w, int h, int fps,
+                               RtcmvCamFrameFn cb, void *ud);
+/* The shares of the camera `c` is a share of (itself included), 0 for a
+ * camera that is not a share. For tests. */
+int       rtcmv_cam_share_count(const RtcmvCam *c);
+
 /* Backend enumerate hooks - each translation unit that is linked in
  * contributes; the dispatcher calls whichever exist. Return count added. */
 int rtcmv_cam_v4l2_enumerate(RtcmvCameraList *out, int *cap);
