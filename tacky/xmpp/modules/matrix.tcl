@@ -1478,11 +1478,14 @@ snit::type tacky_matrix {
             set senderEd [::tacky::xmpp::matrix::jval $c sender_claimed_ed25519_key]
             set senderMxid ""
             set senderDev ""
-            # The device the key claims, when we know it, names the sender.
+            # The device the key claims, when we know it by both its keys,
+            # names the sender.
             foreach uk [$self Keys user/*] {
                 set u [string range $uk 5 end]
                 set f [$self DeviceByCurve $u $senderKey]
-                if {[llength $f]} { set senderMxid $u; set senderDev [lindex $f 0]; break }
+                if {[llength $f] && [dict get [lindex $f 1] ed25519] eq $senderEd} {
+                    set senderMxid $u; set senderDev [lindex $f 0]; break
+                }
             }
         }
         set rec [dict create pickle [binary encode base64 [::tacky::olm inbound to_bytes $h]] \

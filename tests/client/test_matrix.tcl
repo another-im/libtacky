@@ -1249,3 +1249,25 @@ test matrix-a-reaction-whose-key-comes-late-lands-on-its-message \
         list [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]] \
             [lmap b [::mxg::bodies c $::mxg::BOBJID] { expr {$b eq "" ? "EMPTY" : $b} }]
     } -result {👍 {hello {This was a reaction, shown on its message.}}}
+
+test matrix-a-forwarded-key-names-a-sender-only-by-both-its-keys \
+    {W2-13: a forwarded room key whose sender_key is bob's phone's but whose claimed Ed25519 key is another names no sender (it is not bob's); with both of his keys it is his} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Query [list $::mxg::BOB] {apply {ok {}}}
+        ::mxg::pump
+        set bob [::mxg::peer::id BOBPHONEAA]
+        set out {}
+        foreach ed [list [dict get [::mxg::peer::id BOBLAPTOPB] ed25519] [dict get $bob ed25519]] {
+            set g [::tacky::olm group new]
+            set h [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+            set sid [::tacky::olm group id $g]
+            set fwd [::mxg::M forwarded_room_key !fwd:matrix.org $sid [::tacky::olm inbound export $h 0] \
+                [dict get $bob curve25519] $ed]
+            c matrix OnRoomKey $::mxg::ME OWNDEVICE [dict create curve25519 X ed25519 Y trust verified] $fwd 1
+            lappend out [dict get [c matrix Get megolm_in/!fwd:matrix.org/$sid] mxid]
+            ::tacky::olm inbound free $h
+            ::tacky::olm group free $g
+        }
+        set out
+    } -result {{} @bob:matrix.org}
