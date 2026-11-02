@@ -1669,6 +1669,78 @@ test file-keep-decrypted-sweep-both-ways \
         set res
     } -result {sealed=1 plain=1 keyrow=1 p2p=1 flag=1 path=1 describe=0 read=1 resealed=1 urlkey=1 read=1 describe=1 p2p=1 flag=1}
 
+# file <Sweep> (since 1.2.0): where the walk stands, told after each step,
+# the last time with done equal to total, so a host can show it.
+proc af_sweep_events {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq "file" && [lindex $e 1] eq "<Sweep>"} { lappend out [lrange $e 2 end] }
+    }
+    return $out
+}
+
+proc af_sealed_share {} {
+    lassign [image_share] png ct url
+    land $url $ct
+    $::_client message messagestore store [list [dict create timestamp 1 \
+        chat_jid peer@test.example.com from_jid peer@test.example.com body "" \
+        server_id "" own_id "" raw_xml "" \
+        attachments [list [dict create url $url type image name pic.png size "" mime image/png]]]]
+    list $png $ct $url
+}
+
+test file-sweep-tells-its-progress \
+    {each walk tells file <Sweep> with its mode, the last time with done equal to total} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [af_sealed_share] png ct url
+        set ::_emitted {}
+        keep_decrypted 1
+        drain_sweeps $::_client
+        set un [lindex [af_sweep_events] end]
+        set ::_emitted {}
+        keep_decrypted 0
+        drain_sweeps $::_client
+        set se [lindex [af_sweep_events] end]
+        list [dict get $un -mode] [expr {[dict get $un -done] == [dict get $un -total]}] [dict get $un -total] \
+            [dict get $se -mode] [expr {[dict get $se -done] == [dict get $se -total]}] [dict get $se -total]
+    } -result {unseal 1 1 seal 1 1}
+
+test file-unseal-walk-cut-short-walks-again-at-the-next-start \
+    {keeping decrypted, a client built while key rows are left (a walk a restart cut short) unseals them again} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [af_sealed_share] png ct url
+        set full [$::_client file AttachPath $url]
+        set hash [$::_client file UrlHash $url]
+        keep_decrypted 1
+        # The process gone before the walk's first step.
+        $::_client file SweepCancel
+        set res [list before=[expr {[up_readb $full] eq $ct}]]
+        set ::_emitted {}
+        # What the module's construction runs.
+        $::_client file SealOnce
+        drain_sweeps $::_client
+        lappend res plain=[expr {[up_readb $full] eq $png}] \
+            keyrow=[expr {[$::_client file AttachKeyRow $hash] eq {}}] \
+            told=[dict get [lindex [af_sweep_events] end] -mode]
+        # Nothing left: the next start walks nothing.
+        set ::_emitted {}
+        $::_client file SealOnce
+        lappend res again=[$::_client file Sweeping] events=[llength [af_sweep_events]]
+    } -result {before=1 plain=1 keyrow=1 told=unseal again=0 events=0}
+
+test file-unseal-walk-drops-a-key-row-whose-file-is-gone \
+    {unsealing, a key row with no cached file is dropped, so the next start has nothing to walk} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [af_sealed_share] png ct url
+        set full [$::_client file AttachPath $url]
+        set hash [$::_client file UrlHash $url]
+        file delete -- $full
+        keep_decrypted 1
+        drain_sweeps $::_client
+        list keyrow=[expr {[$::_client file AttachKeyRow $hash] eq {}}] \
+            rows=[llength [[$::_client store] module_prefix [$::_client account_id] attachment_key]]
+    } -result {keyrow=1 rows=0}
+
 test file-keep-decrypted-straggler-is-unsealed-on-first-access \
     {keeping decrypted, a ciphertext OMEMO file the sweep missed is decrypted when it is first described} \
     {*}$file_env -body {

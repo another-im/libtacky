@@ -624,6 +624,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/<CatchupDone>   {dict {count int}}
         message/<Tail>          {dict {timestamp int}}
         message/<Blocked>       {dict {from string reason string}}
+        file/<Sweep>            {dict {done int total int}}
         file/<Update>           {dict {id int direction string state string loaded int total int url string localpath string encrypted bool error string transport string peer string message int verified bool}}
         message/<UploadNeeded>  {dict {timestamp int path string}}
         file/<Transfer>         {dict {headers {map string} timeout_ms int max_bytes int}}

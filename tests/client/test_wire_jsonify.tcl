@@ -81,9 +81,10 @@ test jsonify-storage-lock-info-is-an-object {lock_info, which storage info deleg
     } -result {{"status":"unlocked","slots":[],"autolock":0,"hardware":[]}}
 
 test jsonify-events-without-a-reply-entry-are-typed \
-    {AUDIT 2026-10-25 #25: the events whose schema types an argument other than a string cross typed: stickers <CreateProgress>, storage <MigrateProgress>, notify <MissedCall>, otr <State>, muc <Invite>, conn <AuthError>, calls <Active> and <Outgoing>, author <Changed>'s authors} -body {
+    {AUDIT 2026-10-25 #25: the events whose schema types an argument other than a string cross typed: stickers <CreateProgress>, storage <MigrateProgress>, file <Sweep>, notify <MissedCall>, otr <State>, muc <Invite>, conn <AuthError>, calls <Active> and <Outgoing>, author <Changed>'s authors} -body {
     list [::tacky::core::wire::jsonify convert stickers/<CreateProgress> [dict create name p done 2 total 5]] \
         [::tacky::core::wire::jsonify convert storage/<MigrateProgress> [dict create done 1 total 3]] \
+        [::tacky::core::wire::jsonify convert file/<Sweep> [dict create mode unseal done 2 total 4]] \
         [::tacky::core::wire::jsonify convert notify/<MissedCall> [dict create from a@b timestamp 7 video 0]] \
         [::tacky::core::wire::jsonify convert otr/<State> [dict create jid a@b fingerprint_changed 0]] \
         [::tacky::core::wire::jsonify convert muc/<Invite> [dict create room r@m request 1]] \
@@ -91,4 +92,4 @@ test jsonify-events-without-a-reply-entry-are-typed \
         [::tacky::core::wire::jsonify convert calls/<Active> [dict create sid s since 9]] \
         [::tacky::core::wire::jsonify convert calls/<Outgoing> [dict create sid s video 1]] \
         [::tacky::core::wire::jsonify convert author/<Changed> [dict create chat c authors [dict create a@b 0]]]
-} -result {{{"name":"p","done":2,"total":5}} {{"done":1,"total":3}} {{"from":"a@b","timestamp":7,"video":false}} {{"jid":"a@b","fingerprint_changed":false}} {{"room":"r@m","request":true}} {{"relink":false}} {{"sid":"s","since":9}} {{"sid":"s","video":true}} {{"chat":"c","authors":{"a@b":"0"}}}}
+} -result {{{"name":"p","done":2,"total":5}} {{"done":1,"total":3}} {{"mode":"unseal","done":2,"total":4}} {{"from":"a@b","timestamp":7,"video":false}} {{"jid":"a@b","fingerprint_changed":false}} {{"room":"r@m","request":true}} {{"relink":false}} {{"sid":"s","since":9}} {{"sid":"s","video":true}} {{"chat":"c","authors":{"a@b":"0"}}}}
