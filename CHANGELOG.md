@@ -51,6 +51,10 @@ OMEMO and media
   default) puts a software information form (software and version, never the
   OS) in every account's disco#info, hashed into the caps ver; the disco
   module gains `disco remove form`.
+- The walk that brings the cached OMEMO files in line with
+  `keep_attachments_decrypted` tells its progress (`file <Sweep>`: mode,
+  done, total), and an unsealing walk a restart cut short walks again at
+  the account's next start; a key row whose file is gone is dropped by it.
 - XEP-0453: schema/tacky.doap names every XEP's version (its row's, else
   tools/xep-versions.tsv, refreshed from xmpp.org's xeplist.xml by
   `tools/doap.py --refresh`) and the README's release.

@@ -1616,6 +1616,12 @@ snit::type tacky_file {
             if {$done} {
                 $store commit [list [::tacky::core::storage::op_module_delete $acc file sealed]]
             }
+            # An unsealing walk a restart cut short (the setting turned on,
+            # the process gone before the last file): the key rows left say
+            # what it had still to do, and it walks again. Since 1.2.0.
+            if {[llength [$store module_prefix $acc attachment_key]]} {
+                $self SweepStart unseal
+            }
             return
         }
         if {$done} return
@@ -1626,6 +1632,8 @@ snit::type tacky_file {
     variable SweepMode ""     ;# seal | unseal while a walk runs, else ""
     variable SweepQueue {}    ;# {hash url ...} still to walk
     variable SweepCount 0     ;# files settled by this walk
+    variable SweepTotal 0     ;# entries the walk began with
+    variable SweepDone 0      ;# entries walked so far
     typevariable SWEEP_STEP_FILES 4
     typevariable SWEEP_STEP_BYTES 33554432
 
@@ -1647,7 +1655,16 @@ snit::type tacky_file {
         set SweepMode $mode
         set SweepQueue $queue
         set SweepCount 0
+        set SweepTotal [expr {[llength $queue] / 2}]
+        set SweepDone 0
         set SweepJob [after idle [mymethod SweepStep]]
+    }
+
+    # Where the walk stands, for a host that shows it (file <Sweep>, since
+    # 1.2.0): told after every step, the last one with `done` equal to
+    # `total`.
+    method EmitSweep {} {
+        $client emit file <Sweep> -mode $SweepMode -done $SweepDone -total $SweepTotal
     }
 
     method SweepCancel {} {
@@ -1676,8 +1693,15 @@ snit::type tacky_file {
         while {[llength $SweepQueue] && $files < $SWEEP_STEP_FILES
                 && $bytes < $SWEEP_STEP_BYTES} {
             set SweepQueue [lassign $SweepQueue hash url]
+            incr SweepDone
             set full [$self CachedFile $hash]
-            if {$full eq ""} continue
+            if {$full eq ""} {
+                # Unsealing, a key row whose file is gone keys nothing: a
+                # new download keeping decrypted lands plaintext. Dropped,
+                # or every start would walk it again (SealOnce).
+                if {$SweepMode eq "unseal"} { catch {$self DropAttachKey $hash} }
+                continue
+            }
             set row [$self AttachKeyRow $hash]
             if {$SweepMode eq "seal"} {
                 if {$row ne {}} continue
@@ -1699,6 +1723,7 @@ snit::type tacky_file {
                 }
             }
         }
+        $self EmitSweep
         if {[llength $SweepQueue]} {
             set SweepJob [after idle [mymethod SweepStep]]
             return

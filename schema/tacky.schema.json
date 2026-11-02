@@ -4997,6 +4997,16 @@
         }
       },
       "events": {
+        "Sweep": {
+          "doc": "Where the walk that brings an account's cached OMEMO files in line with `keep_attachments_decrypted` stands: `unseal` decrypts in place every file kept as ciphertext (the setting turned to 1), `seal` encrypts again every one kept plaintext (turned to 0, or the first start back in the default mode). Told after every step of a few files, the last time with `done` equal to `total`. A walk a restart cut short walks again at the account's next start (an unseal walk while key rows are left, a seal walk until it has been through every file), so a host shows it as progress, not as something to resume itself.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "done": {"type": "int", "required": true, "doc": "Files walked so far, settled or skipped."},
+            "mode": {"type": "string", "required": true, "doc": "`seal` or `unseal`."},
+            "total": {"type": "int", "required": true, "doc": "Files the walk began with."}
+          }
+        },
         "Transfer": {
           "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body.",
           "since": "0.18.0-alpha1",
