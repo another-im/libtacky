@@ -124,7 +124,7 @@ namespace eval ::test::album_int {
                     dict get $x url }] ""]] == 2} 60000 {
                 foreach m [dict get [[tacky client $::test::album_int::JULIET] message messagestore get latest $::test::album_int::ROMEO] messages] {
                     if {[dict get $m timestamp] <= $::test::album_int::mark} continue
-                    puts stderr "album-int juliet row: ts=[dict get $m timestamp] type=[dict getdef $m content type -] caption=[dict getdef $m content caption -] atts=[llength [dict getdef $m content attachments {}]]"
+                    puts stderr "album-int juliet row: ts=[dict get $m timestamp] type=[dict getdef $m content type -] caption=[dict getdef $m content caption -] body=[string range [dict getdef $m content body -] 0 120] encryption=[dict getdef $m encryption -] atts=[llength [dict getdef $m content attachments {}]]"
                 }
                 set mine [lindex [dict get [[tacky client $::test::album_int::ROMEO] message messagestore get latest $::test::album_int::JULIET] messages] end]
                 puts stderr "album-int romeo newest: status=[dict getdef $mine server_status -] fail=[dict getdef $mine fail_reason -] type=[dict getdef $mine content type -] mark=$::test::album_int::mark now=[clock microseconds]"
