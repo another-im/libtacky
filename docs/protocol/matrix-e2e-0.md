@@ -319,7 +319,8 @@ MatrixRTC, calls in rooms, DTMF, transfer, screen-sharing streams.
 ## Not here
 
 Key backup (Matrix's `m.megolm_backup.v1`), reactions, forwards and read
-receipts inside encrypted rooms, thumbnails the gateway would make
-(the original stands in). A new device reads history from before it
+receipts inside encrypted rooms, Matrix's own media caption (a `body`
+beside `filename`: a caption goes as a text after its file), thumbnails
+the gateway would make (the original stands in), MatrixRTC. A new device reads history from before it
 existed only when an older device of the account answers its key
 requests.

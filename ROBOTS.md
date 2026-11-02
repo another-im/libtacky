@@ -731,10 +731,18 @@ mxc the gateway mints (`<media-id/>`), the key inside the Megolm event; a
 received file is a XEP-0447 share whose `mxc://` url carries the key in its
 fragment (redacted from logs like aesgcm's) and which file.tcl resolves
 through the module (`<media-fetch/>`: the gateway re-hosts a remote file on
-the store once), checks and decrypts into the attachments store. The
-gateway holds no key; the store holds ciphertext.
+the store once), checks and decrypts (matrix `OpenFile`), and keeps at
+rest as the attachment mode says, as a secret chat's file (`KeepMtproto`;
+`is_mxc_keyed_url` in Settle, Seal and the sweep, and before sealing a file
+with no key row `mxc_plain` checks the bytes are the plaintext: CTR under
+the url's key gives the hash the url names). The gateway holds no key; the
+upload store holds ciphertext. An album in an encrypted Matrix chat is
+each file its own event and the caption a text after them (SendFile sends
+a `-caption` as its own text). The four branches came onto develop for
+1.2.0 (2026-11-02), 274 commits late; what they said was "since 1.1.3"
+never shipped.
 
-**Matrix 1:1 calls (2026-10-25, phase 2, since 1.1.3).** The user: "Please
+**Matrix 1:1 calls (2026-10-25, phase 2, since 1.2.0).** The user: "Please
 let the two Fable in parallel implement calls 1:1 and media in
 mod_matrix_gw and its support in libtacky". A call with a Matrix user is
 `tacky_calls`'s call -- the same record, states, methods and events, so a
