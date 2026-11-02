@@ -106,14 +106,14 @@ test stubs-no-reserved-feature-is-advertised \
             urn:xmpp:bookmarks-pinning:0 urn:xmpp:bookmarks-pinning:0+notify
             urn:xmpp:atm:1 urn:xmpp:tm:1
             urn:xmpp:stories:0 urn:xmpp:stories:0+notify
-            urn:xmpp:pubsub-social-feed:1 urn:xmpp:pubsub-social-feed:1+notify
+            urn:xmpp:pubsub-social-feed:1+notify
             urn:xmpp:spaces:0 urn:xmpp:spaces:0+notify
             urn:xmpp:jingle:apps:content-category:0 urn:xmpp:jingle:content-category:0
             jabber:iq:last
         }
         set hits [lmap v $vars {
             if {$v in $reserved
-                || [regexp {token-invite|urn:xmpp:invite|pinning|atm|:tm:|stor(y|ies)|social-feed|spaces|category|iq:last} $v]} {
+                || [regexp {token-invite|urn:xmpp:invite|pinning|atm|:tm:|stor(y|ies)|social-feed:1\+notify|spaces|category|iq:last} $v]} {
                 set v
             } else continue
         }]

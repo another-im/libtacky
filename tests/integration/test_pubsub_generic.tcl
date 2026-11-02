@@ -96,7 +96,10 @@ namespace eval ::test::pubsub_int {
             set retracted [notified $JULIET $node {
                 call pubsub retract -acc $ROMEO -jid $SERVICE -node $node -id second
             }]
-            set subs [call pubsub subscriptions -acc $JULIET -jid $SERVICE]
+            # With -node: Prosody 13's listing of every node's subscriptions
+            # (util/pubsub.lua flatten_subscriptions) fails without an answer
+            # once a node someone subscribed to has been deleted.
+            set subs [call pubsub subscriptions -acc $JULIET -jid $SERVICE -node $node]
             set mine [lmap s [lindex $subs 1] {
                 if {[dict get $s node] ne $node} continue
                 dict get $s state

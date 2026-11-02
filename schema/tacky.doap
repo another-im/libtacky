@@ -442,7 +442,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0277.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:note>Microblogging over XMPP</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -1000,6 +1000,20 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0469.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>Bookmark Pinning</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0470.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:note>Pubsub Attachments</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0472.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:note>Pubsub Social Feed</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>

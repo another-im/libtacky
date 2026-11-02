@@ -849,7 +849,8 @@ snit::type tacky_pubsub {
     }
 
     # kind $kind $command: a module takes the notifications of its kind's
-    # subscriptions ({*}$command $stanza, from filled in); "" drops it.
+    # subscriptions ({*}$command $stanza, from filled in), a kept kind's
+    # first word naming it; "" drops it.
     method kind {kind command} {
         if {$command eq ""} {
             dict unset KindHandlers $kind
@@ -867,8 +868,10 @@ snit::type tacky_pubsub {
         set what [dict get $sub tag]
         # A node deleted takes our subscription with it (§8.4.2).
         if {$what eq "delete"} { $self Remember $from $node - }
-        if {$kind ne "" && [dict exists $KindHandlers $kind]} {
-            {*}[dict get $KindHandlers $kind] $stanza
+        # A kind is a word, or a list whose first word names the handler
+        # (a module keeping what the subscription is about beside it).
+        if {$kind ne "" && [dict exists $KindHandlers [lindex $kind 0]]} {
+            {*}[dict get $KindHandlers [lindex $kind 0]] $stanza
             return 1
         }
         set items {}

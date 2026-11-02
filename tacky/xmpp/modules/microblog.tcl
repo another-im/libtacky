@@ -1,55 +1,65 @@
 if 0 {
-    tacky_microblog - XEP-0277 Microblogging over XMPP (0.6.5, Deferred).
-    Reserved in the wire API at 0.9.9-alpha6 (reserved.tcl); a skeleton
-    since 1.1.6: the namespaces, the Atom entry and feed builders and
-    parsers, the xmpp: item URIs and the comments node's name, as pure
-    procs below (namespace microblog); no protocol logic.
+    tacky_microblog - XEP-0277 Microblogging over XMPP (0.6.5, Deferred) as
+    the microblog profile of XEP-0472 Pubsub Social Feed (0.2.1), with
+    XEP-0470 Pubsub Attachments (0.2.0). Reserved in the wire API at
+    0.9.9-alpha6, the Atom procs below since 1.1.6, implemented since
+    1.2.0 over the pubsub module's generic client (pubsub.tcl).
 
-    What it will do: a post is an Atom entry (RFC 4287) published on the
-    account's own PEP node urn:xmpp:microblog:0, its text in <title/> (and
-    <content/> for a longer one), its author, <published/> and <updated/>,
-    a reply naming what it answers with <thr:in-reply-to/> (RFC 4685) and a
-    repost the original with <link rel='via'/>. Contacts receive posts
-    through urn:xmpp:microblog:0+notify, so the module will advertise that
-    feature once it reads them; anyone else is followed with an explicit
-    pubsub subscription. Each post links a comments node of its own,
-    urn:xmpp:microblog:0:comments/<item id>, opened with access model open
-    so readers who are not contacts can comment, and retracting the post
-    deletes it. Paging goes over the pubsub service's RSM where it has it
-    (XEP-0059, rsm.tcl), and max_items where it does not. The pubsub
-    module's publishItem and handler are what the implementation will
-    publish and listen through.
+    A feed is any pubsub node holding Atom entries (RFC 4287): a person's
+    urn:xmpp:microblog:0 PEP node, read by contacts through +notify (which
+    is advertised, with urn:xmpp:pubsub-social-feed:1) and by anyone else
+    through a subscription, or a node on a pubsub service, a community's
+    feed (create_feed: the base profile, itemreply publisher). Every call
+    takes -jid (the feed's service, our own PEP service by default) and
+    -node (urn:xmpp:microblog:0 by default).
 
-    Tacky API (every method answers the error
-    "not implemented: microblog <method> (XEP-0277; reserved in the API at 0.9.9-alpha6)"
-    through -onerror, or <MethodError> without one):
-        tacky microblog publish -acc $acc -title $text ?-content $text?
-            ?-id $item? ?-reply_to $uri? ?-via $uri? ?-links $uris?
-            ?-categories $terms? ?-comments 0|1? ?-access presence|open?
-                                                      -> the item id
-        tacky microblog retract -acc $acc -id $item
-        tacky microblog posts -acc $acc ?-jid $whose? ?-max $n? ?-before $item?
-                                                      -> list of MicroblogPost
-        tacky microblog comments -acc $acc -jid $author -id $item ?-max $n? ?-before $item?
-                                                      -> list of MicroblogPost
-        tacky microblog comment -acc $acc -jid $author -id $item -content $text
-                                                      -> the comment's item id
-        tacky microblog retract_comment -acc $acc -jid $author -id $item -comment $commentId
-                                                      (since 1.1.6; its error says
-                                                      "reserved in the API at 1.1.6")
-        tacky microblog subscribe -acc $acc -jid $whose
-        tacky microblog unsubscribe -acc $acc -jid $whose
+    A post's text is <title/>, a longer one <content/>; a reply names what
+    it answers with <thr:in-reply-to/> (RFC 4685), a repost the original
+    with <link rel='via'/>, media <link rel='enclosure'/>. Each new post of
+    ours gets a comments node, urn:xmpp:microblog:0:comments/<id> on
+    pubsub.<our domain> (access and publish model open, linked by <link
+    rel='replies' title='comments'/>), and, once published, an attachments
+    node urn:xmpp:pubsub-attachments:1/<its xmpp: URI> on the feed's
+    service (publish model open, XEP-0470 §5.1); we follow both (pubsub
+    kinds `comments` and `attachments`, kept with the post's URI), and the
+    comments node of a post we comment on. Retracting a post deletes both.
+    Our own microblog is published with publish-options (access model,
+    persist_items, max_items max) through pubsub publishItem's recovery.
+    Nothing is stored here: the services hold the posts, and their
+    notifications are told as events.
 
-    Events (reserved; never emitted yet):
-        tacky listen microblog <Post>      ;# -acc -jid -post
-        tacky listen microblog <Retracted> ;# -acc -jid -id
-        tacky listen microblog <Comment>   ;# -acc -jid -id -comment
+    Who may send us a microblog event: our own account, a roster contact,
+    or a feed we subscribed to (pubsub's -allowed and its kept
+    subscriptions); a comments or attachments node only when we follow it.
+    A post's author is the publisher's word unless the service stamps the
+    item (MicroblogPost.verified); an attachment item whose id is not the
+    publisher's bare JID the service stamps is dropped (XEP-0470 §5.3).
 
-    A stub sends nothing, registers no pubsub handler and advertises no
-    disco feature.
+    Tacky API (since 1.2.0; FEED is ?-jid S? ?-node N?):
+        microblog publish -acc A FEED -title T ?-content C? ?-id I?
+            ?-reply_to URI? ?-via URI? ?-links L? ?-enclosures L?
+            ?-categories L? ?-comments 0|1? ?-access M?   -> the item id
+        microblog retract -acc A FEED -id I              -> ""
+        microblog posts -acc A FEED ?-max M? ?-before I? -> list of MicroblogPost
+        microblog comments -acc A FEED -id I ?-max M? ?-before I?
+        microblog comment -acc A FEED -id I -content T   -> the comment's id
+        microblog retract_comment -acc A FEED -id I -comment C
+        microblog subscribe / unsubscribe -acc A FEED    -> state / ""
+        microblog react -acc A FEED -id I ?-reactions L? ?-noticed 0|1?
+        microblog attachments -acc A FEED -id I          -> list of MicroblogAttachment
+        microblog feed -acc A FEED                       -> MicroblogFeed
+        microblog feeds -acc A ?-jid S?                  -> list of MicroblogFeed
+        microblog create_feed -acc A ?-jid S? ?-node N? -title T
+            ?-description D? ?-access M? ?-publish M?    -> the node
 
-    The skeleton's pure procs (nothing calls them yet; tests/client/
-    test_stubs_social.tcl reads the XEP's examples through them):
+    Events:
+        microblog <Post> -jid -node -post        microblog <Retracted> -jid -node -id
+        microblog <Comment> -jid -node -id -comment
+        microblog <CommentRetracted> -jid -node -id -comment
+        microblog <Attachments> -jid -node -id -attachment
+
+    The pure procs (tests/client/test_stubs_social.tcl reads the XEP's
+    examples through them):
         microblog::entry_node entry      -> <entry xmlns=Atom/> of an entry dict
         microblog::parse_entry node      -> the entry dict of an <entry/>
         microblog::feed_node feed        -> <feed/>: the node's metadata (item 0)
@@ -339,60 +349,890 @@ proc microblog::parse_item_uri {uri} {
 snit::type tacky_microblog {
     option -client -readonly yes
 
+    typevariable NS urn:xmpp:microblog:0
+    typevariable NS_FEED urn:xmpp:pubsub-social-feed:1
+    typevariable NS_ATOM http://www.w3.org/2005/Atom
+    typevariable NS_ATTACH urn:xmpp:pubsub-attachments:1
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable NS_DISCO_INFO http://jabber.org/protocol/disco#info
+    typevariable NS_DISCO_ITEMS http://jabber.org/protocol/disco#items
+    # The pubsub#type values of a social feed (XEP-0472 §5, XEP-0277,
+    # XEP-0501): what `feeds` lists.
+    typevariable SOCIAL_TYPES {urn:xmpp:pubsub-social-feed:1 urn:xmpp:microblog:0
+        urn:xmpp:pubsub-social-feed:gallery:1 urn:xmpp:pubsub-social-feed:stories:0}
+    typevariable ACCESS_MODELS {open presence roster authorize whitelist}
+    typevariable PUBLISH_MODELS {publishers subscribers open}
+    typevariable DefaultMax 20
+    typevariable MaxPage 200
+    # The nodes of a service `feeds` asks about, at most.
+    typevariable MaxFeeds 64
+    # XEP-0470's reactions on one item by one JID, and one's length.
+    typevariable MaxReactions 32
+    typevariable MaxReactionBytes 64
+    # A payload-less notification's items fetched, at most, per notification.
+    typevariable MaxFetched 32
+
+    variable client
+
     constructor args {
         $self configurelist $args
+        set client $options(-client)
+        # A contact's microblog comes by +notify; one followed explicitly
+        # (subscribe) by its subscription; ours from any of our devices.
+        $client pubsub handler $NS -allowed [mymethod MayPublish] [mymethod OnFeedEvent]
+        $client pubsub kind feed [mymethod OnFeedEvent]
+        $client pubsub kind comments [mymethod OnCommentsEvent]
+        $client pubsub kind attachments [mymethod OnAttachmentsEvent]
+        $client caps addFeature $NS+notify
+        $client caps addFeature $NS_FEED
     }
 
-    tackymethod publish {args} {
-        tacky_not_implemented "microblog publish" XEP-0277
+    destructor {
+        catch {$client pubsub unhandler $NS}
+        foreach k {feed comments attachments} { catch {$client pubsub kind $k ""} }
     }
 
-    tackymethod retract {args} {
-        tacky_not_implemented "microblog retract" XEP-0277
+    # -- helpers ---------------------------------------------------------------
+
+    method Own {} { jid norm [jid bare [$client cget -jid]] }
+
+    # The feed a call names: {service node}, our own microblog by default.
+    method FeedOf {who args} {
+        set service [string trim [dict getdef $args -jid ""]]
+        if {$service eq ""} {
+            set service [$self Own]
+        } elseif {![jid valid $service] || [jid resource $service] ne ""} {
+            error "microblog $who: not a bare JID: \"$service\""
+        } else {
+            set service [jid norm $service]
+        }
+        set node [dict getdef $args -node ""]
+        if {$node eq ""} { set node $NS }
+        list $service $node
     }
 
-    tackymethod posts {args} {
-        tacky_not_implemented "microblog posts" XEP-0277
+    proc Answer {command value} {
+        if {$command ne ""} { {*}$command $value }
     }
 
-    tackymethod comments {args} {
-        tacky_not_implemented "microblog comments" XEP-0277
+    proc Fail {onerror msg} {
+        if {$onerror ne ""} {
+            {*}$onerror $msg
+        } else {
+            jlog warn "microblog: $msg"
+        }
     }
 
-    tackymethod comment {args} {
-        tacky_not_implemented "microblog comment" XEP-0277
+    proc Now {} { clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
+
+    proc NewId {} { binary encode hex [::tacky::crypto::random 12] }
+
+    proc Seconds {stamp} {
+        set us [ParseTimestamp $stamp]
+        expr {$us eq "" ? 0 : $us / 1000000}
     }
 
-    # Since 1.1.6: retract one's own comment from a post's comments node
-    # (a pubsub retract of that item, on the service the post's
-    # <link rel='replies'/> names).
-    tackymethod retract_comment {args} {
-        tacky_not_implemented "microblog retract_comment" XEP-0277 1.1.6
+    proc Absent {msg} {
+        expr {[string match "*: item-not-found" $msg]}
     }
 
-    tackymethod subscribe {args} {
-        tacky_not_implemented "microblog subscribe" XEP-0277
+    # The comments service of our posts: pubsub.<our domain> (XEP-0277 §6).
+    method CommentsService {} { return pubsub.[jid domain [$self Own]] }
+
+    # XEP-0470 §5.1: the attachments node of an item.
+    proc AttachmentsNode {service node id} {
+        return $::tacky_microblog::NS_ATTACH/[microblog::item_uri $service $node $id]
     }
 
-    tackymethod unsubscribe {args} {
-        tacky_not_implemented "microblog unsubscribe" XEP-0277
+    # Whether $bare may send us its urn:xmpp:microblog:0 events: a roster
+    # contact, or one whose microblog we subscribed to.
+    method MayPublish {bare} {
+        if {![catch {$client roster itemOf $bare} item] && $item ne ""} { return 1 }
+        expr {[$client pubsub subscribed $bare $NS] ne "-"}
     }
 
-    # --- Hooks of the implementation to come (skeleton since 1.1.6) -------
-    # Nothing calls these and nothing registers them: no pubsub handler is
-    # installed for urn:xmpp:microblog:0 and no +notify is advertised, so a
-    # client behaves as one without the module.
+    # A MicroblogPost of a pubsub <item/> of $node on $service, "" when it
+    # holds no Atom entry.
+    method PostView {service node item} {
+        set entryNode [lindex [xsearch $item entry -ns $NS_ATOM] 0]
+        if {$entryNode eq ""} { return "" }
+        set e [microblog::parse_entry $entryNode]
+        set id [xsearch $item -get @id]
+        set publisher [xsearch $item -get @publisher]
+        set links {}
+        set enclosures {}
+        foreach l [dict get $e links] {
+            set href [dict getdef $l href ""]
+            if {$href eq ""} continue
+            switch -- [dict getdef $l rel ""] {
+                alternate - related { lappend links $href }
+                enclosure { lappend enclosures $href }
+            }
+        }
+        set replyTo ""
+        foreach r [dict get $e in_reply_to] {
+            set href [dict getdef $r href ""]
+            if {$href eq ""} continue
+            if {[string match xmpp:* $href]} { set replyTo $href; break }
+            if {$replyTo eq ""} { set replyTo $href }
+        }
+        set xhtml [expr {[dict get $e title_xhtml] eq ""
+            ? "" : [::tacky::core::xml::write [dict get $e title_xhtml]]}]
+        dict create id $id jid $service node $node \
+            atom_id [dict get $e atom_id] title [dict get $e title] \
+            content [dict get $e content] xhtml $xhtml \
+            author [dict get $e author] author_jid [dict get $e author_jid] \
+            publisher $publisher \
+            verified [Verified [dict get $e author_jid] $publisher $service] \
+            published [Seconds [dict get $e published]] \
+            updated [Seconds [dict get $e updated]] \
+            categories [dict get $e categories] links $links enclosures $enclosures \
+            comments [microblog::link $e replies comments] \
+            reply_to $replyTo via [microblog::link $e via] \
+            uri [microblog::item_uri $service $node $id]
+    }
 
-    # The pubsub handler for urn:xmpp:microblog:0 and its comments nodes
-    # (registered with -contacts): each item through parse_items, filed by
-    # StorePost and announced as <Post> or <Comment>; a retract as
-    # <Retracted>.
-    method OnEvent {from stanza} {}
+    # The Atom author is the publisher's word: verified when the service
+    # stamps the item with the same bare JID, or, on a service that names
+    # no publisher, when it is the service itself (a person's PEP node).
+    proc Verified {author publisher service} {
+        if {$author eq "" || [catch {jid norm [jid bare $author]} a]} { return 0 }
+        if {$publisher ne ""} {
+            if {[catch {jid norm [jid bare $publisher]} p]} { return 0 }
+            return [expr {$a eq $p}]
+        }
+        expr {$a eq [jid norm $service]}
+    }
 
-    # File a post or comment (an entry dict, its node's owner and item id)
-    # in the store's microblog table, which does not exist yet.
-    method StorePost {jid node id entry} {}
+    # The items of an Items answer that hold an entry, as MicroblogPosts.
+    method Views {service node page} {
+        set out {}
+        foreach i [dict get $page items] {
+            set item [ItemNode [dict get $i id] [dict get $i publisher] [dict get $i payload]]
+            set v [$self PostView $service $node $item]
+            if {$v ne ""} { lappend out $v }
+        }
+        return $out
+    }
 
-    # Drop a retracted post or comment from the store.
-    method ForgetPost {jid node id} {}
+    # An <item/> again from a PubsubItem view (pubsub Items answers those).
+    proc ItemNode {id publisher payload} {
+        set attrs [list -id $id]
+        if {$publisher ne ""} { lappend attrs -publisher $publisher }
+        j item {*}$attrs {
+            if {$payload ne ""} { j #as-is [::tacky::core::xml::parse $payload] }
+        }
+    }
+
+    proc ByPublished {order posts} {
+        lsort -integer -$order -index 1 [lmap p $posts { list $p [dict get $p published] }]
+    }
+
+    proc Sorted {order posts} {
+        lmap pair [ByPublished $order $posts] { lindex $pair 0 }
+    }
+
+    # The page arguments of posts and comments: {max M ?before B?}.
+    proc Page {who args} {
+        set max [dict getdef $args -max $::tacky_microblog::DefaultMax]
+        if {![string is entier -strict $max] || $max < 1} {
+            error "microblog $who: -max is not a positive number: \"$max\""
+        }
+        if {$max > $::tacky_microblog::MaxPage} { set max $::tacky_microblog::MaxPage }
+        set page [dict create max $max]
+        if {[dict getdef $args -before ""] ne ""} {
+            dict set page before [dict get $args -before]
+        }
+        return $page
+    }
+
+    # -- publishing ------------------------------------------------------------
+
+    method publish {args} {
+        lassign [$self FeedOf publish {*}$args] service node
+        set title [dict getdef $args -title ""]
+        if {[string trim $title] eq ""} { error "microblog publish: -title is required" }
+        set access [dict getdef $args -access presence]
+        if {$access ni $ACCESS_MODELS} {
+            error "microblog publish: -access is one of [join $ACCESS_MODELS {, }], not \"$access\""
+        }
+        foreach k {-reply_to -via} {
+            set u [dict getdef $args $k ""]
+            if {$u ne "" && [microblog::parse_item_uri $u] eq ""} {
+                error "microblog publish: $k is not an xmpp: item URI: \"$u\""
+            }
+        }
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} {
+            $self PublishPrepared $service $node [NewId] $args "" "" $command $onerror
+            return
+        }
+        # An edit: the post keeps its <published/> and its comments node.
+        $client pubsub Items $service $node {} [list $id] \
+            [mymethod OnEditFetched $service $node $id $args $command $onerror] \
+            [list apply {{self service node id args command onerror msg} {
+                $self PublishPrepared $service $node $id $args "" "" $command $onerror
+            }} $self $service $node $id $args $command $onerror]
+    }
+
+    method OnEditFetched {service node id opts command onerror page} {
+        set old [lindex [$self Views $service $node $page] 0]
+        set published ""
+        set comments ""
+        if {$old ne "" && [dict get $old id] eq $id} {
+            set comments [dict get $old comments]
+            if {[dict get $old published]} {
+                set published [clock format [dict get $old published] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            }
+        }
+        $self PublishPrepared $service $node $id $opts $published $comments $command $onerror
+    }
+
+    # The comments node, made unless the post has one or wants none, then
+    # the post itself.
+    method PublishPrepared {service node id opts published comments command onerror} {
+        if {$comments ne "" || ![dict getdef $opts -comments 1]} {
+            $self PublishEntry $service $node $id $opts $published $comments $command $onerror
+            return
+        }
+        set cservice [$self CommentsService]
+        set cnode [microblog::comments_node $id]
+        set uri [microblog::item_uri $service $node $id]
+        $self MakeNode $cservice $cnode [list pubsub#access_model open pubsub#publish_model open \
+                pubsub#persist_items true pubsub#notify_retract true pubsub#max_items max] \
+            [list apply {{self cservice cnode uri service node id opts published command onerror made} {
+                $self Follow $cservice $cnode [list comments $uri]
+                $self PublishEntry $service $node $id $opts $published \
+                    [microblog::item_uri $cservice $cnode ""] $command $onerror
+            }} $self $cservice $cnode $uri $service $node $id $opts $published $command $onerror] \
+            [list apply {{self service node id opts published command onerror msg} {
+                jlog warn "microblog: no comments node for $id ($msg); publishing without one"
+                $self PublishEntry $service $node $id $opts $published "" $command $onerror
+            }} $self $service $node $id $opts $published $command $onerror]
+    }
+
+    # Create $node on $service with $config; a service refusing max_items=max
+    # is asked again without it, and a node already there is taken as made.
+    method MakeNode {service node config then onerror} {
+        $client pubsub Create $service $node $config $then \
+            [mymethod OnMakeRefused $service $node $config $then $onerror]
+    }
+
+    method OnMakeRefused {service node config then onerror msg} {
+        if {[string match "*: conflict" $msg]} {
+            {*}$then $node
+            return
+        }
+        if {[dict exists $config pubsub#max_items]} {
+            dict unset config pubsub#max_items
+            $client pubsub Create $service $node $config $then \
+                [mymethod OnMakeRefused $service $node $config $then $onerror]
+            return
+        }
+        {*}$onerror $msg
+    }
+
+    # Subscribe to a node of ours to hear of it, unless we do already.
+    method Follow {service node kind} {
+        if {[$client pubsub subscribed $service $node] ne "-"} {
+            $client pubsub Remember $service $node $kind
+            return
+        }
+        $client pubsub Subscribe $service $node $kind "" \
+            [list apply {{node msg} { jlog warn "microblog: not following $node: $msg" }} $node]
+    }
+
+    method PublishEntry {service node id opts published comments command onerror} {
+        set me [$self Own]
+        set now [Now]
+        if {$published eq ""} { set published $now }
+        set links [list [dict create rel alternate href [microblog::item_uri $service $node $id]]]
+        foreach u [dict getdef $opts -links {}] {
+            if {$u ne ""} { lappend links [dict create rel related href $u] }
+        }
+        foreach u [dict getdef $opts -enclosures {}] {
+            if {$u ne ""} { lappend links [dict create rel enclosure href $u] }
+        }
+        if {$comments ne ""} {
+            lappend links [dict create rel replies title comments href $comments]
+        }
+        set via [dict getdef $opts -via ""]
+        if {$via ne ""} { lappend links [dict create rel via href $via] }
+        set replies {}
+        set to [dict getdef $opts -reply_to ""]
+        if {$to ne ""} { lappend replies [dict create ref $to href $to] }
+        set entry [dict create \
+            atom_id "tag:[jid domain $me],[string range $published 0 9]:posts-$id" \
+            title [dict get $opts -title] content [dict getdef $opts -content ""] \
+            author [jid username $me] author_jid $me published $published updated $now \
+            categories [dict getdef $opts -categories {}] links $links in_reply_to $replies]
+        set pubOptions {}
+        if {$service eq $me} {
+            set pubOptions [list pubsub#access_model [dict getdef $opts -access presence] \
+                pubsub#persist_items true pubsub#max_items max]
+        }
+        $client pubsub Publish $service $node $id [microblog::entry_node $entry] $pubOptions \
+            [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] $command] \
+            $onerror
+    }
+
+    # Published: its attachments node (XEP-0470 §5.1) is made where the
+    # service does not make one itself (a service doing so refuses ours,
+    # which is fine), and followed; the caller has the id at once.
+    method OnPostPublished {service node id access command given} {
+        if {$given ne ""} { set id $given }
+        set anode [AttachmentsNode $service $node $id]
+        set uri [microblog::item_uri $service $node $id]
+        $client pubsub Create $service $anode \
+            [list pubsub#access_model $access pubsub#publish_model open pubsub#persist_items true] \
+            [list apply {{self service anode uri made} {
+                $self Follow $service $anode [list attachments $uri]
+            }} $self $service $anode $uri] \
+            [list apply {{self service anode uri msg} {
+                if {[string match "*: conflict" $msg]} {
+                    $self Follow $service $anode [list attachments $uri]
+                } else {
+                    jlog inform "microblog: no attachments node for $uri ($msg)"
+                }
+            }} $self $service $anode $uri]
+        Answer $command $id
+    }
+
+    method retract {args} {
+        lassign [$self FeedOf retract {*}$args] service node
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} { error "microblog retract: -id is required" }
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $client pubsub Items $service $node {} [list $id] \
+            [mymethod OnRetractFetched $service $node $id $command $onerror] \
+            [list apply {{self service node id command onerror msg} {
+                $self OnRetractFetched $service $node $id $command $onerror {items {}}
+            }} $self $service $node $id $command $onerror]
+    }
+
+    method OnRetractFetched {service node id command onerror page} {
+        set old [lindex [$self Views $service $node $page] 0]
+        set comments [expr {$old eq "" ? "" : [dict get $old comments]}]
+        $client pubsub Retract $service $node $id true \
+            [mymethod OnRetracted $service $node $id $comments $command] $onerror
+    }
+
+    # Retracted: the post's comments node (ours) and attachments node go.
+    method OnRetracted {service node id comments command value} {
+        set me [$self Own]
+        set targets [list [list $service [AttachmentsNode $service $node $id]]]
+        set c [microblog::parse_item_uri $comments]
+        if {$c ne ""} { lappend targets [list [dict get $c jid] [dict get $c node]] }
+        foreach t $targets {
+            lassign $t s n
+            $client pubsub Remember $s $n -
+            $client pubsub delete -jid $s -node $n -command {apply {{r} {}}} \
+                -onerror [list apply {{n msg} { jlog inform "microblog: $n not deleted: $msg" }} $n]
+        }
+        Answer $command ""
+    }
+
+    # -- reading ---------------------------------------------------------------
+
+    method posts {args} {
+        lassign [$self FeedOf posts {*}$args] service node
+        set page [Page posts {*}$args]
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $client pubsub Items $service $node $page {} \
+            [list apply {{self service node max command page} {
+                set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
+                ::tacky_microblog::Answer $command [lrange $posts 0 [expr {$max - 1}]]
+            }} $self $service $node [dict get $page max] $command] \
+            [list apply {{command onerror msg} {
+                if {[::tacky_microblog::Absent $msg]} {
+                    ::tacky_microblog::Answer $command {}
+                } else {
+                    ::tacky_microblog::Fail $onerror $msg
+                }
+            }} $command $onerror]
+    }
+
+    # The post $id of $service's $node, and the comments node its link
+    # names, to $then as `{*}$then POST CSERVICE CNODE`.
+    method PostRef {who service node id then onerror} {
+        $client pubsub Items $service $node {} [list $id] \
+            [mymethod OnPostRef $who $service $node $id $then $onerror] $onerror
+    }
+
+    method OnPostRef {who service node id then onerror page} {
+        set post ""
+        foreach p [$self Views $service $node $page] {
+            if {[dict get $p id] eq $id} { set post $p }
+        }
+        if {$post eq ""} {
+            Fail $onerror "microblog $who: $service has no post $id on $node"
+            return
+        }
+        set c [microblog::parse_item_uri [dict get $post comments]]
+        if {$c eq ""} {
+            Fail $onerror "microblog $who: the post $id has no comments node"
+            return
+        }
+        {*}$then $post [jid norm [dict get $c jid]] [dict get $c node]
+    }
+
+    method comments {args} {
+        lassign [$self FeedOf comments {*}$args] service node
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} { error "microblog comments: -id is required" }
+        set page [Page comments {*}$args]
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $self PostRef comments $service $node $id \
+            [list apply {{self page command onerror post cservice cnode} {
+                [$self cget -client] pubsub Items $cservice $cnode $page {} \
+                    [list apply {{self cservice cnode command page} {
+                        ::tacky_microblog::Answer $command \
+                            [::tacky_microblog::Sorted increasing [$self Views $cservice $cnode $page]]
+                    }} $self $cservice $cnode $command] \
+                    [list apply {{command onerror msg} {
+                        if {[::tacky_microblog::Absent $msg]} {
+                            ::tacky_microblog::Answer $command {}
+                        } else {
+                            ::tacky_microblog::Fail $onerror $msg
+                        }
+                    }} $command $onerror]
+            }} $self $page $command $onerror] $onerror
+    }
+
+    method comment {args} {
+        lassign [$self FeedOf comment {*}$args] service node
+        set id [dict getdef $args -id ""]
+        set text [dict getdef $args -content ""]
+        if {$id eq ""} { error "microblog comment: -id is required" }
+        if {[string trim $text] eq ""} { error "microblog comment: -content is required" }
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $self PostRef comment $service $node $id \
+            [mymethod CommentOn $text $command $onerror] $onerror
+    }
+
+    method CommentOn {text command onerror post cservice cnode} {
+        set me [$self Own]
+        set now [Now]
+        set cid [NewId]
+        set entry [dict create atom_id "tag:[jid domain $me],[string range $now 0 9]:comments-$cid" \
+            title $text author [jid username $me] author_jid $me published $now updated $now \
+            in_reply_to [list [dict create ref [dict get $post atom_id] href [dict get $post uri]]]]
+        if {[dict get $post atom_id] eq ""} {
+            dict set entry in_reply_to [list [dict create ref [dict get $post uri] href [dict get $post uri]]]
+        }
+        $client pubsub Publish $cservice $cnode $cid [microblog::entry_node $entry] {} \
+            [list apply {{self cservice cnode uri command given} {
+                $self Follow $cservice $cnode [list comments $uri]
+                ::tacky_microblog::Answer $command $given
+            }} $self $cservice $cnode [dict get $post uri] $command] $onerror
+    }
+
+    method retract_comment {args} {
+        lassign [$self FeedOf retract_comment {*}$args] service node
+        set id [dict getdef $args -id ""]
+        set cid [dict getdef $args -comment ""]
+        if {$id eq "" || $cid eq ""} { error "microblog retract_comment: -id and -comment are required" }
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $self PostRef retract_comment $service $node $id \
+            [list apply {{self cid command onerror post cservice cnode} {
+                [$self cget -client] pubsub Retract $cservice $cnode $cid true $command $onerror
+            }} $self $cid $command $onerror] $onerror
+    }
+
+    # -- following ---------------------------------------------------------------
+
+    method subscribe {args} {
+        lassign [$self FeedOf subscribe {*}$args] service node
+        if {$service eq [$self Own] && $node eq $NS} {
+            error "microblog subscribe: the account's own microblog comes unasked"
+        }
+        set command [dict getdef $args -command ""]
+        $client pubsub Subscribe $service $node feed \
+            [list apply {{command sub} { ::tacky_microblog::Answer $command [dict get $sub state] }} $command] \
+            [dict getdef $args -onerror ""]
+    }
+
+    method unsubscribe {args} {
+        lassign [$self FeedOf unsubscribe {*}$args] service node
+        $client pubsub Unsubscribe $service $node "" \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # -- XEP-0470 attachments ------------------------------------------------------
+
+    method react {args} {
+        lassign [$self FeedOf react {*}$args] service node
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} { error "microblog react: -id is required" }
+        set reactions {}
+        if {[dict exists $args -reactions]} {
+            foreach r [dict get $args -reactions] {
+                if {$r eq "" || $r in $reactions} continue
+                if {[string length [encoding convertto utf-8 $r]] > $MaxReactionBytes
+                        || [regexp {[\x00-\x1f\x7f]} $r]} {
+                    error "microblog react: not a reaction: \"$r\""
+                }
+                lappend reactions $r
+            }
+            if {[llength $reactions] > $MaxReactions} {
+                error "microblog react: at most $MaxReactions reactions"
+            }
+        }
+        set anode [AttachmentsNode $service $node $id]
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set me [$self Own]
+        set change [dict create]
+        if {[dict exists $args -reactions]} { dict set change reactions $reactions }
+        if {[dict exists $args -noticed]} { dict set change noticed [expr {[dict get $args -noticed] ? 1 : 0}] }
+        $client pubsub Items $service $anode {} [list $me] \
+            [mymethod OnOwnAttachments $service $anode $change $command $onerror] \
+            [list apply {{self service anode change command onerror msg} {
+                $self OnOwnAttachments $service $anode $change $command $onerror {items {}}
+            }} $self $service $anode $change $command $onerror]
+    }
+
+    # Our attachments item rebuilt: what we change set, every other child
+    # (one this library does not know) kept as it was (§5.1).
+    method OnOwnAttachments {service anode change command onerror page} {
+        set me [$self Own]
+        set old {}
+        foreach i [dict get $page items] {
+            if {[dict get $i id] ne $me || [dict get $i payload] eq ""} continue
+            set p [::tacky::core::xml::parse [dict get $i payload]]
+            if {[dict get $p tag] eq "attachments"} { set old [dict get $p children] }
+        }
+        set now [Now]
+        set children {}
+        set noticed ""
+        set reacted ""
+        foreach c $old {
+            switch -- [dict get $c tag] {
+                noticed { set noticed $c }
+                reactions { set reacted $c }
+                default { lappend children $c }
+            }
+        }
+        if {[dict exists $change noticed]} {
+            set noticed [expr {[dict get $change noticed] ? [j noticed -timestamp $now] : ""}]
+        }
+        if {[dict exists $change reactions]} {
+            set list [dict get $change reactions]
+            set reacted [expr {[llength $list] ? [j reactions -timestamp $now {
+                foreach r $list { j reaction -body $r }
+            }] : ""}]
+        }
+        if {$noticed ne ""} { lappend children $noticed }
+        if {$reacted ne ""} { lappend children $reacted }
+        if {![llength $children]} {
+            if {![llength $old]} {
+                Answer $command ""
+                return
+            }
+            $client pubsub Retract $service $anode $me true $command $onerror
+            return
+        }
+        set payload [j attachments -ns $NS_ATTACH]
+        dict set payload children $children
+        $client pubsub Publish $service $anode $me $payload {} \
+            [list apply {{command id} { ::tacky_microblog::Answer $command "" }} $command] \
+            [list apply {{onerror msg} {
+                if {[::tacky_microblog::Absent $msg]} {
+                    set msg "$msg (the post takes no attachments: its publisher made no node for them)"
+                }
+                ::tacky_microblog::Fail $onerror $msg
+            }} $onerror]
+    }
+
+    method attachments {args} {
+        lassign [$self FeedOf attachments {*}$args] service node
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} { error "microblog attachments: -id is required" }
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $client pubsub Items $service [AttachmentsNode $service $node $id] {} {} \
+            [list apply {{command page} {
+                set out {}
+                foreach i [dict get $page items] {
+                    set v [::tacky_microblog::AttachmentView [dict get $i id] \
+                        [dict get $i publisher] [dict get $i payload]]
+                    if {$v ne ""} { lappend out $v }
+                }
+                ::tacky_microblog::Answer $command $out
+            }} $command] \
+            [list apply {{command onerror msg} {
+                if {[::tacky_microblog::Absent $msg]} {
+                    ::tacky_microblog::Answer $command {}
+                } else {
+                    ::tacky_microblog::Fail $onerror $msg
+                }
+            }} $command $onerror]
+    }
+
+    # A MicroblogAttachment of one JID's item: "" for an item whose id is
+    # no bare JID, or that the service stamps with another publisher (§5.3:
+    # the id is the publisher's bare JID); verified when it is stamped.
+    proc AttachmentView {id publisher payload} {
+        if {$id eq "" || ![jid valid $id] || [jid resource $id] ne ""} { return "" }
+        set who [jid norm $id]
+        set verified 0
+        if {$publisher ne ""} {
+            if {[catch {jid norm [jid bare $publisher]} p] || $p ne $who} { return "" }
+            set verified 1
+        }
+        set noticed 0
+        set noticedAt 0
+        set reactions {}
+        if {$payload ne "" && ![catch {::tacky::core::xml::parse $payload} p]
+                && [dict get $p tag] eq "attachments"} {
+            foreach c [dict get $p children] {
+                switch -- [dict get $c tag] {
+                    noticed {
+                        set noticed 1
+                        set noticedAt [Seconds [xsearch $c -get @timestamp]]
+                    }
+                    reactions {
+                        foreach r [xsearch $c reaction] {
+                            set text [string trim [dict get $r body]]
+                            if {$text eq "" || $text in $reactions
+                                    || [string length $text] > $::tacky_microblog::MaxReactionBytes} continue
+                            if {[llength $reactions] >= $::tacky_microblog::MaxReactions} break
+                            lappend reactions $text
+                        }
+                    }
+                }
+            }
+        }
+        dict create jid $who noticed $noticed noticed_at $noticedAt \
+            reactions $reactions verified $verified
+    }
+
+    # -- XEP-0472 feeds ------------------------------------------------------------
+
+    method feed {args} {
+        lassign [$self FeedOf feed {*}$args] service node
+        $self FeedInfo $service $node [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    method FeedInfo {service node command onerror} {
+        $client iq request -type get -to $service \
+            -payload [j query -ns $NS_DISCO_INFO -node $node] \
+            -command [mymethod OnFeedInfo $service $node $command $onerror]
+    }
+
+    method OnFeedInfo {service node command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            Fail $onerror "Could not read $node on $service: [stanza_error_text $stanza]"
+            return
+        }
+        set meta {}
+        foreach x [xsearch $stanza query x -ns jabber:x:data] {
+            set form [::tacky::forms::parse $x]
+            set fields {}
+            foreach f [dict get $form fields] { dict set fields [dict get $f var] [dict get $f value] }
+            if {[lindex [dict getdef $fields FORM_TYPE {}] 0] eq "http://jabber.org/protocol/pubsub#meta-data"} {
+                set meta $fields
+            }
+        }
+        set one {apply {{meta var} { lindex [dict getdef $meta $var {}] 0 }}}
+        set type [{*}$one $meta pubsub#type]
+        Answer $command [dict create jid $service node $node \
+            title [{*}$one $meta pubsub#title] description [{*}$one $meta pubsub#description] \
+            type $type access_model [{*}$one $meta pubsub#access_model] \
+            publish_model [{*}$one $meta pubsub#publish_model] \
+            owners [dict getdef $meta pubsub#owner {}] \
+            social [expr {$type in $SOCIAL_TYPES || $node eq $NS}]]
+    }
+
+    method feeds {args} {
+        set service [string trim [dict getdef $args -jid ""]]
+        if {$service eq ""} { set service [$self CommentsService] }
+        if {![jid valid $service] || [jid resource $service] ne ""} {
+            error "microblog feeds: not a bare JID: \"$service\""
+        }
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $client iq request -type get -to $service -payload [j query -ns $NS_DISCO_ITEMS] \
+            -command [mymethod OnFeedItems $service $command $onerror]
+    }
+
+    method OnFeedItems {service command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            Fail $onerror "Could not list the nodes of $service: [stanza_error_text $stanza]"
+            return
+        }
+        set nodes {}
+        foreach i [xsearch $stanza query item] {
+            set n [xsearch $i -get @node]
+            if {$n eq "" || $n in $nodes} continue
+            # A comments or attachments node is a post's, not a feed.
+            if {[string match urn:xmpp:microblog:0:comments/* $n]
+                    || [string match $NS_ATTACH/* $n]} continue
+            lappend nodes $n
+            if {[llength $nodes] >= $MaxFeeds} break
+        }
+        if {![llength $nodes]} {
+            Answer $command {}
+            return
+        }
+        set state [dict create left [llength $nodes] out {}]
+        set key ${selfns}::feeds[incr ${selfns}::FeedsSerial]
+        set $key $state
+        foreach n $nodes {
+            $self FeedInfo $service $n [mymethod OnOneFeed $key $command] \
+                [list apply {{self key command msg} { $self OnOneFeed $key $command "" }} $self $key $command]
+        }
+    }
+
+    method OnOneFeed {key command feed} {
+        upvar #0 $key st
+        if {$feed ne "" && [dict get $feed social]} { dict lappend st out $feed }
+        dict incr st left -1
+        if {[dict get $st left] > 0} return
+        set out [lsort -dictionary -index 1 [lmap f [dict get $st out] { list $f [dict get $f title] }]]
+        unset st
+        Answer $command [lmap pair $out { lindex $pair 0 }]
+    }
+
+    # A community's feed (XEP-0472 §5.1, the base profile): a node on a
+    # pubsub service, pubsub.<our domain> by default.
+    method create_feed {args} {
+        set service [string trim [dict getdef $args -jid ""]]
+        if {$service eq ""} { set service [$self CommentsService] }
+        if {![jid valid $service] || [jid resource $service] ne ""} {
+            error "microblog create_feed: not a bare JID: \"$service\""
+        }
+        set node [dict getdef $args -node ""]
+        set title [dict getdef $args -title ""]
+        if {[string trim $title] eq ""} { error "microblog create_feed: -title is required" }
+        set access [dict getdef $args -access open]
+        set publish [dict getdef $args -publish publishers]
+        if {$access ni $ACCESS_MODELS} {
+            error "microblog create_feed: -access is one of [join $ACCESS_MODELS {, }], not \"$access\""
+        }
+        if {$publish ni $PUBLISH_MODELS} {
+            error "microblog create_feed: -publish is one of [join $PUBLISH_MODELS {, }], not \"$publish\""
+        }
+        set config [list pubsub#type $NS_FEED pubsub#title $title \
+            pubsub#access_model $access pubsub#publish_model $publish \
+            pubsub#persist_items true pubsub#notify_retract true \
+            pubsub#send_last_published_item never pubsub#itemreply publisher \
+            pubsub#max_items max]
+        set description [dict getdef $args -description ""]
+        if {$description ne ""} { lappend config pubsub#description $description }
+        set onerror [dict getdef $args -onerror ""]
+        $self MakeNode $service $node $config \
+            [list apply {{command made} { ::tacky_microblog::Answer $command $made }} \
+                [dict getdef $args -command ""]] \
+            [list apply {{onerror msg} { ::tacky_microblog::Fail $onerror $msg }} $onerror]
+    }
+
+    # -- notifications ---------------------------------------------------------------
+
+    # A feed's items: <Post> for each entry (fetched when the node sends
+    # notifications without payloads, XEP-0472 §5.1), <Retracted> for each
+    # retract.
+    method OnFeedEvent {stanza} {
+        set from [xsearch $stanza -get @from]
+        set items [lindex [xsearch $stanza event items] 0]
+        if {$items eq ""} return
+        set node [xsearch $items -get @node]
+        set bare [expr {[catch {jid norm [jid bare $from]} b] ? $from : $b}]
+        set fetch {}
+        foreach i [dict get $items children] {
+            switch -- [dict get $i tag] {
+                item {
+                    set v [$self PostView $bare $node $i]
+                    if {$v ne ""} {
+                        $client emit microblog <Post> -jid $bare -node $node -post $v
+                    } elseif {![llength [dict get $i children]] && [xsearch $i -get @id] ne ""
+                            && [llength $fetch] < $MaxFetched} {
+                        lappend fetch [xsearch $i -get @id]
+                    }
+                }
+                retract {
+                    set id [xsearch $i -get @id]
+                    if {$id ne ""} { $client emit microblog <Retracted> -jid $bare -node $node -id $id }
+                }
+            }
+        }
+        if {[llength $fetch]} {
+            $client pubsub Items $bare $node {} $fetch \
+                [list apply {{self bare node page} {
+                    foreach v [$self Views $bare $node $page] {
+                        [$self cget -client] emit microblog <Post> -jid $bare -node $node -post $v
+                    }
+                }} $self $bare $node] \
+                [list apply {{node msg} { jlog inform "microblog: $node items not fetched: $msg" }} $node]
+        }
+    }
+
+    # The post a comments or attachments subscription is about, from its
+    # kept kind {comments URI} / {attachments URI}: {jid J node N item I}.
+    method KindPost {from node} {
+        set kind [$client pubsub subscribed $from $node]
+        microblog::parse_item_uri [lindex $kind 1]
+    }
+
+    method OnCommentsEvent {stanza} {
+        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set items [lindex [xsearch $stanza event items] 0]
+        if {$items eq ""} return
+        set cnode [xsearch $items -get @node]
+        set post [$self KindPost $from $cnode]
+        if {$post eq ""} return
+        set pjid [dict get $post jid]
+        set pnode [dict get $post node]
+        set pid [dict get $post item]
+        foreach i [dict get $items children] {
+            switch -- [dict get $i tag] {
+                item {
+                    set v [$self PostView $from $cnode $i]
+                    if {$v ne ""} {
+                        $client emit microblog <Comment> -jid $pjid -node $pnode -id $pid -comment $v
+                    }
+                }
+                retract {
+                    set cid [xsearch $i -get @id]
+                    if {$cid ne ""} {
+                        $client emit microblog <CommentRetracted> -jid $pjid -node $pnode -id $pid -comment $cid
+                    }
+                }
+            }
+        }
+    }
+
+    method OnAttachmentsEvent {stanza} {
+        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set items [lindex [xsearch $stanza event items] 0]
+        if {$items eq ""} return
+        set anode [xsearch $items -get @node]
+        set post [$self KindPost $from $anode]
+        if {$post eq ""} return
+        set pjid [dict get $post jid]
+        set pnode [dict get $post node]
+        set pid [dict get $post item]
+        foreach i [dict get $items children] {
+            set id [xsearch $i -get @id]
+            switch -- [dict get $i tag] {
+                item {
+                    set payload ""
+                    foreach c [dict get $i children] { set payload [::tacky::core::xml::write $c]; break }
+                    set v [AttachmentView $id [xsearch $i -get @publisher] $payload]
+                }
+                retract { set v [AttachmentView $id "" ""] }
+                default { continue }
+            }
+            if {$v ne ""} {
+                $client emit microblog <Attachments> -jid $pjid -node $pnode -id $pid -attachment $v
+            }
+        }
+    }
 }

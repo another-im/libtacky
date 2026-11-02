@@ -1,5 +1,6 @@
 # The social, media and call protocols skeletoned in 1.1.6 (area E): XEP-0277
-# Microblogging with its comments, XEP-0501 Pubsub Stories (over XEP-0472),
+# Microblogging's Atom procs (its protocol implemented since 1.2.0, in
+# test_microblog), XEP-0501 Pubsub Stories (over XEP-0472),
 # XEP-0491 WebXDC, XEP-0507 Jingle Content Category, XEP-0298 Coin and
 # XEP-0483 HTTP Online Meetings. Their wire methods answer the reserved
 # error ("reserved in the API at 1.1.6" for the ones added then) and nothing else (the ones reserved at 0.9.9-alpha6 are
@@ -60,7 +61,6 @@ proc ss_wire {node} {
 
 # module method {wire arguments besides acc} reference
 set ssStubs {
-    microblog retract_comment {jid bob@example.com id post1 comment c1} XEP-0277
     webxdc    send_realtime   {jid bob@example.com app_id t1 data aGVsbG8K} XEP-0491
     calls     conference_info {sid tk-1}                               XEP-0298
     meetings  services        {}                                       XEP-0483
@@ -153,11 +153,11 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of microblog, social feed or stories, WebXDC, content category, Coin or online meetings (XEP-0482's call-invites, live for Muji, stays as it was): a peer is told nothing we do not do} \
+    {our caps name none of stories, WebXDC, content category, Coin or online meetings (XEP-0482's call-invites, live for Muji, stays as it was; microblog and the social feed are implemented since 1.2.0, test_microblog's): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {microblog|social-feed|stor(y|ies)|webxdc|category|coin|conference-info|online-meetings} $v]} {
+            if {[regexp {stor(y|ies)|webxdc|category|coin|conference-info|online-meetings} $v]} {
                 set v
             } else continue
         }]
@@ -165,12 +165,11 @@ test stubs-social-nothing-of-the-area-is-advertised \
     } -result {1 {}}
 
 test stubs-social-the-modules-and-hooks-are-installed-and-silent \
-    {meetings is a module of every account's client; its hooks, and microblog's, stories', webxdc's and calls', exist and do nothing when called} \
+    {meetings is a module of every account's client; its hooks, and stories', webxdc's and calls', exist and do nothing when called} \
     {*}$ssEnv -body {
         set before [llength [$::_client.conn get_written]]
         set node [j message -from bob@example.com]
         $::_client.meetings OnMessage bob@example.com $node
-        $::_client.microblog OnEvent bob@example.com $node
         $::_client.stories OnEvent bob@example.com $node
         $::_client.webxdc OnMessage bob@example.com bob@example.com $node
         $::_client.calls OnConferenceInfo tk-1 bob@example.com/x $node

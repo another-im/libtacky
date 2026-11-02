@@ -130,8 +130,8 @@ namespace eval ::tacky::core::wire {
             set_caption thread_id threads upload_slot uploaded
         }
         microblog {
-            comment comments posts publish retract retract_comment subscribe
-            unsubscribe
+            attachments comment comments create_feed feed feeds posts publish
+            react retract retract_comment subscribe unsubscribe
         }
         mix {
             access config create destroy info invite join leave list messages
@@ -482,10 +482,15 @@ namespace eval ::tacky::core::wire {
         message/threads {acc chat}
         message/upload_slot {acc chat name size}
         message/uploaded {acc chat timestamp url}
+        microblog/attachments {acc id}
         microblog/comment {acc content id jid}
         microblog/comments {acc id jid}
+        microblog/create_feed {acc title}
+        microblog/feed {acc}
+        microblog/feeds {acc}
         microblog/posts {acc}
         microblog/publish {acc title}
+        microblog/react {acc id}
         microblog/retract {acc id}
         microblog/retract_comment {acc comment id jid}
         microblog/subscribe {acc jid}
@@ -846,7 +851,8 @@ namespace eval ::tacky::core::wire {
         message/uploaded {timestamp int}
         microblog/comments {max int}
         microblog/posts {max int}
-        microblog/publish {categories list comments bool links list}
+        microblog/publish {categories list comments bool enclosures list links list}
+        microblog/react {noticed bool reactions list}
         mix/join {presence bool}
         mix/messages {max int}
         mix/set_access {add bool}
