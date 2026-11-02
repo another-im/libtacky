@@ -160,6 +160,17 @@ test pubsub-client-a-notification-from-anywhere-else-is-not-passed-on \
         pc_events <Notification>
     } -result {}
 
+test pubsub-client-a-hosts-subscription-to-a-node-a-module-refuses-is-still-told \
+    {a node a module reads only from our own account (urn:xmpp:stickers:0) or from contacts (http://jabber.org/protocol/tune) still reaches the host as <Notification> from a service the host subscribed to that node on; the module's refusal stands for everyone else (audit W1-3)} \
+    {*}$common -body {
+        $::_client pubsub Remember romeo@test.example.com urn:xmpp:stickers:0 ""
+        $::_client pubsub Remember stranger@test.example.com http://jabber.org/protocol/tune ""
+        pc_notify romeo@test.example.com urn:xmpp:stickers:0 { j item -id pk1 }
+        pc_notify stranger@test.example.com http://jabber.org/protocol/tune { j item -id current }
+        pc_notify mallory@test.example.com urn:xmpp:stickers:0 { j item -id pk2 }
+        lmap e [pc_events <Notification>] { list [dict get $e -jid] [dict get $e -node] }
+    } -result {{romeo@test.example.com urn:xmpp:stickers:0} {stranger@test.example.com http://jabber.org/protocol/tune}}
+
 test pubsub-client-purge-and-delete-of-a-subscribed-node-are-told \
     {a purge and a delete of a subscribed node come with their kind and no items} \
     {*}$common -body {

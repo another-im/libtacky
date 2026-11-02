@@ -227,7 +227,7 @@ snit::type tacky_pubsub {
         # its. MongooseIM bounces a notification to a resource gone
         # offline this way, from that full JID (service-unavailable).
         if {[xsearch $stanza -get @type] eq "error"} {
-            jlog debug "Ignoring a bounced [lindex $parts 0] event from\
+            jlog debug "Ignoring a bounced [lindex [concat $parts $generic] 0] event from\
                 '[xsearch $stanza -get @from]'"
             return 1
         }
@@ -248,12 +248,23 @@ snit::type tacky_pubsub {
             # The handler may have gone with an earlier part's work, and
             # OwnOnly with it.
             if {![info exists PubSubHandlers($node)]} continue
-            if {$OwnOnly($node) eq "own" && ![jid fromMe $from [$client cget -jid]]} {
-                jlog error "Dropping $node event from '$from'" -stanza $stanza
+            set out [dict replace $stanza children [list {*}$others $event]]
+            set refused [expr {($OwnOnly($node) eq "own" && ![jid fromMe $from [$client cget -jid]])
+                || ($OwnOnly($node) in {contacts allowed} && ![$self Admits $node $from])}]
+            # What the module will not read from $from is still the host's
+            # where the host subscribed to that node there (pubsub subscribe).
+            if {$refused && [$self subscribed $from $node] eq ""} {
+                $self Generic $from $node $event $out
                 continue
             }
-            set out [dict replace $stanza children [list {*}$others $event]]
-            if {$OwnOnly($node) in {contacts allowed} && ![$self Admits $node $from]} {
+            # A contact's own node comes to every resource advertising its
+            # +notify (ours, for our own events): each contact's last item
+            # on each sign-in, expected traffic, not an error.
+            if {$OwnOnly($node) eq "own" && $refused} {
+                jlog debug "Dropping $node event from '$from', not our own"
+                continue
+            }
+            if {$refused} {
                 if {!$RosterKnown && [llength $Held] < $MaxHeld} {
                     lappend Held [list $node $out]
                     continue
