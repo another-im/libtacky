@@ -98,9 +98,9 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,449 | 1,766 | 98.9 % procs |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 2,457 | 1,777 | 98.9 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 3,905 | 3,486 | 99.3 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,908 | 7,782 | 98.9 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,917 | 7,810 | 98.9 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,393 | 719 | 99.7 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,543 | 2,933 | 99.9 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,065 | 2,194 | 100.0 % procs |
@@ -111,9 +111,9 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 921 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 1,983 | 3,943 | 100.0 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 82,654 | 132,324 | 99.0 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 10,616 | 5,440 | -- |
-| **total** (without *everything else*) | Tcl 87,172 · C/C++ 20,904 · Rust 18,261 | | **126,337** | **169,646** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 82,692 | 132,488 | 99.0 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 10,621 | 5,440 | -- |
+| **total** (without *everything else*) | Tcl 87,218 · C/C++ 20,904 · Rust 18,270 | | **126,392** | **169,849** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-02 at commit `6a6b49de`.
 <!-- /stats:architecture -->
@@ -136,29 +136,31 @@ server, the two at once:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 260 | 2 | 49 |
-| ejabberd 26.09 | 286 | 1 | 24 |
+| Prosody 13 | 262 | 0 | 49 |
+| ejabberd 26.09 | 285 | 2 | 24 |
 | MongooseIM 6.10.0 | 160 | 0 | 49 |
 
 MongooseIM's row is from v1.1 (2026-10-23); it was not rerun since. Skips
-are features a server or its rig lacks. The failures were timing ones that
-pass when rerun: on Prosody a block that took effect after the next message
-and a call that did not become active in time, on ejabberd an album that
-reached the peer as a text row once (test_album.tcl now prints what it saw).
+are features a server or its rig lacks. The two failures on ejabberd: a
+group call whose leaving order raced, which passes when rerun, and an
+album whose caption reached the peer as a text row of its own while the
+album's announcement, which did reach the peer, made no album row there;
+it passes alone and stays open
+(test_album.tcl prints the stanzas both ends saw).
 
 Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-126,337 lines of code, 169,646 lines of tests (14,349 of them integration suites), 9,835 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-02 at commit `6a6b49de`).
+126,392 lines of code, 169,849 lines of tests (14,361 of them integration suites), 9,844 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-02 at commit `6a6b49de`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 248 | 7350 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 249 | 7358 |
 | Tacky integration suites (tests/integration, need a server) | 57 | 300 |
-| Rust: tacky-core | 53 | 442 |
+| Rust: tacky-core | 53 | 443 |
 | Rust: tacky-keyring | 6 | 52 |
 | Rust: tacky-crypto | 21 | 134 |
 | Rust: tacky-omemo | 15 | 176 |
@@ -166,7 +168,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 21 | 1312 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **471** | **9835** |
+| **total** | **472** | **9844** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
