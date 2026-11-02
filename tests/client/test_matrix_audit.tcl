@@ -396,4 +396,19 @@ test matrix-audit-b7-the-seeds-list-is-sealed-to-verified-own-devices-only \
             [[set [lindex [c.matrix info vars VerifiedList] 0]] cget -recipients]
     } -result {verified verified usable}
 
+# ---- B15: a scheduled send ------------------------------------------------------
+
+test matrix-audit-b15-a-scheduled-send-in-an-encrypted-matrix-chat-is-refused \
+    {message send -at into the encrypted DM is refused {SCHEDULE UNSUPPORTED} and sends nothing; schedule supported says `matrix` (B15)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "now"
+        ::mxg::pump
+        set n [llength [lsearch -all -index 0 $::mxg::Events message]]
+        set at [expr {[clock microseconds] + 3600000000}]
+        list [::mxg::code {c message send -chat $::mxg::BOBJID -body "later" -at $at}] \
+            [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
+            [c schedule Refusal $::mxg::BOBJID] [::mxg::bodies c $::mxg::BOBJID]
+    } -result {{SCHEDULE UNSUPPORTED} 1 matrix now}
+
 cleanupTests

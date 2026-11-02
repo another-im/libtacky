@@ -17,7 +17,8 @@
 #     secret chat), `pm` (a room's private message), `not_subscribed` (a
 #     room we are not a MUC/Sub subscriber of: the server releases a room's
 #     message from our bare JID, which the room takes only from one),
-#     `unsupported` (no scheduler), `offline` (signed out, and its
+#     `matrix` (an encrypted Matrix chat, whose Megolm events this device
+#     makes at the send), `unsupported` (no scheduler), `offline` (signed out, and its
 #     scheduler not known yet); max_at the latest `at` (now plus the
 #     scheduler's max-horizon).
 # tacky schedule list -acc $acc ?-chat $chat?        -> list of Message
@@ -221,6 +222,10 @@ snit::type tacky_schedule {
     # Why a chat cannot be scheduled whatever the schedulers say, or "".
     method Refusal {chatJid} {
         if {![catch {$client message PrivateChat $chatJid} p] && $p ne ""} { return secret }
+        # An encrypted Matrix chat: a Megolm event is made at its send, by
+        # this device, and no scheduler can hold one (it went at once,
+        # the Matrix audit of 2026-11-02, B15).
+        if {[$client has matrix] && ![catch {$client matrix Routes $chatJid} m] && $m} { return matrix }
         if {[string match {*\?join} $chatJid]} {
             set room [WireJid $chatJid]
             if {[catch {$client muc Subscribed $room} sub] || !$sub} { return not_subscribed }
