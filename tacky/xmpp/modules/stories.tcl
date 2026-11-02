@@ -182,7 +182,10 @@ snit::type tacky_stories {
         set id [xsearch $item -get @id]
         if {$id eq ""} { return "" }
         set published [ParseTimestamp [dict get $s published]]
-        set published [expr {$published eq "" ? [Now] : $published / 1000000}]
+        # A stamp ahead of our clock is read as now: it would keep the
+        # story past its day (and first in every list) for as long as it
+        # lies ahead.
+        set published [expr {$published eq "" ? [Now] : min($published / 1000000, [Now])}]
         set expires [expr {$published + $::stories::DefaultExpire}]
         if {[dict exists $Own $id] && $jid eq [$self Own]} { set expires [dict get $Own $id] }
         dict create id $id jid $jid url [dict get $s url] mime [dict get $s mime] \
@@ -241,7 +244,8 @@ snit::type tacky_stories {
             mime [attachment_mime [file tail $path]] caption $caption \
             atom_id "tag:[jid domain $me],[clock format $now -format %Y-%m-%d -gmt 1]:stories-$id" \
             published [Stamp $now] updated [Stamp $now]]]
-        # The node's type and access by publish-options; its expiry is ours
+        # The node's access by publish-options (not its pubsub#type, which
+        # XEP-0501 §4 names: docs/features.md's Missing); its expiry is ours
         # to enforce (XEP-0501 §5: retracted when it expires), as a node's
         # item_expire is not every server's.
         $client pubsub Publish $me $NS $id $entry \

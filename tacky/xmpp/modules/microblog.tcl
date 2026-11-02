@@ -721,11 +721,18 @@ snit::type tacky_microblog {
     }
 
     # Retracted: the post's comments node (ours) and attachments node go.
+    # The comments link is the item's word, which on a feed others publish
+    # to is anyone's: only the node our posts' comments live on (that id's
+    # on our comments service) is deleted, never another a link names (one
+    # of our PEP nodes, say).
     method OnRetracted {service node id comments command value} {
-        set me [$self Own]
         set targets [list [list $service [AttachmentsNode $service $node $id]]]
         set c [microblog::parse_item_uri $comments]
-        if {$c ne ""} { lappend targets [list [dict get $c jid] [dict get $c node]] }
+        if {$c ne "" && ![catch {jid norm [dict get $c jid]} cjid]
+                && $cjid eq [$self CommentsService]
+                && [dict get $c node] eq [microblog::comments_node $id]} {
+            lappend targets [list $cjid [dict get $c node]]
+        }
         foreach t $targets {
             lassign $t s n
             $client pubsub Remember $s $n -
@@ -773,11 +780,19 @@ snit::type tacky_microblog {
             return
         }
         set c [microblog::parse_item_uri [dict get $post comments]]
-        if {$c eq ""} {
+        if {$c eq "" || [catch {jid norm [dict get $c jid]} cjid]} {
             Fail $onerror "microblog $who: the post $id has no comments node"
             return
         }
-        {*}$then $post [jid norm [dict get $c jid]] [dict get $c node]
+        # The link is the post's word: one naming a node that is no
+        # comments node (our OMEMO device list, a feed or space node we
+        # own on a pubsub service) would have us publish, retract and
+        # subscribe there. XEP-0277's comments nodes carry the prefix.
+        if {![string match $::microblog::NS_COMMENTS_PREFIX* [dict get $c node]]} {
+            Fail $onerror "microblog $who: the post $id names a node of ours as its comments node"
+            return
+        }
+        {*}$then $post $cjid [dict get $c node]
     }
 
     method comments {args} {

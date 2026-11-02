@@ -2493,6 +2493,25 @@ snit::type tacky_messagestore {
         expr {[$db changes] ? $ts : ""}
     }
 
+    # A Matrix placeholder (unreadable `matrix_key`) whose late key showed
+    # no message (a reaction, applied to its message, or another event)
+    # taken off the chat: it leaves pages (get latest, before, after,
+    # around), unread counts, the chat list's last row and its activity,
+    # lastUnreadable and search, as a folded caption does (attached_ts,
+    # here -1, which no row's stamp is), and is no placeholder any more
+    # (unreadable ''). The row and its ids stay, so a duplicate of the
+    # event or a relation naming it still finds it (rowByTarget, get ids).
+    # Answers its timestamp the first time, "" when it is no such row or
+    # hidden already; the caller then emits `message <Removed>` once
+    # (matrix.tcl DecryptInPlace). Since 1.2.0.
+    method matrixHide {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='matrix_key' AND attached_ts=0}
+        expr {[$db changes] ? $ts : ""}
+    }
+
     # The id of the message a correction's id $id stands for
     # (message_alias), or "" when $id is no alias.
     method aliasOf {chatJid id} {
@@ -2922,7 +2941,9 @@ snit::type tacky_messagestore {
     }
 
     # chat_jid -> newest message timestamp, most recent chat first; what this
-    # device cannot read (lastMessage) moves no chat up.
+    # device cannot read (lastMessage) moves no chat up, nor does a row
+    # taken off the chat (matrixHide's attached_ts -1; a folded caption,
+    # attached_ts its media row's stamp, still does).
     method activity {} {
         # Chat by chat down the primary key, each chat's newest such row read
         # from its newest end (newestArchived says why): a GROUP BY over the
@@ -2936,7 +2957,7 @@ snit::type tacky_messagestore {
                     FROM chats WHERE chats.jid IS NOT NULL)
             SELECT jid, (SELECT timestamp FROM chat_message
                     WHERE account_id=$account AND chat_jid=chats.jid
-                      AND kind='message' AND unreadable='' AND notice=''
+                      AND kind='message' AND unreadable='' AND notice='' AND attached_ts >= 0
                     ORDER BY timestamp DESC LIMIT 1) AS ts
                 FROM chats WHERE jid IS NOT NULL} {
             if {$ts ne ""} { lappend out [list $jid $ts] }
@@ -3612,9 +3633,11 @@ proc poll_view {row sets} {
         for {set i 0} {$i < $n} {incr i} {
             if {[lindex $emojis $i] ne "" && [lindex $emojis $i] in $set} { lappend chosen $i }
         }
+        # Any set newer than the creator's answer ends it, one that
+        # withdraws a vote (no option emoji left) too.
+        if {$rts > $newest} { set newest $rts }
         if {![llength $chosen]} continue
         if {!$multiple} { set chosen [list [lindex $chosen end]] }
-        if {$rts > $newest} { set newest $rts }
         dict set votes $who $chosen
         if {$own} { set mine $chosen }
         foreach i $chosen {

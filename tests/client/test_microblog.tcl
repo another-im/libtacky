@@ -299,6 +299,29 @@ test microblog-comment-publishes-on-the-posts-comments-node-and-follows-it \
             [expr {[lindex $r 1] eq [xsearch $pub pubsub publish item -get @id]}] [mb_what $sub]
     } -result {{alice@test.example.com items urn:xmpp:microblog:0} {pubsub.test.example.com publish urn:xmpp:microblog:0:comments/p1} Agreed user@test.example.com {xmpp:alice@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=p1} 1 {pubsub.test.example.com subscribe urn:xmpp:microblog:0:comments/p1}}
 
+test microblog-a-comments-link-to-one-of-our-own-nodes-is-refused \
+    {a post whose comments link names a node of our own account's PEP service that is no comments node (our OMEMO device list) is no post to comment on: comment and retract_comment answer the error and nothing is published, retracted or followed there (audit W1-2)} \
+    {*}$common -body {
+        set evil "xmpp:user@test.example.com?;node=urn%3Axmpp%3Aomemo%3A2%3Adevices"
+        mb_call comment -acc $acc -jid alice@test.example.com -id p1 -content Hi
+        set a [mb_answer result [mb_items $::MB [list [mb_item p1 Post comments $evil]]]]
+        set n [llength [mb_written]]
+        mb_call retract_comment -acc $acc -jid alice@test.example.com -id p1 -comment current
+        set b [mb_answer result [mb_items $::MB [list [mb_item p1 Post comments $evil]]]]
+        list [lindex $a 0] [lindex $b 0] [expr {[llength [mb_written]] - $n}]
+    } -result {error error 1}
+
+test microblog-a-comments-link-to-a-node-that-is-no-comments-node-is-refused-anywhere \
+    {a contact's post whose comments link names a node on pubsub.<domain> without the urn:xmpp:microblog:0:comments/ prefix (a community feed or space node we may own) is refused as one on our own PEP service is: comment answers the error and no IQ goes out (audit W1-2)} \
+    {*}$common -body {
+        set evil "xmpp:pubsub.test.example.com?;node=community"
+        mb_call comment -acc $acc -jid alice@test.example.com -id p1 -content Hi
+        set n [llength [mb_written]]
+        set a [mb_answer result [mb_items $::MB [list [mb_item p1 Post comments $evil]]]]
+        list [lindex $a 0] [string match "*names a node of ours as its comments node" [lindex $a 1]] \
+            [expr {[llength [mb_written]] - $n}]
+    } -result {error 1 0}
+
 test microblog-comments-are-read-oldest-first-and-a-post-without-a-node-is-the-error \
     {comments reads the comments node the post links, oldest first; a post with no comments link is the error} \
     {*}$common -body {
@@ -433,6 +456,23 @@ test microblog-retract-retracts-the-post-and-deletes-its-nodes \
             [lmap d $dels { list [xsearch $d -get @to] [xsearch $d pubsub delete -get @node] }] \
             [$::_client pubsub subscribed pubsub.test.example.com $::CNODE]
     } -result {{user@test.example.com retract urn:xmpp:microblog:0} true {ok {}} {{user@test.example.com {urn:xmpp:pubsub-attachments:1/xmpp:user@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=p1}} {pubsub.test.example.com urn:xmpp:microblog:0:comments/p1}} -}
+
+test microblog-retract-deletes-no-node-a-posts-comments-link-names-but-its-own \
+    {retracting a post on a community feed we own deletes its attachments node and, of what its comments link names, only the post's own comments node (urn:xmpp:microblog:0:comments/<id> on pubsub.<our domain>): a hostile link naming one of our PEP nodes is never deleted (audit W1-1)} \
+    {*}$common -body {
+        set feed pubsub.test.example.com
+        set evil "xmpp:user@test.example.com?;node=urn%3Axmpp%3Aomemo%3A2%3Adevices"
+        mb_call retract -acc $acc -jid $feed -node community -id p9
+        mb_answer result [mb_items community [list [mb_item p9 Spam comments $evil]]]
+        mb_answer
+        set dels {}
+        foreach w [mb_written] {
+            if {[xsearch $w pubsub delete -get @node] ne ""} {
+                lappend dels [list [xsearch $w -get @to] [xsearch $w pubsub delete -get @node]]
+            }
+        }
+        set dels
+    } -result {{pubsub.test.example.com {urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=community;item=p9}}}
 
 # -- feeds (XEP-0472) -------------------------------------------------------------
 
