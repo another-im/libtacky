@@ -1436,6 +1436,15 @@ snit::type tacky_matrix {
             ::tacky::olm inbound free $h
             return
         }
+        if {$old ne "" && ![dict getdef $old forwarded 0] && !$forwarded
+                && [dict get $old ed25519] ne [dict get $d ed25519]} {
+            # The session's key had from one device, sent again by another
+            # (any member holds it and can): the session stays its first
+            # sender's (rule 3).
+            ::tacky::olm inbound free $h
+            jlog inform "matrix: a room key from $sender $dev for a session another device sent refused"
+            return
+        }
         set senderKey [dict get $d curve25519]
         set senderEd [dict get $d ed25519]
         set senderMxid $sender

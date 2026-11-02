@@ -1174,3 +1174,33 @@ test matrix-a-device-left-out-and-listed-again-keeps-what-we-knew \
         lappend out [::mxg::trustOf c $::mxg::BOB BOBLAPTOPB] [::mxg::trustOf c $::mxg::BOB BOBPHONEAA] \
             [lmap e [::mxg::events matrix <KeyChanged>] { dict get $e -device }]
     } -result {0 blocked blocked BOBPHONEAA}
+
+test matrix-a-room-key-sent-again-by-another-device-keeps-its-sender \
+    {W2-9: mallory, who holds bob's room key as any member does, sends it to us again from her device: the session stays bob's, and his next message still reads as his} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "one"
+        ::mxg::pump
+        set o [dict get $::mxg::peer::Out "BOBPHONEAA $room"]
+        set sid [::tacky::olm group id [dict get $o g]]
+        lassign [::mxg::mallory $room] acc g
+        # Bob's own session key, from mallory's device.
+        set m @mallory:evil.org
+        set odev [::mxg::devOf c]
+        lassign [dict get [::mxg::peer::ours] $odev] curve ed
+        lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+        set h [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+        set me [::tacky::olm account identity $acc]
+        set plain [::mxg::M olm_wrap $m [dict get $me ed25519] $::mxg::ME $ed m.room_key \
+            [::mxg::M room_key $room $sid [dict get $o key0]]]
+        set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+        ::tacky::olm session free $h
+        ::mxg::toDevice $odev m.room.encrypted $m \
+            [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+        ::mxg::pump
+        ::mxg::peer::say BOBPHONEAA $room "two"
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        list [::mxg::bodies c $::mxg::BOBJID] [dict get [c matrix Get megolm_in/$room/$sid] mxid]
+    } -result {{one two} @bob:matrix.org}
