@@ -658,12 +658,20 @@ in place for its CHECK). The content kinds live in modules/content.tcl
 spans`, CONTENT_COLUMNS; 1.1.5-rc1's `dice` stays in its stores, unread:
 urn:tacky:dice:0 was removed for 1.1.5, a die is the text of its body); `send` and `edit` take an internal `-content`
 {nodes columns outside}; a correction carries columns (ParseCorrection) and
-`norevision` for a live move or a poll's state. Votes are never rows:
-poll_vote, counted at read time by poll_view. Service messages are notice
+`norevision` for a live move or a poll's state. Polls are ProcessOne's
+urn:fluux:poll:0 since 1.2.0 (the user, 2026-11-02: "Fluux only";
+urn:tacky:poll:0 and its poll_vote table are gone): a vote is the voter's
+XEP-0444 reaction set, tallied at read time by poll_view over
+messagestore reactionSets (Fluux's §7, last option on a single-answer
+poll); a <poll-closed/> is a row of its own whose poll column `closes` the
+poll, checked against it in polls OnStored/Verify (AttachAuthorOk, title,
+emojis) when either is stored, the poll asked of the archive by the
+{urn:xmpp:mam:2}ids field (mam query -ids, message StoreFetched) while it
+is missing (docs/protocol/poll-fluux-0.md). Service messages are notice
 rows taken only from the chat's own JID. XEP-0394 marks share the spans
 column and are drawn by styling::marked_blocks. urn:tacky:push-hint:0's
 `<no-push/>` (anotherim-server's mod_apush) goes beside the envelope.
-Suites: test_album.tcl, test_caption.tcl, test_content.tcl.
+Suites: test_album.tcl, test_caption.tcl, test_content.tcl, test_polls.tcl.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

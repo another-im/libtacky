@@ -1136,8 +1136,8 @@ test backup-format-every-facet-of-a-stored-row-survives \
     } -result [list quoted=1 client-throughout=0 password=1 {facets=5 1 1 hi} raw=1 1 {thread=t1 p0} built=1 1 1 label=Romeo \
         {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
-test backup-format-content-and-votes-travel \
-    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, spans, a notice, a place, the silent mark -- and the poll votes are in the document and back after a restore; a 1.1.5-rc1 store's die stays behind and its row comes back as its body} \
+test backup-format-content-travels-and-tacky-votes-stay-behind \
+    {1.1.5's facets of a row -- an attached caption's id and fold, a poll, a card, spans, a notice, a place, the silent mark -- are in the document and back after a restore; a 1.1.5-rc1 store's die stays behind and its row comes back as its body; the urn:tacky:poll:0 votes of a 1.1.x store go with its poll_vote table, which 1.2.0 drops (a poll's votes are its reactions since)} \
     -setup {
         lassign [bf_dirs] root cfg data
         set files [bf_small_installation $root pw0]
@@ -1150,9 +1150,6 @@ test backup-format-content-and-votes-travel \
                     'a-1', 900, 'question Q options {a b} multiple 0', 'jid r@x name R tel {}',
                     'emoji 🎲 value 4', '{kind spoiler begin 0 end 1}',
                     'type service kind pin actor r@x attrs {} text {}', 'lat 1 lon 2 accuracy {} text {}', 1)}
-            $db eval {INSERT INTO poll_vote(account_id, chat_jid, poll_id, voter, choices, ts, is_own, encryption, sender_fp)
-                VALUES (1, 'romeo@montague.lit', 'p-1', 'romeo@montague.lit', '1', 77, 0, 'omemo', 'ab'),
-                       (1, 'romeo@montague.lit', 'p-1', 'juliet@capulet.lit', '0 1', 78, 1, '', '')}
         }
     } -cleanup {
         file delete -force $root
@@ -1166,10 +1163,10 @@ test backup-format-content-and-votes-travel \
             list [$db eval {SELECT body, attach_to, attached_ts, poll, contact, spans, notice, location, silent
                     FROM chat_message WHERE server_id = 'c-1'}] \
                 [$db eval {SELECT count(*) FROM pragma_table_info('chat_message') WHERE name = 'dice'}] \
-                [$db eval {SELECT voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote ORDER BY voter}]
+                [$db eval {SELECT count(*) FROM sqlite_master WHERE name = 'poll_vote'}]
         }
     } -result [list {{🎲 4} a-1 900 {question Q options {a b} multiple 0} {jid r@x name R tel {}} {{kind spoiler begin 0 end 1}} {type service kind pin actor r@x attrs {} text {}} {lat 1 lon 2 accuracy {} text {}} 1} \
-        0 {juliet@capulet.lit {0 1} 78 1 {} {} romeo@montague.lit 1 77 0 omemo ab}]
+        0 0]
 
 test backup-format-ephemeral-quick-and-previews-travel \
     {1.1.9's facets of a row -- quick responses, link previews, a XEP-0466 timer and its end -- are in the document and back after a restore; an ephemeral row whose end has passed is neither exported nor restored, nor one from a foreign document whose timer ran out (the final audit of 2026-10-27, M2 and L12); the tombstone its end left with preserve_history on is (the user's ruling of 2026-10-27)} \

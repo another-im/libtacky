@@ -1288,8 +1288,6 @@ snit::type tacky_messagestore {
                     AND chat_jid=$chatJid AND target_id=$id}
                 $db eval {DELETE FROM message_alias WHERE account_id=$account
                     AND chat_jid=$chatJid AND (target_id=$id OR alias_id=$id)}
-                $db eval {DELETE FROM poll_vote WHERE account_id=$account
-                    AND chat_jid=$chatJid AND poll_id=$id}
             }
         }
         foreach a [dict get $row attachments] { lappend urls [dict getdef $a url ""] }
@@ -1504,98 +1502,31 @@ snit::type tacky_messagestore {
         return $out
     }
 
-    # --- Poll votes (urn:tacky:poll:0, polls.tcl) ---------------------------
+    # --- Polls (urn:fluux:poll:0, polls.tcl) ------------------------------
     #
-    # One row per (poll, voter) in poll_vote, keyed by the wire id the vote
-    # named, so a vote that comes before its poll (an archive walked
-    # backwards) waits there as a reaction does; the newest per voter wins
-    # (PatchWins on its clock, as reactions). Which votes count is decided
-    # when the poll is read (poll_view): in range, before its close, in its
-    # encryption. Answers the poll row's stamp, "" when it is not stored (or
-    # the vote lost to a newer one).
-    typevariable MaxOrphanVotes 500
-    typevariable MaxOrphanVotesPerVoter 100
-    method applyVote {chatJid targetId voter isOwn choices ts encryption senderFp {clock server}} {
-        if {$targetId eq "" || $voter eq ""} { return "" }
-        # Nor a vote on a poll whose end has passed (L8).
-        if {[$self expired $chatJid $targetId]} { return "" }
+    # A poll's votes are its reactions (message_reaction), read when the
+    # poll is (poll_view over reactionSets); what changes on the poll itself
+    # (its close, the creator's answer, a close's check) is its column.
+
+    # Replace the poll column of the row at $ts ("" makes the row words).
+    method setPoll {chatJid ts poll} {
         set ts [Int $ts]
-        set isOwn [expr {$isOwn ? 1 : 0}]
-        set out ""
-        $db transaction {
-            set targetTs [RefTargetTs $db $account $chatJid $targetId]
-            set targetId [CanonicalId $db $account $chatJid $targetId]
-            set ids [TargetIds $db $account $chatJid $targetTs $targetId]
-            foreach id $ids {
-                foreach heldTs [$db eval {SELECT ts FROM poll_vote WHERE account_id=$account
-                        AND chat_jid=$chatJid AND poll_id=$id AND voter=$voter}] {
-                    if {$heldTs > $ts} { return "" }
-                }
-            }
-            foreach id $ids {
-                $db eval {DELETE FROM poll_vote WHERE account_id=$account
-                    AND chat_jid=$chatJid AND poll_id=$id AND voter=$voter}
-            }
-            $db eval {INSERT INTO poll_vote(account_id, chat_jid, poll_id, voter, choices, ts,
-                    is_own, encryption, sender_fp)
-                VALUES ($account, $chatJid, $targetId, $voter, $choices, $ts, $isOwn,
-                        $encryption, $senderFp)}
-            if {$targetTs eq ""} {
-                # Votes for no poll stored: the oldest orphans go past the
-                # caps, one voter's and the chat's. A vote on a stored poll
-                # is never one of them (the audit of 2026-10-26 #10: the cap
-                # once counted every vote in the chat, so 501 votes naming
-                # made-up polls wiped the real ones, ours included).
-                CapOrphanVotes $db $account $chatJid $voter \
-                    $MaxOrphanVotesPerVoter $MaxOrphanVotes
-            }
-            set out $targetTs
-        }
-        return $out
+        $db eval {UPDATE chat_message SET poll=$poll WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}
     }
 
-    # The rowids of the votes in a chat (one voter's, when $voter is given)
-    # whose poll id names no stored message, the newest first.
-    # In a room a poll is named by its server_id alone (RefTargetTs: an
-    # origin-id is its sender's to choose), so a vote naming a message's
-    # origin-id or own_id there is an orphan here too, else it escapes the
-    # cap (the audit of 2026-10-27 N7).
-    proc OrphanVotes {db account chatJid {voter ""}} {
-        set byVoter [expr {$voter ne ""}]
-        set room [string match {*\?join} $chatJid]
-        $db eval {SELECT rowid FROM poll_vote v
-            WHERE account_id=$account AND chat_jid=$chatJid
-              AND (NOT $byVoter OR voter=$voter)
-              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.server_id=v.poll_id)
-              AND ($room OR NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.origin_id=v.poll_id))
-              AND ($room OR NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
-                    AND m.chat_jid=$chatJid AND m.own_id=v.poll_id))
-            ORDER BY ts DESC}
-    }
-    proc CapOrphanVotes {db account chatJid voter perVoter perChat} {
-        foreach {cap who} [list $perVoter $voter $perChat ""] {
-            foreach rowid [lrange [OrphanVotes $db $account $chatJid $who] $cap end] {
-                $db eval {DELETE FROM poll_vote WHERE rowid=$rowid}
-            }
-        }
+    # The chat's rows that carry a poll or a poll's close: {ts poll ...},
+    # oldest first (the chat_message_poll index).
+    method pollRows {chatJid} {
+        $db eval {SELECT timestamp, poll FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND poll != '' ORDER BY timestamp}
     }
 
-    # Every vote filed under one of the ids of the poll at $ts, the newest
-    # per voter: {voter {choices C ts T is_own O encryption E sender_fp F} ...}.
-    method votesFor {chatJid ts} {
-        set out [dict create]
-        foreach id [TargetIds $db $account $chatJid [Int $ts] ""] {
-            if {$id eq ""} continue
-            $db eval {SELECT voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote
-                    WHERE account_id=$account AND chat_jid=$chatJid AND poll_id=$id} v {
-                if {[dict exists $out $v(voter)] && [dict get $out $v(voter) ts] >= $v(ts)} continue
-                dict set out $v(voter) [dict create choices $v(choices) ts $v(ts) \
-                    is_own $v(is_own) encryption $v(encryption) sender_fp $v(sender_fp)]
-            }
-        }
-        return $out
+    # Whether the row at $ts carries a poll (or a poll's close).
+    method isPoll {chatJid ts} {
+        set ts [Int $ts]
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts AND poll != ''}
     }
 
     # A reaction whose target is not stored is kept for when it is, as a
@@ -2001,7 +1932,7 @@ snit::type tacky_messagestore {
             if {$oldPoll eq "" || [catch {dict size $oldPoll}] || [catch {dict size $new}]} {
                 return 0
             }
-            set moving {results closed closed_ts}
+            set moving {results closed closed_ts answer verified}
             return [expr {[SortedDict [dict remove $oldPoll {*}$moving]]
                           eq [SortedDict [dict remove $new {*}$moving]]}]
         }
@@ -2183,11 +2114,11 @@ snit::type tacky_messagestore {
     # Each reactor counts once, with its newest set: two sets it filed under
     # two of the message's ids before the message was stored (so before
     # applyReaction could tell they were one) are one reactor's.
-    method reactionsForMessage {chatJid ts} {
+    # Each reactor's newest set on the message at $ts, filed under any of
+    # its ids: {sender {label own emojis ts} ...}, the key the reactor's
+    # stable id (occupant id in a room, bare JID in a 1:1).
+    method reactionSets {chatJid ts} {
         set ts [Int $ts]
-        set order {}
-        array set reactors {}
-        array set mine {}
         set latest [dict create]
         foreach id [TargetIds $db $account $chatJid $ts ""] {
             if {$id eq ""} continue
@@ -2198,6 +2129,14 @@ snit::type tacky_messagestore {
                 dict set latest $sender [list $label $own $emojis $rts]
             }
         }
+        return $latest
+    }
+
+    method reactionsForMessage {chatJid ts} {
+        set order {}
+        array set reactors {}
+        array set mine {}
+        set latest [$self reactionSets $chatJid $ts]
         # In the order the sets arrived, as the rows were read before.
         foreach {sender entry} [concat {*}[lsort -integer -index {1 3} [lmap {k v} $latest { list $k $v }]]] {
             lassign $entry label own emojis
@@ -2457,12 +2396,12 @@ snit::type tacky_messagestore {
         set ts [Int $ts]
         set out ""
         $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, attach_to,
-                attached_ts, attachments FROM chat_message WHERE account_id=$account
+                attached_ts, attachments, poll FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND timestamp=$ts} r {
             set out [dict create kind $r(kind) from_jid $r(from_jid) \
                 server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
                 attach_to $r(attach_to) attached_ts $r(attached_ts) \
-                attachments $r(attachments)]
+                attachments $r(attachments) poll $r(poll)]
         }
         return $out
     }
@@ -2720,7 +2659,7 @@ snit::type tacky_messagestore {
             set n [$db changes]
             foreach table {message_reaction message_patch message_alias chat_archive_mark
                     chat_unreadable_msg message_revision message_archive chat_own_read chat_reader
-                    webxdc_update webxdc_instance poll_vote} {
+                    webxdc_update webxdc_instance} {
                 $db eval "DELETE FROM $table WHERE account_id=\$account
                     AND (\$chatJid = '' OR chat_jid=\$chatJid)"
             }
@@ -3354,9 +3293,10 @@ snit::type tacky_messagestore {
             } elseif {[dict get $d invite] ne "" && $options(-invitecmd) ne ""} {
                 set content [{*}$options(-invitecmd) $d]
             } elseif {[dict getdef $d poll ""] ne ""} {
-                # urn:tacky:poll:0: the poll as it stands (poll_view).
+                # urn:fluux:poll:0: the poll as it stands, its reactions
+                # tallied (poll_view).
                 set content [dict create type poll body [dict get $d body] \
-                    poll [poll_view $d [$self votesFor [dict get $d chat_jid] [dict get $d timestamp]]]]
+                    poll [poll_view $d [$self reactionSets [dict get $d chat_jid] [dict get $d timestamp]]]]
             } elseif {[dict getdef $d contact ""] ne ""} {
                 set card [dict get $d contact]
                 set content [dict create type contact body [dict get $d body] \
@@ -3592,69 +3532,108 @@ proc EphemeralSpan {s} {
     return "$s second[expr {$s == 1 ? "" : "s"}]"
 }
 
-# A poll as a host gets it (MessageContent.poll; polls.tcl, poll-0.md): the
-# stored poll of the row $row and the votes filed for it ($votes, votesFor),
-# those that count folded in -- a known option each, one unless the poll
-# takes several, cast before its close, and inside the poll's encryption
-# when it is encrypted. The counts are the author's results when it sent
-# some (a gateway's tally), else the votes'.
-proc poll_view {row votes} {
+# A poll as a host gets it (MessageContent.poll; polls.tcl,
+# poll-fluux-0.md): the stored poll of the row $row and the reactions on it
+# ($sets, messagestore reactionSets: reactor -> {label own emojis ts}),
+# tallied by poll-fluux-0.md §7: a reactor votes for each option whose
+# emoji is in its set, on a single-answer poll for the last such option in
+# option order alone. The counts are the creator's once it closed the poll
+# (its <poll-closed/> tallies), else its <poll-results/> answer while no
+# reaction is newer than it, else the reactions'. A <poll-closed/> row
+# (`closes`) is the closed poll it reports, its tallies the counts.
+proc poll_view {row sets} {
     set p [dict get $row poll]
-    set options [dict getdef $p options {}]
-    set n [llength $options]
+    if {[dict exists $p closes]} {
+        set options {}
+        set total 0
+        foreach t [dict getdef $p tallies {}] {
+            lappend options [dict create emoji [dict get $t emoji] label [dict get $t label] \
+                count [dict get $t count] voters [dict getdef $t voters {}]]
+            incr total [dict get $t count]
+        }
+        set out [dict create id "" question [dict get $p question] options $options \
+            allow_multiple 0 hide_results 0 closed 1 votes {} total $total results 1 \
+            my_choices {} closes [dict get $p closes] \
+            verified [string is true -strict [dict getdef $p verified 0]]]
+        if {[dict getdef $p description ""] ne ""} { dict set out description [dict get $p description] }
+        return $out
+    }
+    set labels [dict getdef $p options {}]
+    set n [llength $labels]
+    set emojis [::tacky_polls::OptionEmojis $p]
     set multiple [string is true -strict [dict getdef $p multiple 0]]
-    set closedTs [dict getdef $p closed_ts ""]
-    set encrypted [expr {[dict getdef $row encryption ""] eq "omemo"}]
     set room [IsRoomChatJid [dict get $row chat_jid]]
     set id [expr {$room ? [dict get $row server_id]
         : [expr {[dict get $row origin_id] ne "" ? [dict get $row origin_id] : [dict get $row own_id]}]}]
-    set counted [dict create]
-    set mine {}
-    dict for {voter v} $votes {
-        set ch [dict get $v choices]
-        if {[catch {llength $ch}]} continue
-        set ok 1
-        foreach c $ch {
-            if {![string is entier -strict $c] || $c < 0 || $c >= $n} { set ok 0 }
-        }
-        if {!$ok || [llength [lsort -unique $ch]] != [llength $ch]} continue
-        if {!$multiple && [llength $ch] > 1} continue
-        if {$closedTs ne "" && [dict get $v ts] > $closedTs} continue
-        if {$encrypted && [dict get $v encryption] ne "omemo"} continue
-        if {[dict get $v is_own]} { set mine [lsort -integer $ch] }
-        if {[llength $ch]} { dict set counted $voter [lsort -integer $ch] }
-    }
-    set results [dict getdef $p results ""]
     set counts [lrepeat $n 0]
-    if {$results ne ""} {
-        set total [dict getdef $results total 0]
-        set correct {}
-        foreach o [dict getdef $results options {}] {
-            set i [dict get $o id]
-            if {$i < 0 || $i >= $n} continue
-            lset counts $i [dict getdef $o voters 0]
-            # `chosen` is a gateway's word for our own vote (poll-0 §3.3): in a
-            # 1:1 chat only, in a room it is the author's say-so for every
-            # reader (the audit of 2026-10-26 #36).
-            if {[dict getdef $o chosen 0] && ![llength $mine] && !$room} { lappend chosen $i }
-            if {[dict getdef $o correct 0]} { lappend correct $i }
+    set voters [lrepeat $n {}]
+    set votes [dict create]
+    set mine {}
+    set newest 0
+    dict for {who s} $sets {
+        lassign $s label own set rts
+        set chosen {}
+        for {set i 0} {$i < $n} {incr i} {
+            if {[lindex $emojis $i] ne "" && [lindex $emojis $i] in $set} { lappend chosen $i }
         }
-        if {[info exists chosen]} { set mine [lsort -integer $chosen] }
-    } else {
-        dict for {voter ch} $counted {
-            foreach c $ch { lset counts $c [expr {[lindex $counts $c] + 1}] }
+        if {![llength $chosen]} continue
+        if {!$multiple} { set chosen [list [lindex $chosen end]] }
+        if {$rts > $newest} { set newest $rts }
+        dict set votes $who $chosen
+        if {$own} { set mine $chosen }
+        foreach i $chosen {
+            lset counts $i [expr {[lindex $counts $i] + 1}]
+            lset voters $i [concat [lindex $voters $i] [list $label]]
         }
-        set total [dict size $counted]
     }
+    set total [dict size $votes]
+    set results 0
+    # The creator's word: its close's tallies, else its answer to our
+    # <poll-results/> while no reaction came after it. A urn:tacky:poll:0
+    # poll of 1.1.x kept results as {total N options {{id I voters V}}}.
+    set tallies ""
+    set old [dict getdef $p results ""]
+    if {$old ne "" && [string is true -strict [dict getdef $p closed 0]]} {
+        if {![catch {dict exists $old total} isOld] && $isOld} {
+            set tallies [lmap o [dict getdef $old options {}] {
+                dict create emoji [lindex $emojis [dict get $o id]] count [dict get $o voters]
+            }]
+        } else {
+            set tallies $old
+        }
+    } elseif {[dict exists $p answer] && $newest <= [dict get $p answer at]} {
+        set tallies [dict get $p answer tallies]
+    }
+    if {$tallies ne ""} {
+        set results 1
+        set given [lrepeat $n 0]
+        set givenVoters [lrepeat $n {}]
+        set taken {}
+        foreach t $tallies {
+            # A tally for the first option of its emoji not tallied yet.
+            for {set i 0} {$i < $n} {incr i} {
+                if {$i in $taken || [lindex $emojis $i] ne [dict get $t emoji]} continue
+                lappend taken $i
+                lset given $i [dict get $t count]
+                lset givenVoters $i [dict getdef $t voters {}]
+                break
+            }
+        }
+        set counts $given
+        set voters [lmap g $givenVoters v $voters { expr {[llength $g] ? $g : $v} }]
+        set sum [tcl::mathop::+ 0 {*}$counts]
+        set total [expr {$multiple ? max($total, [tcl::mathfunc::max 0 {*}$counts]) : $sum}]
+    }
+    set options [lmap l $labels e $emojis c $counts v $voters {
+        dict create emoji $e label $l count $c voters $v
+    }]
     set out [dict create id $id question [dict getdef $p question ""] options $options \
-        multiple $multiple anonymous [string is true -strict [dict getdef $p anonymous 0]] \
-        quiz [string is true -strict [dict getdef $p quiz 0]] \
+        allow_multiple $multiple \
+        hide_results [string is true -strict [dict getdef $p hide_results 0]] \
         closed [string is true -strict [dict getdef $p closed 0]] \
-        votes [expr {$results ne "" ? {} : $counted}] counts $counts total $total \
-        results [expr {$results ne ""}] my_choices $mine]
-    if {[dict getdef $p close_date ""] ne ""} { dict set out close_date [dict get $p close_date] }
-    if {$results ne "" && [llength $correct]} { dict set out correct $correct }
-    if {[dict getdef $p solution ""] ne ""} { dict set out solution [dict get $p solution] }
+        votes $votes total $total results $results my_choices $mine]
+    if {[dict getdef $p description ""] ne ""} { dict set out description [dict get $p description] }
+    if {[dict getdef $p deadline ""] ne ""} { dict set out deadline [dict get $p deadline] }
     return $out
 }
 

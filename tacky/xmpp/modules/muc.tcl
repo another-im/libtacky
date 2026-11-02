@@ -2450,13 +2450,13 @@ snit::type tacky_muc {
                 || ($nick ne "" && [HasBody $stanza])}]
             # Since 1.1.5, an occupant's bodyless content: a XEP-0447 share
             # (an album's announcement, anotherim-desktop's), its sources or
-            # anything else attached to an earlier message (XEP-0367), a
-            # poll's vote (urn:tacky:poll:0); since 1.1.9 a XEP-0466 timer
-            # negotiation (ephemeral.tcl, through Classify).
+            # anything else attached to an earlier message (XEP-0367); since
+            # 1.1.9 a XEP-0466 timer negotiation (ephemeral.tcl, through
+            # Classify). (A poll's vote, urn:tacky:poll:0 until 1.2.0, is a
+            # reaction since.)
             set hasContent [expr {$nick ne "" && (
                 [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] > 0
                 || [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] > 0
-                || [llength [xsearch $stanza vote -ns urn:tacky:poll:0]] > 0
                 || [llength [xsearch $stanza ephemeral -ns urn:xmpp:ephemeral:0]] > 0)}]
             # Since 1.1.14, an occupant's XEP-0333 `displayed` marker: how
             # far they read (message.tcl RoomMarker, chat_reader).

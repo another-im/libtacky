@@ -12,7 +12,8 @@ change to what one sends or accepts updates its spec in that commit too.
 Work still on a branch adds its own specs when it lands.
 
 **Status**: *Implemented* (on the wire today; its docs/features.md status in
-brackets), *Legacy* (read, never written), *Reserved* (a namespace the API
+brackets), *Legacy* (read, never written), *Removed* (neither written nor
+read any more), *Reserved* (a namespace the API
 names for a feature not implemented; nothing is sent), *Test-only* (spoken
 only between the test suites and a test peer). **Since**: the first tag that
 carried the feature. The prefixes changed twice with no migration (an older
@@ -53,11 +54,11 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:animation:0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read only) | v1.1.15 | [animation-0.md](animation-0.md) |
 | `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |
 | `urn:tacky:contact:0` | A contact card in a message: a JID, a name and phones, with a readable fallback body | Implemented | v1.1.5 | [contact-0.md](contact-0.md) |
-| `urn:tacky:poll:0` | Polls: the poll, votes folded in like reactions, the author's corrections closing it or bringing a gateway's results | Implemented | v1.1.5 | [poll-0.md](poll-0.md) |
+| `urn:tacky:poll:0` | Polls (v1.1.5 to v1.1.21): superseded by ProcessOne's `urn:fluux:poll:0`, which libtacky speaks since v1.2.0 ([poll-fluux-0.md](poll-fluux-0.md)) | Removed | v1.1.5 | [poll-0.md](poll-0.md) |
 | `urn:tacky:live-location:0` | A location that moves for a while: corrections of one XEP-0080 message, then stopped | Implemented (read only) | v1.1.5 | [live-location-0.md](live-location-0.md) |
 | `urn:tacky:service:0` | A network's service action in a chat (a pin, a timer, a screenshot, ...), shown as a notice | Implemented (read only) | v1.1.5 | [service-0.md](service-0.md) |
 | `urn:tacky:spans:0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
-| `urn:tacky:push-hint:0` | `<no-push/>` beside an encrypted vote, results, live move or caption: the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
+| `urn:tacky:push-hint:0` | `<no-push/>` beside an album's sources or an encrypted caption (before v1.2.0 also a vote or a poll's results): the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
 
 ## Gateways
 

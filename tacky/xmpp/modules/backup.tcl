@@ -40,7 +40,7 @@
 #         </archive>
 #         <client xmlns='urn:tacky:pie:0'>
 #           <account …/> <read …/>* <notify …/>*
-#           <reaction …>…</reaction>* <vote …>…</vote>*
+#           <reaction …>…</reaction>*  (a 1.1.x <vote …/> is read and dropped)
 #           <module-state …>base64</module-state>*
 #           <pep-item …>base64</pep-item>*
 #         </client>
@@ -758,17 +758,6 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
         if {$r(is_own)} { dict set attrs own true }
         lappend client [Node reaction $NS_AIM $attrs $r(emojis)]
-    }
-    # Poll votes (urn:tacky:poll:0, since 1.1.5), one per voter and poll,
-    # the choices as the store keeps them.
-    $db eval {SELECT chat_jid, poll_id, voter, choices, ts, is_own, encryption, sender_fp FROM poll_vote
-              WHERE account_id = $acc ORDER BY chat_jid, poll_id, voter} r {
-        if {$r(chat_jid) in $secret} continue
-        set attrs [dict create chat $r(chat_jid) poll $r(poll_id) voter $r(voter) ts $r(ts)]
-        if {$r(is_own)} { dict set attrs own true }
-        if {$r(encryption) ne ""} { dict set attrs encryption $r(encryption) }
-        if {$r(sender_fp) ne ""} { dict set attrs sender-fp $r(sender_fp) }
-        lappend client [Node vote $NS_AIM $attrs $r(choices)]
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
@@ -1994,12 +1983,8 @@ proc ::tacky_backup::ImportClientChild {el} {
                 VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts)}
         }
         vote {
-            set chat [Attr $el chat]; set poll [Attr $el poll]; set voter [Attr $el voter]
-            set own [BoolAttr $el own]; set choices [Text $el]; set ts [IntAttr $el ts 0]
-            set enc [Attr $el encryption]; set fp [Attr $el sender-fp]
-            if {$chat eq "" || $poll eq "" || $voter eq "" || [catch {llength $choices}]} return
-            $db eval {INSERT OR REPLACE INTO poll_vote(account_id, chat_jid, poll_id, voter, choices, ts, is_own, encryption, sender_fp)
-                VALUES ($acc, $chat, $poll, $voter, $choices, $ts, $own, $enc, $fp)}
+            # A urn:tacky:poll:0 vote of a 1.1.x backup: since 1.2.0 a vote
+            # is a reaction (urn:fluux:poll:0), and these are not kept.
         }
     }
 }

@@ -1,28 +1,45 @@
 if 0 {
-    tacky_polls - polls in a chat (urn:tacky:poll:0, docs/protocol/poll-0.md;
-    implemented since 1.1.5, reserved in the API since 0.9.9-alpha6).
+    tacky_polls - polls in a chat, ProcessOne's protocol (urn:fluux:poll:0,
+    docs/protocol/poll-fluux-0.md; since 1.2.0, which replaced libtacky's
+    own urn:tacky:poll:0 of 1.1.5, see docs/protocol/poll-0.md).
 
-    No XEP covers polls; Tacky carries them in a namespace of its own with a
-    plain-text body as the fallback a client without it shows. A poll is a
-    message whose content type is `poll` (MessageContent.poll, a Poll):
-    the `poll` column of its row holds the poll as its author last sent it
-    (question, options, multiple, anonymous, quiz, closed and when, close
-    date, results, solution). Votes are bodyless messages naming the poll,
-    never rows: they are filed per voter in poll_vote (messagestore
-    applyVote), keyed by the id they named so one before its poll waits, and
-    which count is decided when the poll is read (poll_view). The author's
-    corrections carry the whole poll element: a close, or a gateway's
-    results (message.tcl ParseCorrection, MergePoll here).
+    A poll is a message carrying <poll xmlns='urn:fluux:poll:0'/>: a title,
+    an optional description, two or more options each with its emoji, and
+    whether several may be chosen, whether results wait for one's own vote
+    and a deadline. Its body is the fallback text. A vote is no message of
+    its own: it is the voter's XEP-0444 reactions on the poll, an option
+    counted for each of its emojis in the voter's set (one, the last in
+    option order, on a single-answer poll). The creator closes it with a
+    message carrying <poll-closed/> and the final tally, which is checked
+    against the poll (the same author, title and emojis) before it closes
+    anything, and shown on trust while the poll is not stored (the poll is
+    asked of the archive by id, and the check runs when it comes). The
+    creator's client answers <poll-results/> IQs with its tally.
+
+    The rooms are the protocol's scope; a one-to-one chat carries the same
+    elements (an extension of ours: Fluux Messenger draws polls in rooms
+    only), the voter being the contact's bare JID.
+
+    A poll is a row whose content type is `poll` (MessageContent.poll, a
+    Poll): the `poll` column holds it as received (question, description,
+    options, emojis, multiple, hide_results, deadline) and what came later
+    (closed, closed_ts, results: the creator's tallies; answer: the
+    creator's <poll-results/>). A <poll-closed/> message is a row of its
+    own, a poll whose `closes` names the poll, `verified` once checked; one
+    that fails the check is the text of its body.
 
     Tacky API:
         tacky polls send -acc $acc -jid $chat -question $q -options {a b ...}
-                ?-multiple 0|1? ?-anonymous 0|1? ?-silent 0|1?
+                ?-emojis {e1 e2 ...}? ?-description $d? ?-allow_multiple 0|1?
+                ?-hide_results 0|1? ?-deadline $us? ?-silent 0|1?
             -> the poll row's stamp
         tacky polls vote -acc $acc -jid $chat -id $pollId -choices {0 2 ...}
-            The option indexes chosen, replacing our earlier vote; empty
-            withdraws it.
+            Our reactions on the poll: the option emojis chosen, replacing
+            our earlier ones, our other reactions kept; empty withdraws.
         tacky polls close -acc $acc -jid $chat -id $pollId
-            Only the poll's author may close it.
+            Only the poll's creator closes it: a <poll-closed/> message.
+        tacky polls results -acc $acc -jid $room -id $pollId -command $cb
+            Ask the creator for its tally (<poll-results/>); answers the Poll.
 
     Events:
         polls <Updated>  -jid $chat -timestamp $ts -poll $poll
@@ -32,18 +49,33 @@ snit::type tacky_polls {
     option -client -readonly yes
 
     variable client
+    # Session state: the poll ids asked of an archive (FetchPoll) and of a
+    # creator (AskCreator), each once a session.
+    variable Fetched -array {}
+    variable Asked -array {}
 
-    typevariable NS urn:tacky:poll:0
+    typevariable NS urn:fluux:poll:0
+    typevariable DefaultEmojis {1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣}
     typevariable MinOptions 2
-    typevariable MaxOptions 12
+    typevariable MaxOptions 20
     typevariable MaxQuestion 300
     typevariable MaxOption 100
-    typevariable MaxSolution 1024
+    typevariable MaxDescription 1024
+    # How many archive and creator questions may be asked in one session.
+    typevariable MaxAsks 64
+    # A poll stored this long after it was sent is a late one: its creator
+    # is asked for the tally (AskCreator).
+    typevariable LateUs 60000000
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         catch {$client caps addFeature $NS}
+        catch {$client iq handler get $NS [mymethod OnResultsQuery]}
+    }
+
+    destructor {
+        catch {$client iq unhandler get $NS}
     }
 
     # The message module's store: `$self MS rowByTarget ...`.
@@ -52,7 +84,8 @@ snit::type tacky_polls {
     # --- sending --------------------------------------------------------
 
     tackymethod send {args} {
-        array set opts {-question "" -options {} -multiple 0 -anonymous 0 -silent 0}
+        array set opts {-question "" -options {} -emojis {} -description ""
+            -allow_multiple 0 -hide_results 0 -deadline 0 -silent 0}
         array set opts $args
         set q [string trim $opts(-question)]
         if {$q eq "" || [string length $q] > $MaxQuestion} {
@@ -67,270 +100,601 @@ snit::type tacky_polls {
                 error "polls send: an option is 1 to $MaxOption characters"
             }
         }
-        set poll [dict create question $q options $answers \
-            multiple [expr {[string is true -strict $opts(-multiple)] && $opts(-multiple)}] \
-            anonymous [expr {[string is true -strict $opts(-anonymous)] && $opts(-anonymous)}] \
-            quiz 0 closed 0]
+        set emojis $opts(-emojis)
+        if {![llength $emojis]} {
+            if {[llength $answers] > [llength $DefaultEmojis]} {
+                error "polls send: past [llength $DefaultEmojis] options each needs its emoji (-emojis)"
+            }
+            set emojis [lrange $DefaultEmojis 0 [expr {[llength $answers] - 1}]]
+        } elseif {[llength $emojis] != [llength $answers]} {
+            error "polls send: -emojis has one emoji per option"
+        }
+        foreach e $emojis {
+            if {![reaction_is_one_emoji $e]} { error "polls send: \"$e\" is not one emoji" }
+        }
+        if {[llength [lsort -unique $emojis]] != [llength $emojis]} {
+            error "polls send: each option has an emoji of its own"
+        }
+        set desc [string trim $opts(-description)]
+        if {[string length $desc] > $MaxDescription} {
+            error "polls send: the description is at most $MaxDescription characters"
+        }
+        set poll [dict create question $q options $answers emojis $emojis \
+            multiple [Bool $opts(-allow_multiple)] hide_results [Bool $opts(-hide_results)] closed 0]
+        if {$desc ne ""} { dict set poll description $desc }
+        set deadline $opts(-deadline)
+        if {$deadline ne "" && $deadline != 0} {
+            if {![string is wide -strict $deadline] || $deadline < 0} {
+                error "polls send: -deadline is a time in microseconds"
+            }
+            dict set poll deadline [expr {wide($deadline)}]
+        }
         $client message send -chat $opts(-jid) -body [FallbackBody $poll] \
             -silent $opts(-silent) \
-            -content [dict create nodes [list [PollNode $poll] \
-                [content::fallback_node $NS]] columns [dict create poll $poll]]
+            -content [dict create nodes [list [PollNode $poll] [content::fallback_node $NS]] \
+                columns [dict create poll $poll] \
+                outside [list [j store -ns urn:xmpp:hints]]]
     }
 
+    # A vote is our reaction set on the poll (poll-fluux-0.md §4): the
+    # option emojis chosen in place of the poll's emojis we had, our other
+    # reactions kept.
     tackymethod vote {args} {
         array set opts {-choices {}}
         array set opts $args
         set chatJid $opts(-jid)
         $client message RefuseSecret $chatJid "a poll"
-        set row [$self MS rowByTarget $chatJid $opts(-id)]
-        if {$row eq "" || [dict get $row poll] eq ""} { error "polls vote: no such poll" }
+        set row [$self PollRow $chatJid $opts(-id)]
+        if {$row eq ""} { error "polls vote: no such poll" }
         set poll [dict get $row poll]
         if {[dict getdef $poll closed 0]} { error "polls vote: the poll is closed" }
+        set deadline [dict getdef $poll deadline ""]
+        if {$deadline ne "" && [clock microseconds] >= $deadline} {
+            error "polls vote: the poll's deadline has passed"
+        }
+        set emojis [OptionEmojis $poll]
         set n [llength [dict get $poll options]]
-        set choices [lsort -unique -integer $opts(-choices)]
-        foreach c $choices {
+        foreach c $opts(-choices) {
             if {![string is entier -strict $c] || $c < 0 || $c >= $n} {
                 error "polls vote: no option $c"
             }
         }
+        set choices [lsort -unique -integer $opts(-choices)]
         if {[llength $choices] > 1 && ![dict getdef $poll multiple 0]} {
             error "polls vote: the poll takes one answer"
         }
-        # The id the vote names: the room's stanza-id, else the poll's own.
-        set pollId [$client message ReferenceId $chatJid [dict get $row timestamp]]
-        if {$pollId eq ""} { error "polls vote: the poll has not reached the room yet" }
-        lassign [$client message DeriveAddressing $chatJid] msgType toJid
-        set encMode [$client message OutgoingEncMode $chatJid $msgType]
-        set node [j vote -ns $NS -poll $pollId {
-            foreach c $choices { j choice -body $c }
-        }]
-        set oid [clock microseconds]
-        # In the clear a vote has no body (a client without polls shows
-        # nothing). Under OMEMO it has one, the vote in words with its
-        # XEP-0428 fallback inside the envelope: a device that reads only
-        # OMEMO 0.3, which carries the body alone, gets "📊 Voted: Ramen"
-        # rather than an empty message (poll-0.md §3.2).
-        set body ""
-        set nodes [list $node]
-        if {$encMode ne ""} {
-            set body [VoteBody $poll $choices]
-            lappend nodes [content::fallback_node $NS]
+        foreach c $choices {
+            if {[lindex $emojis $c] eq ""} { error "polls vote: option $c has no emoji to react with" }
         }
-        # Not a row: an encryption not ready yet is the caller's to retry.
-        try {
-            set stanza [$client message BuildMessageStanza wire $chatJid $body $oid $msgType $toJid \
-                $encMode "" "" 0 "" "" {} $nodes "" "" \
-                [dict create nobody [expr {$encMode eq ""}] outside [list [j store -ns urn:xmpp:hints] \
-                    [content::no_push_node vote]]]]
-        } trap TACKY_OMEMO_NOT_READY {} {
-            error "polls vote: the chat's encryption is not ready yet: try again in a moment"
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
-            error "polls vote: the vote could not be encrypted: $emsg"
+        set ts [dict get $row timestamp]
+        set targetId [$client message ReferenceId $chatJid $ts]
+        if {$targetId eq ""} { error "polls vote: the poll has not reached the room yet" }
+        set mine [$self MS ownReactions $chatJid $targetId \
+            [$client message OwnReactionSenderId $chatJid]]
+        set set {}
+        foreach e $mine {
+            if {$e ni $emojis} { lappend set $e }
         }
-        $client write $stanza
-        set voter [$client message OwnReactionSenderId $chatJid]
-        $self MS applyVote $chatJid $pollId $voter 1 $choices [clock microseconds] \
-            $encMode "" local
-        $self EmitRow $chatJid [dict get $row timestamp]
+        foreach c $choices {
+            set e [lindex $emojis $c]
+            if {$e ni $set} { lappend set $e }
+        }
+        $client message SetReactions $chatJid $ts $set
         return
     }
 
+    # The creator's close (§5): a <poll-closed/> message with the tally as
+    # it stands, a row of its own, and the poll closed at once here (the
+    # check of OnStored passes for our own).
     tackymethod close {args} {
         set chatJid [dict get $args -jid]
-        set row [$self MS rowByTarget $chatJid [dict get $args -id]]
-        if {$row eq "" || [dict get $row poll] eq ""} { error "polls close: no such poll" }
-        if {[dict get $row own_id] eq ""} { error "polls close: only its author closes a poll" }
+        set row [$self PollRow $chatJid [dict get $args -id]]
+        if {$row eq ""} { error "polls close: no such poll" }
+        if {[dict get $row own_id] eq ""} { error "polls close: only its creator closes a poll" }
         set poll [dict get $row poll]
         if {[dict getdef $poll closed 0]} return
-        set ts [dict get $row timestamp]
-        set new [$self MergePoll $poll [dict replace $poll closed 1] [clock microseconds]]
-        # The author's correction (poll-0.md §3.3), quiet for the push service.
-        $client message edit -chat $chatJid -timestamp $ts -body [FallbackBody $new] \
-            -content [dict create nodes [list [PollNode $new] [content::fallback_node $NS]] \
-                columns [dict create poll $new] \
-                outside [list [content::no_push_node poll-results]]]
-        $self EmitRow $chatJid $ts
+        set view [$self View $chatJid [dict get $row timestamp]]
+        set tallies [lmap o [dict get $view options] {
+            dict create emoji [dict get $o emoji] label [dict get $o label] \
+                count [dict get $o count] voters [dict get $o voters]
+        }]
+        set closes [ClientId $row]
+        set closed [dict create closes $closes question [dict get $poll question] \
+            tallies $tallies verified 1]
+        if {[dict getdef $poll description ""] ne ""} {
+            dict set closed description [dict get $poll description]
+        }
+        $client message send -chat $chatJid -body [ClosedBody $closed] \
+            -content [dict create nodes [list [ClosedNode $closed] [content::fallback_node $NS]] \
+                columns [dict create poll $closed] \
+                outside [list [j store -ns urn:xmpp:hints]]]
         return
+    }
+
+    # Ask the poll's creator for its tally (§6): an IQ to the creator's
+    # real JID, which the room shows (a room that hides it cannot be asked);
+    # the answer is kept on the poll and counts while no reaction came after
+    # it. Answers the Poll as it then stands.
+    method results {args} {
+        set opts [dict merge {-command "" -onerror ""} $args]
+        set cb [dict get $opts -command]
+        set onerr [dict get $opts -onerror]
+        set chatJid [dict get $opts -jid]
+        set err ""
+        set to ""
+        set row ""
+        if {![IsRoomChatJid $chatJid]} {
+            set err "polls results: a poll's creator is asked in a room"
+        } else {
+            set row [$self PollRow $chatJid [dict get $opts -id]]
+            if {$row eq ""} {
+                set err "polls results: no such poll"
+            } elseif {[dict get $row own_id] eq ""} {
+                set to [$self CreatorJid $chatJid $row]
+                if {$to eq ""} { set err "polls results: the room shows no real JID for the poll's creator" }
+            }
+        }
+        if {$err ne ""} {
+            if {$onerr ne ""} { {*}$onerr $err; return }
+            error $err
+        }
+        if {$to eq ""} {
+            # Ours: our own tally is the answer.
+            set out [$self View $chatJid [dict get $row timestamp]]
+            if {$cb ne ""} { {*}$cb $out; return }
+            return $out
+        }
+        $self Ask $chatJid [dict get $row timestamp] $to $cb $onerr
+        return
+    }
+
+    # --- the results IQ (§6) ----------------------------------------------
+
+    # A <poll-results/> get: answered for a poll of ours in the room it
+    # names, asked by one of the room's occupants as the room shows them
+    # (their real JID among its occupants'); anyone else, or a poll that is
+    # not ours, gets item-not-found.
+    method OnResultsQuery {stanza} {
+        set q [lindex [xsearch $stanza poll-results -ns $NS] 0]
+        set id [xsearch $q -get @message-id]
+        set room [xsearch $q -get @room]
+        set from [xsearch $stanza -get @from]
+        if {$id eq "" || $room eq "" || ![jid valid $room] || ![jid valid $from]} {
+            ::tacky::xmpp::fail item-not-found
+        }
+        set room [jid norm [jid bare $room]]
+        set chatJid $room?join
+        if {![$self IsOccupant $room [jid norm [jid bare $from]]]} {
+            ::tacky::xmpp::fail item-not-found
+        }
+        set row [$self PollRow $chatJid $id]
+        if {$row eq "" || [dict get $row own_id] eq ""} { ::tacky::xmpp::fail item-not-found }
+        set view [$self View $chatJid [dict get $row timestamp]]
+        set closed [expr {[dict get $view closed] ? "true" : "false"}]
+        $client iq respond -for $stanza -payload [j poll-results -ns $NS -message-id $id \
+            -closed $closed {
+                foreach o [dict get $view options] {
+                    j tally -emoji [dict get $o emoji] -label [dict get $o label] \
+                        -count [dict get $o count]
+                }
+            }]
+    }
+
+    # Whether $bare is the real JID of one of the room's occupants now.
+    method IsOccupant {room bare} {
+        if {[catch {$client muc OccupantsOf $room} occs]} { return 0 }
+        dict for {nick occ} $occs {
+            if {[$client muc OccupantRealJid $occ] eq $bare} { return 1 }
+        }
+        return 0
+    }
+
+    # The full real JID of the poll's creator among the room's occupants:
+    # by its occupant id, else (a room that vouches for none) its nick.
+    method CreatorJid {chatJid row} {
+        regsub {\?join$} $chatJid {} room
+        if {[catch {$client muc OccupantsOf $room} occs]} { return "" }
+        set occId [dict get $row occupant_id]
+        set nick [jid resource [dict get $row from_jid]]
+        dict for {n occ} $occs {
+            set mine [expr {$occId ne "" ? [dict getdef $occ occupant_id ""] eq $occId : $n eq $nick}]
+            if {!$mine} continue
+            set real [dict getdef $occ jid ""]
+            if {$real ne "" && [jid valid $real] && [jid resource $real] ne ""} { return $real }
+        }
+        return ""
+    }
+
+    method Ask {chatJid ts to cb onerr} {
+        set row [$self MS rowAt $chatJid $ts]
+        regsub {\?join$} $chatJid {} room
+        $client iq request -type get -to $to \
+            -payload [j poll-results -ns $NS -message-id [ClientId $row] -room $room] \
+            -command [mymethod OnAnswer $chatJid $ts $cb $onerr]
+    }
+
+    # The creator's answer: its tallies (in the poll's emojis) and whether
+    # it closed the poll, kept as `answer`; a closed answer closes the poll.
+    method OnAnswer {chatJid ts cb onerr stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [xsearch $stanza error 0 -get node]
+            set why [expr {$cond eq "" ? "error" : [dict get $cond tag]}]
+            if {$onerr ne ""} { {*}$onerr "polls results: the creator answered $why" }
+            return
+        }
+        set row [$self MS rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row poll] eq ""} {
+            if {$onerr ne ""} { {*}$onerr "polls results: no such poll" }
+            return
+        }
+        set poll [dict get $row poll]
+        set node [lindex [xsearch $stanza poll-results -ns $NS] 0]
+        set tallies [KnownTallies $poll [ParseTallies $node]]
+        set closed [expr {[xsearch $node -get @closed] in {true 1}}]
+        dict set poll answer [dict create at [clock microseconds] closed $closed tallies $tallies]
+        if {$closed && ![dict getdef $poll closed 0]} {
+            dict set poll closed 1
+            dict set poll closed_ts [clock microseconds]
+            dict set poll results $tallies
+        }
+        $self MS setPoll $chatJid $ts $poll
+        $self EmitRow $chatJid $ts
+        if {$cb ne ""} { {*}$cb [$self View $chatJid $ts] }
     }
 
     # --- reading --------------------------------------------------------
 
-    # The <poll/> a message carries, as the poll column keeps it, or "" for
-    # none or one past poll-0.md's limits.
+    # The poll column a message's <poll/> or <poll-closed/> makes, or "" for
+    # neither, or one that is malformed (its body is then plain text).
     method ParsePoll {msgNode} {
         set node [lindex [xsearch $msgNode poll -ns $NS] 0]
-        if {$node eq ""} { return "" }
-        set q [string trim [xsearch $node question -get body]]
-        if {$q eq "" || [string length $q] > $MaxQuestion} { return "" }
-        set answers [lmap o [xsearch $node option] { string trim [xsearch $o -get body] }]
+        if {$node ne ""} { return [ParsePollNode $node] }
+        set node [lindex [xsearch $msgNode poll-closed -ns $NS] 0]
+        if {$node ne ""} { return [ParseClosedNode $node] }
+        return ""
+    }
+
+    # A <poll/> (§3), as the poll column keeps it. Options without an emoji
+    # or a label are skipped (and the poll is none with fewer than two
+    # left); text past the limits is cut.
+    proc ParsePollNode {node} {
+        set q [string range [string trim [xsearch $node title -get body]] 0 [expr {$MaxQuestion - 1}]]
+        if {$q eq ""} { return "" }
+        set answers {}
+        set emojis {}
+        foreach o [xsearch $node option] {
+            set e [string trim [xsearch $o -get @emoji]]
+            set l [string range [string trim [xsearch $o -get body]] 0 [expr {$MaxOption - 1}]]
+            if {$e eq "" || $l eq "" || [string length $e] > 16} continue
+            lappend answers $l
+            lappend emojis $e
+        }
         if {[llength $answers] < $MinOptions || [llength $answers] > $MaxOptions} { return "" }
-        foreach o $answers {
-            if {$o eq "" || [string length $o] > $MaxOption} { return "" }
+        set poll [dict create question $q options $answers emojis $emojis \
+            multiple [expr {[xsearch $node -get @allow-multiple] in {true 1}}] \
+            hide_results [expr {[xsearch $node -get @hide-results] in {true 1}}] closed 0]
+        set desc [string range [string trim [xsearch $node description -get body]] 0 \
+            [expr {$MaxDescription - 1}]]
+        if {$desc ne ""} { dict set poll description $desc }
+        set dl [string trim [xsearch $node -get @deadline]]
+        if {$dl ne ""} {
+            set us [ParseTimestamp $dl]
+            if {$us ne ""} { dict set poll deadline $us }
         }
-        set poll [dict create question $q options $answers]
-        foreach a {multiple anonymous quiz closed} {
-            dict set poll $a [expr {[xsearch $node -get @$a] in {1 true}}]
-        }
-        set cd [string trim [xsearch $node -get @close-date]]
-        if {$cd ne ""} {
-            set us [ParseTimestamp $cd]
-            if {$us ne ""} { dict set poll close_date $us }
-        }
-        set res [lindex [xsearch $node results] 0]
-        if {$res ne ""} {
-            set total [xsearch $res -get @total]
-            set opts {}
-            foreach o [xsearch $res option] {
-                set id [xsearch $o -get @id]
-                set voters [xsearch $o -get @voters]
-                if {![string is entier -strict $id] || $id < 0 || $id >= [llength $answers]} continue
-                if {![string is entier -strict $voters] || $voters < 0} { set voters 0 }
-                lappend opts [dict create id [expr {int($id)}] voters [expr {int($voters)}] \
-                    chosen [expr {[xsearch $o -get @chosen] in {1 true}}] \
-                    correct [expr {[xsearch $o -get @correct] in {1 true}}]]
-            }
-            if {![string is entier -strict $total] || $total < 0} { set total 0 }
-            dict set poll results [dict create total [expr {int($total)}] options $opts]
-        }
-        set sol [string range [string trim [xsearch $node solution -get body]] 0 [expr {$MaxSolution - 1}]]
-        if {$sol ne ""} { dict set poll solution $sol }
         return $poll
     }
 
-    # A vote a message carries, as the verdict's fields {target_id choices
-    # voter is_own encryption sender_fp}, or "": no <vote/>, no poll named,
-    # or a room's voter with no XEP-0421 occupant id (as a reaction is
-    # refused). The choices are checked against the poll when it is read.
-    method ParseVote {chatJid msgNode} {
-        set node [lindex [xsearch $msgNode vote -ns $NS] 0]
-        if {$node eq ""} { return "" }
-        set pollId [xsearch $node -get @poll]
-        if {$pollId eq ""} { return "" }
-        set choices {}
-        foreach c [xsearch $node choice -gather body] {
-            set c [string trim $c]
-            if {![string is entier -strict $c] || $c < 0 || $c >= $MaxOptions} { return "" }
-            lappend choices [expr {int($c)}]
-        }
-        set sender [$client message resolveSender $chatJid $msgNode]
-        set voter [dict get $sender sender_id]
-        if {$voter eq ""} { return "" }
-        dict create target_id $pollId choices [lsort -unique -integer $choices] voter $voter \
-            is_own [dict get $sender is_own] \
-            encryption [expr {[dict exists $msgNode decrypted] ? "omemo" : ""}] \
-            sender_fp [expr {[dict exists $msgNode sender_fp] ? [dict get $msgNode sender_fp] : ""}]
+    # A <poll-closed/> (§5), as the poll column of its own row keeps it: the
+    # id of the poll it closes, its title and tallies, not yet verified.
+    proc ParseClosedNode {node} {
+        set id [xsearch $node -get @message-id]
+        set q [string range [string trim [xsearch $node title -get body]] 0 [expr {$MaxQuestion - 1}]]
+        if {$id eq "" || $q eq ""} { return "" }
+        set out [dict create closes $id question $q tallies [ParseTallies $node] verified 0]
+        set desc [string range [string trim [xsearch $node description -get body]] 0 \
+            [expr {$MaxDescription - 1}]]
+        if {$desc ne ""} { dict set out description $desc }
+        return $out
     }
 
-    # A vote verdict (message.tcl ParsePatch): filed, and the poll told when
-    # it is stored.
-    method ApplyVote {chatJid verdict} {
-        set ts [$self MS applyVote $chatJid [dict get $verdict target_id] \
-            [dict get $verdict voter] [dict get $verdict is_own] [dict get $verdict choices] \
-            [dict get $verdict timestamp] [dict get $verdict encryption] \
-            [dict get $verdict sender_fp] [dict getdef $verdict clock server]]
-        if {$ts ne ""} { $self EmitRow $chatJid $ts }
+    # The <tally/>s under $node: {emoji label count voters}, the count
+    # never below 0, voters the comma-separated list split; at most
+    # MaxOptions, those without an emoji skipped.
+    proc ParseTallies {node} {
+        set out {}
+        foreach t [xsearch $node tally] {
+            set e [string trim [xsearch $t -get @emoji]]
+            if {$e eq "" || [string length $e] > 16} continue
+            set c [xsearch $t -get @count]
+            set c [expr {[string is entier -strict $c] && $c > 0 ? min(int($c), 1000000000) : 0}]
+            set voters {}
+            foreach v [split [xsearch $t -get @voters] ,] {
+                if {[string trim $v] ne ""} { lappend voters [string trim $v] }
+            }
+            lappend out [dict create emoji $e \
+                label [string range [xsearch $t -get @label] 0 [expr {$MaxOption - 1}]] \
+                count $c voters [lrange $voters 0 999]]
+            if {[llength $out] >= $MaxOptions} break
+        }
+        return $out
     }
 
-    # The poll $new from its author's correction, over $old: a close is for
-    # good (closed_ts the first close's stamp, $ts), and results it does not
-    # carry are the old ones.
-    method MergePoll {old new ts} {
-        if {$old eq ""} { return $new }
-        if {[dict getdef $old closed 0]} {
-            dict set new closed 1
-            dict set new closed_ts [dict getdef $old closed_ts $ts]
-        } elseif {[dict getdef $new closed 0]} {
-            dict set new closed_ts $ts
+    # Tallies of the poll's own emojis only.
+    proc KnownTallies {poll tallies} {
+        set emojis [OptionEmojis $poll]
+        set out {}
+        foreach t $tallies {
+            if {[dict get $t emoji] in $emojis} { lappend out $t }
         }
-        if {![dict exists $new results] && [dict exists $old results]} {
-            dict set new results [dict get $old results]
+        return $out
+    }
+
+    # A stored row's poll column changed hands (message.tcl OnInserted): a
+    # <poll-closed/> is checked against its poll now, or when the poll is
+    # stored (a pending patch, and the archive asked for it); a late poll
+    # of someone else's in a room has its creator asked for the tally.
+    method OnStored {chatJid ts} {
+        set row [$self MS rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row poll] eq ""} return
+        set poll [dict get $row poll]
+        if {[catch {dict size $poll}]} return
+        if {[dict exists $poll closes]} {
+            set targets [$self PollRows $chatJid [dict get $poll closes]]
+            if {[llength $targets]} {
+                # The poll by the close's author among those the id names
+                # (an origin-id is its sender's to choose), else the first.
+                set target [lindex $targets 0]
+                foreach t $targets {
+                    if {[$client message AttachAuthorOk $chatJid $row $t]} { set target $t; break }
+                }
+                $self Verify $chatJid $row $target
+            } elseif {[dict getdef $poll verified 0]} {
+                # Ours, and our poll is not here: nothing to close.
+            } else {
+                # On trust until the poll comes (§5.7): checked when a poll
+                # row naming the id is stored (below), which the archive is
+                # asked for.
+                $self FetchPoll $chatJid [dict get $poll closes]
+            }
+            return
         }
-        return $new
+        # A poll: the closes that came before it and name one of its ids.
+        set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+        foreach {cts c} [$self MS pollRows $chatJid] {
+            if {[catch {dict get $c closes} cid] || [dict getdef $c verified 0]} continue
+            if {$cid eq "" || $cid ni $ids} continue
+            set closer [$self MS rowAt $chatJid $cts]
+            if {[$client message AttachAuthorOk $chatJid $closer $row]} {
+                $self Verify $chatJid $closer $row
+            } elseif {[llength [$self PollRows $chatJid $cid]] == 1} {
+                # The only poll of that id, by someone else: no close.
+                $self Verify $chatJid $closer $row
+            }
+        }
+        if {[IsRoomChatJid $chatJid] && [dict get $row own_id] eq ""
+                && ![dict getdef $poll closed 0]
+                && [clock microseconds] - $ts > $LateUs} {
+            $self AskCreator $chatJid $row
+        }
+    }
+
+    # §5.6: the <poll-closed/> row $closer against the poll row $target:
+    # the same author (message.tcl AttachAuthorOk: ours to ours, the same
+    # occupant id in a room, else the same nick where the room vouches for
+    # no ids, the same bare JID in a 1:1, inside the poll's encryption from
+    # its device), the same title, and only the poll's emojis tallied.
+    # Passed, the poll is closed with the tallies (once: a later close
+    # changes nothing) and the close is `verified`; failed, the close is a
+    # message of words.
+    method Verify {chatJid closer target} {
+        set c [dict get $closer poll]
+        set p [dict get $target poll]
+        set ok [expr {![dict exists $p closes]
+            && [$client message AttachAuthorOk $chatJid $closer $target]
+            && [dict get $c question] eq [dict get $p question]}]
+        if {$ok} {
+            set emojis [OptionEmojis $p]
+            foreach t [dict get $c tallies] {
+                if {[dict get $t emoji] ni $emojis} { set ok 0; break }
+            }
+        }
+        set cts [dict get $closer timestamp]
+        if {!$ok} {
+            jlog warn "polls $chatJid: a poll-closed at $cts does not match its poll; kept as words"
+            $self MS setPoll $chatJid $cts ""
+            $self EmitRow $chatJid $cts
+            return 0
+        }
+        if {![dict getdef $c verified 0]} {
+            dict set c verified 1
+            $self MS setPoll $chatJid $cts $c
+            $self EmitRow $chatJid $cts
+        }
+        if {![dict getdef $p closed 0]} {
+            dict set p closed 1
+            dict set p closed_ts $cts
+            dict set p results [dict get $c tallies]
+            set pts [dict get $target timestamp]
+            $self MS setPoll $chatJid $pts $p
+            $self EmitRow $chatJid $pts
+        }
+        return 1
+    }
+
+    # The poll a <poll-closed/> names, asked of the chat's archive by id
+    # (§5.7, the {urn:xmpp:mam:2}ids field), once a session. What comes is
+    # stored like any page's message when it carries that id; OnStored
+    # then checks the close against it.
+    method FetchPoll {chatJid id} {
+        if {[info exists Fetched($chatJid,$id)] || [array size Fetched] >= $MaxAsks} return
+        set Fetched($chatJid,$id) 1
+        if {[catch {$client mam queryChat $chatJid -ids [list $id] -max 1 \
+                -command [mymethod OnFetched $chatJid $id]} err]} {
+            jlog debug "polls $chatJid: no archive query for poll $id: $err"
+        }
+    }
+
+    method OnFetched {chatJid id result} {
+        if {[dict exists $result error]} {
+            jlog debug "polls $chatJid: the archive did not give poll $id: [dict getdef $result error_condition {}]"
+            return
+        }
+        $client message StoreFetched $chatJid [dict get $result messages] [list $id]
+    }
+
+    # A late poll's creator, asked once a session (OnStored).
+    method AskCreator {chatJid row} {
+        set ts [dict get $row timestamp]
+        if {[info exists Asked($chatJid,$ts)] || [array size Asked] >= $MaxAsks} return
+        set to [$self CreatorJid $chatJid $row]
+        if {$to eq ""} return
+        set Asked($chatJid,$ts) 1
+        $self Ask $chatJid $ts $to "" ""
+    }
+
+    # The rows of the polls (not closes) $id names in the chat, in
+    # rowsByTarget's order; PollRow the first, or "".
+    method PollRows {chatJid id} {
+        set out {}
+        foreach row [$self MS rowsByTarget $chatJid $id] {
+            set p [dict get $row poll]
+            if {$p eq "" || [catch {dict size $p}] || [dict exists $p closes]} continue
+            lappend out $row
+        }
+        return $out
+    }
+    method PollRow {chatJid id} { lindex [$self PollRows $chatJid $id] 0 }
+
+    # Reactions on a row changed (message.tcl EmitReactionPatch): a poll's
+    # tally with them.
+    method OnReactions {chatJid ts} {
+        if {![$self MS isPoll $chatJid $ts]} return
+        $self EmitRow $chatJid $ts
+    }
+
+    # The Poll of the row at $ts, as a host gets it.
+    method View {chatJid ts} {
+        set row [lindex [$self MS get ids $chatJid [list $ts]] 0]
+        dict get $row content poll
     }
 
     # The poll row at $ts changed: <Updated> with the poll, and the row.
     method EmitRow {chatJid ts} {
         set row [lindex [$self MS get ids $chatJid [list $ts]] 0]
-        if {$row eq "" || [dict getdef [dict getdef $row content {}] type ""] ne "poll"} return
-        $self Emit $chatJid $ts [dict get $row content poll]
+        if {$row eq ""} return
+        if {[dict getdef [dict getdef $row content {}] type ""] eq "poll"} {
+            $client emit polls <Updated> -jid $chatJid -timestamp $ts \
+                -poll [dict get $row content poll]
+        }
         $client emit message <Edited> -jid $chatJid -message $row
     }
 
-    # A poll changed: the whole poll, and its row's stamp.
-    method Emit {chatJid ts poll} {
-        $options(-client) emit polls <Updated> -jid $chatJid -timestamp $ts -poll $poll
+    # A correction of the poll by its author (XEP-0308): the new poll over
+    # the old one, which keeps what came after it (closed, results, the
+    # creator's answer).
+    method MergePoll {old new ts} {
+        if {$old eq "" || [catch {dict size $old}]} { return $new }
+        if {[dict exists $old closes] || [dict exists $new closes]} { return $old }
+        foreach k {closed closed_ts results answer} {
+            if {[dict exists $old $k]} { dict set new $k [dict get $old $k] }
+        }
+        return $new
     }
 
-    method FallbackBody {poll} { FallbackBody $poll }
+    method FallbackBody {poll} {
+        if {[dict exists $poll closes]} { return [ClosedBody $poll] }
+        FallbackBody $poll
+    }
+
+    # The elements a stored row of ours carries again on a retry
+    # (message.tcl ContentNodes).
+    proc Nodes {poll} {
+        if {[dict exists $poll closes]} {
+            return [list [ClosedNode $poll] [content::fallback_node $NS]]
+        }
+        return [list [PollNode $poll] [content::fallback_node $NS]]
+    }
 
     # --- the wire ---------------------------------------------------------
 
-    # The <poll/> of a poll: its question, options, flags, close date and,
-    # from a gateway, results and solution.
+    proc Bool {v} { expr {[string is true -strict $v] && $v ? 1 : 0} }
+
+    # The emoji of each option: the poll's own, else (a poll of
+    # urn:tacky:poll:0, stored before 1.2.0) the numbered set, "" past it.
+    proc OptionEmojis {poll} {
+        set n [llength [dict getdef $poll options {}]]
+        set emojis [dict getdef $poll emojis {}]
+        if {[llength $emojis] == $n} { return $emojis }
+        set out {}
+        for {set i 0} {$i < $n} {incr i} { lappend out [lindex $DefaultEmojis $i] }
+        return $out
+    }
+
+    # The id a <poll-closed/> and a <poll-results/> name a poll by: its
+    # sender's id for it (§8.2), the origin-id (or @id) of the message,
+    # ours as we sent it.
+    proc ClientId {row} {
+        foreach k {origin_id own_id server_id} {
+            if {[dict get $row $k] ne ""} { return [dict get $row $k] }
+        }
+        return ""
+    }
+
     proc PollNode {poll} {
         set attrs {}
-        foreach a {multiple anonymous quiz closed} {
-            if {[dict getdef $poll $a 0]} { lappend attrs -$a 1 }
-        }
-        if {[dict getdef $poll close_date ""] ne ""} {
-            lappend attrs -close-date [clock format [expr {[dict get $poll close_date] / 1000000}] \
+        if {[dict getdef $poll multiple 0]} { lappend attrs -allow-multiple true }
+        if {[dict getdef $poll hide_results 0]} { lappend attrs -hide-results true }
+        if {[dict getdef $poll deadline ""] ne ""} {
+            lappend attrs -deadline [clock format [expr {[dict get $poll deadline] / 1000000}] \
                 -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
         }
+        set emojis [OptionEmojis $poll]
         j poll -ns $NS {*}$attrs {
-            j question -body [dict get $poll question]
-            set i 0
-            foreach o [dict get $poll options] {
-                j option -id $i -body $o
-                incr i
+            j title -body [dict get $poll question]
+            if {[dict getdef $poll description ""] ne ""} {
+                j description -body [dict get $poll description]
             }
-            if {[dict exists $poll results]} {
-                set res [dict get $poll results]
-                j results -total [dict getdef $res total 0] {
-                    foreach o [dict getdef $res options {}] {
-                        set oa [list -id [dict get $o id] -voters [dict get $o voters]]
-                        if {[dict getdef $o chosen 0]} { lappend oa -chosen 1 }
-                        if {[dict getdef $o correct 0]} { lappend oa -correct 1 }
-                        j option {*}$oa
-                    }
+            foreach o [dict get $poll options] e $emojis {
+                j option -emoji $e -body $o
+            }
+        }
+    }
+
+    proc ClosedNode {closed} {
+        j poll-closed -ns $NS -message-id [dict get $closed closes] {
+            j title -body [dict get $closed question]
+            if {[dict getdef $closed description ""] ne ""} {
+                j description -body [dict get $closed description]
+            }
+            foreach t [dict get $closed tallies] {
+                set a [list -emoji [dict get $t emoji] -label [dict get $t label] \
+                    -count [dict get $t count]]
+                if {[llength [dict getdef $t voters {}]]} {
+                    lappend a -voters [join [dict get $t voters] ,]
                 }
+                j tally {*}$a
             }
-            if {[dict getdef $poll solution ""] ne ""} { j solution -body [dict get $poll solution] }
         }
     }
 
-    # A vote in words, for an encrypted vote's body (poll-0.md §3.2):
-    # "📊 Voted: A, B" on the question's line, or that the vote was withdrawn.
-    proc VoteBody {poll choices} {
-        set q [dict get $poll question]
-        if {![llength $choices]} { return "\U0001F4CA Withdrew my vote on: $q" }
-        set words [lmap c $choices { lindex [dict get $poll options] $c }]
-        return "\U0001F4CA Voted: [join $words {, }] (on: $q)"
-    }
-
-    # The text a client without polls shows (poll-0.md §3): the question,
-    # the options numbered from 1, with counts once there are results.
+    # The text a client without polls shows (§3.6): "📊 Poll: " and the
+    # title, the description on its own line, then each option's emoji and
+    # label.
     proc FallbackBody {poll} {
-        set head "\U0001F4CA [dict get $poll question]"
-        if {[dict getdef $poll closed 0]} { append head " (closed)" }
-        set lines [list $head]
-        set counts {}
-        set correct {}
-        if {[dict exists $poll results]} {
-            foreach o [dict getdef [dict get $poll results] options {}] {
-                dict set counts [dict get $o id] [dict get $o voters]
-                if {[dict getdef $o correct 0]} { lappend correct [dict get $o id] }
-            }
+        set lines [list "\U0001F4CA Poll: [dict get $poll question]"]
+        if {[dict getdef $poll description ""] ne ""} { lappend lines [dict get $poll description] }
+        foreach o [dict get $poll options] e [OptionEmojis $poll] {
+            lappend lines [string trim "$e $o"]
         }
-        set i 0
-        foreach o [dict get $poll options] {
-            set line "[expr {$i + 1}]. $o"
-            if {[dict exists $counts $i]} { append line ": [dict get $counts $i]" }
-            if {$i in $correct} { append line " ✓" }
-            lappend lines $line
-            incr i
-        }
-        if {[dict getdef $poll multiple 0] && ![dict getdef $poll closed 0]} {
-            lappend lines "(several answers allowed)"
+        join $lines \n
+    }
+
+    # A close's text (§5.1): "📊 Poll closed: " and the title, then each
+    # option's emoji, label and count.
+    proc ClosedBody {closed} {
+        set lines [list "\U0001F4CA Poll closed: [dict get $closed question]"]
+        foreach t [dict get $closed tallies] {
+            lappend lines "[dict get $t emoji] [dict get $t label]: [dict get $t count]"
         }
         join $lines \n
     }

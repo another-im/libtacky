@@ -10,6 +10,10 @@ if 0 {
                       -command [list mycallback]]
         $client mam query -with juliet@capulet.li -start 2020-01-01T00:00:00Z \
                    -fulltext "hello" -max 50 -command [list mycallback]
+        $client mam query -to room@muc.example.com -ids {id1 id2} -max 2 \
+                   -command [list mycallback]
+            (-ids, since 1.2.0: the {urn:xmpp:mam:2}ids field, the archive's
+            messages of those ids alone)
         $client mam cancel $qid
 
     The callback receives a dict:
@@ -148,7 +152,7 @@ snit::type tacky_mam {
     # -start/-end are XEP-0082 timestamps (e.g. 2020-01-01T00:00:00Z)
     method query {args} {
         set defaults [dict create -with "" -to "" -start "" -end "" -fulltext "" \
-                  -after "" -max "" -field-var "" -command ""]
+                  -after "" -max "" -field-var "" -ids {} -command ""]
         set opts [dict merge $defaults $args]
 
         set queryId mam-$idTag-[incr idCounter]
@@ -275,6 +279,7 @@ snit::type tacky_mam {
         set beforeVal [dict get $opts -before]
         set afterVal [dict get $opts -after]
         set maxVal   [dict get $opts -max]
+        set idsVal   [dict get $opts -ids]
 
         # Resolve fulltext field name
         set cacheKey [dict get $opts -to]
@@ -325,6 +330,12 @@ snit::type tacky_mam {
                 if {$ftVal ne "" && $ftVar ne ""} {
                     j field -var $ftVar {
                         j value -body $ftVal
+                    }
+                }
+                # XEP-0313 (1.1) §4.1.1: the archive's messages of these ids.
+                if {[llength $idsVal]} {
+                    j field -var "{urn:xmpp:mam:2}ids" {
+                        foreach id $idsVal { j value -body $id }
                     }
                 }
             }
