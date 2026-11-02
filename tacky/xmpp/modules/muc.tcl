@@ -88,6 +88,7 @@
 #     ;# skipped) before anyone can enter; $cb gets the room JID, $ecb a
 #     ;# reason; a room that already exists is an error, and is left
 #   $client muc FindService -command $cb    ;# our server's MUC service, "" if none
+#   $client muc SpaceOf $room               ;# the XEP-0503 space its disco#info names, "" if none
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
 #   $client muc MentionIds $room $nick
 #     ;# {occupantId realBareJid} of the occupant here under $nick, for a
@@ -208,6 +209,10 @@ snit::type tacky_muc {
     # person (AddPersonField); the command that says who the members are
     # (SetMemberSource); roomJid -> the `after` of a <PeopleChanged> still
     # to go out.
+    # XEP-0503: room -> the space its disco#info names, as read (SpaceOf).
+    variable SpaceOfRoom -array {}
+    # XEP-0452 notifications told already (room|id|body), the latest 256.
+    variable MentionsTold {}
     variable PersonFields {}
     variable MemberSource ""
     variable PeopleDue -array {}
@@ -465,6 +470,8 @@ snit::type tacky_muc {
         if {$info eq ""} return
         set trusted [$self TrustsOccupantId $roomJid]
         dict set Rooms($roomJid) info $info
+        if {![info exists Hidden($roomJid)]} { $self LearnSpace $roomJid $stanza }
+        $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
         if {![info exists Hidden($roomJid)]} { $self CheckAvatar $roomJid [dict get $info form] }
         # The occupants' ids were withheld until the room vouched for them.
@@ -614,6 +621,20 @@ snit::type tacky_muc {
         array set opts {-command "" -onerror "" -withrefused 0}
         array set opts $args
         set roomJid [jid norm $opts(-jid)]
+        # XEP-0463: a room that confirmed our versioned list this join
+        # answers from it, nothing asked.
+        set cached [$self MavMembers $roomJid]
+        if {$cached ne "NONE"} {
+            if {$opts(-command) ne ""} {
+                set cmd $opts(-command)
+                if {$opts(-withrefused)} {
+                    after 0 [list {*}$cmd $cached 0]
+                } else {
+                    after 0 [list {*}$cmd $cached]
+                }
+            }
+            return
+        }
         set tag [incr MembersSerial]
         set MembersPending($tag) [dict create left 3 items {} error "" \
             command $opts(-command) onerror $opts(-onerror) \
@@ -801,7 +822,8 @@ snit::type tacky_muc {
             leaving 0 occupants [dict create] \
             serial [incr JoinSerial] pinging 0 nextPing 0 \
             info [dict create fetched 0 features {} name "" form {}] \
-            infoPending 0 created 0 show "" status "" ext {}]
+            infoPending 0 created 0 show "" status "" ext {} \
+            mav [$self MavStart $opts(-jid)]]
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
             lappend JoinCallbacks($opts(-jid)) \
@@ -831,6 +853,10 @@ snit::type tacky_muc {
                 }
                 if {$historyAttrs ne ""} {
                     j history {*}$historyAttrs
+                }
+                if {[dict get $Rooms($opts(-jid)) mav asked]} {
+                    j #as-is [::tacky::mucaffver::request \
+                        [dict get $Rooms($opts(-jid)) mav until]]
                 }
             }
         }]
@@ -2161,6 +2187,8 @@ snit::type tacky_muc {
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
             $self JoinResult $roomJid [dict create error $errorType]
             set text [dict get [stanza_error $stanza] text]
+            # XEP-0488: a join whose password was an invite link's token.
+            if {[::tacky::muctoken::expired $stanza]} { set text "The invite link has expired" }
             if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
                 set text "Could not join the room"
             }
@@ -2178,6 +2206,7 @@ snit::type tacky_muc {
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {
         set occupant [$self ParseItem $mucX $nick $stanza]
+        $self MavStanza $roomJid $stanza
 
         # Nick may have been rewritten by service (status 210)
         dict set Rooms($roomJid) nick $nick
@@ -2259,6 +2288,7 @@ snit::type tacky_muc {
         set occupant [$self ParseItem $mucX $nick $stanza]
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
+        $self MavStanza $roomJid $stanza
         if {![info exists Hidden($roomJid)]} {
             $client avatar OnVCardPresence [xsearch $stanza -get @from] $stanza
         }
@@ -2268,6 +2298,7 @@ snit::type tacky_muc {
     }
 
     method OnUnavailable {roomJid nick stanza mucX} {
+        $self MavStanza $roomJid $stanza
         set codes [$self ParseStatusCodes $mucX]
         # 110 marks presence about us, but some servers leave it off a
         # removal (MongooseIM's kick carries only 307). A room's nick is
@@ -2400,9 +2431,23 @@ snit::type tacky_muc {
         # word, not the room's.
         set plain [expr {$type_ in {"" normal}}]
         set fromRoom [expr {$plain && [jid valid $from] && [jid resource $from] eq ""}]
+
+        # XEP-0452: a room telling us of a mention while we were out.
+        if {$plain && [xsearch $stanza mentions -ns urn:xmpp:mmn:0] ne ""} {
+            $self OnMentionNotification $stanza
+            return 1
+        }
         set mucX [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]
         if {[llength $mucX] > 0} {
             set mucX [lindex $mucX 0]
+
+            # XEP-0463: the room's versioned affiliations; the join's
+            # answer is the room's own bookkeeping, nothing to show.
+            if {$type_ ne "error" && [jid valid $from] && [jid resource $from] eq ""
+                    && [info exists Rooms([jid norm $from])]
+                    && [xsearch $mucX mav -ns urn:xmpp:muc:affiliations:1] ne ""} {
+                if {[$self MavStanza [jid norm $from] $stanza]} { return 1 }
+            }
 
             set inviteNodes [xsearch $mucX invite]
             if {$fromRoom && [llength $inviteNodes] > 0} {
@@ -3183,7 +3228,8 @@ snit::type tacky_muc {
             affiliation $affiliation \
             show $show \
             status $statusText \
-            occupant_id [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]]
+            occupant_id [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id] \
+            hats [::tacky::hats::parse $stanza]]
     }
 
     # An occupant as it leaves the module: its occupant_id only where the
@@ -3192,7 +3238,20 @@ snit::type tacky_muc {
         if {![$self TrustsOccupantId $roomJid]} {
             dict set occupant occupant_id ""
         }
+        # XEP-0317: hats only from a room that has them; anywhere else a
+        # <hats/> is what the occupant put in their own presence.
+        set hats [dict getdef $occupant hats {}]
+        dict unset occupant hats
+        if {[llength $hats] && [$self HasHats $roomJid]} {
+            dict set occupant hats [::tacky::hats::wire $hats]
+        }
         return $occupant
+    }
+
+    # Whether the room advertises XEP-0317 hats (its disco#info answered).
+    method HasHats {roomJid} {
+        set info [$self InfoOf [jid norm $roomJid]]
+        expr {[dict get $info fetched] && "urn:xmpp:hats:0" in [dict get $info features]}
     }
 
     method ParseStatusCodes {mucX} {
@@ -3396,66 +3455,444 @@ snit::type tacky_muc {
         $self CancelJoinTimer $roomJid
     }
 
-    # -- reserved: XEP-0488 MUC Token Invite (0.9.9-alpha6) -------------
+    # -- XEP-0503 a room's space (since 1.2.0) ------------------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): each answers
-    # "not implemented: muc <method> (XEP-0488; ...)", sends nothing and
-    # advertises nothing. What they will do: create_invite_link asks the
-    # room (XEP-0488 0.1.0, urn:xmpp:muc-token-invite:0) for a token that
-    # admits whoever presents it, ?-expires seconds? (its `delay`) and
-    # ?-reusable 0|1? (no `counter`, or 1), and answers the xmpp: URI
-    # carrying it (xmpp:room?join;password=TOKEN); revoke_invite_link
-    # withdraws a token; invite_links (since 1.1.6) lists the tokens we may
-    # revoke; join_by_link joins the room such a URI names, presenting the
-    # token as the join's password, and answers the room's JID. The wire
-    # shapes are muctoken.tcl's skeleton (since 1.1.6).
-    tackymethod create_invite_link {args} {
-        tacky_not_implemented "muc create_invite_link" XEP-0488
+    # A room's disco#info may name the space it is in (spaces.tcl's parent:
+    # a urn:xmpp:spaces:0 form's `parent`, or muc#roomconfig_pubsub, as the
+    # node's xmpp: URI). Kept in the account's store (module state
+    # muc_space), so the chat list's row carries it (ChatEntry.space, as
+    # SERVICE/NODE) across restarts; a change is told on the bus as
+    # muc:<Space> -jid ROOM.
+    #   $client muc SpaceOf $room   -> the space's JID, "" for none
+
+    method LearnSpace {roomJid stanza} {
+        set p [::tacky::spaces::parent $stanza]
+        set space [expr {$p eq "" ? "" : [::tacky::spaces::wire_jid \
+            [jid norm [dict get $p service]] [dict get $p node]]}]
+        if {$space eq [$self SpaceOf $roomJid]} return
+        set SpaceOfRoom($roomJid) $space
+        catch {
+            set acct [$client account_id]
+            [$client store] commit [list [expr {$space eq ""
+                ? [::tacky::core::storage::op_module_delete $acct muc_space [list $roomJid]]
+                : [::tacky::core::storage::op_module_put_text $acct muc_space [list $roomJid] $space]}]]
+        }
+        $client bus publish muc:<Space> -jid $roomJid
     }
 
-    tackymethod revoke_invite_link {args} {
-        tacky_not_implemented "muc revoke_invite_link" XEP-0488
+    method SpaceOf {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[info exists SpaceOfRoom($roomJid)]} { return $SpaceOfRoom($roomJid) }
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] muc_space [list $roomJid]]}
+        set SpaceOfRoom($roomJid) $v
+        return $v
     }
 
-    tackymethod join_by_link {args} {
-        tacky_not_implemented "muc join_by_link" XEP-0488
-    }
-
-    tackymethod invite_links {args} {
-        tacky_not_implemented "muc invite_links" XEP-0488 1.1.6
-    }
-
-    # -- reserved: XEP-0317 Hats (1.1.6) -----------------------------------
+    # -- XEP-0452 MUC Mention Notifications (since 1.2.0) ------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): each answers
-    # "not implemented: muc <method> (XEP-0317; ...)", sends nothing and
-    # advertises nothing. What they will do, each through the room's
-    # XEP-0050 command urn:xmpp:hats:commands:<name> (hats.tcl's skeleton):
-    # hats lists the hats the room has (`list`), assigned_hats who wears
-    # which (`list-assigned`), create_hat makes or updates one (`create`),
-    # destroy_hat removes one from the room and everyone (`destroy`),
-    # assign_hat and unassign_hat put one on a JID or take it off.
-    tackymethod hats {args} {
-        tacky_not_implemented "muc hats" XEP-0317 1.1.6
+    # A room whose owner turned muc#roomconfig_forwardmentions on (opting in
+    # is registering a nick with it, muc set_registration) forwards a
+    # groupchat message mentioning us to our bare JID while we are not in
+    # it: <mentions xmlns='urn:xmpp:mmn:0'><forwarded/></mentions>
+    # (mucmention.tcl reads it, checking the forwarded message is a
+    # groupchat one of the room's occupants). Told as message <Mentioned>
+    # with the room, the message's id (the room's stanza-id, else its own),
+    # the sender's nick, the text (at most 1024 characters) and the room's
+    # stamp; only from a room we know (joined, bookmarked or followed), not
+    # for a room we are in (its message reaches us anyway; Prosody's module
+    # sends them regardless), a hidden room, or one already told. Nothing is
+    # stored: the message itself comes with the room's history.
+
+    method OnMentionNotification {stanza} {
+        set n [::tacky::mucmention::parse $stanza]
+        if {$n eq ""} {
+            jlog debug "muc: a mention notification that is none dropped"
+            return
+        }
+        set room [jid norm [dict get $n room]]
+        if {[info exists Hidden($room)]} return
+        if {[info exists Rooms($room)] && [dict get $Rooms($room) joined]} return
+        if {[catch {$client message IsKnownRoom $room} known] || !$known} {
+            $self Stranger [xsearch $stanza -get @from] $stanza
+            return
+        }
+        set inner [dict get $n message]
+        set id ""
+        foreach sid [xsearch $inner stanza-id -ns urn:xmpp:sid:0] {
+            set by [xsearch $sid -get @by]
+            if {$by ne "" && [jid valid $by] && [jid norm [jid bare $by]] eq $room} {
+                set id [xsearch $sid -get @id]
+                break
+            }
+        }
+        if {$id eq ""} { set id [xsearch $inner -get @id] }
+        set key $room|$id|[xsearch $inner body -get body]
+        if {$key in $MentionsTold} return
+        lappend MentionsTold $key
+        if {[llength $MentionsTold] > 256} { set MentionsTold [lrange $MentionsTold end-127 end] }
+        set now [clock microseconds]
+        set ts [ParseTimestamp [dict get $n stamp]]
+        if {$ts eq "" || $ts > $now} { set ts $now }
+        set nick [jid resource [xsearch $inner -get @from]]
+        set body [string range [xsearch $inner body -get body] 0 1023]
+        $self emit message <Mentioned> -jid $room -id $id -nick $nick -body $body -timestamp $ts
     }
 
-    tackymethod assigned_hats {args} {
-        tacky_not_implemented "muc assigned_hats" XEP-0317 1.1.6
+    # -- XEP-0463 MUC Affiliations Versioning (since 1.2.0) ---------------
+    #
+    # A room that advertised urn:xmpp:muc:affiliations:1 is remembered (the
+    # account's store, module state muc_mav, key the room: {until U list
+    # {jid affiliation ..}}), and every later join of it carries <mav/> in
+    # its muc <x/>: since the version kept, or a bootstrap when none is.
+    # The room's answer before our presence (a full list, or the changes
+    # since) is laid over the kept list (mucaffver.tcl); its 110
+    # self-presence names the version, which confirms the list when it is
+    # ours; each later change it stamps with since and until moves it on.
+    # Anything that does not follow (a since not ours, a change naming no
+    # JID, a version we did not reach) forgets the list, so the next join
+    # asks for all of it again. While confirmed, `members` answers from it
+    # (owners, admins and members) instead of the three XEP-0045 queries.
+    # Nothing is advertised; a room without the feature sees no <mav/>.
+
+    method MavGet {roomJid} {
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] muc_mav [list $roomJid]]}
+        if {[catch {dict size $v}] || ![dict exists $v until] || ![dict exists $v list]} { return "" }
+        return $v
     }
 
-    tackymethod create_hat {args} {
-        tacky_not_implemented "muc create_hat" XEP-0317 1.1.6
+    method MavPut {roomJid until list} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] muc_mav [list $roomJid] [dict create until $until list $list]]]}
     }
 
-    tackymethod destroy_hat {args} {
-        tacky_not_implemented "muc destroy_hat" XEP-0317 1.1.6
+    method MavForget {roomJid} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] muc_mav [list $roomJid]]]}
     }
 
-    tackymethod assign_hat {args} {
-        tacky_not_implemented "muc assign_hat" XEP-0317 1.1.6
+    # The mav state a join starts from.
+    method MavStart {roomJid} {
+        set kept [$self MavGet $roomJid]
+        if {$kept eq ""} {
+            return [dict create asked 0 until "" list {} confirmed 0]
+        }
+        set until [dict get $kept until]
+        dict create asked 1 until $until \
+            list [expr {$until eq "" ? {} : [dict get $kept list]}] confirmed 0
     }
 
-    tackymethod unassign_hat {args} {
-        tacky_not_implemented "muc unassign_hat" XEP-0317 1.1.6
+    # The room's disco#info said whether it versions its affiliations.
+    method MavFeature {roomJid has} {
+        if {[info exists Hidden($roomJid)]} return
+        set kept [$self MavGet $roomJid]
+        if {$has && $kept eq ""} {
+            $self MavPut $roomJid "" {}
+        } elseif {!$has && $kept ne ""} {
+            $self MavForget $roomJid
+            dict set Rooms($roomJid) mav confirmed 0
+        }
+    }
+
+    # A stanza of the room's (its message or an occupant's presence) read
+    # for <mav/>; 1 when it was the join's answer, nothing else in it.
+    method MavStanza {roomJid stanza} {
+        if {![info exists Rooms($roomJid)]} { return 0 }
+        set st [dict get $Rooms($roomJid) mav]
+        if {![dict get $st asked]} { return 0 }
+        set d [::tacky::mucaffver::parse $stanza]
+        if {$d eq ""} { return 0 }
+        set until [dict get $d until]
+        switch -- [dict get $d kind] {
+            full {
+                dict set st list [::tacky::mucaffver::apply {} $d]
+                dict set st until $until
+                set answer 1
+            }
+            diff {
+                # The same change told twice (an occupant's presence and the
+                # room's message): applied once.
+                if {$until ne "" && $until eq [dict get $st until]} { return 0 }
+                set raw [llength [xsearch [lindex [xsearch $stanza x \
+                    -ns http://jabber.org/protocol/muc#user] 0] item]]
+                if {[dict get $d since] ne [dict get $st until]
+                        || $raw != [llength [dict get $d items]]} {
+                    $self MavLost $roomJid "a change since [dict get $d since]"
+                    return [expr {[dict get $stanza tag] eq "message"
+                        && ![dict get $Rooms($roomJid) joined]}]
+                }
+                dict set st list [::tacky::mucaffver::apply [dict get $st list] $d]
+                dict set st until $until
+                set answer [expr {[dict get $stanza tag] eq "message"
+                    && ![dict get $Rooms($roomJid) joined]}]
+            }
+            version {
+                if {$until ne [dict get $st until]} {
+                    $self MavLost $roomJid "version $until"
+                    return 0
+                }
+                dict set st confirmed 1
+                set answer 0
+            }
+        }
+        dict set Rooms($roomJid) mav $st
+        if {$until ne ""} { $self MavPut $roomJid $until [dict get $st list] }
+        return $answer
+    }
+
+    method MavLost {roomJid why} {
+        jlog debug "$roomJid: affiliations version lost ($why); all of them next join"
+        dict set Rooms($roomJid) mav confirmed 0
+        dict set Rooms($roomJid) mav asked 0
+        $self MavPut $roomJid "" {}
+    }
+
+    # The members `members` answers from the confirmed list, or NONE.
+    method MavMembers {roomJid} {
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]
+                || ![dict get $Rooms($roomJid) mav confirmed]} { return NONE }
+        set out {}
+        dict for {j a} [dict get $Rooms($roomJid) mav list] {
+            if {$a in {owner admin member}} {
+                lappend out [dict create jid [jid norm $j] affiliation $a nick ""]
+            }
+        }
+        return $out
+    }
+
+    # -- XEP-0488 MUC Token Invite (since 1.2.0) ---------------------------
+    #
+    # Join-by-link (muctoken.tcl builds and reads the wire shapes,
+    # urn:xmpp:muc-token-invite:0). create_invite_link asks the room for a
+    # token that admits whoever presents it as a join's password (making
+    # them a member), ?-expires seconds? its `delay`, ?-reusable 0|1? no
+    # `counter` or 1 (single-use by default), and answers the xmpp: URI
+    # carrying it; revoke_invite_link withdraws one (a token or that URI);
+    # invite_links lists those the room lets us revoke; join_by_link joins
+    # the room such a URI names, the token as the join's password, and
+    # answers the room's JID; an expired token is told as such. A room whose
+    # disco#info has answered without the feature is not asked. The URI is
+    # all an invitee's client needs, whether it speaks this XEP or not.
+
+    method create_invite_link {args} {
+        array set opts {-command "" -onerror "" -expires "" -reusable 0}
+        array set opts $args
+        set room [$self TokenRoom $opts(-jid)]
+        set req {}
+        if {$opts(-expires) ne ""} {
+            if {![string is entier -strict $opts(-expires)] || $opts(-expires) <= 0} {
+                error "muc create_invite_link: -expires is a number of seconds"
+            }
+            lappend req -delay $opts(-expires)
+        }
+        if {![string is true -strict $opts(-reusable)]} { lappend req -counter 1 }
+        set iq [::tacky::muctoken::request $room {*}$req]
+        $client iq request -type set -to $room -payload [lindex [dict get $iq children] 0] \
+            -command [mymethod OnTokenMade $room $opts(-command) $opts(-onerror)]
+    }
+
+    method OnTokenMade {room command onerror stanza} {
+        if {[$self TokenRefused $onerror $stanza "The room made no invite link"]} return
+        set t [::tacky::muctoken::parse_token $stanza]
+        if {$t eq ""} {
+            $self Refuse $onerror "The room answered without a token"
+            return
+        }
+        if {$command ne ""} { {*}$command [::tacky::muctoken::uri $room [dict get $t token]] }
+    }
+
+    method revoke_invite_link {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set room [$self TokenRoom $opts(-jid)]
+        set token $opts(-token)
+        set u [::tacky::muctoken::parse_uri $token]
+        if {$u ne ""} { set token [dict get $u token] }
+        if {[string trim $token] eq ""} { error "muc revoke_invite_link: -token is empty" }
+        set iq [::tacky::muctoken::revoke $room $token]
+        $client iq request -type set -to $room -payload [lindex [dict get $iq children] 0] \
+            -command [mymethod OnTokenRevoked $opts(-command) $opts(-onerror)]
+    }
+
+    method OnTokenRevoked {command onerror stanza} {
+        if {[$self TokenRefused $onerror $stanza "The room did not revoke the link"]} return
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    method invite_links {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set room [$self TokenRoom $opts(-jid)]
+        set iq [::tacky::muctoken::list_request $room]
+        $client iq request -type get -to $room -payload [lindex [dict get $iq children] 0] \
+            -command [mymethod OnTokenList $room $opts(-command) $opts(-onerror)]
+    }
+
+    method OnTokenList {room command onerror stanza} {
+        if {[$self TokenRefused $onerror $stanza "The room listed no invite links"]} return
+        set out {}
+        foreach t [::tacky::muctoken::parse_tokens $stanza] {
+            set l [dict create token [dict get $t token] \
+                uri [::tacky::muctoken::uri $room [dict get $t token]]]
+            if {[dict get $t delay] ne ""} { dict set l expires_in [dict get $t delay] }
+            if {[dict get $t counter] ne ""} { dict set l uses_left [dict get $t counter] }
+            if {[dict get $t creator] ne ""} { dict set l creator [dict get $t creator] }
+            lappend out $l
+        }
+        if {$command ne ""} { {*}$command $out }
+    }
+
+    method join_by_link {args} {
+        array set opts {-command "" -onerror "" -nick ""}
+        array set opts $args
+        set u [::tacky::muctoken::parse_uri $opts(-uri)]
+        if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
+        set room [jid norm [dict get $u room]]
+        if {![jid valid $room] || [jid resource $room] ne ""} {
+            error "muc join_by_link: the link names no room"
+        }
+        set nick $opts(-nick)
+        if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
+        if {$nick eq ""} { set nick [jid username [$client cget -jid]] }
+        $self join -jid $room -nick $nick -password [dict get $u token] \
+            -command [list apply {{cmd room r} { if {$cmd ne ""} { {*}$cmd $room } }} $opts(-command) $room] \
+            -onerror $opts(-onerror)
+    }
+
+    # The room a token request goes to: a bare JID, and one whose
+    # disco#info, if in, offers token invites.
+    method TokenRoom {jid} {
+        set room [jid norm $jid]
+        if {![jid valid $room] || [jid resource $room] ne ""} {
+            error "muc: -jid is a room's bare JID"
+        }
+        if {![$self MayHave $room urn:xmpp:muc-token-invite:0]} {
+            error "The room does not hand out invite links (XEP-0488)"
+        }
+        return $room
+    }
+
+    # 1 when $stanza is a refusal (told to $onerror): an error iq, or, as the
+    # specification's examples write it, a result carrying an <error/>.
+    method TokenRefused {onerror stanza fallback} {
+        if {[xsearch $stanza -get @type] ne "error" && [xsearch $stanza error] eq ""} { return 0 }
+        set err [stanza_error $stanza]
+        set text [dict get $err text]
+        if {$text eq ""} {
+            set text [switch -- [dict get $err condition] {
+                forbidden { string cat "The room does not let us manage invite links" }
+                item-not-found { string cat "No such invite link" }
+                feature-not-implemented - service-unavailable {
+                    string cat "The room does not hand out invite links (XEP-0488)" }
+                default { string cat "$fallback ([dict get $err condition])" }
+            }]
+        }
+        $self Refuse $onerror $text
+        return 1
+    }
+
+    # -- XEP-0317 Hats (since 1.2.0) ---------------------------------------
+    #
+    # Each runs one of the room's XEP-0050 commands
+    # urn:xmpp:hats:commands:<name> through the adhoc module (hats.tcl
+    # builds and reads the forms): hats lists the hats the room has
+    # (`list`), assigned_hats who wears which (`list-assigned`), create_hat
+    # makes or updates one (`create`), destroy_hat removes one from the
+    # room and everyone (`destroy`), assign_hat and unassign_hat put one on
+    # a JID or take it off. A command is executed bare first; a room that
+    # answers with a form (ejabberd's two-stage commands) gets it back
+    # filled, with the session id it gave. The four that change something
+    # answer the room's note, "" when it gives none. A refusal (not an
+    # admin or owner, a room without hats) reaches -onerror in words.
+
+    method hats {args} {
+        $self HatsCommand $args list {}
+    }
+
+    method assigned_hats {args} {
+        $self HatsCommand $args list-assigned {}
+    }
+
+    method create_hat {args} {
+        set values [list hats#uri [dict get $args -uri] hats#title [dict get $args -title]]
+        if {[dict exists $args -hue] && [dict get $args -hue] ne ""} {
+            set hue [::tacky::hats::Hue [dict get $args -hue]]
+            if {$hue eq ""} { error "muc create_hat: -hue is a hue angle, 0 to 360" }
+            lappend values hats#hue $hue
+        }
+        $self HatsCommand $args create $values
+    }
+
+    method destroy_hat {args} {
+        $self HatsCommand $args destroy [list hats#uri [dict get $args -uri]]
+    }
+
+    method assign_hat {args} {
+        $self HatsCommand $args assign [list hats#jid [jid norm [jid bare [dict get $args -user]]] \
+            hats#uri [dict get $args -uri]]
+    }
+
+    method unassign_hat {args} {
+        $self HatsCommand $args unassign [list hats#jid [jid norm [jid bare [dict get $args -user]]] \
+            hats#uri [dict get $args -uri]]
+    }
+
+    method HatsCommand {argv name values} {
+        array set opts {-command "" -onerror ""}
+        array set opts $argv
+        set room [jid norm $opts(-jid)]
+        if {![jid valid $room] || [jid resource $room] ne ""} {
+            error "muc: -jid is a room's bare JID"
+        }
+        $client adhoc execute -jid $room -node [::tacky::hats::node $name] -action execute \
+            -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $opts(-onerror)] \
+            -onerror [mymethod Refuse $opts(-onerror)]
+    }
+
+    method OnHatsStage {room name values submitted command onerror stage} {
+        set status [dict get $stage status]
+        # A listing shown while the session is still open is the answer.
+        if {$status eq "executing" && $name in {list list-assigned}
+                && [dict get $stage form] ne ""
+                && [dict get $stage form type] eq "result"} {
+            set status completed
+        }
+        if {$status eq "executing" && !$submitted} {
+            # The room's form for this command: filled and sent back.
+            set action [expr {"complete" in [dict get $stage actions] ? "complete"
+                : [dict get $stage default]}]
+            set ex [list -jid $room -node [::tacky::hats::node $name] \
+                -sessionid [dict get $stage sessionid] -action $action]
+            if {[dict get $stage form] ne ""} {
+                lappend ex -form [::tacky::hats::fill [dict get $stage form] $values]
+            } else {
+                lappend ex -values $values
+            }
+            $client adhoc execute {*}$ex \
+                -command [mymethod OnHatsStage $room $name $values 1 $command $onerror] \
+                -onerror [mymethod Refuse $onerror]
+            return
+        }
+        if {$status ne "completed"} {
+            $self Refuse $onerror "The room did not complete the hats command ($status)"
+            return
+        }
+        foreach n [dict get $stage notes] {
+            if {[dict get $n type] eq "error"} {
+                $self Refuse $onerror [dict get $n text]
+                return
+            }
+        }
+        if {$name in {list list-assigned}} {
+            set out [::tacky::hats::wire [::tacky::hats::parse_form [dict get $stage form]]]
+        } else {
+            set out [join [lmap n [dict get $stage notes] {dict get $n text}] "\n"]
+        }
+        if {$command ne ""} { {*}$command $out }
+    }
+
+    method Refuse {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc: $text" }
     }
 }

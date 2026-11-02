@@ -157,6 +157,7 @@ snit::type tacky_chatlist {
         # A room subscribed to or unsubscribed from (MUC/Sub): bus only,
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
+        $client bus subscribe $self muc:<Space> [mymethod OnRoomState]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
@@ -529,6 +530,11 @@ snit::type tacky_chatlist {
         dict set entry encrypted_possible $encPossible
         dict set entry self [expr {!$isRoomEntry &&
             $chatJid eq [jid norm [jid bare [$client cget -jid]]]}]
+        # XEP-0503: the space the room's disco#info names (muc SpaceOf).
+        if {$isRoomEntry && ![catch {$client muc SpaceOf [regsub {\?join$} $chatJid {}]} sp]
+                && $sp ne ""} {
+            dict set entry space $sp
+        }
         if {$tail ne ""} {
             # XEP-0245: a /me action's last line is "* <name> <rest>", the
             # name the author module gives the sender, as on a notification.

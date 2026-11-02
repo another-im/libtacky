@@ -1,8 +1,8 @@
-# XEP-0452 MUC Mention Notifications (version 0.2.2, 2022-01-11): a
-# skeleton since 1.1.6. Nothing here is called by the client: no inbound
-# notification is read, `message <Mentioned>` is still never emitted, and
-# urn:xmpp:mmn:0 is not advertised. These are the builders and parsers of
-# the spec's wire shapes, for the implementation to come.
+# XEP-0452 MUC Mention Notifications (version 0.2.2, 2022-01-11), since
+# 1.2.0 (a skeleton since 1.1.6): the parser muc.tcl's OnMentionNotification
+# reads a room's notification with, told as `message <Mentioned>`; the
+# builder for a test peer's side and the configuration field. Nothing is
+# advertised (urn:xmpp:mmn:0 is the room's).
 #
 # A room whose owner turned muc#roomconfig_forwardmentions on forwards a
 # groupchat message that mentions an affiliated user (a XEP-0372 reference)
@@ -26,11 +26,6 @@
 #   ::tacky::mucmention::config_field ENABLED
 #                                       -> the {var value} pair of the room
 #                                          configuration's field, for set_config
-#
-# The hook the implementation will fill, empty now: a notification checked
-# and handed over (where the stored row and <Mentioned> will come from).
-#
-#   ::tacky::mucmention::on_notification ACC NOTIFICATION   no-op
 
 namespace eval ::tacky {}
 namespace eval ::tacky::mucmention {
@@ -83,4 +78,3 @@ proc ::tacky::mucmention::config_field {enabled} {
     list $CONFIG_VAR [expr {$enabled ? 1 : 0}]
 }
 
-proc ::tacky::mucmention::on_notification {acc notification} {}

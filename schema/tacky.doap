@@ -589,7 +589,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0317.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.3.1</xmpp:version>
         <xmpp:note>Hats</xmpp:note>
       </xmpp:SupportedXep>
@@ -853,7 +853,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0401.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.6.0</xmpp:version>
         <xmpp:note>Ad-hoc Account Invitation Generation</xmpp:note>
       </xmpp:SupportedXep>
@@ -1069,7 +1069,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0452.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.2.2</xmpp:version>
         <xmpp:note>MUC Mention Notifications</xmpp:note>
       </xmpp:SupportedXep>
@@ -1109,7 +1109,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0463.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>MUC Affiliations Versioning</xmpp:note>
       </xmpp:SupportedXep>
@@ -1197,7 +1197,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0488.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>MUC Token Invite</xmpp:note>
       </xmpp:SupportedXep>
@@ -1261,7 +1261,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0503.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.3.0</xmpp:version>
         <xmpp:note>Server-side Spaces</xmpp:note>
       </xmpp:SupportedXep>

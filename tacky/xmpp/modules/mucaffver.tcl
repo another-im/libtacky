@@ -1,10 +1,9 @@
-# XEP-0463 MUC Affiliations Versioning (version 0.2.0, 2026-04-21): a
-# skeleton since 1.1.6. Nothing here is called by the client: a join carries
-# no <mav/>, no version is kept and the member lists are fetched as before
-# (muc members, the four XEP-0045 affiliation queries). These are the
-# builders and parsers of the spec's wire shapes, for the implementation to
-# come. A room advertises urn:xmpp:muc:affiliations:1 on its own JID; a
-# client advertises nothing, so nothing of ours changes on the wire.
+# XEP-0463 MUC Affiliations Versioning (version 0.2.0, 2026-04-21), since
+# 1.2.0 (a skeleton since 1.1.6): the builders and parsers muc.tcl's
+# versioned joins use (MavStart, MavStanza: the version and list kept per
+# room in the account's store, `members` answered from a confirmed list). A
+# room advertises urn:xmpp:muc:affiliations:1 on its own JID; a client
+# advertises nothing, and only a room that advertised it sees a <mav/>.
 #
 # A join asks for the affiliations since a version (`since`, opaque) or,
 # with no `since`, for all of them (a bootstrap request): a <mav/> inside the
@@ -35,13 +34,6 @@
 #                                            `none` removes a JID, a version
 #                                            statement changes nothing)
 #
-# State and store hooks, empty until the implementation: the version and the
-# list a room was last seen at, per account and room.
-#
-#   ::tacky::mucaffver::version ACC ROOM          -> "" (no version is kept yet)
-#   ::tacky::mucaffver::store ACC ROOM UNTIL LIST    no-op
-#   ::tacky::mucaffver::forget ACC ROOM              no-op
-
 namespace eval ::tacky {}
 namespace eval ::tacky::mucaffver {
     variable NS urn:xmpp:muc:affiliations:1
@@ -104,7 +96,3 @@ proc ::tacky::mucaffver::apply {cache diff} {
     }
     return $cache
 }
-
-proc ::tacky::mucaffver::version {acc room} { return "" }
-proc ::tacky::mucaffver::store {acc room until list} {}
-proc ::tacky::mucaffver::forget {acc room} {}

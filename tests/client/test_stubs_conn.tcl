@@ -21,8 +21,6 @@ set acc user@example.com
 # module method {wire arguments besides acc} reference, the release that
 # reserved it
 set stubs {
-    register invite          {}                                   {XEP-0401 0.9.9-alpha6}
-    register create_account  {username juliet roster 1}           {XEP-0401 1.1.6}
     omemo    set_auto_trust  {enabled 1}                          {XEP-0450 0.9.9-alpha6}
     omemo    auto_trust      {}                                   {XEP-0450 0.9.9-alpha6}
     omemo    trust_uri       {jid bob@example.com}                {XEP-0434 1.1.6}

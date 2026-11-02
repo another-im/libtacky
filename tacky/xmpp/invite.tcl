@@ -1,11 +1,11 @@
 # invite.tcl - XEP-0401 Ad-hoc Account Invitation Generation (version
-# 0.6.0, 2026-03-08, Experimental), as plain procs over node dicts. A
-# skeleton since 1.1.6: the command nodes, the requests that run them
-# (XEP-0050), and the reading of the server's answers. Nothing calls it:
-# `register invite` and `register create_account` answer "not implemented"
-# (register.tcl), no command is executed and nothing is advertised. Reading
-# an invitation someone hands us is XEP-0445's and done
-# (`account parse_uri`).
+# 0.6.0, 2026-03-08, Experimental), as plain procs over node dicts, since
+# 1.2.0 (a skeleton since 1.1.6): the command nodes, the requests that run
+# them (XEP-0050), and the reading of the server's answers. `register
+# invite` and `register create_account` (register.tcl) run the commands
+# through the account's adhoc module and read the invitation with uri_of;
+# nothing is advertised. Reading an invitation someone hands us is
+# XEP-0445's (`account parse_uri`).
 #
 #   ::tacky::invite::available ITEMS -> the commands of ours a disco#items
 #                                       answer on the commands node lists, a
@@ -30,12 +30,13 @@
 #                                       carries status executing and its
 #                                       sessionid with the rest ""; an error
 #                                       for an answer that is neither
-#
-# The hook (empty; documented for the implementation):
-#
-#   ::tacky::invite::Invited ACC RESULT   the server handed out an invitation:
-#                                         the register module answers its
-#                                         caller with RESULT's uri
+#   ::tacky::invite::uri_of FORM     -> the uri of an invitation form (a parsed
+#                                       ::tacky::forms dict, FORM_TYPE
+#                                       urn:xmpp:invite#invitation, or no
+#                                       FORM_TYPE at all, as Prosody's
+#                                       mod_invites_adhoc writes it), "" for
+#                                       anything else or a uri that is not xmpp:
+#   ::tacky::invite::CommandNode COMMAND -> urn:xmpp:invite#COMMAND
 
 namespace eval ::tacky {}
 namespace eval ::tacky::invite {
@@ -132,6 +133,16 @@ proc ::tacky::invite::result {iq} {
     return $out
 }
 
-# -- hook, empty until XEP-0401 is spoken ------------------------------------------
-
-proc ::tacky::invite::Invited {acc result} { return }
+proc ::tacky::invite::uri_of {form} {
+    variable FORM_TYPE
+    if {$form eq ""} { return "" }
+    set values {}
+    foreach field [dict get $form fields] {
+        dict set values [dict get $field var] [lindex [dict get $field value] 0]
+    }
+    set ft [dict getdef $values FORM_TYPE ""]
+    if {$ft ne "" && $ft ne $FORM_TYPE} { return "" }
+    set uri [string trim [dict getdef $values uri ""]]
+    if {![string match -nocase xmpp:* $uri]} { return "" }
+    return $uri
+}

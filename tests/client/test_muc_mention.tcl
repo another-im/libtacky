@@ -1,0 +1,84 @@
+# XEP-0452 MUC Mention Notifications (since 1.2.0, muc.tcl's
+# OnMentionNotification over mucmention.tcl): a room's forwarded mention,
+# told as message <Mentioned> while we are not in the room.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set mmn_env [tacky_env -mock conn -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+set ROOM room@muc.example.com
+
+proc notification {room innerFrom {id m1} {body "hey user"} {sid ""}} {
+    set inner [j message -type groupchat -from $innerFrom -id $id {
+        j body -body $body
+        if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by $::ROOM -id $sid }
+        j reference -ns urn:xmpp:reference:0 -type mention -uri xmpp:user@test.example.com
+    }]
+    ::tacky::mucmention::wrap $room user@test.example.com $inner 2026-11-01T10:00:00Z
+}
+
+proc told {script} {
+    set ::told {}
+    set tag [tacky listen message <Mentioned> [list apply {{a} { lappend ::told $a }}]]
+    uplevel 1 $script
+    tacky unlisten $tag
+    lmap a $::told {
+        list [dict get $a -jid] [dict get $a -id] [dict get $a -nick] [dict get $a -body] [dict get $a -timestamp]
+    }
+}
+
+test mmn-a-known-rooms-notification-is-told \
+    {a room we know but are not in forwards a mention: <Mentioned> with the room, its stanza-id, the nick, the text and the room's stamp} \
+    {*}$mmn_env -body {
+        c muc join -jid $ROOM -nick me
+        told { c.conn feed [notification $ROOM $ROOM/alice m1 "hey user" sid-7] }
+    } -result [list [list room@muc.example.com sid-7 alice {hey user} [expr {[clock scan 2026-11-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]]]
+
+test mmn-an-unknown-rooms-notification-is-dropped \
+    {a notification from a room we do not know is a stranger's message, not told} \
+    {*}$mmn_env -body {
+        told { c.conn feed [notification other@muc.example.com other@muc.example.com/x] }
+    } -result {}
+
+test mmn-not-while-we-are-in-the-room \
+    {in a room we are in the live message is enough: no <Mentioned>} \
+    {*}$mmn_env -body {
+        c muc join -jid $ROOM -nick me
+        c.conn feed [j presence -from $ROOM/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        told { c.conn feed [notification $ROOM $ROOM/alice] }
+    } -result {}
+
+test mmn-a-forwarded-message-not-from-the-room-is-dropped \
+    {a notification whose forwarded message is another room's occupant's is none} \
+    {*}$mmn_env -body {
+        c muc join -jid $ROOM -nick me
+        told { c.conn feed [notification $ROOM evil@muc.example.com/alice] }
+    } -result {}
+
+test mmn-a-repeat-is-told-once \
+    {the same notification twice is one <Mentioned>, its own id standing in without a stanza-id} \
+    {*}$mmn_env -body {
+        c muc join -jid $ROOM -nick me
+        llength [told {
+            c.conn feed [notification $ROOM $ROOM/alice m9]
+            c.conn feed [notification $ROOM $ROOM/alice m9]
+        }]
+    } -result 1
+
+test mmn-a-notification-from-an-occupant-is-no-notification \
+    {from room/nick it is an occupant's word, not the room's: dropped} \
+    {*}$mmn_env -body {
+        c muc join -jid $ROOM -nick me
+        set n [notification $ROOM $ROOM/alice]
+        dict set n attrs from $ROOM/alice
+        told { c.conn feed $n }
+    } -result {}

@@ -142,7 +142,12 @@ modules_enabled = {
   -- the OAuth 2 server and XEP-0494.
   "sasl2"; "sasl2_bind2"; "sasl2_fast"; "tokenauth";
   "http"; "http_oauth2"; "client_management";
+  -- XEP-0401 (integration/test_register_invite.tcl): Prosody's own
+  -- invitation commands, any user inviting a contact.
+  "invites"; "invites_adhoc";
 }
+allow_user_invites = true
+allow_contact_invites = true
 plugin_paths = { "/opt/prosody-modules" }
 c2s_ports = { ${PORT_HOST} }
 -- No server-to-server: the rig is one domain, and the ejabberd rig may run
@@ -193,6 +198,12 @@ VirtualHost "${DOMAIN}"
 Component "conference.${DOMAIN}" "muc"
     restrict_room_creation = false
     muc_room_default_public = true
+    -- XEP-0452 (integration/test_muc_mention.tcl): a room forwards a
+    -- mention to someone who is not in it. The module's own membership
+    -- check reads a store Prosody 13's MUC no longer keeps, so the rig
+    -- notifies the unaffiliated too.
+    modules_enabled = { "muc_mention_notifications" }
+    muc_mmn_notify_unaffiliated_users = true
 
 -- An external component (no module name: mod_component), for
 -- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).

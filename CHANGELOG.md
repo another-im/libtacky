@@ -80,6 +80,19 @@ Matrix (through a gateway that speaks `urn:tacky:matrix-e2e:0`)
 - XEP-0166 for file transfers: a `session-info` with a payload a transfer does not know is refused `unsupported-info` (an empty one, a ping, acked); a responder's `transport-replace` crossing the initiator's own is refused `tie-break`, the initiator's staying in charge. The XEP-0166 row is MOSTLY.
 - Calls and group calls checked against Dino's, Movim's and Conversations' sources (unit tests in Dino's and Movim's wire shapes; tests/interop/calls.md says what was checked and how to run a live call); the gap found: a peer's `content-add` (how Dino and Conversations add video to an audio call) is still rejected.
 
+Rooms
+- XEP-0317 Hats MOSTLY: occupants' hats read from presence
+  (`Occupant.hats`), the room's hat commands.
+- XEP-0401 ad-hoc account invitations MOSTLY: `register invite` runs the
+  server's `urn:xmpp:invite#invite` command and answers its XEP-0445 link.
+- XEP-0452 MUC mention notifications MOSTLY: a room's forwarded mention is
+  told as `message <Mentioned>`.
+- XEP-0463 affiliations versioning WIP: a room that offers it is
+  remembered with its version and list, and later joins ask for the diff.
+- XEP-0488 token invites WIP: `muc create_invite_link`, join by link.
+- XEP-0503 server-side spaces WIP: spaces as pubsub nodes on the account's
+  server, a room's space on its chat-list row (`ChatEntry.space`).
+
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now

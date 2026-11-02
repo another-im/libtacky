@@ -342,7 +342,7 @@
         "room_reason": {"type": "string", "doc": "Rooms only: room_error in English words, \"\" unless room_state is `error`."},
         "room_state": {"type": "string", "doc": "Rooms only: `joined`, `joining`, `idle`, `disconnected` or `error`, and when it is `error`, room_reason and room_error say why. A refusal in a room we are in (a nick change the room turned down) leaves it `joined`."},
         "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`)."},
-        "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (spaces list), absent for a room in none and for a 1:1 chat. Reserved at 0.9.9-alpha6: never set yet."},
+        "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (SERVICE/NODE, as spaces list names it), from the room's disco#info (a urn:xmpp:spaces:0 form's parent, or muc#roomconfig_pubsub) once it has answered, kept across restarts; absent for a room in none and for a 1:1 chat. Since 1.2.0 (reserved at 0.9.9-alpha6)."},
         "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
         "unread": {"type": "int", "required": true},
@@ -710,7 +710,7 @@
       }
     },
     "Hat": {
-      "doc": "A XEP-0317 hat: a named role beyond MUC's own (a meeting's host, a class's teacher) that a room puts on occupants, shown as a badge. Since 1.1.6, reserved: nothing returns it yet.",
+      "doc": "A XEP-0317 hat: a named role beyond MUC's own (a meeting's host, a class's teacher) that a room puts on occupants, shown as a badge. Read from occupants' presence since 1.2.0 (Occupant.hats) and listed by muc hats and assigned_hats.",
       "kind": "object",
       "fields": {
         "hue": {"type": "double", "doc": "Its colour as a XEP-0392 hue angle, 0 to 360; absent when the room gives none."},
@@ -1295,7 +1295,7 @@
       }
     },
     "MucInviteLink": {
-      "doc": "One XEP-0488 token invite to a room (muc invite_links). Since 1.1.6, reserved: nothing returns it yet.",
+      "doc": "One XEP-0488 token invite to a room (muc invite_links), since 1.2.0.",
       "kind": "object",
       "fields": {
         "creator": {"type": "string", "doc": "Who made it, as the room says; absent when it does not."},
@@ -1443,7 +1443,7 @@
       "fields": {
         "affiliation": {"type": "string"},
         "caps": {"type": "OccupantCaps", "required": true},
-        "hats": {"type": "list<Hat>", "doc": "The XEP-0317 hats the occupant wears, as their presence says. Since 1.1.6, reserved: never set yet."},
+        "hats": {"type": "list<Hat>", "doc": "The XEP-0317 hats the occupant wears, as their presence says, only where the room advertises urn:xmpp:hats:0 (anywhere else a <hats/> is the occupant's own word and is dropped); absent when they wear none. Since 1.2.0 (reserved at 1.1.6)."},
         "jid": {"type": "jid"},
         "nick": {"type": "string", "required": true},
         "occupant_id": {"type": "string", "doc": "Their XEP-0421 occupant id, stable across nick changes; \"\" unless the room vouches for occupant ids (MucRoomInfo.occupant_id)."},
@@ -1990,14 +1990,15 @@
       }
     },
     "Space": {
-      "doc": "A XEP-0503 server-side space: a named group of rooms on the account's server. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A XEP-0503 server-side space: a named group of rooms, a pubsub node on the account's server's service; spaces list answers them since 1.2.0.",
       "kind": "object",
       "open": true,
       "fields": {
-        "avatar": {"type": "string", "doc": "The URL of the space's avatar image, empty when it has none."},
-        "jid": {"type": "jid", "required": true, "doc": "The space's JID (its pubsub service and node), what join and leave take."},
+        "avatar": {"type": "string", "doc": "The https URL of the space's avatar image (its XEP-0084 metadata item's url), empty when it has none."},
+        "jid": {"type": "jid", "required": true, "doc": "The space's JID, SERVICE/NODE (the pubsub service's JID with the node as its resource), what join, leave and the rest take."},
         "name": {"type": "string", "required": true, "doc": "The space's name."},
-        "rooms": {"type": "list<jid>", "required": true, "doc": "The bare JIDs of the rooms in it, in the space's order."}
+        "rooms": {"type": "list<jid>", "required": true, "doc": "The bare JIDs of the rooms in it, in the space's order."},
+        "state": {"type": "string", "doc": "Since 1.2.0: how the account belongs to it: subscribed, pending (a private space's owner has not let us in yet), or owner, publisher or member (an affiliation without a subscription)."}
       }
     },
     "Span": {
@@ -7052,15 +7053,17 @@
           }
         },
         "Mentioned": {
-          "doc": "Someone mentioned us in a room (XEP-0513 explicit mention, or a XEP-0452 notification the room sent while we were not joined): the message to jump to.",
+          "doc": "Someone mentioned us in a room we were not in: a XEP-0452 notification the room forwarded (it does so for an affiliated user who opted in by registering a nick, where its owner turned muc#roomconfig_forwardmentions on). The message itself comes with the room's history; this is what to show or jump to.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "doc": "The mentioning message's id."},
-            "jid": {"type": "jid", "doc": "The chat's bare JID."}
+            "body": {"type": "string", "doc": "Since 1.2.0: the message's text, at most 1024 characters."},
+            "id": {"type": "string", "doc": "The mentioning message's id: the room's XEP-0359 stanza-id when it gives one, else the message's own."},
+            "jid": {"type": "jid", "doc": "The room's bare JID."},
+            "nick": {"type": "string", "doc": "Since 1.2.0: the sender's nick in the room."},
+            "timestamp": {"type": "timestamp_us", "doc": "Since 1.2.0: when it was said, the room's stamp (never later than now)."}
           },
-          "notes": "Reserved at 0.9.9-alpha6: nothing emits it yet."
+          "notes": "Emitted since 1.2.0 (reserved at 0.9.9-alpha6), only from a room the account knows (joined, bookmarked or followed) and not while we are in it; a live XEP-0513 mention in a room we are in is the message's mentions_me, not this."
         },
         "New": {
           "doc": "A new message was stored.",
@@ -7916,7 +7919,7 @@
             "user": {"type": "jid", "required": true, "doc": "The bare JID of the person who wears it."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc assign_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:assign command with hats#jid and hats#uri; answers the room's note, \"\" when it gives none. ejabberd 26.09 lets the room's owners and admins."
         },
         "assigned_hats": {
           "kind": "request",
@@ -7927,7 +7930,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "list<Hat>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc assigned_hats (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:list-assigned command; a refusal reaches the error in words."
         },
         "cancel_config": {
           "kind": "request",
@@ -7951,7 +7954,7 @@
             "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc create_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:create command with hats#uri, hats#title and hats#hue; answers the room's note, \"\" when it gives none."
         },
         "create_instant": {
           "kind": "request",
@@ -7974,7 +7977,7 @@
             "reusable": {"type": "bool", "required": false, "doc": "Whether the token admits more than one person (0 or 1); single-use when left out."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc create_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Sends <request xmlns='urn:xmpp:muc-token-invite:0'/> (counter 1 unless reusable, delay from expires); refused without a round trip by a room whose disco#info answered without the feature, and a refusal (forbidden: the room keeps links to its admins, or muc#roomconfig_allowinvites is off) reaches the error in words. Neither Prosody 13 nor ejabberd 26.09 hands tokens out yet."
         },
         "decline": {
           "kind": "notify",
@@ -8009,7 +8012,7 @@
             "uri": {"type": "string", "required": true, "doc": "The hat's URI, what names it in the room."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc destroy_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:destroy command with hats#uri; answers the room's note, \"\" when it gives none."
         },
         "destroy_room": {
           "kind": "request",
@@ -8108,7 +8111,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "list<Hat>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc hats (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:list command (XEP-0050, executed and, where the room answers with a form, submitted); a refusal (the room has no hats, or keeps the list to its admins) reaches the error in words."
         },
         "invite": {
           "kind": "notify",
@@ -8130,7 +8133,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "list<MucInviteLink>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc invite_links (XEP-0488; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Sends <tokens/> and reads the room's listing."
         },
         "is_joined": {
           "kind": "request",
@@ -8161,11 +8164,11 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "nick": {"type": "string", "required": false, "doc": "The nick to join with; the account's default nick when left out."},
+            "nick": {"type": "string", "required": false, "doc": "The nick to join with; the account's default nick (bookmarks default_nick, else the account's user name) when left out."},
             "uri": {"type": "string", "required": true, "doc": "The xmpp: invite URI."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc join_by_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's <expired-token/> fails it with \"The invite link has expired\"."
         },
         "kick": {
           "kind": "request",
@@ -8328,10 +8331,10 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
-            "token": {"type": "string", "required": true, "doc": "The token, as in the URI create_invite_link answered."}
+            "token": {"type": "string", "required": true, "doc": "The token, or the URI create_invite_link answered (its password is read out)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc revoke_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Sends <revoke/> with the token; an unknown one answers \"No such invite link\"."
         },
         "role": {
           "kind": "request",
@@ -8452,7 +8455,7 @@
             "user": {"type": "jid", "required": true, "doc": "The bare JID of the person who wears it."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc unassign_hat (XEP-0317; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Runs the room's urn:xmpp:hats:commands:unassign command with hats#jid and hats#uri; answers the room's note, \"\" when it gives none."
         }
       },
       "events": {
@@ -10024,7 +10027,7 @@
             "username": {"type": "string", "required": false, "doc": "The user name of the account set aside; the server picks one when left out, or lets the invitee choose."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: register create_account (XEP-0401; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Since 1.2.0. Runs urn:xmpp:invite#create-account, sending its form back filled (username, roster-subscription) under the server's session, and reads the invitation's uri. ejabberd 26.09 lets the users its access_create_account rule names; Prosody 13 keeps it to its admins."
         },
         "form": {
           "kind": "request",
@@ -10043,7 +10046,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: register invite (XEP-0401; reserved in the API at 0.9.9-alpha6)\" and sends nothing. A skeleton since 1.1.6 (tacky/xmpp/invite.tcl): the command, its request and the reading of the answer exist, unused."
+          "notes": "Since 1.2.0. Runs urn:xmpp:invite#invite at the account's server through the account's XEP-0050 commands and reads the invitation form's uri (FORM_TYPE urn:xmpp:invite#invitation, or none, as Prosody writes it); a refusal reaches the error in words. ejabberd 26.09 (mod_invites) and Prosody 13 (mod_invites_adhoc, allow_user_invites) hand them out."
         },
         "media": {
           "kind": "request",
@@ -10722,7 +10725,7 @@
       }
     },
     "spaces": {
-      "doc": "XEP-0503 Server-side Spaces: named groups of rooms kept on the account's server, as communities; a room in one names it in its chat-list row (ChatEntry.space). Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: spaces <method> (XEP-0503; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature is advertised.",
+      "doc": "XEP-0503 Server-side Spaces, since 1.2.0 (reserved at 0.9.9-alpha6): named groups of rooms kept as pubsub nodes (pubsub#type urn:xmpp:spaces:0) on the account's server's pubsub service (pubsub.<domain>), as communities. A space's JID is SERVICE/NODE, the service's JID with the node as its resource; the methods take the node's xmpp: URI (xmpp:service?;node=NODE) too. A refusal is the service's, in words; nothing is advertised.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/spaces.tcl"],
       "methods": {
@@ -10737,7 +10740,7 @@
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: spaces add_room (XEP-0503; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Publishes the room as a XEP-0402 <conference/> item whose id is the room's JID; answers \"\". The service lets its publishers (the owner) only."
         },
         "create": {
           "kind": "request",
@@ -10749,7 +10752,7 @@
             "private": {"type": "bool", "required": false, "doc": "Since 1.1.6: a private space (pubsub access model authorize: its owner lets each member in) rather than a public one anyone may join (open), the default."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces create (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Creates node space-<random> with pubsub#type urn:xmpp:spaces:0, persistent items, retract notifications, publish model publishers, access model open (authorize when private) and pubsub#title the name, then subscribes the account to it."
         },
         "delete": {
           "kind": "request",
@@ -10760,7 +10763,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The space's JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: spaces delete (XEP-0503; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. The owner's <delete/> of the node; answers \"\"."
         },
         "join": {
           "kind": "request",
@@ -10771,7 +10774,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The space's JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces join (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Subscribes the account's bare JID to the space's node and answers the subscription's state: subscribed, or pending in a private space until its owner lets us in."
         },
         "leave": {
           "kind": "request",
@@ -10782,7 +10785,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The space's JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces leave (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Unsubscribes the account's bare JID; answers \"\"."
         },
         "list": {
           "kind": "request",
@@ -10792,7 +10795,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<Space>",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: spaces list (XEP-0503; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Asks the service for the account's subscriptions and affiliations (XEP-0060), then each node's disco#info (a node whose pubsub#type is not urn:xmpp:spaces:0 is left out) and items; at most 200."
         },
         "remove_room": {
           "kind": "request",
@@ -10804,18 +10807,17 @@
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: spaces remove_room (XEP-0503; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Retracts the room's item, notifying the subscribers; answers \"\"."
         }
       },
       "events": {
         "Changed": {
           "doc": "The account's spaces, or the rooms in one, changed; spaces list has the new state.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Since 1.2.0: emitted after each change the account makes through the methods (create, join, leave, delete, add_room, remove_room); the space node's own notifications are not read yet."
         }
       }
     },

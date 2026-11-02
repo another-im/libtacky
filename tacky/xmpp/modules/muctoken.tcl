@@ -1,9 +1,8 @@
-# XEP-0488 MUC Token Invite (version 0.1.0, 2024-03-11): a skeleton since
-# 1.1.6. Nothing here is called by the client: the wire methods (muc
-# create_invite_link, revoke_invite_link, invite_links, join_by_link) answer
-# "not implemented" (muc.tcl, reserved.tcl), nothing is sent and
-# urn:xmpp:muc-token-invite:0 is not advertised. These are the builders and
-# parsers of the spec's wire shapes, for the implementation to come.
+# XEP-0488 MUC Token Invite (version 0.1.0, 2024-03-11), since 1.2.0 (a
+# skeleton since 1.1.6): the builders and parsers muc.tcl's
+# create_invite_link, revoke_invite_link, invite_links and join_by_link
+# send and read. urn:xmpp:muc-token-invite:0 is the room's feature; a
+# client advertises nothing.
 #
 # A room hands out an opaque token that admits whoever presents it as the
 # password of a join (XEP-0045 §7.2.6), making them a member; `delay`
@@ -27,8 +26,8 @@
 #   ::tacky::muctoken::parse_uri URI    -> {room R token T}, "" when URI is not
 #                                          a join URI with a password
 #
-# State and store hooks, empty until the implementation: what a token the
-# account made is kept as, and what a join by link remembers.
+# Store hooks, still empty: nothing of a token is kept here, the room's
+# listing (invite_links) is asked each time.
 #
 #   ::tacky::muctoken::remember ACC ROOM TOKEN   no-op
 #   ::tacky::muctoken::forget ACC ROOM TOKEN     no-op

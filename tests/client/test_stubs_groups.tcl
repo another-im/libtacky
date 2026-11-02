@@ -14,20 +14,12 @@ set acc user@example.com
 
 # module method {wire arguments besides acc} reference
 set stubs {
-    muc      create_invite_link  {jid room@muc.example.com expires 3600 reusable 1} XEP-0488
-    muc      revoke_invite_link  {jid room@muc.example.com token t0k}        XEP-0488
-    muc      join_by_link        {uri xmpp:room@muc.example.com?join;token=t0k nick me} XEP-0488
-    register invite              {}                                          XEP-0401
     omemo    set_auto_trust      {enabled 1}                                 XEP-0450
     omemo    auto_trust          {}                                          XEP-0450
     stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501
     stories  delete              {id s1}                                     XEP-0501
     stories  list                {jid bob@example.com}                       XEP-0501
     stories  mark_viewed         {jid bob@example.com id s1}                 XEP-0501
-    spaces   list                {}                                          XEP-0503
-    spaces   create              {name Friends}                              XEP-0503
-    spaces   join                {jid space@example.com}                     XEP-0503
-    spaces   leave               {jid space@example.com}                     XEP-0503
     calls    set_screen_share    {sid tk-1 enabled 1}                        XEP-0507
 }
 
@@ -89,12 +81,12 @@ foreach {module method wargs ref} $stubs {
         } -result [list [list <Error> -token 41 -result [reserved_error $module $method $ref]] 1]
 }
 
-test stubs-a-stub-called-with-command-alone-reports-a-method-error \
-    {without -onerror the reserved error is the <MethodError> every failing request raises, naming the module and method} \
+test stubs-a-failing-call-with-command-alone-reports-a-method-error \
+    {without -onerror a refusal is the <MethodError> every failing request raises, naming the module and method (spaces, reserved here until 1.2.0, refusing a JID that names no space)} \
     {*}$stubs_env -body {
-        set ev [wait_call_methoderror tacky spaces list -acc $acc]
+        set ev [wait_call_methoderror tacky spaces join -acc $acc -jid space@example.com]
         list [dict get $ev -module] [dict get $ev -method] [dict get $ev -message]
-    } -result [list spaces list [reserved_error spaces list XEP-0503]]
+    } -result {spaces join {spaces: a space's JID is its service and node, SERVICE/NODE}}
 
 test stubs-no-reserved-feature-is-advertised \
     {our caps carry none of the reserved features' namespaces, so no peer is told we do what we do not} \
