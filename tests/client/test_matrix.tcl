@@ -1101,3 +1101,52 @@ test matrix-sas-verifies-the-key-it-proved-not-the-one-there-by-done \
         list [lindex $mac 0] [dict get $::mxg::B stage] [dict get [::mxg::last matrix <Sas>] -stage] \
             [::mxg::trustOf c $::mxg::BOB BOBPHONEAA]
     } -result {m.key.verification.mac done done blocked}
+
+test matrix-an-olm-message-that-does-not-open-costs-no-session \
+    {W2-7: a forged Olm message under bob's phone's key (anyone can write one) does not drop the sessions we hold with it: the room key bob sends next on his session opens, and his message reads; one m.dummy announces a new session} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "first"
+        ::mxg::pump
+        set odev [::mxg::devOf c]
+        lassign [dict get [::mxg::peer::ours] $odev] curve ed
+        set me [::mxg::peer::id BOBPHONEAA]
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB [::mxg::M olm_event [dict get $me curve25519] $curve 1 \
+            [binary encode base64 [::tacky::crypto::random 120]]]
+        ::mxg::peer::rotate BOBPHONEAA $room
+        ::mxg::peer::say BOBPHONEAA $room "second"
+        ::mxg::pump
+        set dummies [llength [lmap x $::mxg::Events {
+            if {[lindex $x 0] ne "todevice" || [lindex $x 2] ne "BOBPHONEAA"} continue
+            set x
+        }]]
+        list [::mxg::bodies c $::mxg::BOBJID] [expr {$dummies >= 1}]
+    } -result {{first second} 1}
+
+test matrix-a-replayed-pre-key-message-does-not-remake-its-session \
+    {W2-12: bob's first pre-key message under our fallback key (no one-time key left), delivered again by the gateway after his second, is dropped: the session it made stays as the second left it} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set odev [::mxg::devOf c]
+        dict set ::mxg::Otks "$::mxg::ME $odev" {}
+        lassign [dict get [::mxg::peer::ours] $odev] curve ed
+        lassign [::mxg::claimOne $::mxg::ME $odev] kid ko fb
+        set h [::tacky::olm session outbound $::mxg::peer::Acc(BOBPHONEAA) $curve [::mxg::M jval $ko key]]
+        set me [::mxg::peer::id BOBPHONEAA]
+        set plain [::mxg::M olm_wrap $::mxg::BOB [dict get $me ed25519] $::mxg::ME $ed m.dummy [::mxg::M jobj]]
+        set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+        set enc2 [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+        ::tacky::olm session free $h
+        set content [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB $content
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB \
+            [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc2 type] [dict get $enc2 body]]
+        ::mxg::pump
+        set k [lindex [c matrix Keys olm/[dict get $me curve25519]/*] 0]
+        set before [dict get [c matrix Get $k] pickle]
+        ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB $content
+        ::mxg::pump
+        list $fb [dict get $enc type] [llength [c matrix Keys olm/[dict get $me curve25519]/*]] \
+            [expr {[dict get [c matrix Get $k] pickle] eq $before}]
+    } -result {1 0 1 1}

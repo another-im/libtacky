@@ -126,6 +126,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # Megolm rotation defaults (the m.room.encryption defaults).
     variable ROTATION_MS 604800000
     variable ROTATION_MSGS 100
+    # A new Olm session for a device whose message did not decrypt at most
+    # this often.
+    variable UNWEDGE_MS 3600000
     # How many (index -> event) a session remembers against replays.
     variable SEEN_MAX 4096
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
@@ -1330,8 +1333,16 @@ snit::type tacky_matrix {
         if {$plain eq "" && [dict get $b type] == 0} {
             if {![catch {::tacky::olm session inbound $Acc $sk [dict get $b body]} r]} {
                 set h [dict get $r session]
-                set plain [dict get $r plaintext]
                 set sid [::tacky::olm session id $h]
+                if {[$self Has olm/$sk/$sid]} {
+                    # A pre-key message taken before, again (under the
+                    # fallback key, which stays): a replay, and the session
+                    # it would make is the one we hold, from its start.
+                    ::tacky::olm session free $h
+                    jlog inform "matrix: a pre-key message from $sender $dev replayed; dropped"
+                    return
+                }
+                set plain [dict get $r plaintext]
                 # The one-time key consumed: the account and the session in
                 # one transaction (the OMEMO rule).
                 lappend ops [$self AccountOp] [$self SessionOp olm/$sk/$sid $h $sender $dev]
@@ -1339,11 +1350,12 @@ snit::type tacky_matrix {
             }
         }
         if {$plain eq ""} {
-            # Nothing opens it: a new session announced with m.dummy.
-            jlog inform "matrix: an Olm message from $sender $dev does not decrypt; a new session"
-            foreach k $keys { lappend ops [$self DelOp $k] }
-            $store commit $ops
-            $self SendOlm [list $sender $dev] m.dummy [::tacky::xmpp::matrix::jobj] ""
+            # Nothing opens it: a new session announced with m.dummy (the
+            # spec's unwedging), at most once an hour a device; the sessions
+            # we hold stay, as one message anyone can forge must not cost
+            # the ones the peer still sends on.
+            jlog inform "matrix: an Olm message from $sender $dev does not decrypt"
+            $self Unwedge $sender $dev $sk
             return
         }
         $store commit $ops
@@ -1361,6 +1373,19 @@ snit::type tacky_matrix {
             default { jlog debug "matrix: an Olm $etype from $sender ignored" }
         }
     }
+
+    # A new Olm session with (MXID, DEV) of curve key CURVE, from a claimed
+    # key, announced with m.dummy; once an hour a device at most.
+    method Unwedge {mxid dev curve} {
+        set now [clock milliseconds]
+        if {$now - [dict getdef $Unwedged $curve 0] < $::tacky::xmpp::client::matrix::UNWEDGE_MS} return
+        dict set Unwedged $curve $now
+        set devs [list $mxid $dev]
+        $self Claim $devs [mymethod OnEnsureClaimed $devs \
+            [mymethod OnSendOlmReady $devs m.dummy [::tacky::xmpp::matrix::jobj] ""]]
+    }
+    # curve key -> when Unwedge last made a session with it
+    variable Unwedged {}
 
     method ByUse {a b} {
         expr {[dict getdef [$self Get $b] last_used 0] - [dict getdef [$self Get $a] last_used 0]}
