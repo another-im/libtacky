@@ -317,8 +317,8 @@
         "matrix": {"type": "MatrixChatEntry", "doc": "Since 1.2.0. On a Matrix chat (a 1:1 or a room on a gateway with urn:tacky:matrix-e2e:0): whether it is encrypted and its trust in a word; absent on any other row."},
         "mtproto_capable": {"type": "bool", "doc": "Since 1.1.3. A 1:1 contact who is a gateway's user and whose caps or gateway carry urn:tacky:mtproto-e2e:0: a front end offers \"Start secret chat\" (`mtproto start`)."},
         "mtproto_device": {"type": "string", "doc": "Since 1.2.0. A kind `mtproto` row of a direct chat: the resource of the peer's device the chat lives on; empty for a gateway's chat."},
-        "mtproto_direct": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: a direct chat between two XMPP devices (urn:tacky:mtproto-direct:0, experimental), not one relayed by a gateway."},
-        "mtproto_direct_capable": {"type": "bool", "doc": "Since 1.2.0. A 1:1 contact who is no gateway's user, in the roster with a subscription, with a device online whose caps carry urn:tacky:mtproto-direct:0: a front end offers \"Start MTProto secret chat (experimental)\" (`mtproto start`, `mtproto devices` when there are several)."},
+        "mtproto_direct": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: a direct chat between two XMPP devices (urn:tacky:mtproto-direct:0, experimental: a \"Telegram-style secret chat\"), not one relayed by a gateway."},
+        "mtproto_direct_capable": {"type": "bool", "doc": "Since 1.2.0. A 1:1 contact who is no gateway's user, in the roster with a subscription, with a device online whose caps carry urn:tacky:mtproto-direct:0: a front end offers \"Start Telegram-style secret chat (experimental)\" (`mtproto start`, `mtproto devices` when there are several)."},
         "mtproto_owner": {"type": "string", "doc": "Since 1.1.3. A kind `mtproto` row: the resource of the device that owns the chat (this one)."},
         "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
         "mtproto_ttl": {"type": "int", "doc": "Since 1.1.3. A kind `mtproto` row: the self-destruct timer in seconds, 0 for none."},
@@ -1946,6 +1946,38 @@
       "fields": {
         "features": {"type": "list<string>"},
         "identities": {"type": "list<dict>"}
+      }
+    },
+    "SignalDevice": {
+      "doc": "One Signal device of a peer (signal devices). Reserved at 1.2.0; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "device_id": {"type": "int", "required": true, "doc": "Its Signal device id (1 the primary)."},
+        "registration_id": {"type": "int", "doc": "Its registration id, 0 while unknown."},
+        "session": {"type": "bool", "required": true, "doc": "True when this device has a session with it."}
+      }
+    },
+    "SignalSafetyNumber": {
+      "doc": "A peer's safety number (signal fingerprint). Reserved at 1.2.0; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "identity": {"type": "string", "required": true, "doc": "The peer's identity key, 33 bytes in hex (05 first)."},
+        "safety_number": {"type": "string", "required": true, "doc": "60 digits, shown as twelve groups of five; the same on both ends."},
+        "verified": {"type": "bool", "required": true, "doc": "The user compared it (signal verify)."}
+      }
+    },
+    "SignalStatus": {
+      "doc": "A Signal link's state (signal status). Reserved at 1.2.0; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "aci": {"type": "string", "doc": "The account's Signal service id (ACI, a UUID), '' when not linked."},
+        "device_id": {"type": "int", "doc": "This device's Signal device id (2 and up for a linked device), 0 when not linked."},
+        "gateway": {"type": "jid", "doc": "The gateway's JID, '' when none."},
+        "linked": {"type": "bool", "required": true, "doc": "True once the phone provisioned this device and the gateway registered it."},
+        "state": {"type": "string", "required": true, "doc": "`unlinked`, `linking`, `linked` or `lost`, as signal <State> says."}
       }
     },
     "Socks5Proxy": {
@@ -6886,7 +6918,7 @@
         "set_caption": {
           "kind": "request",
           "doc": "Since 1.1.5. Set, change or remove the caption of one of our own media rows (a file or an album): with no caption attached it sends a new caption message attached to the row (XEP-0367), with one it corrects that message (XEP-0308), and an empty caption retracts it (XEP-0424; kept as history under preserve_history). The row comes again as `message <Edited>`. Answers the caption row's stamp, \"\" once removed.",
-          "since": "1.1.5",
+          "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "caption": {"type": "string", "required": true, "doc": "The new words; empty removes the caption."},
@@ -7608,7 +7640,7 @@
       }
     },
     "mtproto": {
-      "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over urn:tacky:mtproto-e2e:0 (docs/protocol/mtproto-e2e-0.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>@<gateway>/e2e-<chat id>, a resource of the contact, `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. Since 1.2.0, experimental, the same chats run directly between two XMPP devices with no gateway (urn:tacky:mtproto-direct:0, docs/protocol/mtproto-direct-0.md: a \"Telegram-style secret chat\"): `start` on an ordinary contact, the chat jid <contact>/mtproto-<n> (local, never on the wire), ChatEntry `mtproto_direct`; every stanza an iq between the two devices' full JIDs (nothing archived, carbon-copied, stored offline or pushed), the DH group fixed (Telegram's prime, g 3), messages waiting on the sender while the peer's device is offline; no files yet ({MTPROTO REFUSED file}). `verify` records the user's comparison of the key, in both modes. The browser build has no module.",
+      "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over urn:tacky:mtproto-e2e:0 (docs/protocol/mtproto-e2e-0.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>@<gateway>/e2e-<chat id>, a resource of the contact, `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. Since 1.2.0, experimental, the same chats run directly between two XMPP devices with no gateway (urn:tacky:mtproto-direct:0, docs/protocol/mtproto-direct-0.md: a \"Telegram-style secret chat\"): `start` on an ordinary contact, the chat jid <contact>/mtproto-<n> (local, never on the wire), ChatEntry `mtproto_direct`; every stanza an iq between the two devices' full JIDs (nothing archived, carbon-copied, stored offline or pushed), the DH group fixed (Telegram's prime, g 3), messages waiting on the sender while the peer's device is offline; files, stickers and GIFs as the ciphertext on the sender's own upload service, its url beside the seal, fetched by the peer when opened. `verify` records the user's comparison of the key, in both modes. The browser build has no module.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mtproto.tcl"],
       "methods": {
@@ -10571,6 +10603,100 @@
         }
       }
     },
+    "signal": {
+      "doc": "Signal chats through a gateway, end to end on the device (urn:tacky:signal-e2e:0, docs/protocol/signal-e2e-0.md): the gateway is a key-less courier that holds a linked device's Signal service credentials and relays envelopes; the device holds the account's identity keys, its pre-keys and every session and runs the Signal Protocol itself (X3DH and the Double Ratchet, message version 3, over tacky::omemo's ratchet; the protocol layer is tacky::xmpp::signal). A skeleton since 1.2.0, not implemented: every method answers \"not implemented: signal <method> (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\", nothing is sent and urn:tacky:signal-e2e:0 is not advertised.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/signal.tcl"],
+      "methods": {
+        "devices": {
+          "kind": "request",
+          "doc": "The Signal devices of a peer this device knows, each with whether a session exists.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Signal user's JID at the gateway, <service id>@G."}
+          },
+          "reply": "list<SignalDevice>",
+          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal devices (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\" and sends nothing."
+        },
+        "fingerprint": {
+          "kind": "request",
+          "doc": "The safety number of a peer: the 60 digits both sides compare (libsignal's displayable fingerprint over both identity keys and service ids), and the peer's identity key.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Signal user's JID at the gateway, <service id>@G."}
+          },
+          "reply": "SignalSafetyNumber",
+          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal fingerprint (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\" and sends nothing."
+        },
+        "link": {
+          "kind": "request",
+          "doc": "Link this device to the user's Signal account as a new linked device through the gateway G: answers the sgnl://linkdevice URI (the provisioning address and our ephemeral key) for the user's phone to scan as a QR code; signal <State> follows as the phone provisions us.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "gateway": {"type": "jid", "required": true, "doc": "The Signal gateway's JID (disco#info identity gateway/signal with urn:tacky:signal-e2e:0)."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal link (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\" and sends nothing."
+        },
+        "status": {
+          "kind": "request",
+          "doc": "Where the account's Signal link stands: linked or not, through which gateway, as which Signal account and device.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "SignalStatus",
+          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal status (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\" and sends nothing."
+        },
+        "unlink": {
+          "kind": "request",
+          "doc": "Unlink this device: the gateway removes the linked device from the Signal account; the keys and sessions here are wiped, the rows kept.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal unlink (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\" and sends nothing."
+        },
+        "verify": {
+          "kind": "request",
+          "doc": "Record the user's comparison of a peer's safety number (verified, or not any more).",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The Signal user's JID at the gateway, <service id>@G."},
+            "verified": {"type": "bool", "required": true, "doc": "1 when the numbers matched, 0 to clear it."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 1.2.0 and not implemented: every call answers the error \"not implemented: signal verify (urn:tacky:signal-e2e:0; reserved in the API at 1.2.0)\" and sends nothing."
+        }
+      },
+      "events": {
+        "IdentityChanged": {
+          "doc": "A peer's identity key changed (a reinstall, or someone else): sends to them wait until the user has seen the new safety number (signal verify).",
+          "since": "1.2.0",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The peer, <service id>@G."}
+          },
+          "notes": "Reserved in the API at 1.2.0 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "State": {
+          "doc": "The account's Signal link changed: `unlinked`, `linking` (the URI shown, the phone not yet answered), `linked`, or `lost` (the gateway or Signal's service removed the device).",
+          "since": "1.2.0",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "state": {"type": "string", "required": true, "doc": "`unlinked`, `linking`, `linked` or `lost`."}
+          },
+          "notes": "Reserved in the API at 1.2.0 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
     "sm": {
       "doc": "XEP-0198 stream management acknowledgements, for the modules.",
       "scope": "account",
@@ -10586,7 +10712,7 @@
         },
         "Refused": {
           "doc": "A stanza queued while no stream was ready that the next stream refused when it flushed, dropped unsent and never to be acknowledged (for the modules): message fails its row with fail_reason `too-large` when it is over that server's XEP-0478 limit.",
-          "since": "1.1.5",
+          "since": "1.2.0",
           "args": {
             "error": {"type": "string", "doc": "The refusal, as `send` would have answered it."},
             "stanzas": {"type": "string"},

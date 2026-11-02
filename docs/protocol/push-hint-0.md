@@ -19,7 +19,8 @@ elements are inside the envelope, so the sender adds this marker beside it.
 
 ## 2. Version history
 
-- v1.2.0: first version; `kind='otr'` on every OTR secret chat stanza.
+- v1.1.5: first version.
+- v1.2.0: `kind='otr'` on every OTR secret chat stanza.
 
 ## 3. Wire format
 

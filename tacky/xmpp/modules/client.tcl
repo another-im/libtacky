@@ -10,7 +10,7 @@ snit::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix payment microblog schedule mix
+        stickers stories spaces otr mtproto matrix signal payment microblog schedule mix
         linkmeta meetings
     }
     variable _modules $mods

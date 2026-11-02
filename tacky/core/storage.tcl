@@ -892,6 +892,7 @@ set ::tacky::core::storage::MTPROTO_SQL {
         mime            TEXT    NOT NULL DEFAULT '',
         name            TEXT    NOT NULL DEFAULT '',
         url             TEXT    NOT NULL DEFAULT '',
+        source          TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, tg_id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS mtproto_file_chat ON mtproto_file (account_id, chat_jid);
@@ -1169,10 +1170,21 @@ proc ::tacky::core::storage::Migrate {db path} {
                 $db eval {ALTER TABLE mtproto_file RENAME TO mtproto_file_old;
                           DROP INDEX IF EXISTS mtproto_file_chat}
                 $db eval $MTPROTO_SQL
-                $db eval {INSERT OR REPLACE INTO mtproto_file SELECT * FROM mtproto_file_old;
+                $db eval {INSERT OR REPLACE INTO mtproto_file
+                          (account_id, tg_id, chat_jid, random_id, access_hash, dc_id, size,
+                           key_fingerprint, kind, key, iv, plain_size, mime, name, url)
+                          SELECT account_id, tg_id, chat_jid, random_id, access_hash, dc_id, size,
+                           key_fingerprint, kind, key, iv, plain_size, mime, name, url
+                          FROM mtproto_file_old;
                           DROP TABLE mtproto_file_old}
             }
             $db eval $MTPROTO_SQL
+            # A direct chat's ciphertext url (urn:tacky:mtproto-direct:0
+            # files, 1.2.0).
+            if {![$db exists {SELECT 1 FROM pragma_table_info('mtproto_file')
+                              WHERE name = 'source'}]} {
+                $db eval {ALTER TABLE mtproto_file ADD COLUMN source TEXT NOT NULL DEFAULT ''}
+            }
             $db eval $ARCHIVE_SQL
             $db eval $READER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
@@ -1541,10 +1553,10 @@ snit::type tacky_store {
             put_mtproto_file {
                 $db eval {INSERT OR REPLACE INTO mtproto_file
                           (account_id, tg_id, chat_jid, random_id, access_hash, dc_id, size,
-                           key_fingerprint, kind, key, iv, plain_size, mime, name, url)
+                           key_fingerprint, kind, key, iv, plain_size, mime, name, url, source)
                           VALUES ($account, $tg_id, $chat_jid, $random_id, $access_hash, $dc_id,
                                   $size, $key_fingerprint, $kind, @key, @iv, $plain_size, $mime,
-                                  $name, $url)}
+                                  $name, $url, $source)}
             }
             remove_account {
                 # The cascade takes every row of the account with it.
@@ -1965,9 +1977,10 @@ proc ::tacky::core::storage::op_mtproto_files_delete {account chat} {
 proc ::tacky::core::storage::op_mtproto_file_put {account fields} {
     set op [dict create op put_mtproto_file account $account]
     foreach {k d} {tg_id 0 chat_jid "" random_id 0 access_hash 0 dc_id 0 size 0
-            key_fingerprint 0 kind encrypted key "" iv "" plain_size 0 mime "" name "" url ""} {
+            key_fingerprint 0 kind encrypted key "" iv "" plain_size 0 mime "" name "" url ""
+            source ""} {
         set v [dict getdef $fields $k $d]
-        if {$v eq "" && $k ni {chat_jid key iv mime name url}} { set v $d }
+        if {$v eq "" && $k ni {chat_jid key iv mime name url source}} { set v $d }
         dict set op $k $v
     }
     return $op

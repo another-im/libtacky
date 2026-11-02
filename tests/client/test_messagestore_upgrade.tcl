@@ -236,6 +236,40 @@ test messagestore-upgrade-mtproto-file-keyed-by-chat {AUDIT 2026-10-25 #13: an m
             [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'mtproto_file_old'}]
     } -result {{account_id chat_jid tg_id} {a@tg/e2e-1 mtproto:77/a.bin b@tg/e2e-2 mtproto:77/b/b.bin} a@tg/e2e-1 0}
 
+test messagestore-upgrade-mtproto-file-gains-source {since 1.2.0: an mtproto_file table of 1.1.x (keyed by chat, no source column) gains source, its rows kept with source empty; a direct chat's reference keeps its ciphertext url there} \
+    -setup {
+        set path [file join $up_dir mtsource.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP TABLE mtproto_file;
+                     CREATE TABLE mtproto_file (
+                         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                         tg_id INTEGER NOT NULL, chat_jid TEXT NOT NULL,
+                         random_id INTEGER NOT NULL DEFAULT 0, access_hash INTEGER NOT NULL DEFAULT 0,
+                         dc_id INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+                         key_fingerprint INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'encrypted',
+                         key BLOB NOT NULL, iv BLOB NOT NULL, plain_size INTEGER NOT NULL DEFAULT 0,
+                         mime TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+                         PRIMARY KEY (account_id, chat_jid, tg_id)) STRICT;
+                     CREATE INDEX mtproto_file_chat ON mtproto_file (account_id, chat_jid);
+                     INSERT INTO mtproto_file (account_id, tg_id, chat_jid, key, iv, url)
+                         VALUES (1, 77, 'a@tg/e2e-1', X'01', X'02', 'mtproto:77/a.bin')}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set acc [up_store account_id juliet@example.com]
+        up_store commit [list [::tacky::core::storage::op_mtproto_file_put $acc \
+            [dict create tg_id 5 chat_jid r@m/mtproto-9 key x iv y url mtproto:5/t/c.bin \
+                source https://upload.example/get/1/c.bin]]]
+        list [dict get [up_store mtproto_file $acc mtproto:77/a.bin] source] \
+            [dict get [up_store mtproto_file $acc mtproto:5/t/c.bin] source]
+    } -result {{} https://upload.example/get/1/c.bin}
+
 test messagestore-upgrade-a-1.1.5-rc1-die-reads-as-its-body {a store of 1.1.5-rc1 keeps its dice column, which nothing reads or writes: a die's row reads as a text row of its body, and new rows store beside it} \
     -setup {
         set path [file join $up_dir dice.db]

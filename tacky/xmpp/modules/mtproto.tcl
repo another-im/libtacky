@@ -668,7 +668,17 @@ snit::type tacky_mtproto {
             set attrs [list -ns $::tacky::xmpp::client::mtproto::NS_DIRECT \
                 -chat [dict get $Chats $jid chat_id] -date [dict get $e date]]
             if {[dict get $e kind] ne "send"} { lappend attrs -service true }
-            set payload [j message {*}$attrs { j data -body $data }]
+            # A file's ciphertext on our upload service: its
+            # url, size and key fingerprint beside the seal, as the gateway
+            # mode's <send/> has them (no mime).
+            set f [expr {[dict get $e kind] eq "send" ? [dict getdef $e file ""] : ""}]
+            set payload [j message {*}$attrs {
+                j data -body $data
+                if {$f ne ""} {
+                    j file -url [dict get $f url] -size [dict get $f size] \
+                        -key_fingerprint [dict get $f key_fingerprint]
+                }
+            }]
             $self Iq set [dict get $Chats $jid device] $payload [mymethod Pumped $jid $e]
             return
         }
@@ -1358,6 +1368,18 @@ snit::type tacky_mtproto {
         if {$ref eq "" || [dict get $ref id] eq ""} {
             return [list {} 0 "unsupported attachment" 0]
         }
+        set source [dict getdef $ref source ""]
+        if {$source ne ""} {
+            # A direct chat's file: kept under the message's random_id, its
+            # ciphertext at the peer's url, the key checked against the
+            # fingerprint the peer named beside the seal.
+            if {$external || [catch {::tacky::crypto::mtproto::file_fingerprint \
+                    [dict getdef $media key ""] [dict getdef $media iv ""]} fp]
+                    || $fp != [dict get $ref key_fingerprint]} {
+                return [list {} 0 "unsupported attachment" 0]
+            }
+            dict set ref id $rid
+        }
         if {$mime eq "" && $kind eq "decryptedMessageMediaVideo"} { set mime video/mp4 }
         if {$mime eq "" && $kind eq "decryptedMessageMediaAudio"} { set mime audio/ogg }
         set name [::tacky::xmpp::client::mtproto::media_name $media $mime]
@@ -1403,7 +1425,7 @@ snit::type tacky_mtproto {
             access_hash [dict get $ref access_hash] dc_id [dict get $ref dc_id] \
             size [dict get $ref size] key_fingerprint [dict get $ref key_fingerprint] \
             kind [expr {$external ? "document" : "encrypted"}] key $key iv $iv \
-            plain_size $psize mime $mime name $name url $url]]]
+            plain_size $psize mime $mime name $name url $url source $source]]]
         list [list $att] $sticker "" $duration
     }
 
@@ -1663,7 +1685,6 @@ snit::type tacky_mtproto {
         if {$opts(-location) ne ""} { $self RefuseWrite location }
         $self Held $jid
         if {$opts(-sticker) ne ""} {
-            if {[$self Direct $jid]} { $self RefuseWrite "a file" }
             return [$self SendSticker $jid $opts(-sticker) $silent]
         }
         set ts [clock microseconds]
@@ -1739,6 +1760,8 @@ snit::type tacky_mtproto {
         set f [expr {$sent eq "" ? "" : [xsearch $sent file -get node]}]
         if {$f ne "" && [dict getdef $p file ""] ne ""} {
             $self SentFile $jid $rid $ts $p $f
+        } elseif {[$self Direct $jid] && [dict getdef $p file ""] ne ""} {
+            $self SentDirectFile $jid $rid $ts $p
         }
         $self Save $jid
         $client message ConfirmOwnIds [list $ts]
@@ -1809,8 +1832,6 @@ snit::type tacky_mtproto {
         set jid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent) ? 1 : 0}]
         $self Held $jid
-        # No files in a direct chat yet (docs/protocol/mtproto-direct-0.md).
-        if {[$self Direct $jid]} { $self RefuseWrite "a file" }
         if {$opts(-path) eq ""} { $self RefuseWrite "a file without a path" }
         if {![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
             error "send_file: the file is empty or not readable: [file tail $opts(-path)]"
@@ -1856,7 +1877,6 @@ snit::type tacky_mtproto {
     # uploading again from its local copy, as message.tcl does for any
     # chat's (nothing is deleted, rule 10).
     method RetryUpload {jid ts} {
-        if {[$self Direct $jid]} { $self RefuseWrite "a file" }
         set row [$client message messagestore rowAt $jid $ts]
         if {$row eq "" || [dict get $row server_status] ne "failed"} return
         set att [lindex [dict getdef $row attachments {}] 0]
@@ -2010,6 +2030,26 @@ snit::type tacky_mtproto {
         $client message EmitMessagePatch $jid $ts
     }
 
+    # A direct chat's file of ours, taken by the peer's device: our row's
+    # attachment takes an mtproto: url under the message's random_id and
+    # the reference keeps the ciphertext's url, so this device can fetch
+    # it again too (the local copy aside).
+    method SentDirectFile {jid rid ts p} {
+        set f [dict get $p file]
+        set url "mtproto:$rid/[::tacky::xmpp::client::mtproto::chat_tag $jid]/[dict get $p name]"
+        $store commit [list [::tacky::core::storage::op_mtproto_file_put $accountId [dict create \
+            chat_jid $jid tg_id $rid random_id $rid size [dict get $f size] \
+            key_fingerprint [dict get $f key_fingerprint] kind encrypted \
+            key [binary decode base64 [dict get $p key]] iv [binary decode base64 [dict get $p iv]] \
+            plain_size [dict get $p plain_size] mime [dict get $p mime] name [dict get $p name] \
+            url $url source [dict get $f url]]]]
+        set row [$client message messagestore rowAt $jid $ts]
+        if {$row eq ""} return
+        set atts [lmap a [dict getdef $row attachments {}] { dict replace $a url $url }]
+        $client message messagestore setP2pRow $jid $ts -attachments $atts
+        $client message EmitMessagePatch $jid $ts
+    }
+
     # {tmp key iv size}: the file AES-256-IGE encrypted whole under a fresh
     # key and iv, padded with random bytes to a multiple of 16, streamed.
     method EncryptFile {path} {
@@ -2066,6 +2106,13 @@ snit::type tacky_mtproto {
         if {$encrypted && [catch {::tacky::crypto::mtproto::file_fingerprint \
                 [dict get $f key] [dict get $f iv]} fp] || ($encrypted && $fp != [dict get $f key_fingerprint])} {
             {*}$cmd error "the file's key does not match its fingerprint"
+            return
+        }
+        if {[dict getdef $f source ""] ne ""} {
+            # A direct chat's file: the ciphertext is at the url the
+            # sender's device named; no gateway to ask.
+            {*}$cmd ok [dict create url [dict get $f source] key [dict get $f key] \
+                iv [dict get $f iv] size [dict get $f plain_size] kind encrypted]
             return
         }
         set attrs [list -ns $::tacky::xmpp::client::mtproto::NS -id $id \
@@ -2523,6 +2570,20 @@ snit::type tacky_mtproto {
         if {$cmd ne ""} { {*}$cmd $jid }
     }
 
+    # A direct <message/>'s <file url size key_fingerprint/>
+    # as the reference InboundMedia keeps, or "": an http(s) url only, the
+    # id filled there with the message's random_id.
+    proc DirectFileRef {child} {
+        set f [xsearch $child file -get node]
+        if {$f eq ""} { return "" }
+        lassign [xsearch $f -get {@url @size @key_fingerprint}] url size kfp
+        if {![regexp -nocase {^https?://[^\s]+$} $url] || [string length $url] > 2048} { return "" }
+        set size [::tacky::xmpp::client::mtproto::int $size]
+        set kfp [::tacky::xmpp::client::mtproto::int $kfp]
+        if {$size eq "" || $kfp eq ""} { return "" }
+        dict create id direct access_hash 0 dc_id 0 size $size key_fingerprint $kfp source $url
+    }
+
     proc FailD {cond {app ""}} {
         if {$app ne ""} {
             ::tacky::xmpp::fail $cond -app [j $app -ns $::tacky::xmpp::client::mtproto::NS_DIRECT]
@@ -2665,7 +2726,7 @@ snit::type tacky_mtproto {
             $db transaction {
                 set r [::tacky::xmpp::client::mtproto::pair [::tacky::xmpp::mtproto::receive [dict get $c engine] $data $now]]
                 $self TakeEngine $jid [dict get $r state]
-                set post [$self Items $jid [dict get $r items] $date ""]
+                set post [$self Items $jid [dict get $r items] $date [DirectFileRef $child]]
                 $store commit [list [$self SaveOp $jid]]
             }
         } on error {msg opts} {

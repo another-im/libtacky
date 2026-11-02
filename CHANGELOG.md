@@ -12,6 +12,16 @@ Secret chats
   (`urn:tacky:mtproto-direct:0`): `mtproto start` on an ordinary contact,
   `mtproto devices`, `mtproto verify`; ChatEntry `mtproto_direct`,
   `mtproto_direct_capable`, `mtproto_device`, `mtproto_verified`.
+- A direct MTProto chat carries files, stickers and GIFs (AES-256-IGE
+  ciphertext on the sender's XEP-0363 service, the media sealed as
+  Telegram's apps do); its row is MOSTLY.
+- Signal end to end through a gateway, the design and the protocol layer
+  (`urn:tacky:signal-e2e:0`, docs/protocol/signal-e2e-0.md): the package
+  `tacky::xmpp::signal` over tacky::omemo's ratchet and the module `signal`
+  (`signal status`, `devices`, `fingerprint`), tested against a fake
+  courier; no gateway speaks it yet (WIP).
+- docs/proposals/relayed-e2e.md: the structural split of the relayed
+  end-to-end layers assessed, not started.
 
 Tags
 - TagFilter `chats` (always shown) and `exclude` (never shown), and the
