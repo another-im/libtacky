@@ -125,21 +125,26 @@ namespace eval ::test::album_int {
             list [llength $texts] [llength [dict get [latest $JULIET $ROMEO] content attachments]]
         } -result {0 1}
 
+    # A poll in a 1:1 chat (urn:fluux:poll:0 as libtacky's extension of it,
+    # poll-fluux-0.md §6): a vote is a reaction, the close a message.
     test album-int-poll-vote-and-close \
-        {romeo's poll reaches juliet; her vote reaches romeo's count; his close reaches her} \
+        {romeo's poll reaches juliet; her vote (a reaction) reaches romeo's count; his close reaches her, checked, and closes her copy} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
             tacky polls send -acc $ROMEO -jid $JULIET -question Lunch? -options {Pizza Ramen}
             until {[set r [latest $::test::album_int::JULIET $::test::album_int::ROMEO]] ne ""
                 && [dict get $r content type] eq "poll"}
+            set pts [dict get [latest $JULIET $ROMEO] timestamp]
             set pid [dict get [latest $JULIET $ROMEO] content poll id]
             tacky polls vote -acc $JULIET -jid $ROMEO -id $pid -choices {1}
-            until {[dict get [latest $::test::album_int::ROMEO $::test::album_int::JULIET] content poll counts] eq {0 1}}
+            until {[lmap o [dict get [latest $::test::album_int::ROMEO $::test::album_int::JULIET] content poll options] {
+                dict get $o count }] eq {0 1}}
             tacky polls close -acc $ROMEO -jid $JULIET -id [dict get [latest $ROMEO $JULIET] content poll id]
-            until {[dict get [latest $::test::album_int::JULIET $::test::album_int::ROMEO] content poll closed]}
-            set p [dict get [latest $JULIET $ROMEO] content poll]
-            list [dict get $p closed] [dict get $p counts] [dict get $p my_choices]
+            until {[dict exists [set c [latest $::test::album_int::JULIET $::test::album_int::ROMEO]] content poll closes]
+                && [dict get $c content poll verified]}
+            set p [dict get [lindex [[tacky client $JULIET] message messagestore get ids $ROMEO [list $pts]] 0] content poll]
+            list [dict get $p closed] [lmap o [dict get $p options] { dict get $o count }] [dict get $p my_choices]
         } -result {1 {0 1} 1}
 
     # A room both join, the first creating it (an instant room).

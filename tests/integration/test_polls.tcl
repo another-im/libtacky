@@ -36,7 +36,7 @@ namespace eval ::test::polls_int {
     proc waitFor {script {what ""}} {
         variable TIMEOUT
         set end [expr {[clock milliseconds] + $TIMEOUT}]
-        while {![uplevel 1 $script]} {
+        while {![uplevel 1 [list expr $script]]} {
             if {[clock milliseconds] > $end} {
                 error "timeout waiting for [expr {$what ne "" ? $what : $script}]"
             }
@@ -113,13 +113,32 @@ namespace eval ::test::polls_int {
         wait_events $specs
     }
 
-    proc setup {} {
+    # $whois `anyone`: the room shows every occupant's real JID (the
+    # results IQ goes to the creator's).
+    proc setup {{whois ""}} {
         variable ROMEO
         variable JULIET
         variable LATE
+        variable ROOM
         newRoom
         bringUp [list $ROMEO $JULIET $LATE]
         joinRoom $ROMEO romeo 1
+        if {$whois ne ""} {
+            set v [namespace current]::_form
+            set $v ""
+            [tacky client $ROMEO] muc get_config -jid $ROOM \
+                -command [list apply {{v f} { set $v [list ok $f] }} $v] \
+                -onerror [list apply {{v m} { set $v [list error $m] }} $v]
+            waitFor {[set $v] ne ""} "the room's form"
+            lassign [set $v] how form
+            if {$how ne "ok"} { error "room config: $form" }
+            set form [::tacky::forms::apply $form [list muc#roomconfig_whois $whois]]
+            set $v ""
+            [tacky client $ROMEO] muc set_config -jid $ROOM -form $form \
+                -command [list apply {{v args} { set $v ok }} $v] \
+                -onerror [list apply {{v args} { set $v [list error $args] }} $v]
+            waitFor {[set $v] ne ""} "the room's configuration"
+        }
         joinRoom $JULIET juliet
     }
 
@@ -189,23 +208,14 @@ namespace eval ::test::polls_int {
 
     test polls-int-results-iq-asks-the-creator \
         {in a room that shows real JIDs, polls results asks the creator's client, which answers with its tally} \
-        {*}$common -body {
+        -constraints {withServer && notMongoose} \
+        -setup { ::test::polls_int::setup anyone } \
+        -cleanup { ::test::polls_int::cleanup } -body {
             variable ROMEO
             variable JULIET
             variable CHAT
             variable ROOM
             variable TIMEOUT
-            # Make the room non-anonymous: Juliet then sees Romeo's real JID.
-            set done [namespace current]::_cfg
-            set $done 0
-            [tacky client $ROMEO] muc configure -jid $ROOM -values {muc#roomconfig_whois anyone} \
-                -command [list apply {{dv args} { set $dv 1 }} $done] \
-                -onerror [list apply {{dv args} { set $dv 1 }} $done]
-            wait_var $done $TIMEOUT
-            # Rejoin so the presence carries the real JIDs.
-            [tacky client $JULIET] muc leave -jid $ROOM
-            after 500 [list set [namespace current]::_t 1]; vwait [namespace current]::_t
-            joinRoom $JULIET juliet
             [tacky client $ROMEO] polls send -jid $CHAT -question Tea? -options {Green Black}
             waitFor {[pollRow $JULIET Tea?] ne ""
                 && [dict get [pollRow $ROMEO Tea?] content poll id] ne ""} "the poll on both"
