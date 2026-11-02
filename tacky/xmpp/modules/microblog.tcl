@@ -721,11 +721,18 @@ snit::type tacky_microblog {
     }
 
     # Retracted: the post's comments node (ours) and attachments node go.
+    # The comments link is the item's word, which on a feed others publish
+    # to is anyone's: only the node our posts' comments live on (that id's
+    # on our comments service) is deleted, never another a link names (one
+    # of our PEP nodes, say).
     method OnRetracted {service node id comments command value} {
-        set me [$self Own]
         set targets [list [list $service [AttachmentsNode $service $node $id]]]
         set c [microblog::parse_item_uri $comments]
-        if {$c ne ""} { lappend targets [list [dict get $c jid] [dict get $c node]] }
+        if {$c ne "" && ![catch {jid norm [dict get $c jid]} cjid]
+                && $cjid eq [$self CommentsService]
+                && [dict get $c node] eq [microblog::comments_node $id]} {
+            lappend targets [list $cjid [dict get $c node]]
+        }
         foreach t $targets {
             lassign $t s n
             $client pubsub Remember $s $n -

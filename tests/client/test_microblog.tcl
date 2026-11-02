@@ -434,6 +434,23 @@ test microblog-retract-retracts-the-post-and-deletes-its-nodes \
             [$::_client pubsub subscribed pubsub.test.example.com $::CNODE]
     } -result {{user@test.example.com retract urn:xmpp:microblog:0} true {ok {}} {{user@test.example.com {urn:xmpp:pubsub-attachments:1/xmpp:user@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=p1}} {pubsub.test.example.com urn:xmpp:microblog:0:comments/p1}} -}
 
+test microblog-retract-deletes-no-node-a-posts-comments-link-names-but-its-own \
+    {retracting a post on a community feed we own deletes its attachments node and, of what its comments link names, only the post's own comments node (urn:xmpp:microblog:0:comments/<id> on pubsub.<our domain>): a hostile link naming one of our PEP nodes is never deleted (audit W1-1)} \
+    {*}$common -body {
+        set feed pubsub.test.example.com
+        set evil "xmpp:user@test.example.com?;node=urn%3Axmpp%3Aomemo%3A2%3Adevices"
+        mb_call retract -acc $acc -jid $feed -node community -id p9
+        mb_answer result [mb_items community [list [mb_item p9 Spam comments $evil]]]
+        mb_answer
+        set dels {}
+        foreach w [mb_written] {
+            if {[xsearch $w pubsub delete -get @node] ne ""} {
+                lappend dels [list [xsearch $w -get @to] [xsearch $w pubsub delete -get @node]]
+            }
+        }
+        set dels
+    } -result {{pubsub.test.example.com {urn:xmpp:pubsub-attachments:1/xmpp:pubsub.test.example.com?;node=community;item=p9}}}
+
 # -- feeds (XEP-0472) -------------------------------------------------------------
 
 proc mb_meta {node type title} {
