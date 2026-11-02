@@ -86,6 +86,9 @@ proc ::tacky::xmpp::session::stream::ConnectDict {S} {
         default {
             dict set d endpoint srv
             dict set d discover_websocket 1
+            # XEP-0495 (eyeballs.tcl): the core races each SRV priority's
+            # targets.
+            if {[dict get $cfg -happy-eyeballs]} { dict set d happy_eyeballs 1 }
         }
     }
     if {[dict get $cfg -mode] eq "component"} {

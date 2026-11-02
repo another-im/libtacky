@@ -206,6 +206,7 @@ check "tls is required, prefer or none" {[errname {tacky::core::stream connect $
 check "port is 0 to 65535" {[errname {tacky::core::stream connect $h1 {domain x endpoint tcp host h port 65536}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x endpoint tcp host h port -1}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x port p}}] eq "TCL"}
 check "step_timeout_ms is 32 bits of milliseconds" {[errname {tacky::core::stream connect $h1 {domain x step_timeout_ms 4294967296}}] eq "ARG"}
 check "direct_tls and discover_websocket are booleans" {[errname {tacky::core::stream connect $h1 {domain x direct_tls perhaps}}] eq "TCL" && [errname {tacky::core::stream connect $h1 {domain x discover_websocket perhaps}}] eq "TCL"}
+check "happy_eyeballs is a boolean" {[errname {tacky::core::stream connect $h1 {domain x happy_eyeballs perhaps}}] eq "TCL"}
 check "an override with an unknown key is ARG" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x pin 00}}}}] eq "ARG"}
 check "an override that is not a dict is Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host}}}}] eq "TCL"}
 check "ignore_until is whole seconds" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x ignore_until soon}}}}] eq "TCL"}
@@ -217,7 +218,7 @@ check "a proxy without a host, or with an empty one, is ARG" {[errmsg {tacky::co
 check "a proxy's port is 1 to 65535, and required" {[errmsg {tacky::core::stream connect $h1 {domain x proxy {host h port 0}}}] eq "proxy's port must be 1 to 65535" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h port 65536}}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h}}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h port p}}}] eq "ARG"}
 # Every key well formed, the domain missing: the binding takes them all and
 # the core refuses the config.
-set full {endpoint tcp host 127.0.0.1 port 1 tls none step_timeout_ms 500 direct_tls 0 discover_websocket 0 proxy {host 127.0.0.1 port 1080 username u password p}}
+set full {endpoint tcp host 127.0.0.1 port 1 tls none step_timeout_ms 500 direct_tls 0 discover_websocket 0 happy_eyeballs 1 proxy {host 127.0.0.1 port 1080 username u password p}}
 check "a full config with a proxy and its login gets past the binding to the core" {[errname {tacky::core::stream connect $h1 $full}] eq "ARG" && [string match {*domain*} [errmsg {tacky::core::stream connect $h1 $full}]] && [errname {tacky::core::stream connect $h1 [dict replace $full proxy {}]}] eq "ARG"}
 check "and a config with no domain" {[errname {tacky::core::stream connect $h1 {endpoint tcp host 127.0.0.1 port 1 tls none}}] eq "ARG"}
 check "and a TCP endpoint without a host, a WebSocket without a url" {[errname {tacky::core::stream connect $h1 {domain x endpoint tcp}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x endpoint websocket}}] eq "ARG"}

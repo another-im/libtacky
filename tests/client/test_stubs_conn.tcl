@@ -406,7 +406,7 @@ test eyeballs-groups-and-interleave \
     } -result {{a.example {c.example b.example}} {2001:db8::1 192.0.2.1 2001:db8::2 192.0.2.2 2001:db8::3} {192.0.2.1 192.0.2.2}}
 
 test session-knobs-are-off-and-change-nothing \
-    {-iap and -happy-eyeballs are booleans, 0 unless set; the hooks say no pipelining and leave the targets as they are} \
+    {-iap and -happy-eyeballs are booleans, 0 unless set; with no config version kept nothing is pipelined} \
     -body {
         set S [::tacky::xmpp::session::open -command list]
         ::tacky::xmpp::session::configure $S -domain example.com
@@ -415,10 +415,25 @@ test session-knobs-are-off-and-change-nothing \
         set cfg [::tacky::xmpp::session::Get $S config]
         set r [list $off [dict get $cfg -iap] [dict get $cfg -happy-eyeballs] \
             [catch {::tacky::xmpp::session::configure $S -domain example.com -iap maybe}] \
-            [::tacky::xmpp::session::iap::Wanted $S] \
-            [::tacky::xmpp::session::eyeballs::Plan $S {a b}]]
+            [::tacky::xmpp::session::iap::Wanted $S]]
         ::tacky::xmpp::session::destroy $S
         set r
-    } -result {0 1 1 1 0 {a b}}
+    } -result {0 1 1 1 0}
+
+test eyeballs-the-knob-reaches-the-core-on-an-srv-dial \
+    {since 1.2.0 -happy-eyeballs 1 puts happy_eyeballs 1 in the core's connect config for an SRV dial; off, or a named host, says nothing of it} \
+    -body {
+        set S [::tacky::xmpp::session::open -command list]
+        ::tacky::xmpp::session::configure $S -domain example.com
+        ::tacky::xmpp::session::Set $S dialled {kind srv}
+        set off [dict exists [::tacky::xmpp::session::stream::ConnectDict $S] happy_eyeballs]
+        ::tacky::xmpp::session::configure $S -domain example.com -happy-eyeballs 1
+        ::tacky::xmpp::session::Set $S dialled {kind srv}
+        set d [::tacky::xmpp::session::stream::ConnectDict $S]
+        ::tacky::xmpp::session::Set $S dialled {kind starttls host h.example port 5222}
+        set manual [dict exists [::tacky::xmpp::session::stream::ConnectDict $S] happy_eyeballs]
+        ::tacky::xmpp::session::destroy $S
+        list $off [dict get $d endpoint] [dict get $d happy_eyeballs] $manual
+    } -result {0 srv 1 0}
 
 cleanupTests

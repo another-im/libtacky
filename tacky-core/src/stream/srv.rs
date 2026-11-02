@@ -158,6 +158,17 @@ pub fn candidates(
     lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
     random: &mut impl FnMut(u32) -> u32,
 ) -> Vec<Candidate> {
+    ranked(domain, lookup, random).into_iter().map(|(_, c)| c).collect()
+}
+
+/// [`candidates`] with each one's SRV priority (the fallback's 0), in the
+/// same order: what XEP-0495 Happy Eyeballs groups by, a priority's
+/// targets raced together before the next priority is tried.
+pub fn ranked(
+    domain: &str,
+    lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
+    random: &mut impl FnMut(u32) -> u32,
+) -> Vec<(u16, Candidate)> {
     let mut records = Vec::new();
     let mut no_service = false;
     for (name, direct_tls) in names(domain) {
@@ -175,20 +186,36 @@ pub fn candidates(
         }
     }
     if records.is_empty() {
-        return if no_service { Vec::new() } else { vec![fallback(domain)] };
+        return if no_service { Vec::new() } else { vec![(0, fallback(domain))] };
     }
     order(records, random)
         .into_iter()
         .take(MAX_SRV_CANDIDATES)
         .map(|r| {
             let host = r.target.trim_end_matches('.').to_owned();
-            if r.direct_tls {
+            let c = if r.direct_tls {
                 Candidate::DirectTls { host, port: r.port }
             } else {
                 Candidate::StartTls { host, port: r.port }
-            }
+            };
+            (r.priority, c)
         })
         .collect()
+}
+
+/// Consecutive candidates of one priority together, in order: the groups
+/// XEP-0495 races one at a time.
+pub fn groups(ranked: Vec<(u16, Candidate)>) -> Vec<Vec<Candidate>> {
+    let mut out: Vec<Vec<Candidate>> = Vec::new();
+    let mut last = None;
+    for (p, c) in ranked {
+        match out.last_mut() {
+            Some(g) if last == Some(p) => g.push(c),
+            _ => out.push(vec![c]),
+        }
+        last = Some(p);
+    }
+    out
 }
 
 /// A way to look SRV records up in place of the system's resolver: a test's
@@ -206,8 +233,14 @@ impl std::fmt::Debug for SrvLookup {
 /// [`resolve`] with `lookup` in place of the system's resolver.
 #[doc(hidden)]
 pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Candidate> {
+    resolve_with_ranked(domain, lookup).into_iter().map(|(_, c)| c).collect()
+}
+
+/// [`resolve_ranked`] with `lookup` in place of the system's resolver.
+#[doc(hidden)]
+pub fn resolve_with_ranked(domain: &str, lookup: &SrvLookup) -> Vec<(u16, Candidate)> {
     let mut rng = random_below;
-    candidates(domain, &mut |name| (lookup.0)(name), &mut rng)
+    ranked(domain, &mut |name| (lookup.0)(name), &mut rng)
 }
 
 /// Look the domain up with the system's resolver and answer what to dial;
@@ -215,10 +248,15 @@ pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Candidate> {
 /// than the two queries' [`LOOKUP_TIMEOUT`]s (on Android, their
 /// `android::TIMEOUT`s).
 pub fn resolve(domain: &str) -> Vec<Candidate> {
+    resolve_ranked(domain).into_iter().map(|(_, c)| c).collect()
+}
+
+/// [`resolve`] with each candidate's SRV priority ([`ranked`]).
+pub fn resolve_ranked(domain: &str) -> Vec<(u16, Candidate)> {
     #[cfg(target_os = "android")]
     if android::available() {
         let mut rng = random_below;
-        return candidates(domain, &mut android::lookup, &mut rng);
+        return ranked(domain, &mut android::lookup, &mut rng);
     }
     resolve_from(domain, hickory_resolver::system_conf::read_system_conf())
 }
@@ -358,13 +396,13 @@ type ResolverConf = (hickory_resolver::config::ResolverConfig, hickory_resolver:
 /// [`resolve`] with the resolver configuration `conf` in place of the
 /// machine's: what a test points at a name server of its own, or hands the
 /// error a machine without a readable configuration gets.
-fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<Candidate> {
+fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<(u16, Candidate)> {
     let mut rng = random_below;
     let resolver = match system_resolver(conf) {
         Ok(r) => r,
         // No readable resolver configuration (Android, a chroot, a sandbox):
         // the fallback, at once.
-        Err(_) => return vec![fallback(domain)],
+        Err(_) => return vec![(0, fallback(domain))],
     };
     let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
         let answer = resolver.srv_lookup(name).map_err(|e| e.to_string())?;
@@ -381,7 +419,7 @@ fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<Candidat
             })
             .collect())
     };
-    candidates(domain, &mut lookup, &mut rng)
+    ranked(domain, &mut lookup, &mut rng)
 }
 
 /// The machine's stub resolver (`conf`, its configuration as read), with
@@ -424,6 +462,28 @@ mod tests {
     /// The endpoints as the driver's log names them.
     fn targets(eps: &[Candidate]) -> Vec<String> {
         eps.iter().map(ToString::to_string).collect()
+    }
+
+    fn rtargets(eps: &[(u16, Candidate)]) -> Vec<String> {
+        eps.iter().map(|(_, c)| c.to_string()).collect()
+    }
+
+    /// XEP-0495: the ranked candidates keep their priorities, and the
+    /// groups are the runs of one priority, in order.
+    #[test]
+    fn ranked_candidates_group_by_priority() {
+        let recs = vec![rec(10, 0, 5222, "b.example."), rec(0, 5, 5222, "a1.example."), rec(0, 5, 5223, "a2.example."), rec(20, 0, 5222, "c.example.")];
+        let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            if name.starts_with("_xmpps") { Ok(vec![rec(0, 1, 5223, "d.example.")]) } else { Ok(recs.clone()) }
+        };
+        let mut rng = |_| 0;
+        let r = ranked("example", &mut lookup, &mut rng);
+        assert_eq!(r.iter().map(|(p, _)| *p).collect::<Vec<_>>(), [0, 0, 0, 10, 20]);
+        let g = groups(r);
+        assert_eq!(g.iter().map(Vec::len).collect::<Vec<_>>(), [3, 1, 1]);
+        assert!(g[0].iter().any(|c| c.to_string() == "direct-tls d.example:5223"), "{g:?}");
+        assert_eq!(targets(&g[1]), ["starttls b.example:5222"]);
+        assert!(groups(Vec::new()).is_empty());
     }
 
     /// Priority decides first, whatever the weights; within a priority the
@@ -633,7 +693,7 @@ mod tests {
         };
         assert_eq!(targets(&candidates("example.com", &mut only_zero, &mut zero)), ["starttls example.com:5222"]);
         let (port, _) = name_server(vec![("_xmpp-client._tcp.idn.test.", 0, 0, 5222, "xn--bcher-kva.idn.test.")]);
-        assert_eq!(targets(&resolve_from("idn.test", Ok(resolver_at(port)))), ["starttls xn--bcher-kva.idn.test:5222"]);
+        assert_eq!(rtargets(&resolve_from("idn.test", Ok(resolver_at(port)))), ["starttls xn--bcher-kva.idn.test:5222"]);
     }
 
     /// The production draw stays inside the bound `order` asks for, a zero
@@ -697,7 +757,7 @@ mod tests {
     fn an_unreadable_resolver_configuration_falls_back_at_once() {
         let started = std::time::Instant::now();
         let none = Err("no /etc/resolv.conf".into());
-        assert_eq!(targets(&resolve_from("example.test", none)), ["starttls example.test:5222"]);
+        assert_eq!(rtargets(&resolve_from("example.test", none)), ["starttls example.test:5222"]);
         assert!(started.elapsed() < LOOKUP_TIMEOUT, "nothing was asked");
     }
 
@@ -760,14 +820,14 @@ mod tests {
             ("_xmpp-client._tcp.half.test.", 0, 0, 5222, "xmpp.half.test."),
         ]);
         assert_eq!(
-            targets(&resolve_from("example.test", Ok(resolver_at(port)))),
+            rtargets(&resolve_from("example.test", Ok(resolver_at(port)))),
             ["starttls fast.example.test:15222", "direct-tls tls.example.test:5223", "starttls xmpp.example.test:5222"]
         );
         let mut names = asked.lock().unwrap().clone();
         names.sort();
         names.dedup();
         assert_eq!(names, ["_xmpp-client._tcp.example.test.", "_xmpps-client._tcp.example.test."]);
-        assert_eq!(targets(&resolve_from("half.test", Ok(resolver_at(port)))), ["starttls xmpp.half.test:5222"]);
-        assert_eq!(targets(&resolve_from("nothing.test", Ok(resolver_at(port)))), ["starttls nothing.test:5222"]);
+        assert_eq!(rtargets(&resolve_from("half.test", Ok(resolver_at(port)))), ["starttls xmpp.half.test:5222"]);
+        assert_eq!(rtargets(&resolve_from("nothing.test", Ok(resolver_at(port)))), ["starttls nothing.test:5222"]);
     }
 }

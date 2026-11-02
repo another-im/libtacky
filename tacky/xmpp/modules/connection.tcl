@@ -124,6 +124,8 @@
 #                          misbehaves. Either way a send is confirmed (sm
 #                          <Ack>): by the server's <a/>, or without SM by the
 #                          answer to a ping behind it (RFC 6120 §10.1).
+#   -happy-eyeballs 0|1    XEP-0495: the targets of one SRV priority raced
+#                          together (session -happy-eyeballs; default 0)
 #   -oninterrupted cmd     Called with the message on every transport failure
 #                          the session retries by itself (a conn_error, or a
 #                          `waiting` state), i.e. the interruptions
@@ -634,6 +636,8 @@ snit::type conn {
     option -ping-interval -default 90000
     # 0: no stream management, even when offered (see the header).
     option -sm -default 1
+    # XEP-0495 Happy Eyeballs over the SRV targets (see the header).
+    option -happy-eyeballs -default 0
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see tacky/xmpp/client/client.tcl's -allow-plain. Off by default.
     option -allow-plain -default 0
@@ -808,6 +812,7 @@ snit::type conn {
             -resume-timeout $options(-resume-timeout) \
             -ping-interval $options(-ping-interval) \
             -sm $options(-sm) \
+            -happy-eyeballs $options(-happy-eyeballs) \
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
             -tls-overrides $options(-tls-overrides) \

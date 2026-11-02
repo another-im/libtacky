@@ -220,6 +220,7 @@ impl Client {
             proxy_port: 0,
             proxy_username: tacky_str_t::EMPTY,
             proxy_password: tacky_str_t::EMPTY,
+            happy_eyeballs: 0,
         };
         // SAFETY: a live handle and a config readable for the call.
         unsafe { tacky_stream_connect(self.s, &cfg) }
@@ -606,3 +607,28 @@ pub fn closed_port() -> u16 {
 pub fn hold<T>(_: &T) {}
 
 pub fn hold_arc<T>(_: &Arc<T>) {}
+
+/// A loopback port whose connects hang: a listener cut to a backlog of 0
+/// (Linux keeps one connection in it) and filled, so the kernel drops every
+/// further SYN and a connect waits for its own bound, as on a route that
+/// swallows packets. The listener and the connection filling it are kept
+/// alive with the port. None where the queue does not fill (another
+/// kernel): a test that needs a stall passes over it then.
+#[cfg(target_os = "linux")]
+pub fn stalled_port() -> Option<(TcpListener, Vec<std::net::TcpStream>, u16)> {
+    use std::os::fd::AsRawFd;
+    let (l, port) = listener();
+    // SAFETY: listen(2) again on a listening socket we own changes its backlog.
+    if unsafe { libc::listen(l.as_raw_fd(), 0) } != 0 {
+        return None;
+    }
+    let mut fill = Vec::new();
+    for _ in 0..4 {
+        if let Ok(s) = std::net::TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().unwrap(), Duration::from_millis(200)) {
+            fill.push(s);
+        } else {
+            return Some((l, fill, port));
+        }
+    }
+    None
+}

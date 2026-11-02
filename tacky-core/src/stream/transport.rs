@@ -777,6 +777,194 @@ fn try_each(
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
 }
 
+/// RFC 8305 §3's Resolution Delay: once one target's addresses are in and
+/// none of them is IPv6, the dial waits this long for an AAAA answer from
+/// the others before it starts on IPv4.
+pub const RESOLUTION_DELAY: Duration = Duration::from_millis(50);
+
+/// XEP-0495 Happy Eyeballs over one SRV priority group: every target of
+/// `group` (TCP candidates, the SRV order kept) resolved at once, each on
+/// a thread of its own, and their addresses raced as [`try_each`] races
+/// one host's: IPv6 first and the families alternating (RFC 8305 §4, the
+/// First Address Family Count 1), within a family the targets in their
+/// SRV order, each connect started [`ATTEMPT_DELAY`] after the one before
+/// or as soon as that one failed, an address that arrives later queued in
+/// its place. Answers the first connected socket and the index of its
+/// target in `group`. Within `step` for the group as a whole; `stop` is
+/// asked between the waits. A resolution the race no longer waits for,
+/// and a connect that loses, end by themselves as [`try_each`]'s do.
+///
+/// # Errors
+///
+/// [`Kind::Resolve`] when no target resolved, [`Kind::Refused`] when
+/// every address refused, [`Kind::TimedOut`] when the step ran out, else
+/// the last failure's kind; [`Error::Io`] for a candidate that is no TCP
+/// one.
+pub fn race_group(
+    group: &[Candidate],
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<(TcpStream, usize), Error> {
+    use std::collections::VecDeque;
+    use std::net::SocketAddr;
+    use std::time::Instant;
+    enum Msg {
+        Resolved(usize, std::io::Result<Vec<SocketAddr>>),
+        Done(SocketAddr, usize, Duration, std::io::Result<TcpStream>),
+    }
+    let mut targets = Vec::with_capacity(group.len());
+    for c in group {
+        match c {
+            Candidate::StartTls { host, port } | Candidate::DirectTls { host, port } => targets.push((host.clone(), *port)),
+            Candidate::WebSocket { .. } => return Err(Error::io(format!("happy eyeballs: {c} is no TCP candidate"))),
+        }
+    }
+    let names = targets.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>().join(", ");
+    let deadline = Instant::now() + step;
+    let (tx, rx) = std::sync::mpsc::channel::<Msg>();
+    let mut unresolved = 0usize;
+    let mut resolve_failed = 0usize;
+    let mut last: Option<std::io::Error> = None;
+    for (i, (host, port)) in targets.iter().enumerate() {
+        let (tx, host, port) = (tx.clone(), host.clone(), *port);
+        let spawned = std::thread::Builder::new().name("tacky-resolve".into()).spawn(move || {
+            let r = if host.parse::<std::net::IpAddr>().is_ok() {
+                (host.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+            } else {
+                lookup(&host, port, deadline)
+            };
+            let _ = tx.send(Msg::Resolved(i, r));
+        });
+        match spawned {
+            Ok(_) => unresolved += 1,
+            Err(e) => {
+                resolve_failed += 1;
+                last = Some(e);
+            }
+        }
+    }
+    let mut v6: VecDeque<(SocketAddr, usize)> = VecDeque::new();
+    let mut v4: VecDeque<(SocketAddr, usize)> = VecDeque::new();
+    let mut prefer_v6 = true;
+    let mut first_answer: Option<Instant> = None;
+    let mut next_at = Instant::now();
+    let mut pending = 0usize;
+    let mut dialled = 0usize;
+    let mut all_refused = true;
+    // An address queued after those of the targets before it in SRV order
+    // (and its own target's earlier ones).
+    let enqueue = |q: &mut VecDeque<(SocketAddr, usize)>, a: SocketAddr, i: usize| {
+        let at = q.iter().position(|&(_, j)| j > i).unwrap_or(q.len());
+        q.insert(at, (a, i));
+    };
+    loop {
+        if stop() {
+            return Err(Error::io(format!("connecting to {names}: given up")));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        // RFC 8305 §3: IPv4 waits a moment for the AAAA answers still out.
+        let v4_waits = v6.is_empty()
+            && unresolved > 0
+            && first_answer.is_some_and(|t| now < t + RESOLUTION_DELAY);
+        let ready = (!v6.is_empty() || (!v4.is_empty() && !v4_waits)) && (now >= next_at || pending == 0);
+        if ready {
+            let take_v6 = !v6.is_empty() && (prefer_v6 || v4.is_empty() || v4_waits);
+            let (addr, i) = if take_v6 { v6.pop_front() } else { v4.pop_front() }.expect("a queued address");
+            prefer_v6 = !take_v6;
+            next_at = now + ATTEMPT_DELAY;
+            let left = deadline - now;
+            let tx = tx.clone();
+            let spawned = std::thread::Builder::new().name("tacky-dial".into()).spawn(move || {
+                let t0 = Instant::now();
+                let r = connect_within(&addr, left);
+                let _ = tx.send(Msg::Done(addr, i, t0.elapsed(), r));
+            });
+            match spawned {
+                Ok(_) => {
+                    pending += 1;
+                    dialled += 1;
+                }
+                Err(e) => {
+                    trace(format!("tcp {addr}: {e}"));
+                    all_refused = false;
+                    last = Some(e);
+                }
+            }
+            continue;
+        }
+        if pending == 0 && unresolved == 0 && v6.is_empty() && v4.is_empty() {
+            break;
+        }
+        let mut until = deadline;
+        if !v6.is_empty() || !v4.is_empty() {
+            until = until.min(next_at);
+        }
+        if let (true, Some(t)) = (v4_waits, first_answer) {
+            until = until.min(t + RESOLUTION_DELAY);
+        }
+        let wait = until.saturating_duration_since(now).clamp(Duration::from_millis(1), Duration::from_millis(100));
+        match rx.recv_timeout(wait) {
+            Ok(Msg::Resolved(i, r)) => {
+                unresolved -= 1;
+                first_answer.get_or_insert_with(Instant::now);
+                let (host, port) = &targets[i];
+                match r {
+                    Ok(addrs) if !addrs.is_empty() => {
+                        trace(format!(
+                            "{host}:{port} resolves to {}",
+                            addrs.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")
+                        ));
+                        for a in addrs {
+                            if a.is_ipv6() { enqueue(&mut v6, a, i) } else { enqueue(&mut v4, a, i) }
+                        }
+                    }
+                    Ok(_) => {
+                        trace(format!("{host}:{port} resolved to no addresses"));
+                        resolve_failed += 1;
+                    }
+                    Err(e) => {
+                        trace(format!("resolving {host}: {e}"));
+                        resolve_failed += 1;
+                    }
+                }
+            }
+            Ok(Msg::Done(addr, i, took, Ok(s))) => {
+                let _ = s.set_nodelay(true);
+                trace(format!("tcp {addr}: connected in {}ms (happy eyeballs, {})", took.as_millis(), group[i]));
+                return Ok((s, i));
+            }
+            Ok(Msg::Done(addr, _, took, Err(e))) => {
+                trace(format!("tcp {addr}: {e} after {}ms", took.as_millis()));
+                pending -= 1;
+                all_refused &= e.kind() == std::io::ErrorKind::ConnectionRefused;
+                last = Some(e);
+                next_at = Instant::now();
+            }
+            Err(_) => {}
+        }
+    }
+    if dialled == 0 && resolve_failed == targets.len() {
+        return Err(Error::Io(Kind::Resolve, format!("no address for {names}")));
+    }
+    if pending > 0 || unresolved > 0 || last.is_none() || dialled == 0 {
+        return Err(Error::Io(Kind::TimedOut, format!(
+            "connecting to {names}: no answer within {}s",
+            step.as_secs_f32()
+        )));
+    }
+    let kind = match last.as_ref().map(kind_of) {
+        _ if all_refused => Kind::Refused,
+        Some(Kind::Refused) | None => Kind::Io,
+        Some(k) => k,
+    };
+    let e = last.map(|e| e.to_string()).unwrap_or_default();
+    Err(Error::Io(kind, format!("connecting to {names}: {e}")))
+}
+
 /// `TcpStream::connect_timeout`, except that a signal does not fail it:
 /// std's gives up when connect(2) itself answers EINTR, which on a
 /// non-blocking socket means the connection goes on by itself (POSIX), so
@@ -1311,6 +1499,35 @@ impl Transport {
             upgraded: false,
             truncated: false,
         })
+    }
+
+    /// A TCP candidate over a socket already connected to its host (the
+    /// winner of [`race_group`]): STARTTLS's plain transport, or direct
+    /// TLS's handshake begun, as [`Transport::connect_via`] makes them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] for a WebSocket candidate; the TLS setup's error.
+    pub fn over(
+        endpoint: &Candidate,
+        tcp: TcpStream,
+        domain: &str,
+        trust: &TlsTrust,
+        dialled: &dyn Fn(&TcpStream),
+    ) -> Result<Self, Error> {
+        let verdicts = Verdicts::default();
+        let (peer, inner) = match endpoint {
+            Candidate::StartTls { host, port } => {
+                dialled(&tcp);
+                ((host.clone(), *port), Inner::Plain(tcp))
+            }
+            Candidate::DirectTls { host, port } => {
+                dialled(&tcp);
+                ((host.clone(), *port), Inner::Tls(wrap_tls(tcp, domain, trust, true, &verdicts)?))
+            }
+            Candidate::WebSocket { .. } => return Err(Error::io(format!("{endpoint}: no TCP candidate"))),
+        };
+        Ok(Self { inner, peer, domain: domain.to_owned(), verdicts, upgraded: false, truncated: false })
     }
 
     /// The socket underneath, whatever is layered on it. `None` only while a

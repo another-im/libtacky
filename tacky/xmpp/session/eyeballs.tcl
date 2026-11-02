@@ -7,14 +7,20 @@
 # and the connection attempts staggered (RFC 8305 §5's Connection Attempt
 # Delay) rather than each waiting for the last to fail.
 #
-# A skeleton since 1.1.6: the two orderings as pure procs and the knob
-# `-happy-eyeballs` (0 by default, session.tcl's Defaults), which nothing
-# reads yet. Nothing here is called from a dial: the resolution and the
-# dial are the stream core's (tacky-core's dial, native), which tries the
-# addresses in the resolver's order one after another, and a session
-# behaves the same whatever `-happy-eyeballs` says. Racing the attempts is
-# a native change left for the implementation; this file is where the Tcl
-# side will order what it hands down.
+# Spoken since 1.2.0 by the stream core: the session's `-happy-eyeballs`
+# (0 by default; connection.tcl's option, the installation setting
+# `happy_eyeballs` on a client) puts happy_eyeballs 1 in what
+# tacky::core::stream connect is told (stream.tcl's ConnectDict) for an SRV
+# dial, and tacky-core's dial (conn.rs, transport.rs's race_group) races
+# each SRV priority group's targets: resolved together, IPv6 first and the
+# families alternating, the SRV order kept within a family, each connect
+# 250 ms after the one before (or at once after a failure), IPv4 held 50
+# ms for AAAA answers still out (RFC 8305 §3), the winner secured, the
+# next priority only once the group failed; a winner whose TLS fails
+# leaves the rest of its group to be walked one by one. Without it each
+# target is dialled in turn, its own addresses still raced. A manual host
+# or a proxy dials as before. The procs below are the same orders in Tcl,
+# the model the native code follows and its tests read.
 #
 #   eyeballs::Groups SRVS    -> the SRV records grouped by priority, lowest
 #                               first, a group a list of its records with
@@ -30,12 +36,7 @@
 #                               of each family, each family's own order
 #                               kept; an address with a colon is IPv6
 #
-# The hook (identity; documented for the implementation):
-#
-#   eyeballs::Plan S TARGETS -> the targets to dial, in order; TARGETS
-#                               unchanged now
-#
-# RFC 8305's recommended timers, for the implementation.
+# RFC 8305's recommended timers (the native ones are transport.rs's).
 
 namespace eval ::tacky::xmpp::session::eyeballs {
     namespace path ::tacky::xmpp::session
@@ -84,7 +85,3 @@ proc ::tacky::xmpp::session::eyeballs::Interleave {addrs {first 1}} {
     }
     return $out
 }
-
-# -- hook, the identity until XEP-0495 is spoken -------------------------------------
-
-proc ::tacky::xmpp::session::eyeballs::Plan {S targets} { return $targets }

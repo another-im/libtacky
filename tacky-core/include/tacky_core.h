@@ -397,6 +397,14 @@ typedef struct {
                                              * proxy_password "" offers no
                                              * login */
     tacky_str_t proxy_password;
+    int happy_eyeballs;                     /* SRV: 1 for XEP-0495, the
+                                             * targets of one SRV priority
+                                             * resolved and raced together
+                                             * (IPv6 first, the families
+                                             * alternating, 250 ms apart)
+                                             * before the next priority;
+                                             * 0 one target after another.
+                                             * Since 1.2.0 */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */

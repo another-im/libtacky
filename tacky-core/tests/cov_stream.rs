@@ -91,6 +91,7 @@ fn connect_refuses_a_config_that_cannot_work() {
         proxy_port: 0,
         proxy_username: tacky_core::view::tacky_str_t::EMPTY,
         proxy_password: tacky_core::view::tacky_str_t::EMPTY,
+        happy_eyeballs: 0,
     };
     // SAFETY: a live handle and a readable config.
     assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
@@ -168,6 +169,59 @@ fn the_srv_walk_steps_over_a_dead_target_to_the_next() {
     assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("SRV lookup"))), "{logs:?}");
     assert_eq!(s.link().map(|l| l.port), Some(r.port));
     assert!(s.binding(3).is_ok());
+}
+
+/// XEP-0495: with happy_eyeballs the targets of one SRV priority are raced,
+/// so a dead target (a port whose SYNs are dropped) weighted first does
+/// not cost the step before the live one of the same priority is secured;
+/// a lower priority waits for the group.
+#[test]
+fn happy_eyeballs_races_an_srv_priority_group() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    cfg.happy_eyeballs = true;
+    // A target whose connect hangs; without one (another kernel) the
+    // TEST-NET-1 address, which a network may refuse at once instead.
+    let stall = stalled_port();
+    let mut dead = match &stall {
+        Some((_, _, port)) => record("127.0.0.1", *port, true),
+        None => record("192.0.2.1", 9, true),
+    };
+    dead.weight = 65535;
+    let mut live = record("127.0.0.1", r.port, true);
+    live.weight = 1;
+    let mut later = record("127.0.0.1", closed_port(), true);
+    later.priority = 9;
+    cfg.srv_lookup = Some(srv(vec![dead, live, later]));
+    let t0 = Instant::now();
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(link) = open else { panic!("{open:?} {logs:?}") };
+    assert!(t0.elapsed() < Duration::from_secs(4), "{:?}", t0.elapsed());
+    assert_eq!((link.endpoint_source, link.direct_tls), ("srv", true));
+    assert_eq!(s.link().map(|l| l.port), Some(r.port));
+    assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("(happy eyeballs)"))), "{logs:?}");
+}
+
+/// XEP-0495: a group whose every target refuses gives way to the next
+/// priority, which is dialled as before.
+#[test]
+fn happy_eyeballs_moves_to_the_next_priority_when_the_group_fails() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    cfg.happy_eyeballs = true;
+    let mut live = record("127.0.0.1", r.port, true);
+    live.priority = 5;
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), true), record("127.0.0.1", closed_port(), false), live]));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(_) = open else { panic!("{open:?} {logs:?}") };
+    assert_eq!(s.link().map(|l| l.port), Some(r.port));
+    assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("happy eyeballs over 2 target(s)"))), "{logs:?}");
 }
 
 /// An HTTPS server on loopback with a certificate of its own for

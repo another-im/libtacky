@@ -1030,6 +1030,11 @@ snit::type tacky_type {
         if {$options(-allow-plain)} {
             lappend extra -allow-plain 1
         }
+        # XEP-0495 (since 1.2.0): the installation setting `happy_eyeballs`
+        # "1" races the targets of each SRV priority together.
+        if {[string is true -strict [tacky_setting_get $self happy_eyeballs 0]]} {
+            lappend extra -happy-eyeballs 1
+        }
         if {$options(-device-name) ne ""} {
             lappend extra -device-name $options(-device-name)
         }
