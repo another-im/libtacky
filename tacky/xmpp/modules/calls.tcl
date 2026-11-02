@@ -60,7 +60,9 @@
 # tacky listen calls <Security>        $cmd  ;# -sid $sid -encryption none|omemo -device D -fingerprint F -trust T
 #                                            ;#   -sas {i0 .. i6} -sas_emoji {..} -sas_names {..} -dtls_local L -dtls_remote R
 #                                            ;#   (both DTLS fingerprints are known: the short authentication
-#                                            ;#   string the two sides compare aloud, see "The SAS" below)
+#                                            ;#   string the two sides compare aloud, see "The SAS" below;
+#                                            ;#   on a gateway's call its network's emoji instead, -sas {}
+#                                            ;#   and the names empty, see "A gateway's SAS")
 #
 # Caller:
 #   start
@@ -236,6 +238,21 @@
 # in the signalling whether or not OMEMO sealed it -- ZRTP's idea, Jitsi's
 # emoji -- and give an OMEMO-verified call the words the badge stands on.
 #
+# A gateway's SAS. A call to a gateway's user (tackygram, a Telegram user
+# behind <id>@telegram.example/tg) has its DTLS leg end at the gateway, not
+# at the person, who compares the emoji their own network shows for its key
+# (Telegram's four). The gateway sends those in a session-info,
+#   <sas xmlns='urn:tacky:jingle:gateway-sas:0' network='telegram'>
+#     <emoji>..</emoji> (1 to 8 of them)
+#   </sas>
+# which is acknowledged and, once the peer's domain has said it is a
+# gateway (a disco#info identity of category gateway, asked once per
+# domain), becomes the call's SAS in place of the DTLS one: <Security>
+# again with -sas {} (no indices: not our table), -sas_emoji the gateway's
+# and -sas_names empty, and the same in `list`. Taken once per call; from
+# a peer that is not a gateway it changes nothing, so no ordinary contact
+# can replace the SAS two people compare. No XEP defines this; ours.
+#
 # The call tier (the two-tier store of 2026-10-20). A client built while
 # storage is in its `call` state -- accounts.db open, every <jid>.aps shut,
 # the person not there to open them: a call answered on a phone's lock
@@ -340,6 +357,10 @@ snit::type tacky_calls {
     variable SealFailed [dict create]
     # How much of one held sid is kept beside its initiate.
     typevariable MAX_HELD_STANZAS 64
+    # A gateway's SAS (file header, "A gateway's SAS"), and domain -> 1|0:
+    # whether its disco#info named it a gateway.
+    typevariable NS_GW_SAS urn:tacky:jingle:gateway-sas:0
+    variable GatewayDomain [dict create]
 
     constructor args {
         $self configurelist $args
@@ -736,9 +757,7 @@ snit::type tacky_calls {
                 peer_video_muted [dict get $call peer_video_muted] \
                 encryption   [dict get $call encryption] \
                 omemo_trust  [dict get $call omemo_trust] \
-                sas          [dict get $call sas] \
-                sas_emoji    [calls_sas_emoji [dict get $call sas]] \
-                sas_names    [calls_sas_names [dict get $call sas]]]
+                {*}[$self SasFields $call]]
         }
         return $out
     }
@@ -1506,13 +1525,84 @@ snit::type tacky_calls {
                 || [llength [dict get $call sas]] > 0} return
         set sas [calls_sas [dict get $call dtls_local] [dict get $call dtls_remote]]
         dict set Calls $sid sas $sas
+        $self EmitSecurity $sid
+    }
+
+    method EmitSecurity {sid} {
+        set call [dict get $Calls $sid]
+        set fields {}
+        foreach {k v} [$self SasFields $call] { lappend fields -$k $v }
         $client emit calls <Security> -sid $sid \
             -encryption [dict get $call encryption] \
             -device [dict get $call omemo_device] \
             -fingerprint [dict get $call omemo_fingerprint] \
             -trust [dict get $call omemo_trust] \
-            -sas $sas -sas_emoji [calls_sas_emoji $sas] -sas_names [calls_sas_names $sas] \
+            {*}$fields \
             -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote]
+    }
+
+    # The call's SAS as <Security> and `list` carry it: sas, sas_emoji,
+    # sas_names. A gateway's (file header, "A gateway's SAS") once taken:
+    # its emoji, no indices, no names.
+    method SasFields {call} {
+        set ext [dict getdef $call sas_gateway {}]
+        if {[llength $ext]} {
+            return [list sas {} sas_emoji $ext sas_names [lrepeat [llength $ext] ""]]
+        }
+        set sas [dict get $call sas]
+        return [list sas $sas sas_emoji [calls_sas_emoji $sas] sas_names [calls_sas_names $sas]]
+    }
+
+    # A gateway's SAS in a session-info: acknowledged when well formed (1
+    # to 8 <emoji/>, each 1 to 16 characters), taken once the peer's domain
+    # is known to be a gateway, and only the first per call.
+    method HandleGatewaySas {stanza sas sid} {
+        set emoji [xsearch $sas emoji -gather body]
+        if {[llength $emoji] < 1 || [llength $emoji] > 8} {
+            $self IqError $stanza bad-request
+            return
+        }
+        foreach e $emoji {
+            if {[string length $e] < 1 || [string length $e] > 16} {
+                $self IqError $stanza bad-request
+                return
+            }
+        }
+        $self AckIq $stanza
+        set domain [jid domain [dict get $Calls $sid peer]]
+        if {[dict exists $GatewayDomain $domain]} {
+            $self TakeGatewaySas $sid $emoji [dict get $GatewayDomain $domain]
+            return
+        }
+        if {[catch {$client disco describe -jid $domain \
+                -command [mymethod GatewayInfo $sid $emoji $domain] \
+                -onerror [mymethod GatewayInfoFailed $sid $emoji $domain]}]} {
+            $self TakeGatewaySas $sid $emoji 0
+        }
+    }
+
+    method GatewayInfo {sid emoji domain info} {
+        set gw 0
+        foreach id [dict getdef $info identities {}] {
+            if {[dict getdef $id category ""] eq "gateway"} { set gw 1; break }
+        }
+        dict set GatewayDomain $domain $gw
+        $self TakeGatewaySas $sid $emoji $gw
+    }
+
+    method GatewayInfoFailed {sid emoji domain args} {
+        $self TakeGatewaySas $sid $emoji 0
+    }
+
+    method TakeGatewaySas {sid emoji gw} {
+        if {![dict exists $Calls $sid]} return
+        if {!$gw} {
+            jlog inform "call $sid: a gateway SAS from a peer that is not a gateway, ignored"
+            return
+        }
+        if {[llength [dict getdef [dict get $Calls $sid] sas_gateway {}]]} return
+        dict set Calls $sid sas_gateway $emoji
+        $self EmitSecurity $sid
     }
 
     # A call this side cannot continue: say so, drop the media, and tell the
@@ -2537,6 +2627,12 @@ snit::type tacky_calls {
     # lacks is bad-request; any other payload is unsupported-info, and
     # nothing of a stanza carrying one is applied.
     method HandleSessionInfo {stanza jingle sid} {
+        set kids [dict get $jingle children]
+        if {[llength $kids] == 1 && [dict get [lindex $kids 0] ns] eq $NS_GW_SAS
+                && [dict get [lindex $kids 0] tag] eq "sas"} {
+            $self HandleGatewaySas $stanza [lindex $kids 0] $sid
+            return
+        }
         set changes {}
         foreach p [dict get $jingle children] {
             set tag [dict get $p tag]

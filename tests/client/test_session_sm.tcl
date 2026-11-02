@@ -237,6 +237,20 @@ test sm-r12-ack-timeout-from-the-r {an <r/> behind a send unanswered for the ack
     list $before [dict get $e type] [dict get $e reason]
 } -result {{} disconnected {no ack from the server within 500ms of an ack request}}
 
+# A stanza of some 100 KB, its id first in its body.
+proc bigmsg {id} {
+    set m [rig::msg $id]
+    dict set m children [list [dict create tag body ns jabber:client attrs {} \
+        body "$id:[string repeat x 100000]" tail {} children {}]]
+    return $m
+}
+proc ids_in {w} {
+    set out {}
+    foreach {- id} [regexp -all -inline {<message [^>]*id='(m[0-9]+)'} $w] { lappend out $id }
+    return $out
+}
+proc m_upto {n} { set out {}; for {set i 1} {$i <= $n} {incr i} { lappend out m$i }; return $out }
+
 # -- R13: the window -----------------------------------------------------------------
 
 test sm-r13-a-queue-longer-than-the-window {more queued at Ready than the window holds: the window's worth goes out, the rest follows as <a/>s free room, and a send meanwhile queues behind} -body {
@@ -257,32 +271,82 @@ test sm-r13-a-queue-longer-than-the-window {more queued at Ready than the window
     lappend out [string match *id='m6'* [rig::wire]] [rig::st unacked] [rig::st pending]
 } -result {{} 1 0 1 3 2 0 1 0 3 1 1 1 0}
 
-test sm-r13-a-send-past-the-window-ends-the-connection {a host sending past the window on a ready stream ends the connection, the stanzas kept} -body {
+test sm-r13-a-send-past-the-window-waits {a host sending past the window on a ready stream is held, not cut: the window's worth goes out, the rest waits pending, and the server's <a/> lets it go, the stream up throughout (until 2026-10-30 the third send ended the connection with "SM queue full")} -body {
     set S [ready]
     ::tacky::xmpp::session::Dset $S sm max_unacked 2
     foreach i {1 2 3} { tacky::xmpp::session::send $S [rig::msg m$i] }
-    set e [lindex [rig::notable] 0]
-    list [dict get $e reason] [rig::st unacked] [rig::st resumable]
-} -result {{SM queue full: 3 unacknowledged stanzas} 3 1}
+    set w [rig::wire]
+    set out [list [ids_in $w] [rig::st unacked] [rig::st pending] [rig::st ready] [rig::notable]]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    lappend out [ids_in [rig::wire]] [rig::st unacked] [rig::st pending]
+} -result {{m1 m2} 2 1 1 {} m3 2 0}
+
+test sm-r13-a-full-window-after-a-resume-does-not-loop {#53's loop: the window full, the stream drops, the resume replays a full window and the host sends one more: it waits for an <a/> instead of ending the resumed stream, and the next <a/> lets it go (before 2026-10-30: "SM queue full" on every resume)} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    ::tacky::xmpp::session::Dset $S sm max_unacked 3
+    foreach i {1 2 3} { tacky::xmpp::session::send $S [rig::msg m$i] }
+    rig::wire; rig::events
+    drop
+    rig::advance 100
+    set ::rig::Server(resume_h) 0
+    rig::open
+    rig::login
+    set replay [ids_in [rig::wire]]
+    rig::events
+    tacky::xmpp::session::send $S [rig::msg m4]
+    set out [list $replay [ids_in [rig::wire]] [rig::st ready] [rig::st unacked] [rig::st pending] \
+        [lsearch -all -inline [rig::types] *disconnected*]]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='3'/>"
+    lappend out [ids_in [rig::wire]] [rig::st unacked] [rig::st pending] [rig::st ready]
+} -result {{m1 m2 m3} {} 1 3 1 {} m4 1 0 1}
+
+# A message of $n bytes of body.
+proc sized {id n} {
+    set m [rig::msg $id]
+    dict set m children [list [dict create tag body ns jabber:client attrs {} \
+        body [string repeat y $n] tail {} children {}]]
+    return $m
+}
+
+test sm-r13-the-byte-window {past WINDOW_BYTES written and unacknowledged the rest waits, whatever the count allows; an <a/> frees the bytes of what it confirms; one stanza larger than the window goes out alone when nothing is out} -body {
+    set S [ready]
+    ::tacky::xmpp::session::Dset $S sm window_bytes 2000
+    # Some 600 bytes each written: four reach the window.
+    foreach i {1 2 3 4 5 6} { tacky::xmpp::session::send $S [sized m$i 520] }
+    set out [list [ids_in [rig::wire]] [rig::st unacked] [rig::st pending]]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='2'/>"
+    lappend out [ids_in [rig::wire]] [rig::st pending]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='6'/>"
+    tacky::xmpp::session::send $S [sized m7 5000]
+    tacky::xmpp::session::send $S [sized m8 10]
+    lappend out [ids_in [rig::wire]] [rig::st pending]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='7'/>"
+    lappend out [ids_in [rig::wire]] [rig::st pending] [lsearch -all -inline [rig::types] *disconnected*]
+} -result {{m1 m2 m3 m4} 4 2 {m5 m6} 0 m7 1 m8 0 {}}
+
+test sm-r13-the-byte-window-default {the default byte window is 32 KiB: a burst of 200 messages of some 1 KB goes out 34 at a time (some 970 bytes each, the 34th the one that reaches the window), each answered <a/> lets the next lot go, every one once and in order} -body {
+    set S [ready]
+    for {set i 1} {$i <= 200} {incr i} { tacky::xmpp::session::send $S [sized m$i 900] }
+    set lots {}
+    set all {}
+    set h 0
+    for {set round 0} {$round < 20 && ([rig::st pending] || [rig::st unacked])} {incr round} {
+        set ids [ids_in [rig::wire]]
+        lappend lots [llength $ids]
+        lappend all {*}$ids
+        incr h [llength $ids]
+        rig::el "<a xmlns='urn:xmpp:sm:3' h='$h'/>"
+    }
+    list [lsort -unique $lots] [expr {$all eq [m_upto 200]}] [lsearch -all -inline [rig::types] *disconnected*] \
+        $::tacky::xmpp::session::sm::WINDOW_BYTES
+} -result {{30 34} 1 {} 32768}
 
 # -- the paced flush: a backlog against the core's outbox cap ---------------------------
 
-# A stanza of some 100 KB, its id first in its body.
-proc bigmsg {id} {
-    set m [rig::msg $id]
-    dict set m children [list [dict create tag body ns jabber:client attrs {} \
-        body "$id:[string repeat x 100000]" tail {} children {}]]
-    return $m
-}
-proc ids_in {w} {
-    set out {}
-    foreach {- id} [regexp -all -inline {<message [^>]*id='(m[0-9]+)'} $w] { lappend out $id }
-    return $out
-}
-proc m_upto {n} { set out {}; for {set i 1} {$i <= $n} {incr i} { lappend out m$i }; return $out }
 
 test sm-paced-a-backlog-goes-out-as-the-link-drains {four MB queued before Ready on a link that does not drain by itself: about a mebibyte goes out, the rest when the outbox has drained, in order, each once, far from the core's 8 MiB cap} -body {
     set S [rig::new]
+    ::tacky::xmpp::session::Dset $S sm window_bytes 100000000
     for {set i 1} {$i <= 40} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
     rig::open
     set h [rig::h]
@@ -306,6 +370,7 @@ test sm-paced-a-backlog-goes-out-as-the-link-drains {four MB queued before Ready
 
 test sm-paced-a-send-during-the-backlog-queues-behind-it {the host's send while a paced backlog waits goes out after it, not before} -body {
     set S [rig::new]
+    ::tacky::xmpp::session::Dset $S sm window_bytes 100000000
     for {set i 1} {$i <= 20} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
     rig::open
     set h [rig::h]
@@ -321,6 +386,7 @@ test sm-paced-a-send-during-the-backlog-queues-behind-it {the host's send while 
 
 test sm-paced-a-drop-mid-backlog-keeps-it-for-the-resume {the stream drops with a paced backlog half out: what went out is unacked, the rest still pending, nothing is written after the drop, and the resume replays all of it in order} -body {
     set S [rig::new -autoreconnect 1 -backoff {100}]
+    ::tacky::xmpp::session::Dset $S sm window_bytes 100000000
     for {set i 1} {$i <= 40} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
     rig::open
     mockstream::outbox [rig::h] 0
@@ -340,6 +406,7 @@ test sm-paced-a-drop-mid-backlog-keeps-it-for-the-resume {the stream drops with 
 
 test sm-paced-a-burst-of-the-hosts-own-is-paced-too {no backlog: the host sends 40 large stanzas at once on a ready stream whose link does not drain by itself; about a mebibyte goes out, the rest as the outbox drains, in order, each once, far from the core's 8 MiB cap} -body {
     set S [ready]
+    ::tacky::xmpp::session::Dset $S sm window_bytes 100000000
     set h [rig::h]
     rig::wire
     mockstream::outbox $h 0

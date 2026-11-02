@@ -432,9 +432,13 @@ snit::type tacky_linkmeta {
 
     # A received message's previews, as shown: "" when none or `never`.
     method Received {msgNode body} {
-        if {![$self Showing]} { return "" }
+        # What the message carries first: the setting is a store read, and
+        # nearly no message carries a preview (every new archived result
+        # asks).
+        set metas [linkmeta::parse $msgNode]
+        if {![llength $metas] || ![$self Showing]} { return "" }
         set out {}
-        foreach meta [linkmeta::parse $msgNode] {
+        foreach meta $metas {
             set lm [linkmeta::sanitize [linkmeta::to_link_metadata $meta] $body]
             if {$lm eq ""} continue
             if {[lsearch -exact -index 1 $out [dict get $lm url]] >= 0} continue

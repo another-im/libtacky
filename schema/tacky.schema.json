@@ -101,7 +101,7 @@
         "encrypted": {"type": "bool", "doc": "Whether the file is on disk as ciphertext: by default every OMEMO (XEP-0454 aesgcm://) download and direct JET file is kept so, under its own key, and decrypted in memory only when `file read` (or export, plain_copy) asks for it; `localpath` is then ''. With the installation setting `keep_attachments_decrypted` at 1 they are decrypted once when they land and are plaintext with their path, and turning it on or off decrypts or seals the files already on disk. A plain download is plaintext with its path either way."},
         "hash": {"type": "string", "doc": "What `message media` adds to a row's attachments (MEDIA.md §4, `file describe`): the file's hash, where the backend has a plaintext copy on disk, whether it holds the file as ciphertext instead, and whether it is on disk at all. Thumbnails are the host's own, decoded from the bytes `file read` hands it."},
         "height": {"type": "int", "doc": "The original's height in pixels (XEP-0446 <height/>), 0 when unknown."},
-        "kind": {"type": "string", "doc": "`voice` or `video_note` for a recorded note, since 1.1.3 `animation` for a GIF of an MTProto secret chat (the network's animated document, drawn looping and silent), '' for any other file."},
+        "kind": {"type": "string", "doc": "`voice` or `video_note` for a recorded note, since 1.1.3 `animation` for a GIF of an MTProto secret chat (the network's animated document, drawn looping and silent), since 1.1.15 also for a video or GIF share whose XEP-0446 <file/> carries urn:tacky:animation:0 (a Telegram GIF through a gateway), '' for any other file."},
         "localpath": {"type": "string"},
         "mime": {"type": "string", "required": true},
         "name": {"type": "string", "required": true},
@@ -222,7 +222,7 @@
         "peer_held": {"type": "bool", "required": true, "doc": "The peer has us on hold (<PeerState>)."},
         "peer_ringing": {"type": "bool", "required": true},
         "peer_video_muted": {"type": "bool", "required": true, "doc": "The peer muted its video (<PeerState>)."},
-        "sas": {"type": "list<int>", "doc": "The short authentication string once both DTLS fingerprints are known (calls.tcl, \"The SAS\"): seven indices into the SAS emoji, and the emoji and names they stand for, in order."},
+        "sas": {"type": "list<int>", "doc": "The short authentication string once both DTLS fingerprints are known (calls.tcl, \"The SAS\"): seven indices into the SAS emoji, and the emoji and names they stand for, in order. On a call to a gateway's user, once the gateway sent its network's emoji (calls.tcl, \"A gateway's SAS\", since 1.1.15): no indices, those emoji (Telegram's four), and empty names."},
         "sas_emoji": {"type": "list<string>"},
         "sas_names": {"type": "list<string>"},
         "sid": {"type": "string"},
@@ -942,6 +942,7 @@
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
+        "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. A room message of ours encrypted with OMEMO: the bare JIDs of the members it was not encrypted to, since none of their devices could be (OmemoUnreachableMember says why, as <MembersUnreachable> -sent 1 told), while every other member got it. Recorded when its stanza is built and again when a retry builds it anew (then `message <Status>` carries it). Absent when it left out no one, for every other row, and for a row stored before 1.1.19."},
         "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The OMEMO versions of an `omemo` row, best first: `v2` (OMEMO 2) or `legacy` (OMEMO 0.3). A message received has the one that decrypted it; one of ours the ones it went out in -- one, or both when the chat's devices are mixed (the double envelope) -- recorded when its stanza is built and again when a retry or a finished upload builds it anew (then `message <Status>` carries it), and a correction's on the message it corrected. Empty or absent when unknown: a row stored before it was recorded, one still waiting for keys, a placeholder for a message that did not open, or a row of no OMEMO."},
         "origin_id": {"type": "string"},
         "own_id": {"type": "string"},
@@ -1030,6 +1031,16 @@
       "fields": {
         "timestamp": {"type": "timestamp_us"},
         "unread": {"type": "int"}
+      }
+    },
+    "MessageReader": {
+      "doc": "Since 1.1.14. One reader of a room (`message readers`, `message <Readers>`).",
+      "kind": "object",
+      "fields": {
+        "nick": {"type": "string", "required": true, "doc": "The nick they marked under, for display."},
+        "reader": {"type": "string", "required": true, "doc": "Who it is, stable across nick changes: `occ:<id>` (the room's XEP-0421 occupant id), `jid:<bare>` (the real JID the room showed) or `nick:<nick>` (neither known)."},
+        "real_jid": {"type": "string", "required": true, "doc": "Their real bare JID where the room shows it, else empty."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stamp of the newest message they read; every message at or before it is read by them."}
       }
     },
     "MessageRevision": {
@@ -1383,11 +1394,11 @@
       "doc": "One member's keys as a room message sees them (OmemoRoomStatus.members, MucPerson.keys): the keys of the devices still on their device list, counted by trust, and whether they need the user's attention.",
       "kind": "object",
       "fields": {
-        "attention": {"type": "bool", "required": true, "doc": "They stop a send or would hold one up, or a key of theirs changed: they stopped the last one (`reason`), none of their devices would be encrypted to (no key known, all distrusted, or undecided ones that blind trust does not cover), an undecided key would not be encrypted to (blind trust off, or beside a verified one), or a key is compromised."},
+        "attention": {"type": "bool", "required": true, "doc": "A send leaves them out, or a key of theirs changed: the last one left them out (`reason`), none of their devices would be encrypted to (no key known, all distrusted, or undecided ones that blind trust does not cover), an undecided key would not be encrypted to (blind trust off, or beside a verified one), or a key is compromised."},
         "compromised": {"type": "int", "required": true, "doc": "How many of the keys are compromised."},
         "jid": {"type": "jid", "required": true, "doc": "The member's bare JID."},
         "keys": {"type": "int", "required": true, "doc": "How many keys: devices on their list whose key is known."},
-        "reason": {"type": "string", "required": true, "doc": "Why they stopped the last send that failed closed (OmemoUnreachableMember.reason), \"\" when they did not."},
+        "reason": {"type": "string", "required": true, "doc": "Why the last send left them out (OmemoUnreachableMember.reason), or, when it reached no other member, why they stopped it; \"\" when it did not."},
         "trusted": {"type": "int", "required": true, "doc": "How many of the keys are trusted."},
         "undecided": {"type": "int", "required": true, "doc": "How many of the keys are undecided."},
         "untrusted": {"type": "int", "required": true, "doc": "How many of the keys are untrusted."}
@@ -1413,7 +1424,7 @@
       }
     },
     "OmemoRoomStatus": {
-      "doc": "What OMEMO can do in one room, and what it did last (omemo room_status, <RoomStatus>). A room can use OMEMO when it is members-only and non-anonymous (XEP-0384 §5.7): only then does the room tell us every reader's real JID. A message to it is encrypted to every device of every member and to our own devices, under one profile every member lists a device under, `v2` first; a member none of whose devices can be encrypted to stops the send (it fails closed, as Conversations does) rather than being left out of it.",
+      "doc": "What OMEMO can do in one room, and what it did last (omemo room_status, <RoomStatus>). A room can use OMEMO when it is members-only and non-anonymous (XEP-0384 §5.7): only then does the room tell us every reader's real JID. A message to it is encrypted to every device of every member and to our own devices, under one profile every member lists a device under, `v2` first; a member none of whose devices can be encrypted to is left out of it and the others get it (since 1.1.19; before, such a member stopped the send, as Conversations does), the row naming them (Message `omemo_left_out`); only a send that reaches no member but us fails.",
       "kind": "object",
       "fields": {
         "attention": {"type": "int", "required": true, "doc": "How many of `members` need attention (OmemoMemberKeys.attention)."},
@@ -1425,7 +1436,7 @@
         "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off."},
         "profile": {"type": "string", "required": true, "doc": "The OMEMO version the last message went out under, `v2` or `legacy`; empty before one has."},
         "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs), `gateway` (a gateway serves it, its service's disco naming a gateway identity: the gateway could not read an encrypted message, so OMEMO is impossible there and cannot be switched on). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
-        "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members who stopped the last send that failed closed (as <MembersUnreachable> told), empty once a message has gone out."}
+        "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members the last send left out, or who stopped it when it reached no other member (as <MembersUnreachable> told); empty once a message has gone out to every member."}
       }
     },
     "OmemoTrust": {
@@ -1449,7 +1460,7 @@
       }
     },
     "OmemoUnreachableMember": {
-      "doc": "A member of a room a message could not be encrypted to, and why.",
+      "doc": "A member of a room a message could not be encrypted to, and why: left out of it, or, when no other member was reached, one who stopped it.",
       "kind": "object",
       "fields": {
         "jid": {"type": "jid", "required": true, "doc": "The member's bare JID."},
@@ -3782,7 +3793,7 @@
       }
     },
     "captcha": {
-      "doc": "XEP-0158 CAPTCHA challenges that arrive in a message (a room on a join, a server holding a stanza): the host is told, draws the form and answers. A challenge is kept in memory for 15 minutes, at most 16 at once, and belongs to the stream it came on.",
+      "doc": "XEP-0158 CAPTCHA challenges that arrive in a message (a room on a join, a server holding a stanza): the host is told, draws the form and answers. A proof of work (the form's SHA-256 field) from our server, or from a room while our join to it is in flight, is solved and answered by the library with no <Challenge> (since 1.1.16; a room we are already in or have only bookmarked is the host's since 1.1.17, and leaving or the join ending stops the solve); the host hears one only when there is something to answer or the proof could not be given. A challenge is kept in memory for 15 minutes, at most 16 at once, and belongs to the stream it came on.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/captcha.tcl"],
       "methods": {
@@ -3809,12 +3820,12 @@
       },
       "events": {
         "Challenge": {
-          "doc": "Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not.",
+          "doc": "Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not. A proof of work from our server, or from a room we are joining, is not told (the library answers it) unless its label or prefix is refused, it is not found within 90 seconds or the challenger refuses the answer (since 1.1.16).",
           "since": "1.0.0-beta2",
           "args": {
             "about": {"type": "string", "required": true, "doc": "The form's from field: the entity our held stanza was addressed to (the room joined), empty when absent."},
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "form": {"type": "DataForm", "required": true, "doc": "The challenge form, hidden fields included; a field's media names its image by cid (in media) or by uri (to fetch)."},
+            "form": {"type": "DataForm", "required": true, "doc": "The challenge form, hidden fields included; a field's media names its image by cid (in media) or by uri (to fetch). A SHA-256 proof-of-work field beside a field for a person is left out (since 1.1.16), so the typed answer completes the form."},
             "from": {"type": "jid", "required": true, "doc": "Who asks: the room or server the answer goes to."},
             "id": {"type": "string", "required": true, "doc": "The challenge's id, what answer and cancel take."},
             "known": {"type": "bool", "required": true, "doc": "Whether the asker is our server or a room we are in or joining; a challenge from anyone else deserves a word of caution."},
@@ -6361,6 +6372,17 @@
           },
           "reply": "string"
         },
+        "readers": {
+          "kind": "request",
+          "doc": "Who read a room: each occupant whose XEP-0333 displayed marker we hold, with how far it reads (a marker covers every message up to the one it names, so a reader of a later message read this one too). With `timestamp`, only those who read the message there: its count of readers. Newest read first. A reader is one person however many devices or nicks: the room's XEP-0421 occupant id where the room vouches for ids, else the real JID it shows, else the nick held live. Our own markers are not readers. A 1:1 chat or a room PM answers an empty list: its one reader is the row's `remote_status` `read`. Rooms get markers only from clients that send them (Conversations in members-only rooms, for one); libtacky itself sends a room no markers and marks no room message markable.",
+          "since": "1.1.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The room's chat JID (room@service?join)."},
+            "timestamp": {"type": "timestamp_us", "doc": "A message's stamp: only the readers who read it. 0 or absent: every reader of the room."}
+          },
+          "reply": "list<MessageReader>"
+        },
         "resend": {
           "kind": "notify",
           "doc": "Send a failed message again.",
@@ -6720,6 +6742,18 @@
             "timestamp": {"type": "int"}
           }
         },
+        "Readers": {
+          "doc": "Since 1.1.14. One reader of a room read further (a newer XEP-0333 displayed marker from them): their read point is now the message at `timestamp`. During a catch-up told once when it settles. The rows of ours it covered get `<Status>` with `remote_status` `read`.",
+          "since": "1.1.14",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join)."},
+            "nick": {"type": "string", "doc": "Their nick when they marked it."},
+            "reader": {"type": "string", "doc": "The reader's key, as `MessageReader.reader`."},
+            "real_jid": {"type": "string", "doc": "Their real bare JID where the room shows it, else empty."},
+            "timestamp": {"type": "timestamp_us", "doc": "The stamp of the message they read up to."}
+          }
+        },
         "Removed": {
           "doc": "A row left the chat's history without a tombstone: the day's unreadable run (Message.unreadable `run`) moved to the stamp of a newer message that joined it, which comes next as `<New>`, or a placeholder row folded into that run. A view drops the row at `timestamp`. An MTProto secret chat's message deleted by the peer (DeleteMessages), by `message retract` or by its self-destruct timer is never told so: it is retracted (`<Retracted>`), what it said kept as its history.",
           "since": "1.0.0-beta2",
@@ -6749,6 +6783,7 @@
             "error": {"type": "string", "doc": "Since 1.1. When it fails: why, in the words of whatever refused it (the upload's, the server's error text, the encryption's), as the row's `error` (Message) from then on; absent when nothing said."},
             "fail_reason": {"type": "string", "doc": "The row's new fail_reason (Message), when it changed: set when it fails, '' when an upload starts again."},
             "jid": {"type": "jid"},
+            "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. The row's new `omemo_left_out` (Message), with `omemo_profiles`, when a retry built it anew; empty when it now leaves out no one."},
             "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
             "remote_status": {"type": "string"},
             "server_status": {"type": "string"},
@@ -8537,9 +8572,11 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. Since 1.1.0-beta1 a secret chat's (ChatEntry kind `secret`) is `Secret message`, never its text."},
+            "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none: with `server_id`, what a host that also shows pushes matches mod_apush's summary (`id`, `archive_id`) against, so one message is told of once."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
             "nick": {"type": "string"},
+            "server_id": {"type": "string", "doc": "Since 1.1.12. The message's archive id (the <stanza-id/> of our account's archive, or the room's), \"\" for none."},
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
             "timestamp": {"type": "int"},
             "unread": {"type": "int"}
@@ -8553,10 +8590,21 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The sender's bare JID for a 1:1; the room's bare JID for a room's message or private message."},
             "encrypted": {"type": "bool", "required": true, "doc": "Whether it came encrypted (OMEMO, OTR)."},
+            "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none, as `<Notify>`'s."},
             "kind": {"type": "string", "required": true, "doc": "`chat` (a 1:1), `pm` (a room's private message) or `groupchat` (a room's message)."},
             "nick": {"type": "string", "doc": "The occupant's nick for `pm` and `groupchat`, \"\" for `chat`."},
+            "server_id": {"type": "string", "doc": "Since 1.1.12. The <stanza-id/> of our account's archive (the room's for a room's message), \"\" for none, as `<Notify>`'s."},
             "silent": {"type": "bool", "required": true, "doc": "Since 1.1.4. The message carried the silent marker (urn:tacky:silent:0, or <no-notify xmlns='urn:xmpp:hints'/>) beside its payload: tell of it quietly."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it arrived, in microseconds since the epoch."}
+          }
+        },
+        "SealedRead": {
+          "doc": "While the main tier is closed (storage `call`), the call tier saw that the person read or wrote a chat on another device of theirs: a copy of our own send to it (a XEP-0280 sent carbon with a body, an encrypted payload or a XEP-0333 <displayed/> marker), or our XEP-0490 read position for it. The read watermark and the message it names are in the shut main tier, so this moves nothing here (the replay at the next unlock does, with `message <OwnRead>`); it tells a host that told of the chat's sealed messages (`<Sealed>`) to withdraw that notice now, as `message <OwnRead>` would. Never for a receipt, a chat state, a room's echo of our own message or anyone else's stanza.",
+          "since": "1.1.20",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's bare JID: the contact's, or the room's (for a room's private message too, as `<Sealed>` names it)."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "When the stanza that says so arrived, in microseconds since the epoch."}
           }
         },
         "Settings": {
@@ -8957,12 +9005,13 @@
           }
         },
         "MembersUnreachable": {
-          "doc": "A message to a room was not sent: these members have no device it could be encrypted to (the send fails closed; the row is failed with reason `encrypt`, and can be resent once they are reachable, or in the clear with OMEMO switched off for the room).",
+          "doc": "A message to a room left out these members, none of whose devices it could be encrypted to. Since 1.1.19 it went to every other member (`sent` true) and its row names them (Message `omemo_left_out`); only when no member but us could be reached was it not sent (`sent` false: the row is failed with reason `encrypt`, and can be resent once they are reachable, or in the clear with OMEMO switched off for the room). Before 1.1.19 every such send failed.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "doc": "The room's bare JID."},
-            "members": {"type": "list<OmemoUnreachableMember>", "doc": "Who stopped it, and why."}
+            "members": {"type": "list<OmemoUnreachableMember>", "doc": "Who was left out, and why."},
+            "sent": {"type": "bool", "doc": "Since 1.1.19. Whether the message went to the other members; false when it was not sent."}
           }
         },
         "NewDevice": {

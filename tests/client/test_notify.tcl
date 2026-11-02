@@ -61,6 +61,39 @@ test notify-incoming-alerts {an inbound 1:1 message alerts} \
         notify_jids
     } -result {alice@example.com}
 
+test notify-carries-the-message-ids {<Notify> names the message's origin-id and its archive id, which a push's summary names too} \
+    {*}$notify_common -body {
+        set ::ids {}
+        tacky listen notify <Notify> {apply {{ev} {
+            lappend ::ids [dict get $ev -id] [dict get $ev -server_id]
+        }}}
+        $::_client conn feed [j message -type chat -id m7 -from alice@example.com/phone {
+            j body -body "hi"
+            j origin-id -ns urn:xmpp:sid:0 -id orig-7
+            j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id arch-7
+        }]
+        set ::ids
+    } -result {orig-7 arch-7}
+
+test notify-sealed-notice-carries-the-message-ids {the call tier's notice (callinbox notice) names the id and the stanza-id of our archive, or the room's, and never a foreign one} \
+    -body {
+        set chat [j message -type chat -id m8 -from alice@example.com/phone {
+            j body -body "hi"
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id forged
+            j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id arch-8
+        }]
+        set room [j message -type groupchat -id r9 -from room@conf.example.com/bob {
+            j body -body "hi"
+            j origin-id -ns urn:xmpp:sid:0 -id orig-9
+            j stanza-id -ns urn:xmpp:sid:0 -by room@conf.example.com -id room-9
+        }]
+        set bare [j message -type chat -from alice@example.com/phone { j body -body "hi" }]
+        lmap s [list $chat $room $bare] {
+            set n [::tacky::callinbox::notice $s user@test.example.com/res ""]
+            list [dict get $n id] [dict get $n server_id]
+        }
+    } -result {{m8 arch-8} {orig-9 room-9} {{} {}}}
+
 test notify-own-send-silent {our own message never alerts} \
     {*}$notify_common -body {
         tacky message send -acc $acc -chat alice@example.com -body "hi"

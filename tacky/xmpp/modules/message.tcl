@@ -68,6 +68,10 @@ snit::type tacky_message {
     component gwhistory -public gwhistory
 
     variable client
+    # The room members the last wire stanza BuildMessageStanza made leaves
+    # out (omemo last_left_out), read by the caller right after it for the
+    # row's omemo_left_out; {} for every other stanza.
+    variable BuiltLeftOut {}
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -112,6 +116,9 @@ snit::type tacky_message {
     # chat -> timestamp -> remote_status, and chat -> our read point.
     variable SyncStatus {}
     variable SyncOwnRead {}
+    # Room readers moved while a sync runs, {chat {reader row}}, told as
+    # <Readers> when it settles (FlushSyncMarkers).
+    variable SyncReaders {}
 
     # The account catch-up (LIVENESS.md §4-§5). With a message in the store
     # it walks the archive *forward* from the newest 1:1 server id, page
@@ -258,6 +265,12 @@ snit::type tacky_message {
     # lets the client write the call tier's archive cursor (client.tcl
     # CallInboxCursor, callinbox.tcl).
     variable WalkComplete 0
+    # While an archive page is filed (CatchupPage): bare JID -> whether it
+    # is a room we know (IsKnownRoom), asked once a page rather than once a
+    # result (a bookmark read each); "" outside a page. Nothing a page files
+    # makes a room known or forgets one: a join, a bookmark and a MUC/Sub
+    # subscription all wait for the server.
+    variable KnownRoomMemo ""
     # XEP-0490 items naming a stanza-id this device does not hold yet, chat
     # -> stanza-id. The node is read at <Ready>, before the archive walk has
     # landed the rows the items point at, so on a fresh device every one
@@ -546,8 +559,15 @@ snit::type tacky_message {
     method FlushSyncMarkers {} {
         set status $SyncStatus
         set own $SyncOwnRead
+        set readers $SyncReaders
         set SyncStatus {}
         set SyncOwnRead {}
+        set SyncReaders {}
+        dict for {chatJid rows} $readers {
+            dict for {reader row} $rows {
+                $self EmitReader $chatJid $row
+            }
+        }
         dict for {chatJid rows} $status {
             dict for {ts remote} $rows {
                 $client emit message <Status> -jid $chatJid \
@@ -1217,6 +1237,8 @@ snit::type tacky_message {
         # One commit for the page rather than one per stored row
         # (messagestore transaction): the page is handled within the
         # <fin/>'s stanza, so it is on disk before that stanza is acked.
+        $self PageMemo 1
+        try {
         $messagestore transaction {
             foreach resultNode [dict get $mamResult messages] {
                 set ownRow 0
@@ -1399,6 +1421,9 @@ snit::type tacky_message {
                 $self AdvanceOwnRead $jid $ts
             }
             $self ResolvePendingMds
+        }
+        } finally {
+            $self PageMemo 0
         }
 
         foreach {cFrom cNick cTs} $carriedNicks {
@@ -1586,10 +1611,26 @@ snit::type tacky_message {
     # A room this client is in or joining, has bookmarked, or is subscribed
     # to (MUC/Sub, muc.tcl).
     method IsKnownRoom {bare} {
+        if {$KnownRoomMemo ne "" && [dict exists $KnownRoomMemo $bare]} {
+            return [dict get $KnownRoomMemo $bare]
+        }
+        set known [$self KnownRoom $bare]
+        if {$KnownRoomMemo ne ""} { dict set KnownRoomMemo $bare $known }
+        return $known
+    }
+
+    method KnownRoom {bare} {
         if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
         if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
+    }
+
+    # The page memos on ($on 1, emptied) or off: IsKnownRoom's here and
+    # omemo's IsRoom (RoomMemo).
+    method PageMemo {on} {
+        set KnownRoomMemo [expr {$on ? [dict create {} 0] : ""}]
+        catch {$client omemo RoomMemo $on}
     }
 
     # The stranger rule over an account-archive result from $fromBare filed
@@ -1852,12 +1893,11 @@ snit::type tacky_message {
     }
 
     # The XEP-0184 receipt or XEP-0333 marker a bodyless stanza carries, as a
-    # `marker` verdict {tier read|delivered target_id own}, or "". A 1:1
-    # chat's or a PM's only: a room's markers name the room's stanza-ids and
-    # speak for every occupant, which one remote_status cannot hold.
+    # `marker` verdict {tier read|delivered target_id own}, or "". In a room
+    # (since 1.1.14) only a `displayed` counts, one occupant's (RoomMarker).
     method ParseMarker {chatJid msgNode ts} {
-        if {[IsRoomChatJid $chatJid]} { return "" }
         if {[xsearch $msgNode body -get body] ne ""} { return "" }
+        if {[IsRoomChatJid $chatJid]} { return [$self RoomMarker $chatJid $msgNode $ts] }
         set targetId [xsearch $msgNode displayed -ns urn:xmpp:chat-markers:0 -get @id]
         set tier read
         if {$targetId eq ""} {
@@ -1874,6 +1914,91 @@ snit::type tacky_message {
         dict create verdict marker timestamp $ts tier $tier target_id $targetId own $own
     }
 
+    # An occupant's XEP-0333 `displayed` marker in a room, as a `marker`
+    # verdict with `room 1`: the room's stanza-id it names (XEP-0333 §5:
+    # in a groupchat the id is the one the room gave, XEP-0359) and who
+    # sent it, as the reader key chat_reader keeps (messagestore
+    # noteReader): the XEP-0421 occupant id where the room vouches for it,
+    # else the real JID the room shows for the nick, else -- live only, as
+    # a nick in history may have been someone else's -- the nick. A
+    # receipt (a groupchat has none, XEP-0184 §5.3), the room's own
+    # message (no nick) and one that names no one are "".
+    method RoomMarker {chatJid msgNode ts} {
+        set targetId [xsearch $msgNode displayed -ns urn:xmpp:chat-markers:0 -get @id]
+        if {$targetId eq ""} { return "" }
+        set from [xsearch $msgNode -get @from]
+        if {![jid valid $from]} { return "" }
+        set nick [jid resource $from]
+        if {$nick eq ""} { return "" }
+        set sender [$self resolveSender $chatJid $msgNode]
+        set own [dict get $sender is_own]
+        set realJid ""
+        set reader ""
+        if {!$own} {
+            set roomJid [jid norm [jid bare $from]]
+            set live [expr {![dict getdef $msgNode archived 0]
+                && ![llength [xsearch $msgNode delay -ns urn:xmpp:delay]]}]
+            set occ [$self OccupantIdOf $msgNode]
+            if {$live && ![catch {$client muc occupant -jid $roomJid -nick $nick} o] && $o ne ""} {
+                set real [dict getdef $o jid ""]
+                if {$real ne "" && [jid valid $real]
+                        && ($occ eq "" || [dict getdef $o occupant_id ""] eq $occ)} {
+                    set realJid [jid norm [jid bare $real]]
+                }
+            }
+            if {$occ ne ""} {
+                set reader occ:$occ
+            } elseif {$realJid ne ""} {
+                set reader jid:$realJid
+            } elseif {$live} {
+                set reader nick:$nick
+            } else {
+                return ""
+            }
+        }
+        dict create verdict marker timestamp $ts tier read target_id $targetId own $own \
+            room 1 reader $reader nick $nick real_jid $realJid
+    }
+
+    # A room marker verdict (RoomMarker) applied: the reader's read point
+    # moved forward (`<Readers>`), and every send of ours up to the message
+    # it names read (`<Status>`), the first reader enough. Ours -- another
+    # device of ours in the room -- moves nothing here: our read point in a
+    # room is XEP-0490's. A target we do not hold is a message before our
+    # history: nothing.
+    method ApplyRoomMarker {chatJid r hold} {
+        if {[dict get $r own]} return
+        set targetId [dict get $r target_id]
+        set ts [$messagestore serverIdTs $chatJid $targetId]
+        if {$ts eq ""} {
+            set row [$messagestore rowByOwnId $chatJid $targetId]
+            if {$row ne ""} { set ts [dict get $row timestamp] }
+        }
+        if {$ts eq ""} return
+        set moved [$messagestore noteReader $chatJid [dict get $r reader] \
+            [dict get $r nick] [dict get $r real_jid] $ts]
+        if {$moved eq ""} return
+        if {$hold} {
+            dict set SyncReaders $chatJid [dict get $moved reader] $moved
+        } else {
+            $self EmitReader $chatJid $moved
+        }
+        foreach row [$messagestore markReadUpTo $chatJid $ts] {
+            if {$hold} {
+                dict set SyncStatus $chatJid [dict get $row timestamp] read
+                continue
+            }
+            $client emit message <Status> -jid $chatJid \
+                -timestamp [dict get $row timestamp] -remote_status read
+        }
+    }
+
+    method EmitReader {chatJid row} {
+        $client emit message <Readers> -jid $chatJid -reader [dict get $row reader] \
+            -nick [dict get $row nick] -real_jid [dict get $row real_jid] \
+            -timestamp [dict get $row timestamp]
+    }
+
     # A marker verdict applied as its live copy would have been: the peer's
     # moves our rows' remote_status (HandleMarker), ours -- another device's
     # displayed -- our read point (HandleOwnMarker). Our own receipt says
@@ -1883,6 +2008,7 @@ snit::type tacky_message {
     # once and the events wait for the sync to settle (FlushSyncMarkers).
     method ApplyMarkerVerdict {chatJid r {archive 0}} {
         set hold [expr {$archive && [$self Syncing $chatJid]}]
+        if {[dict getdef $r room 0]} { return [$self ApplyRoomMarker $chatJid $r $hold] }
         set targetId [dict get $r target_id]
         if {[dict get $r own]} {
             if {[dict get $r tier] ne "read"} return
@@ -2865,6 +2991,20 @@ snit::type tacky_message {
     # LinkPreviewReady sends it. Memory-only: after a restart it goes
     # without waiting.
     variable LinkWaits {}
+    # own_id -> {chat_jid timestamp} of a send of ours held off the wire in
+    # this process: parked for keys (NOT_READY), waiting on its link preview
+    # or its sticker's fallback, a forward's file going up again, or held
+    # behind one of those. A chat's sends leave in the order they were made
+    # (issue 13: a forward of several with a comment arrived last forward
+    # first when keys came in between them): a send to a chat with an
+    # earlier one held is held too, and the held ones go, oldest first, as
+    # each before them leaves or fails (FlushHeld). Memory-only, as
+    # WiredNow: after a restart RetryPending sends what is pending in
+    # order. Entries whose row is no longer waiting are pruned on sight.
+    variable Held {}
+    # chat_jid -> 1 while FlushHeld walks that chat (a send it makes
+    # flushes nothing again).
+    variable Flushing {}
     # Whether the current stream has SM (the session's sm_enabled, read at
     # each <Ready>/<Resumed>), and whether there is a current stream.
     variable SmHolds 0
@@ -2876,7 +3016,76 @@ snit::type tacky_message {
         catch {set SmHolds [string is true -strict [dict get [$client conn status] sm_enabled]]}
     }
 
-    method MarkWired {oid} { dict set WiredNow $oid [expr {$SmHolds || !$Live}] }
+    method MarkWired {oid} {
+        dict set WiredNow $oid [expr {$SmHolds || !$Live}]
+        dict unset Held $oid
+    }
+
+    # Hold our row $oid at $ts in $chatJid off the wire (Held).
+    method Hold {chatJid oid ts} {
+        if {$oid ne "" && $ts ne ""} { dict set Held $oid [list $chatJid $ts] }
+    }
+
+    # Whether a held row is still waiting to go: pending or uploading, and
+    # not on the wire.
+    method StillHeld {chatJid oid} {
+        if {[$self IsWired $oid]} { return 0 }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        expr {$row ne "" && [dict get $row server_status] in {pending uploading}}
+    }
+
+    # Whether a send of ours to $chatJid earlier than $ts (other than $oid)
+    # is held off the wire: one made after it must wait behind it.
+    method HeldBefore {chatJid ts {oid ""}} {
+        dict for {o v} $Held {
+            lassign $v c t
+            if {$c ne $chatJid || $o eq $oid || $t >= $ts} continue
+            if {![$self StillHeld $c $o]} {
+                dict unset Held $o
+                continue
+            }
+            return 1
+        }
+        return 0
+    }
+
+    # The held sends to $chatJid go, oldest first, while each can: one
+    # still waiting for something of its own (keys, a preview, an upload)
+    # keeps the rest behind it. Run when a held row left or failed, and
+    # before a fresh send, so a row whose wait ended another way (deleted,
+    # confirmed) holds nothing up.
+    method FlushHeld {chatJid} {
+        if {[dict exists $Flushing $chatJid]} return
+        set held {}
+        dict for {o v} $Held {
+            lassign $v c t
+            if {$c eq $chatJid} { lappend held [list $t $o] }
+        }
+        if {![llength $held]} return
+        dict set Flushing $chatJid 1
+        try {
+            foreach h [lsort -integer -index 0 $held] {
+                set o [lindex $h 1]
+                if {![dict exists $Held $o]} continue
+                if {![$self StillHeld $chatJid $o]} {
+                    dict unset Held $o
+                    continue
+                }
+                set row [$messagestore rowByOwnId $chatJid $o]
+                # A file still going up holds the rest; its upload sends it.
+                if {[dict get $row server_status] ne "pending"} break
+                $self RetrySend [dict create chat_jid $chatJid \
+                    body [dict get $row body] own_id $o \
+                    encryption [dict get $row encryption] \
+                    reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
+                    timestamp [dict get $row timestamp] \
+                    omemo_profiles [dict get $row omemo_profiles]]
+                if {[dict exists $Held $o]} break
+            }
+        } finally {
+            dict unset Flushing $chatJid
+        }
+    }
     # Whether a stanza written now is kept by the session for SM's ack or
     # replay (MarkWired's held).
     method WriteHeld {} { expr {$SmHolds || !$Live} }
@@ -2992,6 +3201,7 @@ snit::type tacky_message {
             {share {}} {extra {}} {thread ""} {threadParent ""} {more {}}} {
         set omemo   [expr {$encMode eq "omemo"}]
         set encWire [expr {$omemo && $mode eq "wire"}]
+        if {$mode eq "wire"} { set BuiltLeftOut {} }
         set foreign [ForeignExtra $extra]
         if {$foreign ne ""} {
             return -code error -errorcode {TACKY_MESSAGE BAD_EXTRA} \
@@ -3069,6 +3279,8 @@ snit::type tacky_message {
             }
             set encNodes [$client omemo encrypt_message $chatJid $body \
                 [list {*}$inside {*}$extra {*}$pointers]]
+            # Whom a room send leaves out, for the row (BuiltLeftOut).
+            set BuiltLeftOut [$client omemo last_left_out]
             set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
@@ -3682,17 +3894,26 @@ snit::type tacky_message {
         }
         lappend extra {*}[linkmeta::nodes $linkMeta]
         set stanza ""
+        set leftOut {}
         set status "pending"
         set failReason ""
         set failText ""
         # An encrypted sticker is built later, by RetrySend once its
         # fallback's upload has answered (below), and so is a message whose
-        # link preview is still being fetched.
-        if {!$stickerLater && $linkLater eq ""} {
+        # link preview is still being fetched, and one behind an earlier
+        # send to the chat still held off the wire (Held): it goes after
+        # it (FlushHeld). Nothing is encrypted for it until then.
+        set behind 0
+        if {$at eq ""} {
+            $self FlushHeld $opts(-chat)
+            set behind [$self HeldBefore $opts(-chat) $ts]
+        }
+        if {!$stickerLater && $linkLater eq "" && !$behind} {
             try {
                 set stanza [$self BuildMessageStanza wire \
                     $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]
+                set leftOut $BuiltLeftOut
             } trap TACKY_OMEMO_NOT_READY {emsg} {
                 # A scheduled message is built once, now: there is no row
                 # to park (the warming the encrypt started lets the next
@@ -3735,6 +3956,7 @@ snit::type tacky_message {
             server_status $status \
             encryption $encMode \
             omemo_profiles [StanzaProfiles $stanza] \
+            omemo_left_out $leftOut \
             fail_reason $failReason \
             fail_text $failText \
             location $location \
@@ -3774,6 +3996,9 @@ snit::type tacky_message {
         # Writing here means we have read what was above.
         $self AdvanceOwnRead $opts(-chat) $newTs
 
+        if {$stanza eq "" && $status eq "pending"} {
+            $self Hold $opts(-chat) $oid $newTs
+        }
         if {$stanza ne ""} {
             $self MarkWired $oid
             $self WriteOrFail $opts(-chat) $oid $stanza
@@ -4973,6 +5198,11 @@ snit::type tacky_message {
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason upload {*}$extra
+        # A forward's file that was holding later sends (Held) failed.
+        if {[dict exists $Held $oid]} {
+            dict unset Held $oid
+            $self FlushHeld $chatJid
+        }
     }
 
     # An upload's end. One that failed because the server takes no upload
@@ -5610,6 +5840,11 @@ snit::type tacky_message {
     # BuildMessageStanza does (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL).
     # An encrypted sticker goes with its name as the body: no fallback copy
     # is uploaded for it.
+    # Whom the last wire stanza BuildMessageStanza made leaves out
+    # (BuiltLeftOut), for a caller outside this module that built it through
+    # ScheduledWire (schedule.tcl): the row's omemo_left_out.
+    method lastLeftOut {} { return $BuiltLeftOut }
+
     method ScheduledWire {chatJid row} {
         set encMode [expr {[dict getdef $row encryption ""] eq "omemo" ? "omemo" : ""}]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -5640,6 +5875,14 @@ snit::type tacky_message {
         }
         if {[$self IsWired $oid]} {
             jlog debug "RetrySend $chatJid oid=$oid: on the wire already, not sent"
+            return
+        }
+        # Behind an earlier send to the chat still held off the wire: it
+        # goes once that one has (FlushHeld).
+        set rowTs [expr {$dbRow eq "" ? "" : [dict get $dbRow timestamp]}]
+        if {$rowTs ne "" && [$self HeldBefore $chatJid $rowTs $oid]} {
+            jlog debug "RetrySend $chatJid oid=$oid: an earlier send is held, waiting behind it"
+            $self Hold $chatJid $oid $rowTs
             return
         }
         set dbEnc [expr {$dbRow eq "" ? "" : [dict get $dbRow encryption]}]
@@ -5678,7 +5921,11 @@ snit::type tacky_message {
                 -fail_reason "" -encryption ""
         }
         set parts [$self RowParts $chatJid $msg $dbRow $encMode]
-        if {$parts eq ""} return
+        if {$parts eq ""} {
+            # Waiting on its link preview or its sticker's fallback.
+            $self Hold $chatJid $oid $rowTs
+            return
+        }
         dict with parts {}
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
 
@@ -5711,6 +5958,7 @@ snit::type tacky_message {
             # archive-floor rule on the next connect - so there's no
             # attempt counter here.
             jlog debug "RetrySend $chatJid oid=$oid: still NOT_READY, staying pending"
+            $self Hold $chatJid $oid $rowTs
             return
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "RetrySend $chatJid oid=$oid: TERMINAL, marking failed"
@@ -5727,17 +5975,23 @@ snit::type tacky_message {
         $messagestore setRawXml $chatJid $oid $xml
         # The versions it goes out in this time: a first send parked for keys
         # had none, and a device list may have changed since.
+        # So may whom a room send leaves out (omemo_left_out).
+        set leftOut $BuiltLeftOut
         set profiles [StanzaProfiles $stanza]
-        if {$dbRow ne "" && $profiles ne [dict getdef $dbRow omemo_profiles ""]} {
+        if {$dbRow ne "" && ($profiles ne [dict getdef $dbRow omemo_profiles ""]
+                || $leftOut ne [dict getdef $dbRow omemo_left_out ""])} {
             $messagestore setOmemoProfiles $chatJid [dict get $dbRow timestamp] $profiles
+            $messagestore setOmemoLeftOut $chatJid [dict get $dbRow timestamp] $leftOut
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $dbRow timestamp] -server_status pending \
-                -omemo_profiles $profiles
+                -omemo_profiles $profiles -omemo_left_out $leftOut
         }
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
         $self AfterWrite $chatJid $oid
+        # What was held behind it follows.
+        $self FlushHeld $chatJid
     }
 
     # resend -chat X -timestamp T ?-plaintext 0|1?
@@ -5861,6 +6115,11 @@ snit::type tacky_message {
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
+        # A held one failed: what waited behind it goes now.
+        if {[dict exists $Held $oid]} {
+            dict unset Held $oid
+            $self FlushHeld $chatJid
+        }
     }
 
     # revisions -chat $chatJid -timestamp $ts
@@ -6248,6 +6507,17 @@ snit::type tacky_message {
             unread [$messagestore unreadCount $opts(-chat)]]
     }
 
+    # readers -chat $chatJid ?-timestamp $ts?
+    # Since 1.1.14, who read a room (chat_reader, from the occupants'
+    # XEP-0333 displayed markers): every reader, or with -timestamp those
+    # who read the message there. Newest read first. A 1:1 chat has none.
+    tackymethod readers {args} {
+        array set opts {-timestamp 0}
+        array set opts $args
+        if {![IsRoomChatJid $opts(-chat)]} { return {} }
+        $messagestore readers $opts(-chat) $opts(-timestamp)
+    }
+
     # react -chat $chatJid -timestamp $targetTs -emoji $emoji
     # Toggle one emoji in our XEP-0444 reaction set for a message. The set
     # is recomputed and sent whole (the protocol sends the complete set, not
@@ -6469,9 +6739,13 @@ snit::type tacky_message {
                 body $origBody server_id "" own_id $oid origin_id $oid raw_xml "" \
                 encryption "" attachments [ShareAttachments $att ""] \
                 server_status uploading forward $header]
+            $self FlushHeld $target
             set inserted [dict get [$messagestore store [list $msg]] inserted]
             set ts [lindex $inserted 0]
             $self HandleInsertion $target $inserted
+            # Later sends to the chat wait for it (Held), as it would for
+            # an earlier one held: it goes when its file is up.
+            $self Hold $target $oid $ts
             set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
                 $client file upload -id $ts -path $path -encrypt 0 \
@@ -6496,11 +6770,20 @@ snit::type tacky_message {
         set oobUrl [expr {[dict size $share] > 0 && $encMode eq "" \
             ? [dict get $share url] : ""}]
         set stanza ""
+        set leftOut {}
         set status pending
         set failReason ""
+        # Behind an earlier send to the chat still held off the wire (Held),
+        # it waits for it: forwards of several leave in their order, and a
+        # comment after them after them (issue 13).
+        $self FlushHeld $target
+        set behind [$self HeldBefore $target $oid]
         try {
-            set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
-                $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
+            if {!$behind} {
+                set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
+                    $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
+                set leftOut $BuiltLeftOut
+            }
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Parked like a send: RetrySend rebuilds the wrapper from the row.
             jlog debug "forward $target: OMEMO not ready ($emsg), parking pending oid=$oid"
@@ -6517,12 +6800,16 @@ snit::type tacky_message {
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
                     $share $extra]]}] \
             server_status $status encryption $encMode fail_reason $failReason \
-            omemo_profiles [StanzaProfiles $stanza] forward $header]
+            omemo_profiles [StanzaProfiles $stanza] omemo_left_out $leftOut \
+            forward $header]
         if {[dict size $share] > 0} {
             dict set msg attachments [list $share]
         }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         $self HandleInsertion $target $inserted
+        if {$stanza eq "" && $status eq "pending"} {
+            $self Hold $target $oid [lindex $inserted 0]
+        }
         if {$stanza ne ""} {
             $self MarkWired $oid
             $self WriteOrFail $target $oid $stanza
@@ -6594,8 +6881,16 @@ snit::type tacky_message {
             [ShareAttachments $att $url] ""
         $client emit message <Status> -jid $target \
             -timestamp $ts -server_status pending
+        # Behind an earlier send still held, it stays held (pending now,
+        # rebuilt by RetrySend from the row) and goes after it.
+        if {[$self HeldBefore $target $ts $oid]} {
+            $self Hold $target $oid $ts
+            $self FlushHeld $target
+            return
+        }
         $self MarkWired $oid
         $self WriteOrFail $target $oid $stanza
+        $self FlushHeld $target
     }
 
     # What a forward puts on the wire beyond what BuildMessageStanza adds for
@@ -7923,9 +8218,17 @@ snit::type tacky_message {
             # nothing above names it ours, and it would be filed as a second
             # row beside the pending one, which the retry then sent again.
             # Its origin-id (or id) naming that pending row confirms it, as
-            # the room's echo does live.
+            # the room's echo does live. And one from our own occupant --
+            # another device of ours, or this one before a reinstall --
+            # is ours by the occupant id the room vouches for, as the live
+            # copy is (muc.tcl OnGroupchatMessage) and as the MUC/Sub
+            # archive's is (SubscribedOwnId): the same row the live copy
+            # makes, outgoing, its id its own, so a caption of ours that
+            # came one way folds into a file of ours that came the other
+            # (AttachAuthorOk).
             if {[IsRoomChatJid $chatJid]} {
                 set ownId [$self PendingOwnIdOf $chatJid $msgNode]
+                if {$ownId eq ""} { set ownId [$self ArchivedOwnIdOf $chatJid $msgNode] }
                 if {$ownId ne ""} { lappend idArgs -own_id $ownId }
             }
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
@@ -7938,6 +8241,23 @@ snit::type tacky_message {
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # The own id a room's archived groupchat message from our own occupant
+    # gets: its @id (what the live copy's row has, ingestLive), else its
+    # origin-id; "" when the room vouches for no occupant ids, ours is not
+    # known yet, or the message is someone else's. Only the room's word
+    # counts (OccupantIdOf): by nick alone, history may be whoever held it
+    # before us (NickIsOurs).
+    method ArchivedOwnIdOf {chatJid msgNode} {
+        if {[xsearch $msgNode -get @type] ne "groupchat"} { return "" }
+        set occ [$self OccupantIdOf $msgNode]
+        if {$occ eq ""} { return "" }
+        set myOcc [$self MyOccupantIdFor [regsub {\?join$} $chatJid {}]]
+        if {$myOcc eq "" || $occ ne $myOcc} { return "" }
+        set id [xsearch $msgNode -get @id]
+        if {$id eq ""} { set id [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
+        return $id
     }
 
     # The own_id of the send of ours still pending in $chatJid that the
@@ -8725,13 +9045,16 @@ snit::type tacky_message {
         set chatJid [dict get $args -jid]
         set patches [$messagestore hasPendingPatches $chatJid]
         foreach ts [dict get $args -timestamps] {
-            set row [$messagestore rowAt $chatJid $ts]
+            set row [$messagestore rowFacts $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue
             set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            # A caption: FoldCaption reads the whole row, as it was stored.
+            set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
+            if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
             if {$patches} {
                 $self ApplyPendingPatches $chatJid $ts $ids
             }
-            if {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0} {
+            if {$caption} {
                 $self FoldCaption $chatJid $row 0
             } elseif {[llength [dict get $row attachments]] > 0} {
                 foreach cap [$messagestore looseCaptions $chatJid $ids] {
@@ -8782,9 +9105,15 @@ snit::type tacky_message {
     method AttachAuthorOk {chatJid cap target} {
         set capOwn [expr {[dict get $cap own_id] ne ""}]
         set tOwn [expr {[dict get $target own_id] ne ""}]
-        if {$capOwn || $tOwn} {
-            if {!($capOwn && $tOwn)} { return 0 }
+        if {$capOwn && $tOwn} {
+            # Ours to ours.
+        } elseif {($capOwn || $tOwn) && ![IsRoomChatJid $chatJid]} {
+            return 0
         } elseif {[IsRoomChatJid $chatJid]} {
+            # Both the room's word, or one ours and one the room's word
+            # for our occupant (its archive, before ArchivedOwnIdOf; a
+            # room without occupant ids): the same occupant, else the
+            # same nick, as between two of the room's.
             set a [dict get $cap occupant_id]
             set b [dict get $target occupant_id]
             if {$a ne "" || $b ne ""} {
@@ -10739,6 +11068,14 @@ proc MergeFileMetadata {att fileNode} {
             && $w > 0 && $h > 0} {
         if {[dict getdef $att width 0] == 0} { dict set att width [scan $w %d] }
         if {[dict getdef $att height 0] == 0} { dict set att height [scan $h %d] }
+    }
+    # urn:tacky:animation:0 (docs/protocol/animation-0.md): a GIF, or a
+    # clip to be drawn as one -- playing at once, muted, looping -- such as
+    # Telegram's (a silent MP4) through a gateway. Only a video or a GIF
+    # picture is one; on anything else the hint is ignored.
+    if {[llength [xsearch $fileNode animation -ns urn:tacky:animation:0]]} {
+        set mime [string tolower [dict getdef $att mime ""]]
+        if {[string match video/* $mime] || $mime eq "image/gif"} { dict set att kind animation }
     }
     return $att
 }

@@ -312,11 +312,14 @@ check "a keyed transient store is refused" {[catch {tacky_store create T -transi
 check "-passphrase and -rawkey are exclusive" {[catch {tacky_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}
 check "neither left a handle" {[info commands T] eq ""}
 
-# What a v3 file is: this schema without v5's revision table, v4's unreadable columns and table,
+# What a v3 file is: this schema without v5's revision table, v4's unreadable columns and table
+# (and 1.1.16's chat_message_unread, which names them),
 # and without omemo_profiles, which a v3 file only has from a test build that
 # added it in place (the case below that puts it back).
 set V3_SQL {DROP TABLE message_revision;
             DROP TABLE chat_unreadable_msg;
+            DROP INDEX chat_message_unread;
+            DROP INDEX chat_message_unreadable;
             ALTER TABLE chat_message DROP COLUMN unreadable;
             ALTER TABLE chat_message DROP COLUMN unreadable_run;
             ALTER TABLE chat_message DROP COLUMN omemo_profiles;
@@ -420,6 +423,23 @@ tacky_store create F -path $vu
 check "a store without the index of unread sends gains it on opening" \
     {[[F db] onecolumn {SELECT count(*) FROM sqlite_master
         WHERE type = 'index' AND name = 'chat_message_own_unread'}] == 1}
+F destroy
+
+# ---- omemo_left_out (issue 12): a store from before it gains it in place ----
+
+set vl [file join $dir v5-omemo-left-out.db]
+file delete -force $vl
+tacky_store create F -path $vl
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, encryption)
+             VALUES ($fa, 'room@x?join', 8, 'kept', 'omemo')}
+F destroy
+sqlite3 mk $vl
+mk eval {ALTER TABLE chat_message DROP COLUMN omemo_left_out}
+mk close
+tacky_store create F -path $vl
+check "a store from before omemo_left_out gains it on opening, its rows leaving out no one" \
+    {[[F db] eval {SELECT body, omemo_left_out FROM chat_message WHERE chat_jid = 'room@x?join'}] eq {kept {}}}
 F destroy
 
 # ---- omemo_profiles: added after the version steps, whatever the file came from ----

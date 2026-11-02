@@ -398,3 +398,139 @@ test file-download-user-join-lifts-the-autofetch-cap \
             [lmap c [upf_events <TransferCancel>] {expr {[dict get $c -id] eq [dict get $first -id]}}] \
             [llength $ids]
     } -result {2 1 0 1 1}
+
+# -- the user's flaky upload (2026-10-29) ------------------------------------------
+#
+# "Sometimes it says that it is reconnecting to the server, and the file is
+# stuck. When I cancel and press Retry it was an error 'file is not
+# readable: /data/user/.../upload...'". The slot answer of the cancelled
+# upload, held across the reconnect, reached the Retry's transfer under the
+# same id and PUT the cancelled one's ciphertext, deleted with it.
+
+# Every slot request written so far, oldest first.
+proc upf_slot_requests {} {
+    set out {}
+    foreach w [$::_client conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w * -ns urn:xmpp:http:upload:0 -get node] ne ""} {
+            lappend out $w
+        }
+    }
+    return $out
+}
+
+proc upf_answer_slot {iq} {
+    upf_answer $iq result {
+        j slot -ns urn:xmpp:http:upload:0 {
+            j put -url $::UPF_PUT
+            j get -url $::UPF_GET
+        }
+    }
+}
+
+test file-upload-retry-ignores-the-cancelled-upload-s-slot-answer \
+    {after a cancel and a Retry under the same id, the slot answer of the cancelled upload is dropped and the Retry PUTs its own staged ciphertext} \
+    {*}$upf_env -body {
+        set path [upf_file pic.png 2048]
+        upf_upload $path -encrypt 1
+        upf_serve_disco
+        set first [lindex [upf_slot_requests] 0]
+        $::_client file cancel -id 7700
+        upf_upload $path -encrypt 1
+        set second [lindex [upf_slot_requests] end]
+        upf_answer_slot $first
+        set afterStale [list [llength [upf_events <Transfer>]] [upf_last]]
+        upf_answer_slot $second
+        set t [lindex [upf_events <Transfer>] 0]
+        set staged [file exists [dict get $t -path]]
+        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        list [expr {$first ne $second}] $afterStale [llength [upf_events <Transfer>]] $staged [upf_last]
+    } -result {1 {0 {active {}}} 1 1 {done {}}}
+
+test file-upload-a-lost-staged-copy-is-staged-again \
+    {a staged ciphertext gone before the slot answer (the cache cleared) is made again from the file, and the url's key opens what was PUT} \
+    {*}$upf_env -body {
+        set path [upf_file pic.png 2048]
+        upf_upload $path -encrypt 1
+        upf_serve_disco
+        foreach f [glob -nocomplain -directory [file join [$::_client cget -cache-dir] attachments upload] *.enc] {
+            file delete -- $f
+        }
+        upf_serve_slot
+        set t [lindex [upf_events <Transfer>] 0]
+        set fh [open [dict get $t -path] rb]; set ct [read $fh]; close $fh
+        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        lassign [aesgcm_parse $::upf_res] http iv key
+        set fh [open $path rb]; set plain [read $fh]; close $fh
+        list [upf_last] [expr {[::tacky::omemo::media_decrypt $key $iv $ct] eq $plain}]
+    } -result {{done {}} 1}
+
+test file-upload-a-file-gone-before-its-put-fails-plainly \
+    {a plain upload whose file is gone by the slot answer fails "file not readable", names the file on its update, and PUTs nothing} \
+    {*}$upf_env -body {
+        set path [upf_file pic.png 2048]
+        upf_upload $path
+        upf_serve_disco
+        file delete -- $path
+        upf_serve_slot
+        set u [lindex [upf_events <Update>] end]
+        list [upf_last] [expr {[dict get $u -localpath] eq $path}] [llength [upf_events <Transfer>]]
+    } -result {{failed {file not readable}} 1 0}
+
+test file-upload-of-a-missing-file-names-it \
+    {an upload whose file is not there fails at once, its <Update> naming the path, which a host marks gone by} \
+    {*}$upf_env -body {
+        set path [file join $::upf_dir never.png]
+        upf_upload $path
+        set u [lindex [upf_events <Update>] end]
+        list [upf_last] [expr {[dict get $u -localpath] eq $path}]
+    } -result {{failed {file not readable}} 1}
+
+test file-upload-waits-out-an-interruption-before-its-slot \
+    {the stall watch of an upload still asking for its slot stops while the stream is interrupted and starts again when it is back} \
+    {*}$upf_env -body {
+        $::_client iq live 1
+        upf_short_watch {
+            upf_upload [upf_file pic.png 2048]
+            $::_client iq live 0
+            $::_client bus publish <Interrupted>
+            upf_wait 200
+            set during [upf_last]
+            $::_client iq live 1
+            $::_client file OnStreamBack
+            upf_wait 200
+            list $during [upf_last]
+        }
+    } -result {{active {}} {failed timeout}}
+
+test file-upload-started-with-no-stream-is-not-timed-until-it-is-back \
+    {an upload started while the stream is down is not failed by the stall watch before there is a stream to ask on} \
+    {*}$upf_env -body {
+        $::_client iq live 0
+        upf_short_watch {
+            upf_upload [upf_file pic.png 2048]
+            upf_wait 200
+            set during [upf_last]
+            $::_client iq live 1
+            $::_client file OnStreamBack
+            upf_serve_disco
+            upf_serve_slot
+            set t [lindex [upf_events <Transfer>] 0]
+            tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+            list $during [upf_last]
+        }
+    } -result {{active {}} {done {}}}
+
+test file-upload-unanswered-discovery-is-not-kept \
+    {a disco#items that gets an error (the IQ's own timeout) fails the upload saying so, and the next upload asks again} \
+    {*}$upf_env -body {
+        upf_upload [upf_file pic.png 64]
+        upf_answer [upf_request http://jabber.org/protocol/disco#items] error {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set first [upf_last]
+        $::_client conn clear
+        upf_upload [upf_file b.png 64]
+        upf_serve_disco
+        upf_serve_slot
+        list $first [llength [upf_events <Transfer>]]
+    } -result {{failed {upload service discovery failed: remote-server-timeout}} 1}

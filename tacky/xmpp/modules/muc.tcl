@@ -868,6 +868,13 @@ snit::type tacky_muc {
         return $attrs
     }
 
+    # Whether a join to $roomJid is in flight: asked, and neither in nor
+    # refused nor timed out yet (its JoinTimers entry, which a CAPTCHA's
+    # HoldJoin keeps).
+    method IsJoining {roomJid} {
+        info exists JoinTimers([jid norm $roomJid])
+    }
+
     method CancelJoinTimer {roomJid} {
         if {[info exists JoinTimers($roomJid)]} {
             after cancel $JoinTimers($roomJid)
@@ -947,6 +954,9 @@ snit::type tacky_muc {
         # The room's unavailable echo is identical whether we left or were
         # put out, so record that we asked.
         dict set Rooms($opts(-jid)) leaving 1
+        # Inside the library only: what waits on the join (a proof of work
+        # captcha.tcl solves for it) stops now, not at the room's echo.
+        $client bus publish muc:<Leaving> -jid $opts(-jid)
 
         if {$opts(-status) ne ""} {
             $client write [j presence -to $opts(-jid)/$nick -type unavailable {
@@ -2517,8 +2527,12 @@ snit::type tacky_muc {
                 || [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] > 0
                 || [llength [xsearch $stanza vote -ns urn:tacky:poll:0]] > 0
                 || [llength [xsearch $stanza ephemeral -ns urn:xmpp:ephemeral:0]] > 0)}]
+            # Since 1.1.14, an occupant's XEP-0333 `displayed` marker: how
+            # far they read (message.tcl RoomMarker, chat_reader).
+            set hasMarker [expr {$nick ne "" && [llength \
+                [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
-                    || $hasContent} {
+                    || $hasContent || $hasMarker} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }

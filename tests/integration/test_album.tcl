@@ -202,6 +202,129 @@ namespace eval ::test::album_int {
             list [expr {"urn:xmpp:sid:0" in $feats || "urn:xmpp:mam:2" in $feats}] $rows \
                 [dict get [latest $JULIET $chat] content caption]
         } -result {1 {1 1} {room trip}}
+    # A front-end method called with -command/-onerror, its reply returned;
+    # a refusal raised as "refused: <text>".
+    proc call {args} {
+        variable TIMEOUT
+        set var [namespace current]::call[incr [namespace current]::n]
+        set ${var}_done 0
+        set ${var}_err 0
+        set $var ""
+        tacky {*}$args \
+            -command [list apply {{v d r} { set $v $r; set $d 1 }} $var ${var}_done] \
+            -onerror [list apply {{v d e m} { set $v $m; set $e 1; set $d 1 }} \
+                $var ${var}_done ${var}_err]
+        wait_var ${var}_done $TIMEOUT
+        if {[set ${var}_err]} { error "refused: [set $var]" }
+        return [set $var]
+    }
+
+    # The room made persistent by its owner: the rig's instant rooms go
+    # when their last occupant leaves, with their archive.
+    proc makePersistent {} {
+        variable ROMEO
+        variable ROOM
+        set form [call muc get_config -acc $ROMEO -jid $ROOM]
+        set form [::tacky::forms::apply $form [list muc#roomconfig_persistentroom 1]]
+        call muc set_config -acc $ROMEO -jid $ROOM -form $form
+    }
+
+    test album-int-room-file-with-caption \
+        {send_file -caption into a room: ejabberd reflects the caption with its <attach-to/> naming the file's stanza-id, and both sides read one row with the caption under the file} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            joinRoom $ROMEO romeo 1
+            joinRoom $JULIET juliet
+            set chat $ROOM?join
+            lassign [files 1] a
+            set c [tacky client $ROMEO]
+            $c conn console_backlog 400
+            tacky message send_file -acc $ROMEO -chat $chat -path $a -caption "room look"
+            foreach acc [list $JULIET $ROMEO] {
+                until [string map [list ACC $acc CHAT $chat] {[set r [latest ACC CHAT]] ne ""
+                    && [dict exists $r content attachments]
+                    && [dict get [lindex [dict get $r content attachments] 0] url] ne ""
+                    && [dict get $r content caption] eq "room look"}]
+            }
+            # The room's copy of the caption, as it came back to the sender.
+            set reflected ""
+            foreach e [$c conn console 1] {
+                if {[string match out* [dict get $e dir]]} continue
+                set xml [dict get $e xml]
+                if {[string match "*room look*" $xml] && [string match "*type=\"groupchat\"*" $xml]
+                        || [string match "*room look*" $xml] && [string match "*type='groupchat'*" $xml]} {
+                    set reflected $xml
+                }
+            }
+            set fileSid [dict get [latest $JULIET $chat] server_id]
+            set texts [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $chat] messages] {
+                if {[dict get $m content type] ne "text" || [dict get $m content body] ne "room look"} continue
+                set m
+            }]
+            list [expr {$reflected ne ""}] \
+                [string match "*urn:xmpp:message-attaching:1*" $reflected] \
+                [expr {$fileSid ne "" && [string match "*id=\"$fileSid\"*" $reflected] || [string match "*id='$fileSid'*" $reflected]}] \
+                [llength $texts] [dict get [latest $ROMEO $chat] is_outgoing] \
+                [expr {[dict get [latest $JULIET $chat] caption_ts] > 0}]
+        } -result {1 1 1 0 1 1}
+
+    test album-int-room-caption-from-the-archive-on-a-fresh-store \
+        {the same account on a fresh store (a reinstall, another device) joining the room without history reads the file and its caption from the room's archive alone: one outgoing row with the caption, no text row} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable TIMEOUT
+            joinRoom $ROMEO romeo 1
+            makePersistent
+            joinRoom $JULIET juliet
+            set chat $ROOM?join
+            lassign [files 1] a
+            set tag "archived [clock milliseconds]"
+            tacky message send_file -acc $ROMEO -chat $chat -path $a -caption $tag
+            until [string map [list ACC $JULIET CHAT $chat TAG [list $tag]] {[set r [latest ACC CHAT]] ne ""
+                && [dict exists $r content attachments]
+                && [dict get $r content caption] eq TAG}]
+            set sid [dict get [latest $JULIET $chat] server_id]
+            # The same account again, its store this run's and empty.
+            cleanup
+            setup
+            set c [tacky client $ROMEO]
+            set var [namespace current]::fresh[incr [namespace current]::n]
+            set $var 0
+            set t [tacky listen muc <Joined> -acc $ROMEO -jid $ROOM [list apply {{v args} { set $v 1 }} $var]]
+            $c conn console_backlog 400
+            $c muc join -jid $ROOM -nick romeo -history {maxstanzas 0}
+            wait_var $var $TIMEOUT
+            tacky unlisten $t
+            if {[catch {until [string map [list ACC $ROMEO CHAT $chat TAG [list $tag]] {[set r [latest ACC CHAT]] ne ""
+                    && [dict exists $r content attachments]
+                    && [dict get $r content caption] eq TAG}]} err]} {
+                set diag [list FAIL $err]
+                foreach r [$c message messagestore rows $chat] {
+                    lappend diag [list [dict get $r timestamp] body=[string range [dict get $r body] 0 40] \
+                        sid=[dict get $r server_id] own=[dict get $r own_id] occ=[dict get $r occupant_id] \
+                        att=[dict get $r attached_ts] at=[dict get $r attach_to]]
+                }
+                foreach e [$c conn console 1] {
+                    set xml [dict get $e xml]
+                    if {[string match *mam* $xml] || [string match *$ROOM* $xml]} {
+                        lappend diag [list [dict get $e dir] [string range $xml 0 600]]
+                    }
+                }
+                return $diag
+            }
+            set rows [dict get [$c message messagestore get latest $chat] messages]
+            set texts [lmap m $rows {
+                if {[dict get $m content type] ne "text" || [dict get $m content body] ne $tag} continue
+                set m
+            }]
+            set r [latest $ROMEO $chat]
+            list [llength $texts] [dict get $r is_outgoing] [expr {[dict get $r server_id] eq $sid}] \
+                [expr {[dict get $r caption_ts] > 0}] [expr {[dict get $r content caption] eq $tag}]
+        } -result {0 1 1 1 1}
 }
 
 namespace delete ::test::album_int

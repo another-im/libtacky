@@ -447,10 +447,8 @@ snit::type tacky_register {
 # Owns one bareconn and the current form (a dict) plus its media bytes.
 # Contains all the XMPP protocol logic for XEP-0077 in-band registration.
 
-package require sha256
-# The native hashcash (tacky::crypto::hashcash_solve, the tackycrypto extension) when the
-# extension is there; pure Tcl otherwise.
-catch {package require tacky::crypto}
+# The proof of work is hashcash.tcl's (::tacky::hashcash), shared with a
+# room's challenge (captcha.tcl).
 
 snit::type tacky_register_session {
     component conn -public conn
@@ -510,20 +508,13 @@ snit::type tacky_register_session {
     # field: the form hands it out as hidden.
     variable PowLabel ""
     variable PowPrefix ""
-    variable PowCounter 0
     variable PowPending ""
-    # The label's length in hex digits is the difficulty: 16^n digests
-    # expected. Our servers ask 4 locally and 6 in public (another-xmpp-server's
-    # rig.sh POW_DIFFICULTY); past 20 no client would ever finish, so the
-    # challenge is refused as hostile, as is a label no digest can end with
-    # (longer than PowMaxLabelBytes, or not hex). A solve that outlasts
-    # PowDeadlineMs fails the registration instead of holding the CPU for
-    # as long as the server likes.
-    typevariable PowMaxLabelBytes 256
-    typevariable PowMaxDifficulty 20
+    # The caps on the label are hashcash.tcl's (::tacky::hashcash::problem).
+    # A solve that outlasts PowDeadlineMs fails the registration instead of
+    # holding the CPU for as long as the server likes. PowSolve is the
+    # solve's token, "" when none runs.
     typevariable PowDeadlineMs 90000
-    variable PowDeadline ""
-    variable PowTimer ""
+    variable PowSolve ""
 
     # A server closes an unauthenticated stream after a while (ejabberd's
     # negotiation_timeout, 120 s), and nothing goes on the wire between the
@@ -557,9 +548,9 @@ snit::type tacky_register_session {
     }
 
     destructor {
-        if {$PowTimer ne ""} {
-            after cancel $PowTimer
-            set PowTimer ""
+        if {$PowSolve ne ""} {
+            ::tacky::hashcash::cancel $PowSolve
+            set PowSolve ""
         }
         if {[info commands $self.conn] ne ""} {
             $conn close
@@ -588,9 +579,9 @@ snit::type tacky_register_session {
     # back as a fresh <Form> with what was typed restored.
     method redial {overrides} {
         set options(-tls-overrides) $overrides
-        if {$PowTimer ne ""} {
-            after cancel $PowTimer
-            set PowTimer ""
+        if {$PowSolve ne ""} {
+            ::tacky::hashcash::cancel $PowSolve
+            set PowSolve ""
         }
         set PowPending ""
         set submitting 0
@@ -676,10 +667,9 @@ snit::type tacky_register_session {
             # digest matches, then come back here with it filled in.
             if {$PowPending ne ""} return
             set PowPending $values
-            set PowCounter 0
-            set PowDeadline [expr {[clock milliseconds] + $PowDeadlineMs}]
             $self FireEvent <Progress> -message "Solving the server's proof of work"
-            set PowTimer [after 0 [mymethod SolvePow]]
+            set PowSolve [::tacky::hashcash::solve $PowPrefix $PowLabel $PowDeadlineMs \
+                [mymethod PowSolved] [mymethod PowFailed]]
             return
         }
         set filled [::tacky::forms::apply $currentForm $values]
@@ -693,71 +683,26 @@ snit::type tacky_register_session {
         $conn writeStanza [j iq -type set -id reg-$id { j #as-is $query }]
     }
 
-    # A slice of the hashcash: candidates `<prefix><counter>` until the
-    # lowercase hex SHA-256 ends with the label (mod_register_pow's
-    # verify_pow). With the tackycrypto extension a slice is 200000 digests in
-    # C, a few milliseconds and the whole of difficulty 4 to 5 in one go;
-    # without it (a build that has no FFI, the fallback for the browser)
-    # 512 digests of tcllib's pure Tcl. Either way the interpreter answers
-    # between slices.
-    method SolvePow {} {
-        set PowTimer ""
+    # The proof of work is solved (hashcash.tcl): the held submit goes on
+    # with it filled in.
+    method PowSolved {solution} {
+        set PowSolve ""
         if {$PowPending eq "" || $currentForm eq ""} { set PowPending ""; return }
-        if {[clock milliseconds] > $PowDeadline} {
-            set PowPending ""
-            $self FireEvent <Error> -message "The server's proof of work was not solved within [expr {$PowDeadlineMs / 1000}] seconds; registration abandoned"
-            return
-        }
-        set found ""
-        if {[info commands ::tacky::crypto::hashcash_solve] ne ""} {
-            set rc [catch {::tacky::crypto::hashcash_solve $PowPrefix $PowLabel $PowCounter 200000} counter]
-            if {$rc == 0} {
-                set found "$PowPrefix$counter"
-            } elseif {[lindex $::errorCode 3] eq "NOTFOUND"} {
-                incr PowCounter 200000
-            } else {
-                # Anything else is the extension refusing the arguments; the
-                # label came from the server, so say so and stop.
-                set PowPending ""
-                $self FireEvent <Error> -message "The server's proof-of-work challenge is malformed: $counter"
-                return
-            }
-        } else {
-            for {set i 0} {$i < 512} {incr i} {
-                set candidate "$PowPrefix$PowCounter"
-                if {[string match "*$PowLabel" [::sha2::sha256 -hex $candidate]]} {
-                    set found $candidate
-                    break
-                }
-                incr PowCounter
-            }
-        }
-        if {$found ne ""} {
-            set values $PowPending
-            set PowPending ""
-            dict set values SHA-256 $found
-            $self Submit $values
-            return
-        }
-        set PowTimer [after 0 [mymethod SolvePow]]
+        set values $PowPending
+        set PowPending ""
+        dict set values SHA-256 $solution
+        $self Submit $values
     }
 
-    # "" for a label we will solve, else why not. The server chose it, and
-    # a hostile one could pick a label no digest ends with, or one that
-    # takes longer to hit than the account is worth; either is refused at
-    # the form, before anything is drawn. An empty label is no challenge.
-    method PowLabelProblem {label} {
-        set n [string length $label]
-        if {$n > $PowMaxLabelBytes} {
-            return "malformed: the label is $n characters, at most $PowMaxLabelBytes are accepted"
+    method PowFailed {why} {
+        set PowSolve ""
+        set PowPending ""
+        lassign $why kind detail
+        if {$kind eq "deadline"} {
+            $self FireEvent <Error> -message "The server's proof of work was not solved within $detail seconds; registration abandoned"
+        } else {
+            $self FireEvent <Error> -message "The server's proof-of-work challenge is malformed: $detail"
         }
-        if {![regexp {^[0-9A-Fa-f]+$} $label]} {
-            return "malformed: the label is not hexadecimal"
-        }
-        if {$n > $PowMaxDifficulty} {
-            return "too hard: $n hex digits, at most $PowMaxDifficulty are accepted"
-        }
-        return ""
     }
 
     # --- Internal handlers ---
@@ -928,7 +873,8 @@ snit::type tacky_register_session {
             if {[dict get $field var] eq "SHA-256"} {
                 set label [dict get $field label]
                 if {$label ne ""} {
-                    set why [$self PowLabelProblem $label]
+                    set why [::tacky::hashcash::problem $label \
+                        [expr {$fromValue ne "" ? $fromValue : $options(-host)}]]
                     if {$why ne ""} {
                         $self FireEvent <Error> -message "The server's proof-of-work challenge is $why"
                         return
@@ -1074,9 +1020,9 @@ snit::type tacky_register_session {
         set Lost 1
         if {$PowPending ne ""} {
             set values $PowPending
-            if {$PowTimer ne ""} {
-                after cancel $PowTimer
-                set PowTimer ""
+            if {$PowSolve ne ""} {
+                ::tacky::hashcash::cancel $PowSolve
+                set PowSolve ""
             }
             set PowPending ""
             if {$Retried} {

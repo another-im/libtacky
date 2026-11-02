@@ -125,9 +125,9 @@ namespace eval ::tacky::core::wire {
             cancel chat_state clear_history clear_reactions edit forward goto
             goto_reply history mark_displayed mark_own_read media media_counts
             moderate own_read p2p_target pending_uploads pull raw_xml react
-            resend retract retry retry_upload revisions search select_action
-            send send_album send_contact send_file send_location set_caption
-            thread_id threads upload_slot uploaded
+            readers resend retract retry retry_upload revisions search
+            select_action send send_album send_contact send_file send_location
+            set_caption thread_id threads upload_slot uploaded
         }
         microblog {
             comment comments posts publish retract retract_comment subscribe
@@ -459,6 +459,7 @@ namespace eval ::tacky::core::wire {
         message/pull {acc event jid}
         message/raw_xml {acc chat timestamp}
         message/react {acc chat emoji timestamp}
+        message/readers {acc chat}
         message/resend {acc chat timestamp}
         message/retract {acc chat timestamp}
         message/retry {acc chat timestamp}
@@ -812,6 +813,7 @@ namespace eval ::tacky::core::wire {
         message/p2p_target {size int}
         message/raw_xml {timestamp int}
         message/react {timestamp int}
+        message/readers {timestamp int}
         message/resend {plaintext bool timestamp int}
         message/retract {timestamp int}
         message/retry {timestamp int}

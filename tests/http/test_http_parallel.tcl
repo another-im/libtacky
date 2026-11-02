@@ -112,11 +112,16 @@ proc interleaved {ids} {
     }
     return 0
 }
-# How many transfers had reported progress when the first done came.
+# How many transfers had reported progress when the first done came. The
+# slow one, cancelled at its first progress, is left out: its done (the
+# cancel's) was the first done of every run, and on a loaded machine it
+# came before a fourth transfer had said anything (3 under way, one run in
+# 18 of a -j 32 tree beside another).
 proc started_before_first_done {} {
     set seen {}
     foreach e $::events {
         set ev [lindex $e 1]
+        if {[dict get $ev id] eq "slow"} continue
         if {[dict get $ev type] eq "done"} break
         if {[dict get $ev id] ni $seen} { lappend seen [dict get $ev id] }
     }

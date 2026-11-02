@@ -184,10 +184,15 @@ snit::type jlog_type {
         $self Log -level warning -text $text {*}$args
     }
     method inform {text args} {
+        if {![array size explicit] && $options(-defaultlevel) ni {verbose debug info}} return
         $self Log -level info -text $text {*}$args
     }
 
+    # Below every threshold (no object has a level of its own and the
+    # default is above it), a debug or info line is dropped before Log's
+    # work: the decrypt of every archived OMEMO message says one.
     method debug {text args} {
+        if {![array size explicit] && $options(-defaultlevel) ni {verbose debug}} return
         $self Log -level debug -text $text {*}$args
     }
 

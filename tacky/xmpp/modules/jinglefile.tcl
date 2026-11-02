@@ -3069,7 +3069,11 @@ snit::type tacky_jinglefile {
             # Only a candidate we offered counts; anything else is no use.
             set known 0
             foreach c [dict get $s s5b_local] { if {[dict get $c cid] eq $used} { set known 1 } }
-            dict set Sessions $sid s5b_peer_used [expr {$known ? $used : "error"}]
+            # Not [expr {$known ? $used : ...}]: expr hands back a cid that
+            # reads as a number in its canonical form (6055e0473195 as Inf,
+            # 012345678901 as 12345678901), which then names no candidate.
+            if {!$known} { set used error }
+            dict set Sessions $sid s5b_peer_used $used
             $self S5bDecide $sid
         } elseif {[llength [xsearch $node candidate-error]] > 0} {
             if {[dict get $s s5b_peer_used] ne ""} return

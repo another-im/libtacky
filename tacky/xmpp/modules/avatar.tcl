@@ -75,6 +75,23 @@ snit::type tacky_avatar {
     variable PendingVCardHash
     variable PendingPubSubHash
     variable RefetchedHash
+    # JID -> the XEP-0153 hash its vCard was asked for under, this
+    # connection (FetchVCardFor): the same hash announced again is not asked
+    # again, whatever the answer was. A vCard with no photo, or one whose
+    # photo is not the hash, stores nothing, and every presence repeating
+    # the hash asked again (2026-10-30: a room occupant's empty vCard fetched
+    # twice in 11 s). Bounded by MaxPendingVCard like the parked hashes.
+    variable VCardAsked
+    # A vCard fetch that failed for a passing reason (a wait-type error, our
+    # IQ layer's timeout, the peer's server unreachable) is asked again after
+    # VCardRetryMs, doubling, VCardRetries times, while its hash is still the
+    # one announced (audit 2026-10-30 A1 L3: VCardAsked kept it from being
+    # asked again until the next connection). JID -> {tries N token T}.
+    variable VCardRetry
+    typevariable VCardRetryMs 30000
+    typevariable VCardRetries 3
+    typevariable VCardPassing {remote-server-timeout remote-server-not-found
+        internal-server-error resource-constraint service-unavailable}
     variable ActiveTags
 
     option -client -readonly yes
@@ -86,6 +103,8 @@ snit::type tacky_avatar {
         set PendingVCardHash [dict create]
         set PendingPubSubHash [dict create]
         set RefetchedHash [dict create]
+        set VCardAsked [dict create]
+        set VCardRetry [dict create]
         array set ActiveTags {}
         # A stranger's metadata is not taken (pubsub.tcl, -contacts): it
         # would put its picture on its first message's chat row.
@@ -154,6 +173,8 @@ snit::type tacky_avatar {
         set PendingVCardHash [dict create]
         set PendingPubSubHash [dict create]
         set RefetchedHash [dict create]
+        set VCardAsked [dict create]
+        $self CancelVCardRetries
         set ServerConvertsVCard 0
         array unset ActiveTags
     }
@@ -167,6 +188,7 @@ snit::type tacky_avatar {
     }
 
     destructor {
+        catch {$self CancelVCardRetries}
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:avatar:metadata}
     }
@@ -310,6 +332,9 @@ snit::type tacky_avatar {
         $client emit avatar <Update> -jid $jid -hash $hash
         if {!$ServerConvertsVCard} {
             $client vcard set_photo -type image/png -data $rawData
+        } else {
+            # The server has written the PHOTO: our copy and presence follow.
+            $client vcard reread
         }
         $self Answer $tag $command ""
     }
@@ -343,6 +368,8 @@ snit::type tacky_avatar {
         $self Forget [jid norm [jid bare [$client cget -jid]]]
         if {!$ServerConvertsVCard} {
             $client vcard clear_photo
+        } else {
+            $client vcard reread
         }
         $self Answer $tag $command ""
     }
@@ -495,9 +522,12 @@ snit::type tacky_avatar {
 
         set fetching 0
         if {[dict exists $PendingVCardHash $jid]} {
+            set hash [dict get $PendingVCardHash $jid]
             dict unset PendingVCardHash $jid
-            $self FetchVCard $jid
-            set fetching 1
+            if {[dict getdef $VCardAsked $jid ""] ne $hash} {
+                $self FetchVCardFor $jid $hash
+                set fetching 1
+            }
         }
         if {[dict exists $PendingPubSubHash $jid]} {
             set hash [dict get $PendingPubSubHash $jid]
@@ -654,8 +684,9 @@ snit::type tacky_avatar {
         }
 
         if {$existing eq $hash || $source eq "pubsub"} return
+        if {[dict getdef $VCardAsked $jid ""] eq $hash} return
         if {[$self IsVisible $jid]} {
-            $self FetchVCard $jid
+            $self FetchVCardFor $jid $hash
         } else {
             dict unset PendingVCardHash $jid
             dict set PendingVCardHash $jid $hash
@@ -665,10 +696,62 @@ snit::type tacky_avatar {
         }
     }
 
+    # Ask $jid's vCard for the hash it announced, once per hash a connection.
+    method FetchVCardFor {jid hash} {
+        # A new hash starts its own retries.
+        if {[dict exists $VCardRetry $jid]} {
+            catch {after cancel [dict get $VCardRetry $jid token]}
+            dict unset VCardRetry $jid
+        }
+        dict unset VCardAsked $jid
+        dict set VCardAsked $jid $hash
+        if {[dict size $VCardAsked] > $MaxPendingVCard} {
+            dict unset VCardAsked [lindex [dict keys $VCardAsked] 0]
+        }
+        $self FetchVCard $jid
+    }
+
     method FetchVCard {jid} {
         $client iq request -to $jid -payload \
             [j vCard -ns vcard-temp] \
             -command [mymethod OnVCardResult $jid]
+    }
+
+    # A failed vCard fetch: one that may pass is asked again later (VCardRetry).
+    method VCardFailed {jid stanza} {
+        set type_ [xsearch $stanza error -get @type]
+        set cond [lindex [xsearch $stanza error * -gather tag] 0]
+        if {$type_ ne "wait" && $cond ni $VCardPassing} return
+        if {![dict exists $VCardAsked $jid]} return
+        set tries [expr {[dict exists $VCardRetry $jid] ? [dict get $VCardRetry $jid tries] : 0}]
+        if {$tries >= $VCardRetries} {
+            # Given up for this connection (kept, so a late failure does not
+            # start the count again).
+            dict set VCardRetry $jid token ""
+            return
+        }
+        set hash [dict get $VCardAsked $jid]
+        set ms [expr {$VCardRetryMs << $tries}]
+        dict set VCardRetry $jid [dict create tries [incr tries] \
+            token [after $ms [mymethod RetryVCard $jid $hash]]]
+    }
+
+    method RetryVCard {jid hash} {
+        if {![dict exists $VCardRetry $jid]} return
+        dict set VCardRetry $jid token ""
+        # Asked only while that hash is still the one wanted.
+        if {[dict getdef $VCardAsked $jid ""] ne $hash} {
+            dict unset VCardRetry $jid
+            return
+        }
+        $self FetchVCard $jid
+    }
+
+    method CancelVCardRetries {} {
+        dict for {jid r} $VCardRetry {
+            if {[dict get $r token] ne ""} { after cancel [dict get $r token] }
+        }
+        set VCardRetry [dict create]
     }
 
     method CachedRow {jid} {
@@ -680,7 +763,14 @@ snit::type tacky_avatar {
     }
 
     method OnVCardResult {jid stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} return
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $self VCardFailed $jid $stanza
+            return
+        }
+        if {[dict exists $VCardRetry $jid]} {
+            catch {after cancel [dict get $VCardRetry $jid token]}
+            dict unset VCardRetry $jid
+        }
 
         if {[lindex [$self CachedRow $jid] 1] eq "pubsub"} return
 

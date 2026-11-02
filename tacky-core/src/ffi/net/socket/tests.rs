@@ -31,6 +31,12 @@ unsafe extern "C" fn wake(ud: *mut c_void) {
     f.cv.notify_all();
 }
 
+/// A name that resolves nowhere without asking any resolver: a label over 63
+/// octets is refused by getaddrinfo before a query is made, so neither a
+/// search domain (no-such-host.invalid.<search>) nor a slow nameserver can
+/// turn the resolve failure into a timeout.
+const UNRESOLVABLE: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.invalid";
+
 fn start(f: &'static Flag, host: &str, port: u16, timeout_ms: u32) -> *mut tacky_net_socket_t {
     let h = unsafe { tacky_net_socket_new(tacky_str_t::of(host), port, timeout_ms, Some(wake), (f as *const Flag).cast_mut().cast()) };
     assert!(!h.is_null(), "{}", last_error());
@@ -133,7 +139,7 @@ fn a_refused_port_a_black_hole_and_a_name_nobody_has_are_their_kinds() {
     unsafe { tacky_net_socket_destroy(h) };
 
     let f = flag();
-    let h = start(f, "no-such-host.invalid", 80, 0);
+    let h = start(f, UNRESOLVABLE, 80, 0);
     assert_eq!(done(h, f).kind, TACKY_NET_K_RESOLVE);
     unsafe { tacky_net_socket_destroy(h) };
 }

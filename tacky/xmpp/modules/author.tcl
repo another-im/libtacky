@@ -241,7 +241,7 @@ snit::type tacky_author {
         if {![dict exists $State $chatJid]} return
         set muc [IsMucChatJid $chatJid]
         foreach ts [dict get $args -timestamps] {
-            set row [$client message messagestore rowAt $chatJid $ts]
+            set row [$client message messagestore rowFacts $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue
             set fromJid [dict get $row from_jid]
             if {$fromJid eq ""} continue

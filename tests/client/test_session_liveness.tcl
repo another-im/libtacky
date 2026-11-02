@@ -89,6 +89,53 @@ test live-r17-grace-falls-back-to-the-ack-timeout {a probe grace of 0 is the ack
     ::tacky::xmpp::session::liveness::Grace $S
 } -result 60000
 
+# The user, 2026-10-29: with a large upload running the app kept
+# "reconnecting". The keepalive and the network_changed of every return to
+# the front probe with the idle grace, a second, and the probe waited behind
+# the upload's bytes on the phone's uplink.
+test live-r17-grace-while-a-file-moves {while tacky::http moves a file the grace is 20 s at least; idle again, the floor} -body {
+    set S [rig::new]
+    set ::live_busy 1
+    set ::tacky::xmpp::session::liveness::BusyCmd {apply {{} { return $::live_busy }}}
+    try {
+        set g [::tacky::xmpp::session::liveness::Grace $S]
+        ::tacky::xmpp::session::Dset $S liveness srtt 5000
+        lappend g [::tacky::xmpp::session::liveness::Grace $S]
+        set ::live_busy 0
+        ::tacky::xmpp::session::Dset $S liveness srtt ""
+        lappend g [::tacky::xmpp::session::liveness::Grace $S]
+    } finally {
+        set ::tacky::xmpp::session::liveness::BusyCmd {}
+    }
+} -result {20000 20000 1000}
+
+test live-r17-grace-while-a-file-moves-keeps-under-the-ack-timeout {the grace of a busy link never passes the ack timeout} -body {
+    set S [rig::new -ack-timeout 15000]
+    set ::tacky::xmpp::session::liveness::BusyCmd {apply {{} { return 1 }}}
+    try {
+        ::tacky::xmpp::session::liveness::Grace $S
+    } finally {
+        set ::tacky::xmpp::session::liveness::BusyCmd {}
+    }
+} -result 15000
+
+test live-r17-a-probe-during-an-upload-is-not-a-dead-link {a keepalive probe sent while a file moves is not given up after the idle grace, and its late answer keeps the link} -body {
+    set S [ready -autoreconnect 1 -backoff {20000} -ping-interval 300 -probe-grace 200]
+    set ::tacky::xmpp::session::liveness::BusyCmd {apply {{} { return 1 }}}
+    try {
+        rig::advance 300
+        set out [list [rig::wire]]
+        rig::advance 5000
+        lappend out [rig::st state]
+        rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+        rig::events
+        rig::advance 100
+        lappend out [rig::st state]
+    } finally {
+        set ::tacky::xmpp::session::liveness::BusyCmd {}
+    }
+} -result {{<r xmlns='urn:xmpp:sm:3'/>} connected connected}
+
 test live-r17-fast-failure-cap {an instant failure waits at most 5 s; a dial that took its time waits the backoff entry out} -body {
     set S [rig::new -autoreconnect 1 -backoff {30000}]
     tacky::xmpp::session::connect $S

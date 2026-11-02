@@ -73,6 +73,10 @@ if 0 {
             Replace or add PHOTO and republish.
         $client vcard clear_photo ?-command $cb? ?-onerror $ecb?
             Drop PHOTO and republish.
+        $client vcard reread
+            Read our vcard-temp again, after a server that converts
+            (XEP-0398) wrote our new PEP avatar into its PHOTO: the cache
+            and our presence's XEP-0153 hash follow it.
 
     Our photo's XEP-0153 hash: whenever the own vCard is read or written,
     the SHA-1 of its PHOTO's BINVAL ("" for none) goes to the presence
@@ -805,12 +809,8 @@ snit::type tacky_vcard {
     method set_nick {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        if {$CachedVCard eq ""} {
-            $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
-                $opts(-onerror)
-        } else {
-            $self DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)
-        }
+        $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
+            $opts(-onerror)
     }
 
     method DoSetNick {nick command onerror args} {
@@ -902,12 +902,8 @@ snit::type tacky_vcard {
         foreach field [concat email tel [dict keys $TextFields]] {
             if {[dict exists $args -$field]} { dict set given $field [dict get $args -$field] }
         }
-        if {$CachedVCard eq ""} {
-            $self Fetch [mymethod DoSetFields $given $opts(-command) $opts(-onerror)] \
-                $opts(-onerror)
-        } else {
-            $self DoSetFields $given $opts(-command) $opts(-onerror)
-        }
+        $self Fetch [mymethod DoSetFields $given $opts(-command) $opts(-onerror)] \
+            $opts(-onerror)
     }
 
     method DoSetFields {given command onerror args} {
@@ -1029,12 +1025,8 @@ snit::type tacky_vcard {
         array set opts $args
         set fields [dict create fn $opts(-fn) given $opts(-given) \
             family $opts(-family) nickname $opts(-nickname)]
-        if {$CachedVCard eq ""} {
-            $self Fetch [mymethod DoSetName $fields $opts(-command) $opts(-onerror)] \
-                $opts(-onerror)
-        } else {
-            $self DoSetName $fields $opts(-command) $opts(-onerror)
-        }
+        $self Fetch [mymethod DoSetName $fields $opts(-command) $opts(-onerror)] \
+            $opts(-onerror)
     }
 
     method clear_name {args} {
@@ -1118,11 +1110,11 @@ snit::type tacky_vcard {
         array set opts {-type image/png -data "" -command "" -onerror ""}
         array set opts $args
         set do [list $opts(-type) $opts(-data) $opts(-command) $opts(-onerror)]
-        if {$CachedVCard eq ""} {
-            $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror)
-        } else {
-            $self DoSetPhoto {*}$do
-        }
+        $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror)
+    }
+
+    method reread {} {
+        $self Fetch
     }
 
     method clear_photo {args} {
@@ -1156,8 +1148,14 @@ snit::type tacky_vcard {
     }
 
     # Every change republishes the whole vCard, so it starts from the one on
-    # the server: $onerror (given the error text) runs instead of $command
-    # when that cannot be read.
+    # the server, read again each time rather than taken from CachedVCard:
+    # the server may have changed it since (ejabberd's mod_avatar writes our
+    # PEP avatar into its PHOTO, another device writes it too), and a
+    # vcard-temp written back without that PHOTO makes mod_avatar empty the
+    # XEP-0084 metadata -- the picture gone for everyone (the tester on
+    # 0.7.17: "You set an avatar, all fine, then you change the name -- the
+    # avatar is gone"). $onerror (given the error text) runs instead of
+    # $command when that cannot be read.
     method Fetch {{command ""} {onerror ""}} {
         $client iq request \
             -to [jid bare [$client cget -jid]] \

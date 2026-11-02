@@ -31,6 +31,10 @@
 #   tacky::http::close HANDLE                            -> ""
 #       Cuts every transfer of the handle and forgets it: nothing more is
 #       delivered for it, queued events included.
+#   tacky::http::bulk                                    -> N
+#       How many transfers of every handle are moving a file's bytes now
+#       (a file body going up, a body coming down into a file): what the
+#       XMPP sessions ask before they judge a probe's silence.
 #
 # HANDLE is a name (https1, https2, ...), never reused. An unknown or closed
 # handle is BAD_HANDLE for start, cancel and close.

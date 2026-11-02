@@ -45,6 +45,12 @@ fn srv(records: Vec<SrvRecord>) -> SrvLookup {
     }))
 }
 
+/// A name that resolves nowhere without asking any resolver: a label over 63
+/// octets is refused by getaddrinfo before a query is made, so neither a
+/// search domain (no-such-host.invalid.<search>) nor a slow nameserver can
+/// turn the resolve failure into a timeout.
+const UNRESOLVABLE: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.invalid";
+
 fn record(target: &str, port: u16, direct_tls: bool) -> SrvRecord {
     SrvRecord { priority: 0, weight: 0, port, target: target.into(), direct_tls }
 }
@@ -123,7 +129,7 @@ fn a_port_nobody_listens_on_is_closed_refused() {
 fn a_name_that_does_not_resolve_is_closed_resolve() {
     let c = Client::new();
     let mut cfg = Cfg::tcp(5222, TLS_NONE);
-    cfg.host = "no-such-host.invalid".into();
+    cfg.host = UNRESOLVABLE.into();
     c.connect(&cfg);
     let (code, reason) = c.expect_closed();
     assert_eq!(code, CLOSED_RESOLVE, "{reason}");
@@ -306,7 +312,7 @@ fn a_walk_whose_targets_all_refuse_is_closed_refused_even_after_host_meta() {
 /// "no address for the domain", when the first one did.
 #[test]
 fn a_walk_with_one_refusal_among_timeouts_is_not_closed_refused() {
-    for (last, not) in [(record("127.0.0.1", closed_port(), false), ClosedCode::Refused), (record("no-such-host.invalid", 5222, false), ClosedCode::Resolve)] {
+    for (last, not) in [(record("127.0.0.1", closed_port(), false), ClosedCode::Refused), (record(UNRESOLVABLE, 5222, false), ClosedCode::Resolve)] {
         let (l, port) = listener();
         let _server = stall_one(l);
         let mut first = record("127.0.0.1", port, false);

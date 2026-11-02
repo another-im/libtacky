@@ -514,6 +514,73 @@ test avatar-disable-rejected {a rejected disable keeps the cache and reports thr
             $::avatar_updates
     } -result {{No room} abc123 {}}
 
+# vCard IQs written, each as {to}.
+proc avatar_vcard_requests {} {
+    set out {}
+    foreach stanza [c.conn get_written] {
+        if {[xsearch $stanza vCard -ns vcard-temp] ne "" && [xsearch $stanza -get @type] eq "get"} {
+            lappend out [xsearch $stanza -get @to]
+        }
+    }
+    return $out
+}
+
+test avatar-vcard-hash-asked-once-a-connection {a hash announced again after its vCard came back empty is not asked again this connection; a new hash is, and so is the same one on the next connection (2026-10-30: a room occupant's empty vCard fetched twice in 11 s)} \
+    {*}$avatar_common \
+    -body {
+        set occ room@muc.example.com/untrusem
+        set hash dc5ea4869c7375970b982ae4926483d66753de84
+        c avatar visible -jid $occ
+        c.conn clear
+        c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+        c avatar OnVCardResult $occ [j iq -type result -from $occ { j vCard -ns vcard-temp }]
+        c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+        set same [llength [avatar_vcard_requests]]
+        c avatar OnVCardPresence $occ [vcard_presence $occ [::sha1::sha1 -hex other]]
+        set other [llength [avatar_vcard_requests]]
+        c avatar OnDisconnect
+        c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+        list $same $other [llength [avatar_vcard_requests]]
+    } -result {1 2 3}
+
+test avatar-vcard-passing-failure-asked-again {a vCard fetch that failed for a passing reason (a timeout) is asked again after VCardRetryMs while its hash is still the one wanted, VCardRetries times at most; a settled refusal is not (audit 2026-10-30 A1 L3)} \
+    {*}$avatar_common \
+    -body {
+        set saved $::tacky_avatar::VCardRetryMs
+        set ::tacky_avatar::VCardRetryMs 20
+        try {
+            set occ room@muc.example.com/slow
+            set hash dc5ea4869c7375970b982ae4926483d66753de84
+            set timeout [j iq -type error -from $occ {
+                j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            c avatar visible -jid $occ
+            c.conn clear
+            c avatar OnVCardPresence $occ [vcard_presence $occ $hash]
+            c avatar OnVCardResult $occ $timeout
+            set n0 [llength [avatar_vcard_requests]]
+            after 60 {set ::avr 1}; vwait ::avr
+            set n1 [llength [avatar_vcard_requests]]
+            # Every retry times out too: three, then no more.
+            foreach i {1 2 3 4} {
+                c avatar OnVCardResult $occ $timeout
+                after 200 {set ::avr 1}; vwait ::avr
+            }
+            set n2 [llength [avatar_vcard_requests]]
+            # A refusal for good is not asked again.
+            set other room@muc.example.com/gone
+            c avatar visible -jid $other
+            c avatar OnVCardPresence $other [vcard_presence $other $hash]
+            c avatar OnVCardResult $other [j iq -type error -from $other {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            after 60 {set ::avr 1}; vwait ::avr
+            list $n0 $n1 $n2 [llength [lsearch -all [avatar_vcard_requests] $other]]
+        } finally {
+            set ::tacky_avatar::VCardRetryMs $saved
+        }
+    } -result {1 2 4 1}
+
 test avatar-vcard-writes-when-no-pubsub {vCard still stores an avatar for a JID with no PEP row} \
     {*}$avatar_common \
     -body {
@@ -590,7 +657,7 @@ test avatar-publish-mirrors-vcard-when-unsupported \
     } -result {get 1 set image/png}
 
 test avatar-publish-skips-vcard-mirror-when-supported \
-    {publish does not touch vcard-temp once the server confirmed the conversion feature} \
+    {publish writes no vcard-temp once the server confirmed the conversion feature, and reads back the PHOTO the server wrote, its hash in our presence} \
     {*}$avatar_ready_common \
     -body {
         set discoIq [avatar_disco_info_iq]
@@ -604,8 +671,24 @@ test avatar-publish-skips-vcard-mirror-when-supported \
         c.conn feed [j iq -type result \
             -id [xsearch [lindex [c.conn get_written] end] -get @id]]
         update idletasks
-        llength [c.conn get_written]
-    } -result 2
+        set read [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $read -get @id] {
+            j vCard -ns vcard-temp {
+                j PHOTO { j TYPE -body image/png; j BINVAL -body [binary encode base64 pngbytes] }
+            }
+        }]
+        update idletasks
+        set photo ""
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence"} {
+                set photo [xsearch $st x photo -get body]
+            }
+        }
+        list [llength [lmap iq [c.conn get_written] {
+                if {[xsearch $iq vCard -ns vcard-temp] eq ""} continue
+                xsearch $iq -get @type
+            }]] [xsearch $read -get @type] [expr {$photo eq [::sha1::sha1 -hex pngbytes]}]
+    } -result {1 get 1}
 
 # -- sizes: ints the schema promises, a cap, and bytes nobody names --------
 
@@ -725,7 +808,7 @@ test avatar-disable-clears-the-vcard-photo-when-the-server-does-not-convert \
     } -result {get vcard-temp set Me 0}
 
 test avatar-disable-leaves-the-vcard-when-the-server-converts \
-    {a confirmed disable on an account with pep-vcard-conversion writes no vCard} \
+    {a confirmed disable on an account with pep-vcard-conversion writes no vCard, it reads it again} \
     {*}$avatar_ready_common \
     -body {
         set discoIq [avatar_disco_info_iq]
@@ -736,5 +819,8 @@ test avatar-disable-leaves-the-vcard-when-the-server-converts \
         c avatar disable
         c.conn feed [j iq -type result -id [xsearch [lindex [c.conn get_written] end] -get @id]]
         update idletasks
-        llength [c.conn get_written]
-    } -result 1
+        lmap iq [c.conn get_written] {
+            if {[xsearch $iq vCard -ns vcard-temp] eq ""} continue
+            xsearch $iq -get @type
+        }
+    } -result get

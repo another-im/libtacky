@@ -64,9 +64,52 @@ test vcard-clearname-drops-the-name-and-keeps-the-photo {clear_name removes FN, 
         update idletasks
         c.conn clear
         c vcard clear_name -command {}
+        c.conn feed [own_vcard_result [last_vcard_iq] [list [j PHOTO { j TYPE -body image/png; j BINVAL -body abcd }] [j FN -body X] [j N { j GIVEN -body X; j FAMILY -body Y }]]]
+        update idletasks
         set publish [last_vcard_iq]
         lsort [lmap c_ [dict get [xsearch $publish vCard -get node] children] {dict get $c_ tag}]
     } -result {PHOTO}
+
+# The tester on 0.7.17: "You set an avatar, all fine, then you change the name
+# -- the avatar is gone." ejabberd's mod_avatar writes a PEP avatar into our
+# vcard-temp PHOTO behind our back, and empties the XEP-0084 metadata when a
+# vcard-temp comes without one: a name change must start from the card the
+# server holds now, not from the one this session read first.
+foreach {name what call} {
+    setname "set_name (the profile sheet's listed name)"
+        {c vcard set_name -fn "Romeo M" -nickname Romeo -command {}}
+    clearname "clear_name (the profile sheet unlisted)"
+        {c vcard clear_name -command {}}
+    setnick "set_nick (the account page's nickname, under nick set)"
+        {c vcard set_nick -nick Romeo -command {}}
+    setfields "set_fields"
+        {c vcard set_fields -title Heir -command {}}
+} {
+    test vcard-$name-rereads-the-photo-the-server-wrote \
+        "$what after the server wrote a PHOTO asks for the vCard again and keeps that PHOTO" \
+        {*}$vcard_common \
+        -body [string map [list @CALL@ $call] {
+            # The session's first read: no photo yet.
+            c.conn clear
+            c vcard set_name -fn Old -command {}
+            c.conn feed [own_vcard_result [last_vcard_iq] {}]
+            update idletasks
+            c.conn feed [j iq -type result -id [xsearch [last_vcard_iq] -get @id]]
+            update idletasks
+            # The avatar went to PEP and the server put it into the PHOTO;
+            # now the name changes.
+            c.conn clear
+            @CALL@
+            set fetch [last_vcard_iq]
+            set fetchType [xsearch $fetch -get @type]
+            c.conn feed [own_vcard_result $fetch [list [j FN -body Old] \
+                [j PHOTO { j TYPE -body image/png; j BINVAL -body ZWZnaA== }]]]
+            update idletasks
+            set publish [last_vcard_iq]
+            list $fetchType [xsearch $publish -get @type] \
+                [xsearch $publish vCard PHOTO BINVAL -get body]
+        }] -result {get set ZWZnaA==}
+}
 
 test vcard-setname-refused {a refused publish reaches -onerror and the cache forgets the claim} \
     {*}$vcard_common \

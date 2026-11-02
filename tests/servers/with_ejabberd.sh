@@ -26,6 +26,13 @@
 # ours that writes the key it is given into XMPP_CAPTCHA_DIR (mounted into
 # the server and, by in_image.sh, into the suites' image) and prints a
 # fixed PNG: the suite reads the key back to answer the CAPTCHA right.
+# XMPP_NO_CAPTCHA_CMD=1 leaves captcha_cmd out (captcha_pow alone, as
+# anotherim-server's prod runs it).
+#
+# XMPP_IMAGE runs another image in place of the pinned one (a local
+# build, localhost/..., is not pulled): anotherim-server's, whose patched
+# ejabberd puts captcha_pow's SHA-256 field into a captcha-protected room's
+# join challenge too (integration/test_muc_captcha.tcl).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +46,7 @@ DISPLAY_NAME="ejabberd"
 # the component probe of 2026-10-07 ran against), so a new image cannot
 # change the ejabberd_service option syntax or a refusal under the suites
 # unnoticed. Move it on purpose.
-IMAGE="ghcr.io/processone/ejabberd:26.09"
+IMAGE="${XMPP_IMAGE:-ghcr.io/processone/ejabberd:26.09}"
 MAX_WAIT=90
 INTERVAL=2
 # The container is named after the rig's client port as well as this
@@ -58,6 +65,16 @@ ERL_DIST_PORT=$((PORT_HOST - 12))
 # side by side with their own XMPP_HTTP_PORT do not share it either.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+
+# A slow, strict server for test_sm_window.tcl (2026-10-30): the c2s
+# shaper's rate and burst in bytes (XMPP_C2S_RATE, XMPP_C2S_BURST; 16384
+# and 65536 by default, the "normal" shaper) and mod_stream_mgmt's
+# max_ack_queue (XMPP_SM_MAX_ACK_QUEUE; ejabberd's 5000 by default). The
+# suite runs its shaped case only when they are set, so they go on to it.
+C2S_RATE="${XMPP_C2S_RATE:-16384}"
+C2S_BURST="${XMPP_C2S_BURST:-65536}"
+SM_MAX_ACK_QUEUE="${XMPP_SM_MAX_ACK_QUEUE:-5000}"
+export XMPP_C2S_RATE XMPP_C2S_BURST XMPP_SM_MAX_ACK_QUEUE
 # The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
 # XMPP_PROXY65_PORT, else the client port plus 555 (5777 beside 5222,
 # ejabberd's 7777 moved off the other rigs' ports).
@@ -192,6 +209,12 @@ if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
   export XMPP_SCHEDULE=1
 fi
 
+if [ -n "${XMPP_NO_CAPTCHA_CMD-}" ]; then
+  CAPTCHA_CMD_LINE="# no captcha_cmd (XMPP_NO_CAPTCHA_CMD)"
+else
+  CAPTCHA_CMD_LINE="captcha_cmd: /opt/ejabberd/captcha/captcha.sh"
+fi
+
 cat > "${TEST_DIR}/conf/ejabberd.yml" <<EOF
 loglevel: warning
 
@@ -251,7 +274,7 @@ s2s_use_starttls: optional
 # XEP-0158 on registration (see the header): the proof of work, one hex
 # digit, and the CAPTCHA stand-in; both in every form.
 captcha_pow: 1
-captcha_cmd: /opt/ejabberd/captcha/captcha.sh
+${CAPTCHA_CMD_LINE}
 registration_timeout: infinity
 
 # ejabberd_oauth (see the header): anyone may be issued a token, and a
@@ -288,8 +311,8 @@ access_rules:
 
 shaper:
   normal:
-    rate: 16384
-    burst_size: 65536
+    rate: ${C2S_RATE}
+    burst_size: ${C2S_BURST}
   fast:
     rate: 50000
     burst_size: 200000
@@ -308,6 +331,14 @@ ${SCHEDULE_YAML}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).
   mod_auth_fast: {}
+  # XEP-0398 as anotherim-server runs it: mod_avatar converts between the
+  # XEP-0084 PEP avatar and the vcard-temp PHOTO both ways (a vcard-temp
+  # written without a PHOTO empties the XEP-0084 metadata), advertises
+  # urn:xmpp:pep-vcard-conversion:0, and mod_vcard_xupdate stamps the
+  # XEP-0153 hash of the stored PHOTO into every presence
+  # (integration/test_avatar.tcl's avatar-int-kept-after-*). libtacky's own
+  # vcard-temp mirror of a PEP avatar runs on Prosody's rig.
+  mod_avatar: {}
   # mod_blocking stores its list as a privacy list; ejabberd refuses to
   # start with the one and not the other.
   mod_blocking: {}
@@ -400,8 +431,10 @@ ${SCHEDULE_YAML}
   mod_roster:
     versioning: true
     store_current_id: true
-  mod_stream_mgmt: {}
+  mod_stream_mgmt:
+    max_ack_queue: ${SM_MAX_ACK_QUEUE}
   mod_vcard: {}
+  mod_vcard_xupdate: {}
 
 api_permissions:
   "console commands":

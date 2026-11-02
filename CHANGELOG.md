@@ -2,7 +2,7 @@
 
 ## 1.2.0-beta1 (not yet tagged)
 
-On 1.1.11 (develop 47df7fd7).
+On 1.1.20 (develop 727b8f9b).
 
 Secret chats
 - OTR stanzas carry `urn:tacky:push-hint:0` `<no-push kind='otr'/>`, so no

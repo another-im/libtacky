@@ -269,6 +269,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- The OMEMO versions of the row (OMEMO_COLUMNS): a Tcl list of
         -- `v2` and `legacy`, '' when unknown.
         omemo_profiles TEXT   NOT NULL DEFAULT '',
+        -- The room members an OMEMO send of ours left out (OMEMO_COLUMNS):
+        -- a Tcl list of bare JIDs, '' when it left out no one.
+        omemo_left_out TEXT   NOT NULL DEFAULT '',
         fail_reason   TEXT    NOT NULL DEFAULT '',
         mentions_me   INTEGER NOT NULL DEFAULT 0 CHECK (mentions_me IN (0,1)),
         -- Tcl list of attachment dicts; '' for a plain text message.
@@ -379,6 +382,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @OWN_UNREAD_INDEX@
     @CONTENT_SQL@
     @EPHEMERAL_INDEX@
+    @SWEEP_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -423,6 +427,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     @STICKER_SQL@
     @SCHEDULE_SQL@
     @MTPROTO_SQL@
+    @READER_SQL@
 
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
@@ -542,8 +547,12 @@ set ::tacky::core::storage::INVITE_COLUMNS {
 # step: test builds wrote it in place into v3 files and v4 files exist
 # without it, so it is added after the steps, whatever version a file came
 # up from, when the file does not have it yet.
+# omemo_left_out (since 1.1.19): the room members none of whose devices a
+# room send of ours could be encrypted to, left out of it while the others
+# got it (omemo.tcl PlanRoom), as bare JIDs; '' for no one.
 set ::tacky::core::storage::OMEMO_COLUMNS {
     omemo_profiles {TEXT NOT NULL DEFAULT ''}
+    omemo_left_out {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's notice (HISTORY_SQL), added in place the same way, after
 # the steps, whatever version a file came up from (1.0.0-beta4): a row
@@ -609,6 +618,41 @@ set ::tacky::core::storage::QUICK_COLUMNS {
 set ::tacky::core::storage::EPHEMERAL_COLUMNS {
     eph_ttl     {INTEGER NOT NULL DEFAULT 0}
     eph_expires {INTEGER NOT NULL DEFAULT 0}
+}
+# The indexes that keep the per-account sweeps and counts off the table's
+# pages (since 1.1.16): what each names is a few rows, or a few bytes a row,
+# where without them every statement below read every row of the account --
+# on an encrypted store each page decrypted and authenticated again, with a
+# 2 MiB page cache in front of a store of hundreds of MB (the 2026-10-30
+# report: "the sync takes long time and took many CPU"). Their readers:
+#   chat_message_attach     messagestore attachWaiting, attachSourcesPending
+#                           (every catch-up's settle, FlushAttachTails)
+#   chat_message_uploading  failStaleUploads (each client's start)
+#   chat_message_no_ids     failStaleP2pOffers (each client's start)
+#   chat_message_unreadable lastUnreadable, lastUnreadables (every
+#                           `chatlist get`), off the index alone
+#   chat_message_upload_state  pendingUploads (each client's start)
+#   chat_message_unread     unreadTally, unreadTallies (every chat list
+#                           entry): the count read off the index alone,
+#                           which holds its condition's columns too (the
+#                           planner reads a partial index's condition off
+#                           the rows otherwise); each nearly always ''/0
+set ::tacky::core::storage::SWEEP_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_attach
+        ON chat_message (account_id, timestamp) WHERE attach != '';
+    CREATE INDEX IF NOT EXISTS chat_message_uploading
+        ON chat_message (account_id) WHERE server_status = 'uploading';
+    CREATE INDEX IF NOT EXISTS chat_message_no_ids
+        ON chat_message (account_id) WHERE own_id = '' AND server_id = '' AND origin_id = '';
+    CREATE INDEX IF NOT EXISTS chat_message_unreadable
+        ON chat_message (account_id, chat_jid, timestamp, kind) WHERE unreadable != '';
+    CREATE INDEX IF NOT EXISTS chat_message_upload_state
+        ON chat_message (account_id, timestamp) WHERE server_status IN ('uploading', 'failed');
+    CREATE INDEX IF NOT EXISTS chat_message_unread
+        ON chat_message (account_id, chat_jid, timestamp, mentions_me, kind, attached_ts,
+                         call, own_id, retracted, unreadable, notice)
+        WHERE kind = 'message' AND attached_ts = 0 AND call = '' AND own_id = ''
+          AND retracted = 0 AND unreadable = '' AND notice = '';
 }
 set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_expires
@@ -852,6 +896,24 @@ set ::tacky::core::storage::MTPROTO_SQL {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS mtproto_file_chat ON mtproto_file (account_id, chat_jid);
 }
+# How far each occupant of a room has read it (since 1.1.14): the newest
+# XEP-0333 `displayed` marker each reader sent there, as the stamp of the
+# message it names, which covers every message up to it. A reader is keyed
+# by the room's XEP-0421 occupant id where the room vouches for it
+# (`occ:<id>`), else by the real JID the room shows (`jid:<bare>`), else by
+# the nick it held live (`nick:<nick>`); nick and real_jid are what the host
+# shows. A 1:1 chat has none: its one reader is the row's remote_status.
+set ::tacky::core::storage::READER_SQL {
+    CREATE TABLE IF NOT EXISTS chat_reader (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        reader     TEXT    NOT NULL,
+        nick       TEXT    NOT NULL DEFAULT '',
+        real_jid   TEXT    NOT NULL DEFAULT '',
+        read_ts    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, chat_jid, reader)
+    ) STRICT;
+}
 set ::tacky::core::storage::FTS_TRIGGERS {
     CREATE TRIGGER IF NOT EXISTS chat_fts_insert
     AFTER INSERT ON chat_message WHEN new.kind = 'message' AND new.encryption NOT IN ('otr', 'mtproto') BEGIN
@@ -885,12 +947,14 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
     @SCHEDULE_SQL@ $::tacky::core::storage::SCHEDULE_SQL \
     @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
+    @READER_SQL@ $::tacky::core::storage::READER_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
     @OWN_UNREAD_INDEX@ $::tacky::core::storage::OWN_UNREAD_INDEX \
     @CONTENT_SQL@ $::tacky::core::storage::CONTENT_SQL \
     @EPHEMERAL_INDEX@ $::tacky::core::storage::EPHEMERAL_INDEX \
+    @SWEEP_INDEX@ $::tacky::core::storage::SWEEP_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -1064,11 +1128,11 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
-        variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL
+        variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL; variable READER_SQL
         variable SILENT_COLUMNS; variable SCHEDULE_SQL
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
-        variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX
+        variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
@@ -1081,6 +1145,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
             $db eval $EPHEMERAL_INDEX
+            $db eval $SWEEP_INDEX
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL
@@ -1109,6 +1174,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
             $db eval $MTPROTO_SQL
             $db eval $ARCHIVE_SQL
+            $db eval $READER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
                 if {$col ni $packHas} {

@@ -720,10 +720,13 @@ proc ::tacky::xmpp::session::session::Send {S node} {
 }
 
 # Whether a stanza queued now goes out at once: paced as Flush is, so a
-# burst of the host's own on a slow link cannot reach the core's cap either.
+# burst of the host's own on a slow link cannot reach the core's cap either,
+# and inside stream management's window, as Flush keeps to it: a send on a
+# full window waits for the server's <a/> (sm.tcl's header, 2026-10-30).
 proc ::tacky::xmpp::session::session::Now {S} {
     return [expr {[Get $S ready] && ![llength [Get $S pending]]
-        && [Queued $S] < $::tacky::xmpp::session::FLUSH_LOW_WATER}]
+        && [Queued $S] < $::tacky::xmpp::session::FLUSH_LOW_WATER
+        && [sm::Room $S] > 0}]
 }
 
 # A stanza of the host's: out at once on a ready stream with nothing
@@ -758,7 +761,7 @@ proc ::tacky::xmpp::session::session::Write {S node op} {
     } else {
         console::Record $S out $node $bytes
     }
-    sm::Sent $S $node $op
+    sm::Sent $S $node $op $bytes
 }
 
 # Send what the pending queue holds, oldest first, as far as stream
@@ -774,14 +777,20 @@ proc ::tacky::xmpp::session::session::Flush {S} {
     if {![Get $S ready]} return
     set pending [Get $S pending]
     if {![llength $pending]} return
-    set room [sm::Room $S]
-    set n [expr {min($room, [llength $pending])}]
-    Set $S pending [lrange $pending $n end]
+    # The window is looked at before each stanza: its bytes move with what
+    # each one took.
+    set n [llength $pending]
+    Set $S pending {}
     for {set i 0} {$i < $n} {incr i} {
         if {![Get $S ready]} {
-            # The window overflowed, or the stream went: the rest goes back
-            # in front of what was queued since.
-            Set $S pending [concat [lrange $pending $i [expr {$n - 1}]] [Get $S pending]]
+            # The stream went: the rest goes back in front of what was
+            # queued since.
+            Set $S pending [concat [lrange $pending $i end] [Get $S pending]]
+            return
+        }
+        if {[sm::Room $S] <= 0} {
+            # The window is full: the rest waits for the server's <a/>.
+            Set $S pending [concat [lrange $pending $i end] [Get $S pending]]
             return
         }
         if {[Queued $S] >= $FLUSH_LOW_WATER} {

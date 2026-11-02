@@ -13,8 +13,12 @@ file mkdir $up_dir
 
 # The schema reverted to what each starting point had, applied to a fresh
 # file (as tests/tcl/test_storage_package.tcl builds them).
+# chat_message_unread (since 1.1.16) names columns a v3 file has not got:
+# it goes first, as it was not there, and Migrate makes it again.
 set up_V3 {DROP TABLE message_revision;
            DROP TABLE chat_unreadable_msg;
+           DROP INDEX chat_message_unread;
+           DROP INDEX chat_message_unreadable;
            ALTER TABLE chat_message DROP COLUMN unreadable;
            ALTER TABLE chat_message DROP COLUMN unreadable_run;
            ALTER TABLE chat_message DROP COLUMN omemo_profiles;
@@ -37,7 +41,7 @@ set up_starts [dict create \
     v3 [list $up_V3] \
     v3-with-omemo-profiles [list $up_V3 {ALTER TABLE chat_message ADD COLUMN omemo_profiles TEXT NOT NULL DEFAULT ''}] \
     v4-without-omemo-profiles [list {ALTER TABLE chat_message DROP COLUMN omemo_profiles}] \
-    v4-without-notice [list {ALTER TABLE chat_message DROP COLUMN notice}] \
+    v4-without-notice [list {DROP INDEX chat_message_unread; ALTER TABLE chat_message DROP COLUMN notice}] \
     v4-without-location [list {ALTER TABLE chat_message DROP COLUMN location}] \
     v4 [list {DROP TABLE message_revision; PRAGMA user_version = 4}]]
 

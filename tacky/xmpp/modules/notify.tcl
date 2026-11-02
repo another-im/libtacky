@@ -309,8 +309,13 @@ snit::type tacky_notify {
         # host posts it with no sound, vibration or banner.
         set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
             && [dict getdef $opts(-message) silent 0]}]
+        # The message's ids, for a host that also shows pushes: mod_apush's
+        # summary names the same two (`id`, `archive_id`), so the one
+        # message is told of once (the user, 2026-10-28).
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] body $body silent $silent]
+            from [dict get $opts(-message) from_jid] body $body silent $silent \
+            id [dict getdef $opts(-message) origin_id ""] \
+            server_id [dict getdef $opts(-message) server_id ""]]
     }
 
     method Schedule {alert} {
@@ -350,7 +355,9 @@ snit::type tacky_notify {
             -body $body \
             -unread [$self Store unreadCount $chatJid] \
             -mention [dict get $alert mention] \
-            -silent [dict getdef $alert silent 0]
+            -silent [dict getdef $alert silent 0] \
+            -id [dict getdef $alert id ""] \
+            -server_id [dict getdef $alert server_id ""]
     }
 
     # A call nobody here answered (the file header): by the chat's mute,

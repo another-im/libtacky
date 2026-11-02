@@ -477,6 +477,34 @@ of a room of ours or a JID whose list we asked for this connection
 (pubsub `handler -allowed`), and a list names at most MAX_LIST_DEVICES
 (128) ids (M1).
 
+**Warm-up fetches (2026-11-01).** A device list arriving (ApplyDevicelist,
+every contact at every connect) fetches the bundles of listed devices with
+no session (WarmBundles), but a peer's device whose key a row pins and that
+showed it speaks the profile (`proven`; under :2 with `key_v2`) is skipped
+(`Known`): bundles are not kept across connections, and refetching them was
+most of a reconnect's traffic. A send still fetches what Plan names in
+`missing_bundles`, urgently, so a first send to a known sessionless device
+waits one round trip; a changed key, a gone bundle (PeerBundleUnavailable)
+or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
+learnt at that send or its next message rather than at connect. Our own
+devices are warmed known or not (OwnBundleGone needs the fetch).
+
+**A room member no key reaches is left out (2026-11-02, issue 12).** A
+room message no longer fails closed when one member cannot be encrypted to
+(no device listed, every device untrusted or undecided past blind trust,
+held back by the downgrade rule, no bundle to be had): PlanRoom plans the
+others, leaves that member out and says so, `<MembersUnreachable> -sent 1`,
+OmemoRoomStatus `unreachable`, and the row's `omemo_left_out` (column of
+OMEMO_COLUMNS, recorded from `omemo last_left_out` right after
+BuildMessageStanza wire, by send, RetrySend (so FlushHeld's rows too)
+and forward, and by schedule.tcl's Prepared and edit through `message
+lastLeftOut`; a retry's `<Status>` carries it). Only a send that reaches no member but us fails, as
+before (`-sent 0`). Conversations holds the whole send behind its trust
+screen instead; the tester's ask (bmt, app 0.7.18) was delivery to the
+members with usable keys. Trust still decides what is sent: no key goes
+to a device a chat would not send to, a downgraded device is still not
+written in 0.3, and nothing goes in the clear. 1:1 sends are unchanged.
+
 **What OMEMO cannot read here (2026-10-10).** A message not encrypted for
 this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is
 not a placeholder row each any more (the user: hundreds of them after a
@@ -1073,7 +1101,10 @@ inbox key, whose public half is in accounts.db and private half in the
 ack; the next full client opens the rows after its <Ready> (the archive
 walk's anchor taken first), feeds them through HandleStanza with a
 <delay/> of their arrival from our domain, commits a done mark with the
-batch and then deletes them; `notify <Sealed>` tells who wrote, never what.
+batch and then deletes them; `notify <Sealed>` tells who wrote, never
+what, and `notify <SealedRead>` that a chat was read or written on another
+device (`callinbox::read_by_us`: a sent carbon with content or
+`<displayed/>`, a XEP-0490 event of ours).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).
@@ -1144,6 +1175,18 @@ module_state `gwhistory`/<chat> (a Tcl dict), dropped by `clear_history`.
 Limit: a message missing between two stored ones (above our archive's start
 and below the newest row) is found only by a chat's first fill, and only
 within its 200 newest messages.
+
+**A chat's sends leave in order (issue 13, 2026-11-02).** message.tcl's
+`Held` keeps, in memory, our sends kept off the wire: parked for OMEMO keys
+(NOT_READY), waiting on a XEP-0511 preview or an encrypted sticker's
+fallback, a forward's file going up again in the clear. A send, a forward or
+a retry to a chat with an earlier one held is held too, without being
+encrypted, and `FlushHeld` sends the held ones oldest first as each before
+them leaves or fails; a fresh send to the chat nudges it as well, so a
+held row deleted or confirmed meanwhile holds nothing up. Before, keys
+arriving between the sends of a forward of several let the later ones
+overtake the parked earlier ones. Plain `send_file` uploads are not held
+and do not hold (a text after a big file still goes first).
 
 **A message is never deleted while `preserve_history` is on (since
 1.1.3).** The user's rule: "we are never deleting messages in any protocol.
@@ -1278,7 +1321,23 @@ challenge (ejabberd with `captcha_pow` and `captcha_cmd`: `SHA-256` beside
 -challenge captcha` or `register set_challenge` chose the other; the
 fields of the challenge not answered are left out of the form the host
 sees and of the submit, and `<Form>` carries `-challenges` (offered) and
-`-challenge` (answered). OAuth on ejabberd: no OAUTHBEARER, so the
+`-challenge` (answered). The solver is hashcash.tcl's (`::tacky::hashcash`
+problem/solve/cancel: label caps, native slices, a deadline), shared with
+captcha.tcl: a challenge in a message whose form has `SHA-256`, from our
+server or a room whose join is in flight (muc IsJoining), is solved and answered there (an IQ set with the
+hidden fields and the solution, prefix the form's `from`, which for a room
+must name that room, asked from its bare JID or our occupant JID in it,
+else a hostile room could have us solve another server's registration) with no
+`captcha <Challenge>`, the join held meanwhile and the solve stopped when
+the join ends (muc <Joined>/<Left>/<Error>, or `leave`'s internal
+muc:<Leaving>); an image-only challenge, an unknown asker, a room we are
+in already or have only bookmarked, a room's form naming someone else in `from`, a refused label or prefix (a room's past 6 hex digits, our server's past
+hashcash's 20, as a registration's), a solve past 90 s (a room's past 60 s) or a refused answer is
+the host's `<Challenge>`, without `SHA-256` when a field for a person sits
+beside it. ejabberd 26.09's own rooms never send the proof of work
+(mod_muc_room uses create_captcha, image only; captcha_pow reaches only
+create_captcha_x, registration), so integration/test_muc_captcha.tcl plays
+the room as a component. OAuth on ejabberd: no OAUTHBEARER, so the
 discovery dial reports `oauth_discovery` with no URL when X-OAUTH2 is
 offered (sasl.tcl PickFailed) and `oauth_begin` answers ejabberd's page,
 the implicit grant (account.tcl's header); the token comes back in the

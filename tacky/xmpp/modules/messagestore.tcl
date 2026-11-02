@@ -124,7 +124,7 @@ snit::type tacky_messagestore {
                 origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
-                invite invite_room invite_id invite_state omemo_profiles
+                invite invite_room invite_id invite_state omemo_profiles omemo_left_out
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires}
@@ -183,6 +183,24 @@ snit::type tacky_messagestore {
     # NULL): what an aggregate over nothing and a missing row both answer.
     proc One {db sql} {
         uplevel 1 [list $db onecolumn [Sql $sql]]
+    }
+
+    # $db eval (or onecolumn, $how) of a statement naming its index (INDEXED
+    # BY, for a count read off the index alone), in the caller's frame; a
+    # store without that index (one an outside tool rebuilt: every open
+    # makes them, storage.tcl SWEEP_INDEX) gets the statement without the
+    # hint and the planner's choice rather than an error that took the whole
+    # chat list with it (audit 2026-10-30 A1 L5).
+    proc Hinted {how db sql args} {
+        set rc [catch {uplevel 1 [list $db $how $sql {*}$args]} out opts]
+        if {$rc != 1 || ![string match "no such index:*" $out]} {
+            # catch's options say -level 0, which would not leave Hinted.
+            dict incr opts -level
+            return -options $opts $out
+        }
+        jlog warn "messagestore: $out; the statement runs without its index"
+        regsub -all {\mINDEXED BY \w+} $sql {} sql
+        uplevel 1 [list $db $how $sql {*}$args]
     }
 
     proc Exists {db sql} {
@@ -315,6 +333,7 @@ snit::type tacky_messagestore {
             }
             set hadRealOverlap 0
             set prevTs -1
+            set expiring 0
             foreach m $messages {
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m] dupTs status
@@ -339,6 +358,7 @@ snit::type tacky_messagestore {
                 # device came) is not stored at all (EphemeralRow).
                 set m [$self EphemeralRow $jid $m $ts]
                 if {$m eq ""} continue
+                if {[dict get $m eph_expires] != 0} { set expiring 1 }
                 dict with m {
                     $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
                             from_jid, from_resource, body, server_id, own_id, origin_id,
@@ -346,7 +366,7 @@ snit::type tacky_messagestore {
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
-                            unreadable, notice, location, sticker, sticker_pack,
+                            omemo_left_out, unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
                             eph_ttl, eph_expires)
@@ -356,7 +376,7 @@ snit::type tacky_messagestore {
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
-                            $omemo_profiles, $unreadable, $notice, $location,
+                            $omemo_profiles, $omemo_left_out, $unreadable, $notice, $location,
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
@@ -372,8 +392,10 @@ snit::type tacky_messagestore {
             $self FlushMarks
         }
         if {$options(-client) ne "" && [llength $inserted]} {
+            # -expiring: whether a row stored has a countdown running, the
+            # only rows ephemeral's timer (Arm) has to look again for.
             $options(-client) bus publish messagestore:<Inserted> \
-                -jid $jid -timestamps $inserted
+                -jid $jid -timestamps $inserted -expiring $expiring
         }
         return [dict create confirmed $confirmed inserted $inserted]
     }
@@ -443,7 +465,7 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state omemo_profiles unreadable notice location
+                   invite invite_state omemo_profiles omemo_left_out unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
                    contact spans link_metadata quick} {
             dict set row $k [dict getdef $m $k ""]
@@ -557,8 +579,19 @@ snit::type tacky_messagestore {
         if {$newTs != $dupTs} {
             $db eval {UPDATE message_revision SET target_ts=$newTs
                 WHERE account_id=$account AND chat_jid=$jid AND target_ts=$dupTs}
+            MoveCaptions $db $account $jid $dupTs $newTs
         }
         return $newTs
+    }
+
+    # The captions folded into the row that moved from $ts to $newTs
+    # (foldCaption's attached_ts) follow it: a caption names its row by
+    # stamp, and one left naming a stamp no row has is hidden from every
+    # page and shown under nothing -- the file without its words on this
+    # device alone, with them on every other (2026-10-29).
+    proc MoveCaptions {db account jid ts newTs} {
+        $db eval {UPDATE chat_message SET attached_ts=$newTs WHERE account_id=$account
+            AND chat_jid=$jid AND attached_ts=$ts}
     }
 
     # Move the row at $ts to $newTs -- the server's stamp for a row stored
@@ -580,6 +613,7 @@ snit::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}
             $db eval {UPDATE message_revision SET target_ts=$newTs
                 WHERE account_id=$account AND chat_jid=$jid AND target_ts=$ts}
+            MoveCaptions $db $account $jid $ts $newTs
         }
         return $newTs
     }
@@ -1048,6 +1082,61 @@ snit::type tacky_messagestore {
         switch -- $status { read { return 2 } delivered { return 1 } default { return 0 } }
     }
 
+    # --- Room readers (XEP-0333 displayed markers in a room) ---------
+
+    # A room's reader $reader read up to the message at $ts: kept when it
+    # moves the reader forward (a marker only moves forward, XEP-0333 §3),
+    # the nick and real JID refreshed with it. Answers the reader's row
+    # {reader nick real_jid timestamp} when it moved, else "".
+    method noteReader {chatJid reader nick realJid ts} {
+        if {$reader eq "" || ![string is entier -strict $ts] || $ts <= 0} { return "" }
+        set ts [Int $ts]
+        set prev [One $db {SELECT read_ts FROM chat_reader
+            WHERE account_id=$account AND chat_jid=$chatJid AND reader=$reader}]
+        if {$prev ne "" && $ts <= $prev} { return "" }
+        $db eval {INSERT OR REPLACE INTO chat_reader
+            (account_id, chat_jid, reader, nick, real_jid, read_ts)
+            VALUES ($account, $chatJid, $reader, $nick, $realJid, $ts)}
+        dict create reader $reader nick $nick real_jid $realJid timestamp $ts
+    }
+
+    # The readers of a room, newest read first, as {reader nick real_jid
+    # timestamp}: every one with $sinceTs 0, else those whose read point is
+    # at or past it (who read the message at $sinceTs).
+    method readers {chatJid {sinceTs 0}} {
+        if {![string is entier -strict $sinceTs]} { set sinceTs 0 }
+        set out {}
+        $db eval {SELECT reader, nick, real_jid, read_ts FROM chat_reader
+            WHERE account_id=$account AND chat_jid=$chatJid AND read_ts >= $sinceTs
+            ORDER BY read_ts DESC, nick} {
+            lappend out [dict create reader $reader nick $nick real_jid $real_jid timestamp $read_ts]
+        }
+        return $out
+    }
+
+    # Every send of ours in $chatJid up to the message at $ts read: a
+    # room's `displayed` marker names the room's stanza-id of any message,
+    # ours or not, and covers each of ours before it (markRemoteStatus
+    # finds the target by our own ids, which a room's marker does not use).
+    # Returns the rows that moved, as markRemoteStatus does.
+    method markReadUpTo {chatJid ts} {
+        if {![string is entier -strict $ts] || $ts <= 0} { return {} }
+        set ts [Int $ts]
+        set rows {}
+        $db transaction {
+            set moved [$db eval {SELECT timestamp FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+                  AND remote_status != 'read' AND timestamp BETWEEN 0 AND $ts
+                ORDER BY timestamp}]
+            foreach t $moved {
+                $db eval {UPDATE chat_message SET remote_status='read'
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$t}
+                lappend rows [dict create chat_jid $chatJid timestamp $t remote_status read]
+            }
+        }
+        return $rows
+    }
+
     # --- Own read watermark ----------------------------------------
 
     method ownRead {chatJid} {
@@ -1244,9 +1333,9 @@ snit::type tacky_messagestore {
 
     method unreadTallies {} {
         set tallies {}
-        $db eval {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
+        Hinted eval $db {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
                     COALESCE(SUM(m.mentions_me=1),0) AS mentions
-            FROM chat_message m
+            FROM chat_message m INDEXED BY chat_message_unread
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
             WHERE m.account_id=$account AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
               AND m.unreadable='' AND m.notice=''
@@ -2326,7 +2415,7 @@ snit::type tacky_messagestore {
             : "$n encrypted messages cannot be read on this device"}]
         set d $row
         foreach k {body attachments kind call forward invite invite_room
-                   invite_id invite_state unreadable_run mentions notice location
+                   invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires} { dict unset d $k }
         dict set d mentions_me 0
@@ -2343,6 +2432,24 @@ snit::type tacky_messagestore {
     # --- Point lookups and maintenance (callers: tacky_message and friends) ----
 
     # The stored row at a stamp (any kind), as a plain column dict, or "".
+    # What a subscriber of messagestore:<Inserted> reads off a row it was
+    # told of, without the whole row (rowAt, raw_xml and all): kind, from_jid,
+    # the three ids, attach_to, attached_ts and attachments, as stored; ""
+    # for no row.
+    method rowFacts {chatJid ts} {
+        set ts [Int $ts]
+        set out ""
+        $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, attach_to,
+                attached_ts, attachments FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts} r {
+            set out [dict create kind $r(kind) from_jid $r(from_jid) \
+                server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
+                attach_to $r(attach_to) attached_ts $r(attached_ts) \
+                attachments $r(attachments)]
+        }
+        return $out
+    }
+
     method rowAt {chatJid ts} {
         set ts [Int $ts]
         lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
@@ -2543,7 +2650,7 @@ snit::type tacky_messagestore {
                 incr n [$self clearChat $c]
             }
             $db transaction {
-                foreach t {chat_archive_mark chat_unreadable_msg chat_own_read} {
+                foreach t {chat_archive_mark chat_unreadable_msg chat_own_read chat_reader} {
                     $db eval "DELETE FROM $t WHERE account_id=\$account"
                 }
                 set Marks {}
@@ -2576,6 +2683,8 @@ snit::type tacky_messagestore {
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM chat_reader WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
         }
         return $n
     }
@@ -2593,7 +2702,7 @@ snit::type tacky_messagestore {
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             set n [$db changes]
             foreach table {message_reaction message_patch message_alias chat_archive_mark
-                    chat_unreadable_msg message_revision message_archive chat_own_read
+                    chat_unreadable_msg message_revision message_archive chat_own_read chat_reader
                     webxdc_update webxdc_instance poll_vote} {
                 $db eval "DELETE FROM $table WHERE account_id=\$account
                     AND (\$chatJid = '' OR chat_jid=\$chatJid)"
@@ -2782,13 +2891,23 @@ snit::type tacky_messagestore {
     # timestamp is unique within a chat, so the join picks one row per chat.
     method lastMessages {} {
         set out {}
-        foreach row [Rows $db {SELECT COLS FROM chat_message
-                JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
-                      FROM chat_message WHERE account_id=$account AND kind='message' AND attached_ts=0
-                        AND unreadable='' AND notice=''
-                      GROUP BY chat_jid) tail
-                  ON chat_jid=tail_jid AND timestamp=tail_ts
-                WHERE account_id=$account AND kind='message' AND attached_ts=0 AND unreadable='' AND notice=''
+        # Chat by chat down the primary key, each chat's newest such row
+        # read from its newest end (newestArchived says why): the GROUP BY
+        # over the account read every row of it, page by page decrypted
+        # again on an encrypted store, at every `chatlist get` (0.67 s at
+        # 62,000 messages, three times a catch-up as the host redraws).
+        foreach row [Rows $db {WITH RECURSIVE chats(jid) AS (
+                    SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                    UNION ALL
+                    SELECT (SELECT MIN(chat_jid) FROM chat_message
+                            WHERE account_id=$account AND chat_jid > chats.jid)
+                        FROM chats WHERE chats.jid IS NOT NULL)
+                SELECT COLS FROM chat_message WHERE rowid IN (
+                    SELECT (SELECT rowid FROM chat_message
+                            WHERE account_id=$account AND chat_jid=chats.jid AND kind='message'
+                              AND attached_ts=0 AND unreadable='' AND notice=''
+                            ORDER BY timestamp DESC LIMIT 1)
+                        FROM chats WHERE jid IS NOT NULL)
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
@@ -2800,14 +2919,14 @@ snit::type tacky_messagestore {
     # nothing readable for lastMessage, so it is in the chat list all the
     # same (anotherim-js #26).
     method lastUnreadable {chatJid} {
-        One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
+        Hinted onecolumn $db {SELECT MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
     }
 
     # chat_jid -> lastUnreadable, for every chat that has such a row, in
-    # one pass.
+    # one pass, over chat_message_unreadable's few rows.
     method lastUnreadables {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
+        Hinted eval $db {SELECT chat_jid, MAX(timestamp) FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND kind='message' AND unreadable != ''
             GROUP BY chat_jid}
     }
@@ -2815,9 +2934,24 @@ snit::type tacky_messagestore {
     # chat_jid -> newest message timestamp, most recent chat first; what this
     # device cannot read (lastMessage) moves no chat up.
     method activity {} {
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND kind='message' AND unreadable='' AND notice=''
-            GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
+        # Chat by chat down the primary key, each chat's newest such row read
+        # from its newest end (newestArchived says why): a GROUP BY over the
+        # account read every row of it at each client's start.
+        set out {}
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND unreadable='' AND notice=''
+                    ORDER BY timestamp DESC LIMIT 1) AS ts
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$ts ne ""} { lappend out [list $jid $ts] }
+        }
+        concat {*}[lsort -integer -decreasing -index 1 $out]
     }
 
     # The stanza-id of the newest message at or before $ts that is not
@@ -2861,13 +2995,33 @@ snit::type tacky_messagestore {
                     AND chat_jid=$chatJid AND server_id != '')}]
             return [expr {$ts eq "" ? {} : [list $chatJid $ts]}]
         }
-        $db eval {SELECT chat_jid, MAX(ts) FROM (
-                SELECT chat_jid, timestamp AS ts FROM chat_message
-                    WHERE account_id=$account AND kind='message' AND server_id != ''
+        # Chat by chat down the primary key, (account_id, chat_jid,
+        # timestamp): each chat's chat_jid found from the one before it,
+        # and its newest server_id-bearing row read from its newest end,
+        # which is nearly always that row. One GROUP BY over the account's
+        # rows read every row, raw_xml pages and all, once a catch-up
+        # (CatchupAnchor) and again where it settles (68 ms at 300,000 rows).
+        set newest [dict create]
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
                 UNION ALL
-                SELECT chat_jid, timestamp AS ts FROM chat_unreadable_msg
-                    WHERE account_id=$account AND server_id != '')
-            GROUP BY chat_jid}
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND server_id != ''
+                    ORDER BY timestamp DESC LIMIT 1) AS ts
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$ts ne ""} { dict set newest $jid $ts }
+        }
+        $db eval {SELECT chat_jid, MAX(timestamp) AS ts FROM chat_unreadable_msg
+                WHERE account_id=$account AND server_id != '' GROUP BY chat_jid} {
+            if {![dict exists $newest $chat_jid] || $ts > [dict get $newest $chat_jid]} {
+                dict set newest $chat_jid $ts
+            }
+        }
+        lsort -stride 2 -index 0 $newest
     }
 
     # Distinct senders stored for a chat.
@@ -2889,13 +3043,25 @@ snit::type tacky_messagestore {
                 ORDER BY timestamp ASC LIMIT 1}]
         }
         if {$mode eq "after" && $ts ne ""} {
-            return [One $db {SELECT server_id FROM (
-                SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
+            # Each table from its newest end at or under $ts, the newer of
+            # the two (a UNION ALL under one ORDER BY sorted the whole chat).
+            set best ""
+            set bestTs ""
+            $db eval {SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
-                UNION ALL
-                SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
-                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts)
-                ORDER BY timestamp DESC LIMIT 1}]
+                    ORDER BY timestamp DESC LIMIT 1} {
+                set best $server_id
+                set bestTs $timestamp
+            }
+            $db eval {SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts
+                    ORDER BY timestamp DESC LIMIT 1} {
+                if {$bestTs eq "" || $timestamp > $bestTs} {
+                    set best $server_id
+                    set bestTs $timestamp
+                }
+            }
+            return $best
         }
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
@@ -2944,6 +3110,15 @@ snit::type tacky_messagestore {
     method setOmemoProfiles {chatJid ts profiles} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET omemo_profiles=$profiles
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
+    # The room members a row of ours left out (omemo.tcl last_left_out), as
+    # its stanza was built again: bare JIDs, {} for no one.
+    method setOmemoLeftOut {chatJid ts leftOut} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET omemo_left_out=$leftOut
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
         return
     }
@@ -3016,6 +3191,9 @@ snit::type tacky_messagestore {
         # when nothing said.
         set failText [dict getdef $d fail_text ""]
         dict unset d fail_text
+        # Whom a room send of ours left out (omemo.tcl PlanRoom): named only
+        # when it left out someone.
+        if {[dict getdef $d omemo_left_out ""] eq ""} { dict unset d omemo_left_out }
         if {$failText ne "" && [dict getdef $d server_status ""] eq "failed"} {
             dict set d error $failText
         }

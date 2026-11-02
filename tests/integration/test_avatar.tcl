@@ -266,12 +266,12 @@ namespace eval ::test::avatar_int {
 
     # --- Romeo disables avatar ---
 
-    # XEP-0398: neither rig's server advertises urn:xmpp:pep-vcard-conversion:0
-    # (Prosody without mod_vcard_legacy, ejabberd without mod_avatar), so the
-    # PEP publish must be mirrored into vcard-temp by us for XEP-0153-only
-    # contacts. A server that does convert would leave the same PHOTO there,
-    # so the assertion holds either way; what it catches is a mirror that
-    # never runs or never clears.
+    # XEP-0398: Prosody's rig (no mod_vcard_legacy) does not advertise
+    # urn:xmpp:pep-vcard-conversion:0, so there the PEP publish must be
+    # mirrored into vcard-temp by us for XEP-0153-only contacts; ejabberd's
+    # (mod_avatar, as anotherim-server runs it) converts it itself and
+    # leaves the same PHOTO, so the assertion holds either way; what it
+    # catches is a mirror that never runs or never clears.
 
     # The PHOTO/BINVAL body of $jid's vcard-temp as $acc sees it, or "".
     proc vcardPhoto {acc jid} {
@@ -358,4 +358,222 @@ namespace eval ::test::avatar_int {
         set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
         list [dict get $eventArgs -hash] [expr {$meta eq {}}]
     } -result {{} 1}
+
+    # --- The tester on 0.7.17: "You set an avatar, all fine, then you change
+    # the name -- the avatar is gone." Romeo publishes a picture and then
+    # changes his name the ways the app does (the account page's nickname is
+    # `nick set`, the profile sheet's `vcard set_name` or `clear_name` beside
+    # `nick publish`, My profile's `vcard set`); juliet, a second client,
+    # then reads every place the server keeps a picture: the XEP-0084
+    # metadata and data items, the vcard-temp PHOTO, the XEP-0153 hash in
+    # romeo's presence (as the server stamps it) and the vCard4 PHOTO. ---
+
+    variable NS_PUBSUB http://jabber.org/protocol/pubsub
+    variable NS_V4 urn:ietf:params:xml:ns:vcard-4.0
+
+    # An IQ get from $acc, its reply stanza.
+    proc askIq {acc to payload} {
+        variable TIMEOUT
+        set var [namespace current]::_iq_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        [tacky client $acc] iq request -type get -to $to -payload $payload \
+            -command [list apply {{var stanza} { set $var $stanza }} $var]
+        wait_var $var $TIMEOUT
+        return [set $var]
+    }
+
+    # The items of $owner's PEP node $node as $acc reads them.
+    proc pepItems {acc owner node} {
+        variable NS_PUBSUB
+        set r [askIq $acc $owner [j pubsub -ns $NS_PUBSUB { j items -node $node }]]
+        if {[xsearch $r -get @type] ne "result"} { return {} }
+        xsearch $r pubsub items item
+    }
+
+    # The latest XEP-0153 hash in $from's presence that $acc received, kept
+    # by a bus subscription armed in `watchPhotoHash`.
+    variable SeenHash
+    proc watchPhotoHash {acc from} {
+        variable SeenHash
+        set SeenHash none
+        [tacky client $acc] bus subscribe ::test::avatar_int::hashes <Presence> \
+            [list apply {{from stanza} {
+                if {[lindex [split [xsearch $stanza -get @from] /] 0] ne $from} return
+                set x [lindex [xsearch $stanza x -ns vcard-temp:x:update] 0]
+                if {$x eq "" || ![llength [xsearch $x photo]]} return
+                set ::test::avatar_int::SeenHash [string trim [xsearch $x photo -get body]]
+            } ::test::avatar_int} $from]
+    }
+    proc unwatchPhotoHash {acc} {
+        catch {[tacky client $acc] bus unsubscribe ::test::avatar_int::hashes}
+    }
+
+    # Every place the server holds romeo's picture, read by juliet:
+    # meta (the metadata item's first <info/> id), data (the data item of
+    # the sample's id holds its bytes), temp (SHA-1 of the vcard-temp PHOTO), x153
+    # (the hash in a presence romeo sends now, which ejabberd's
+    # mod_vcard_xupdate stamps from the stored vcard-temp), v4 (the vCard4
+    # PHOTO uri). "" where there is none.
+    proc serverPicture {} {
+        variable ROMEO
+        variable JULIET
+        variable NS_V4
+        variable SeenHash
+        set meta ""
+        set item [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0]
+        if {$item ne ""} { set meta [xsearch $item metadata info -get @id] }
+        # The data item is looked for by the sample's id whatever the
+        # metadata says: an emptied metadata node leaves it orphaned.
+        variable SAMPLE_PNG_HASH
+        set data ""
+        foreach it [pepItems $JULIET $ROMEO urn:xmpp:avatar:data] {
+            if {[xsearch $it -get @id] ne $SAMPLE_PNG_HASH} continue
+            set b64 [string map {"\n" "" " " ""} [xsearch $it data -get body]]
+            if {![catch {binary decode base64 $b64} raw]} {
+                set data [::sha1::sha1 -hex $raw]
+            }
+        }
+        set temp ""
+        set b64 [vcardPhoto $JULIET $ROMEO]
+        if {$b64 ne "" && ![catch {binary decode base64 $b64} raw]} {
+            set temp [::sha1::sha1 -hex $raw]
+        }
+        # A presence sent now: away then back, so one goes out whatever
+        # romeo's own idea of his hash is.
+        set SeenHash none
+        tacky presence set -acc $ROMEO -show away
+        tacky presence set -acc $ROMEO -show available
+        set deadline [expr {[clock milliseconds] + 5000}]
+        while {$SeenHash eq "none" && [clock milliseconds] < $deadline} {
+            set w [namespace current]::_tick
+            set $w 0
+            after 50 [list set $w 1]
+            vwait $w
+        }
+        set v4 ""
+        set item [lindex [pepItems $JULIET $ROMEO urn:xmpp:vcard4] 0]
+        if {$item ne ""} {
+            set v4 [xsearch $item vcard -ns $NS_V4 photo uri -get body]
+        }
+        dict create meta $meta data $data temp $temp x153 $SeenHash v4 $v4
+    }
+
+    # Wait until romeo's vcard-temp, as juliet reads it, says NICKNAME $nick
+    # ("" for none, FN gone with it): the name change has reached the server.
+    proc vcardNameBecomes {nick} {
+        variable ROMEO
+        variable JULIET
+        set deadline [expr {[clock milliseconds] + 8000}]
+        while {[clock milliseconds] < $deadline} {
+            set r [askIq $JULIET $ROMEO [j vCard -ns vcard-temp]]
+            set got [string trim [xsearch $r vCard NICKNAME -get body]]
+            if {$got eq $nick} { return 1 }
+            set w [namespace current]::_tick
+            set $w 0
+            after 100 [list set $w 1]
+            vwait $w
+        }
+        return 0
+    }
+
+    # Publish the sample picture as romeo and wait for juliet to hear it.
+    proc publishSample {} {
+        variable SAMPLE_PNG_RAW
+        variable ROMEO
+        variable JULIET
+        awaitEvent avatar <Update> -acc $JULIET -jid $ROMEO {
+            set pubVar [namespace current]::_pubDone
+            set $pubVar 0
+            tacky avatar publish -acc $ROMEO -data $SAMPLE_PNG_RAW -type image/png \
+                -command [list apply {{var result} { set $var 1 }} $pubVar]
+            wait_var $pubVar 5000
+        }
+    }
+
+    # A request with -command/-onerror, its answer (or the error raised).
+    proc call {args} {
+        set var [namespace current]::_call[incr [namespace current]::_awaitCounter]
+        set $var ""
+        tacky {*}$args \
+            -command [list apply {{var r} { set $var [list ok $r] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var 20000
+        lassign [set $var] status r
+        if {$status ne "ok"} { error $r }
+        return $r
+    }
+
+    # What every name change below must leave: the sample everywhere the
+    # server kept it, and romeo's own cache and juliet's still holding it.
+    proc keptEverywhere {} {
+        variable SAMPLE_PNG_HASH
+        variable ROMEO
+        variable JULIET
+        set s [serverPicture]
+        set h $SAMPLE_PNG_HASH
+        set own [tacky avatar metadata -acc $ROMEO -jid $ROMEO]
+        set theirs [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        list meta [expr {[dict get $s meta] eq $h}] data [expr {[dict get $s data] eq $h}] \
+            temp [expr {[dict get $s temp] eq $h}] x153 [expr {[dict get $s x153] eq $h}] \
+            v4 [dict get $s v4] \
+            own [expr {$own ne {} && [dict get $own hash] eq $h}] \
+            juliet [expr {$theirs ne {} && [dict get $theirs hash] eq $h}]
+    }
+
+    variable KEPT {meta 1 data 1 temp 1 x153 1 v4 {} own 1 juliet 1}
+
+    test avatar-int-kept-after-nick-set {the account page's nickname (nick set) after a picture leaves it on the server and in both clients} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        watchPhotoHash $JULIET $ROMEO
+        publishSample
+        set nick "Romeo [clock microseconds]"
+        call nick set -acc $ROMEO -nick $nick
+        set reached [vcardNameBecomes $nick]
+        set out [list $reached {*}[keptEverywhere]]
+        unwatchPhotoHash $JULIET
+        set out
+    } -result [list 1 {*}$KEPT]
+
+    test avatar-int-kept-after-set-name {the profile sheet's listed name (vcard set_name, nick publish) after a picture leaves it on the server and in both clients} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        watchPhotoHash $JULIET $ROMEO
+        publishSample
+        set nick "Romeo [clock microseconds]"
+        call vcard set_name -acc $ROMEO -fn "$nick Montague" -given Romeo -family Montague -nickname $nick
+        call nick publish -acc $ROMEO -nick $nick
+        set reached [vcardNameBecomes $nick]
+        set out [list $reached {*}[keptEverywhere]]
+        unwatchPhotoHash $JULIET
+        set out
+    } -result [list 1 {*}$KEPT]
+
+    test avatar-int-kept-after-clear-name {the profile sheet unlisted (vcard clear_name, nick publish) after a picture leaves it on the server and in both clients} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        watchPhotoHash $JULIET $ROMEO
+        # A listed name first, so clearing it is a change the server sees.
+        call vcard set_name -acc $ROMEO -fn "Romeo Listed" -nickname listed
+        vcardNameBecomes listed
+        publishSample
+        call vcard clear_name -acc $ROMEO
+        call nick publish -acc $ROMEO -nick "Romeo"
+        set reached [vcardNameBecomes ""]
+        set out [list $reached {*}[keptEverywhere]]
+        unwatchPhotoHash $JULIET
+        set out
+    } -result [list 1 {*}$KEPT]
+
+    test avatar-int-kept-after-vcard-set {My profile's save (vcard set) after a picture leaves it on the server and in both clients} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        watchPhotoHash $JULIET $ROMEO
+        publishSample
+        set fn "Romeo [clock microseconds]"
+        set own [call vcard set -acc $ROMEO -access contacts -fn $fn -nickname romeo]
+        set out [list [expr {[dict get $own fn] eq $fn}] {*}[keptEverywhere]]
+        unwatchPhotoHash $JULIET
+        set out
+    } -result [list 1 {*}$KEPT]
 }
