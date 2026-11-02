@@ -5,7 +5,7 @@
 | **Namespace** | `urn:tacky:push-hint:0` (an element on a `<message/>`) |
 | **Status** | Implemented (written by libtacky; read by anotherim-server's `mod_apush`) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers in `polls.tcl` (votes, closes), `message.tcl` (album sources, `SendAttachTail`; captions under OMEMO, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions under OMEMO, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0357 (the push it suppresses) |
 
@@ -21,6 +21,9 @@ elements are inside the envelope, so the sender adds this marker beside it.
 
 - v1.1.5: first version.
 - v1.2.0: `kind='otr'` on every OTR secret chat stanza.
+- v1.2.0: libtacky no longer writes it on polls: urn:tacky:poll:0 is gone
+  (poll-0.md), and a urn:fluux:poll:0 vote is a reaction and its close an
+  ordinary message (poll-fluux-0.md).
 
 ## 3. Wire format
 
@@ -37,9 +40,9 @@ elements are inside the envelope, so the sender adds this marker beside it.
 - `kind` (informative): `vote`, `poll-results` (a correction with results or
   the close), `live-location`, `caption`, `sources`, `otr` (since 1.2.0).
   A reader ignores it.
-- libtacky writes it on its votes and poll closes and on an album's source
-  messages, in the clear too, and on a caption under OMEMO (§4). It sends no
-  live location and no results.
+- libtacky writes it on an album's source messages, in the clear too, and
+  on a caption under OMEMO (§4); before v1.2.0 also on its votes and poll
+  closes (`vote`, `poll-results`). It sends no live location.
 - Since 1.2.0 every stanza of an OTR secret chat carries it with `kind='otr'`
   (the query, the key exchange, data messages, SMP, the end, an error):
   a secret chat tells no push service, nor the platform's behind it, when

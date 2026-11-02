@@ -335,8 +335,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- into the media row it names, that row's stamp (the caption row is
         -- then hidden from pages, unread counts and the chat list); our own
         -- media row's caption and album sources still to send (`attach`, a
-        -- Tcl dict); a poll, a contact card and spans (urn:tacky:poll:0,
-        -- contact:0, spans:0) as Tcl dicts. A store of 1.1.5-rc1 also has
+        -- Tcl dict); a poll (urn:fluux:poll:0 since 1.2.0, urn:tacky:poll:0
+        -- before), a contact card and spans (urn:tacky:contact:0, spans:0)
+        -- as Tcl dicts. A store of 1.1.5-rc1 also has
         -- a `dice` column (urn:tacky:dice:0, gone since 1.1.5): nothing
         -- reads or writes it, and its rows show their body, "🎲 4".
         attach_to      TEXT   NOT NULL DEFAULT '',
@@ -660,30 +661,19 @@ set ::tacky::core::storage::EPHEMERAL_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_eph_unstarted
         ON chat_message (account_id, chat_jid, timestamp) WHERE eph_ttl != 0 AND eph_expires = 0;
 }
-# Their indexes, and the votes of polls (modules/polls.tcl,
-# urn:tacky:poll:0, since 1.1.5): one row per (poll, voter), keyed by the
-# wire id the vote named so a vote that arrives before its poll is kept
-# (as a reaction is); the poll's row decides at read time which count
-# (in range, before its close, the same encryption). `voter` is the bare
-# JID in a 1:1 chat, the occupant id in a room; `choices` a Tcl list of
-# option indexes, empty for a withdrawn vote.
+# Their indexes (chat_message_poll since 1.2.0: a chat's polls, which a
+# close that came before its poll is looked for among). The votes of urn:tacky:poll:0 (1.1.5 to 1.1.21) had a
+# table of their own, poll_vote; since 1.2.0 a poll is urn:fluux:poll:0,
+# whose votes are reactions (message_reaction), and a store that has the
+# table loses it here.
 set ::tacky::core::storage::CONTENT_SQL {
     CREATE INDEX IF NOT EXISTS chat_message_attached
         ON chat_message (account_id, chat_jid, attached_ts) WHERE attached_ts != 0;
     CREATE INDEX IF NOT EXISTS chat_message_attach_to
         ON chat_message (account_id, chat_jid, attach_to) WHERE attach_to != '';
-    CREATE TABLE IF NOT EXISTS poll_vote (
-        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        chat_jid   TEXT    NOT NULL,
-        poll_id    TEXT    NOT NULL,
-        voter      TEXT    NOT NULL,
-        choices    TEXT    NOT NULL DEFAULT '',
-        ts         INTEGER NOT NULL,
-        is_own     INTEGER NOT NULL DEFAULT 0 CHECK (is_own IN (0,1)),
-        encryption TEXT    NOT NULL DEFAULT '',
-        sender_fp  TEXT    NOT NULL DEFAULT '',
-        PRIMARY KEY (account_id, chat_jid, poll_id, voter)
-    ) STRICT;
+    DROP TABLE IF EXISTS poll_vote;
+    CREATE INDEX IF NOT EXISTS chat_message_poll
+        ON chat_message (account_id, chat_jid, timestamp) WHERE poll != '';
 }
 # Scheduled messages (modules/schedule.tcl, urn:tacky:schedule:0, since
 # 1.1.4), made in place like the sticker tables, with no version step: one

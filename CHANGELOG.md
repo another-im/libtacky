@@ -139,6 +139,17 @@ Connection and trust
 - XEP-0147: `account parse_uri` reads every query type of the registry (message, join, invite, subscribe, command, disco, pubsub, trust-message and the rest) with its registered keys in the new XmppLink `params`.
 - XEP-0156: the JSON host-meta (`/.well-known/host-meta.json`) is asked, native and in the browser, when the XML one is not there or names no wss:// endpoint.
 
+Polls
+- ProcessOne's polls (`urn:fluux:poll:0`, Fluux Messenger's proto-XEP,
+  docs/protocol/poll-fluux-0.md) are libtacky's poll protocol and
+  `urn:tacky:poll:0` is gone: `polls send`, `vote` (the voter's XEP-0444
+  reactions on the poll), `close` (`<poll-closed/>` with the tally, checked
+  against its poll on receipt), `results` (the `<poll-results/>` IQ);
+  Poll gains `allow_multiple`, `hide_results`, `deadline`, `verified` and
+  options with counts and voters. Rooms, and 1:1 chats as an extension;
+  1.1.x votes in backups and stores read as reactions. The poll protocol's
+  votes and closes no longer carry `urn:tacky:push-hint:0`.
+
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now

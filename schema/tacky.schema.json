@@ -1099,7 +1099,7 @@
         "name": {"type": "string", "doc": "`contact` only: the name the sender gave the contact, '' for none. Since 1.1.5 `location` too: the place's name (XEP-0080 <description/>, a venue's title), '' for none."},
         "not_for_us": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device."},
         "own": {"type": "bool", "doc": "`ephemeral_timer` only (since 1.1.9): true when the timer was changed by us, from this device or another of ours."},
-        "poll": {"type": "Poll", "doc": "`poll` only (since 1.1.5): the poll as it stands, votes and the author's results folded in."},
+        "poll": {"type": "Poll", "doc": "`poll` only (since 1.1.5; since 1.2.0 the Fluux protocol, urn:fluux:poll:0): the poll as it stands, its reactions tallied and the creator's results folded in; on a <poll-closed/> message (`closes`) the closed poll it reports."},
         "profile": {"type": "string", "doc": "Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today)."},
         "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty. `invite`: the inviter's reason, often empty."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`."},
@@ -1107,7 +1107,7 @@
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
         "tel": {"type": "list<string>", "doc": "`contact` only (since 1.1.5): the card's phone numbers as given, at most 8, possibly none."},
         "text": {"type": "string", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (urn:tacky:poll:0; poll, body), `contact` (urn:tacky:contact:0; jid, name, tel, body) and `service` (urn:tacky:service:0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in an MTProto secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. Since 1.1.9, `ephemeral_timer` (module `ephemeral`): a chat's XEP-0466 timer set or turned off, a notice tacky writes into the chat at the stamp of the message that changed it (`seconds`, as a string, \"0\" for off; `by`, as `ephemeral <TimerChanged>` names who; `own` true when we did; and an English `body`). A host shows an unknown type as its fallback body."},
+        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (urn:tacky:poll:0 until 1.2.0, ProcessOne's urn:fluux:poll:0 since, a poll or a poll's close; poll, body), `contact` (urn:tacky:contact:0; jid, name, tel, body) and `service` (urn:tacky:service:0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in an MTProto secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. Since 1.1.9, `ephemeral_timer` (module `ephemeral`): a chat's XEP-0466 timer set or turned off, a notice tacky writes into the chat at the stamp of the message that changed it (`seconds`, as a string, \"0\" for off; `by`, as `ephemeral <TimerChanged>` names who; `own` true when we did; and an English `body`). A host shows an unknown type as its fallback body."},
         "unknown_sender": {"type": "int", "doc": "Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0."},
         "uri": {"type": "string", "doc": "`location` only (since 1.1.5): a page about the place (XEP-0080 <uri/>, http or https only), '' for none."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."}
@@ -1707,25 +1707,35 @@
       }
     },
     "Poll": {
-      "doc": "A poll in a chat (module `polls`, urn:tacky:poll:0, docs/protocol/poll-0.md; since 1.1.5): MessageContent.poll of a row of type `poll`.",
+      "doc": "A poll in a chat (module `polls`; since 1.2.0 the Fluux protocol, urn:fluux:poll:0, docs/protocol/poll-fluux-0.md, which replaced urn:tacky:poll:0 of 1.1.5): MessageContent.poll of a row of type `poll`. The votes are the reactors' XEP-0444 reactions on the poll, each option counted for its emoji (one, the last in option order, per voter on a single-answer poll). A <poll-closed/> message is a row of type `poll` too, with `closes` set and the creator's tallies as its options.",
       "kind": "object",
       "open": true,
       "fields": {
-        "anonymous": {"type": "bool", "required": true, "doc": "Whether the author asked for the voters not to be shown; honoured by a gateway that bridges it, while a vote sent here is seen by the chat."},
-        "close_date": {"type": "timestamp_us", "doc": "When its author said it closes, absent when not told."},
-        "closed": {"type": "bool", "required": true, "doc": "Whether its author closed it; a closed poll takes no votes."},
-        "correct": {"type": "list<int>", "doc": "A quiz's right option, once its author revealed it; absent otherwise."},
-        "counts": {"type": "list<int>", "required": true, "doc": "How many chose each option, in option order: the author's <results/> when it sent some, else the votes folded here."},
-        "id": {"type": "string", "required": true, "doc": "The id votes name the poll by: the poll message's own id in a 1:1 chat, its room's stanza-id in a room; what `polls vote` and `polls close` take."},
-        "multiple": {"type": "bool", "required": true, "doc": "Whether a vote may choose more than one option."},
-        "my_choices": {"type": "list<int>", "required": true, "doc": "Our own current choices, empty when we have not voted (or withdrew)."},
-        "options": {"type": "list<string>", "required": true, "doc": "The answers offered, in order; a vote names them by index from 0."},
-        "question": {"type": "string", "required": true},
-        "quiz": {"type": "bool", "required": true, "doc": "Whether it is a quiz with one right answer (as some networks have); tacky creates none."},
-        "results": {"type": "bool", "required": true, "doc": "Whether `counts` and `total` are the author's word (its <results/>, a gateway's tally) rather than tacky's count of the votes."},
-        "solution": {"type": "string", "doc": "A quiz's explanation, once revealed; absent otherwise."},
-        "total": {"type": "int", "required": true, "doc": "How many voted: the author's total, else the voters folded here."},
-        "votes": {"type": "map<list<int>>", "required": true, "doc": "Each voter's current choices (option indexes), keyed by the voter's bare JID in a 1:1 chat and occupant id in a room; a voter who withdrew is absent. Empty on a poll whose counts are its author's (`results`)."}
+        "allow_multiple": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether a vote may choose more than one option (allow-multiple)."},
+        "closed": {"type": "bool", "required": true, "doc": "Whether its creator closed it (a <poll-closed/> that passed the checks, or the creator's answer saying so); a closed poll takes no votes."},
+        "closes": {"type": "string", "doc": "Since 1.2.0. On a <poll-closed/> message only: the id of the poll it closes (the poll's message id as its sender gave it)."},
+        "deadline": {"type": "timestamp_us", "doc": "Since 1.2.0. When voting ends, as its creator said; `polls vote` refuses a vote past it. Absent when none."},
+        "description": {"type": "string", "doc": "Since 1.2.0. The creator's longer words on the poll, absent when none."},
+        "hide_results": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether the creator asked for the counts to stay hidden from a reader until it has voted (`my_choices` not empty); the host hides them, tacky does not."},
+        "id": {"type": "string", "required": true, "doc": "The id reactions name the poll by: its room's stanza-id in a room, its message's own id in a 1:1 chat; what `polls vote`, `polls close` and `polls results` take. \"\" on a <poll-closed/> message, and in a room until the poll's reflection."},
+        "my_choices": {"type": "list<int>", "required": true, "doc": "Our own current choices (option indexes), from our reactions; empty when we have not voted."},
+        "options": {"type": "list<PollOption>", "required": true, "doc": "Since 1.2.0 objects (strings before): the options in order, each with its emoji, label and count; a vote names them by index from 0."},
+        "question": {"type": "string", "required": true, "doc": "The poll's title."},
+        "results": {"type": "bool", "required": true, "doc": "Whether the counts are the creator's word (its <poll-closed/> tallies, or its <poll-results/> answer while no reaction came after it) rather than tacky's tally of the reactions."},
+        "total": {"type": "int", "required": true, "doc": "How many voted: the voters tallied (each once), or with the creator's counts their sum on a single-answer poll."},
+        "verified": {"type": "bool", "doc": "Since 1.2.0. On a <poll-closed/> message only: whether it was checked against its poll (the same author, title and emojis, poll-fluux-0.md §5.6). False while the poll is not stored (shown on trust); one that fails the check is no poll but the text of its body."},
+        "votes": {"type": "map<list<int>>", "required": true, "doc": "Each voter's current choices (option indexes) from its reactions, keyed by its occupant id in a room and bare JID in a 1:1 chat."}
+      }
+    },
+    "PollOption": {
+      "doc": "Since 1.2.0. One option of a Poll.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "count": {"type": "int", "required": true, "doc": "How many chose it: the creator's count where Poll.results, else the reactions'."},
+        "emoji": {"type": "string", "required": true, "doc": "The emoji a vote for it reacts with (1️⃣ to 9️⃣ by default)."},
+        "label": {"type": "string", "required": true, "doc": "The option's words."},
+        "voters": {"type": "list<string>", "required": true, "doc": "Who chose it, as the chat names them (a nick in a room, a bare JID in a 1:1), or as the creator's tally listed them."}
       }
     },
     "Presence": {
@@ -9855,13 +9865,13 @@
       }
     },
     "polls": {
-      "doc": "Polls in a chat (urn:tacky:poll:0, docs/protocol/poll-0.md; implemented since 1.1.5, reserved at 0.9.9-alpha6). A poll is a message with content type `poll` (MessageContent.poll) and a fallback body listing its options; votes are bodyless messages naming it, folded into it like reactions (the last per voter wins, an empty one withdraws; a room's by occupant id, refused without one), never rows, unread or notified; its author's corrections close it or bring its <results/> (a gateway's tally). Each change is announced as <Updated> and the row's `message <Edited>`. The disco feature urn:tacky:poll:0 is advertised.",
+      "doc": "Polls in a chat, since 1.2.0 the Fluux protocol (urn:fluux:poll:0, ProcessOne's, docs/protocol/poll-fluux-0.md), which replaced libtacky's urn:tacky:poll:0 of 1.1.5 (reserved at 0.9.9-alpha6). A poll is a message with content type `poll` (MessageContent.poll) and a fallback body listing its options with their emojis; a vote is the voter's XEP-0444 reactions on it, tallied per voter (a room's by occupant id, refused without one); its creator closes it with a <poll-closed/> message carrying the tally, which is a row of its own and closes the poll once checked against it; the creator's client answers <poll-results/> queries. Rooms are the protocol's scope; a 1:1 chat carries the same elements (an extension: Fluux Messenger shows polls in rooms only). Each change is announced as <Updated> and the row's `message <Edited>`. The disco feature urn:fluux:poll:0 is advertised.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/polls.tcl"],
       "methods": {
         "close": {
           "kind": "request",
-          "doc": "Close a poll of ours: a correction of it (XEP-0308) with closed='1'; it takes no more votes.",
+          "doc": "Close a poll of ours (since 1.2.0 the Fluux protocol): a <poll-closed/> message naming it, with the tally as it stands and a fallback body; it takes no more votes.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9870,15 +9880,29 @@
           },
           "reply": "string"
         },
+        "results": {
+          "kind": "request",
+          "doc": "Ask the poll's creator for its tally (a <poll-results/> IQ to the creator's real JID, which the room must show); the answer counts while no reaction comes after it, and closes the poll when the creator says it is closed. Answers the Poll as it then stands; for a poll of ours, at once. Refused in a 1:1 chat.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The poll (Poll.id)."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's chat JID."}
+          },
+          "reply": "Poll"
+        },
         "send": {
           "kind": "request",
-          "doc": "Send a poll: 2 to 12 options of at most 100 characters, a question of at most 300. Answers the stored row's timestamp; the poll's id (Poll.id) is in its content once known (in a room, after its reflection).",
+          "doc": "Send a poll (since 1.2.0 the Fluux protocol): 2 to 20 options of at most 100 characters, a question of at most 300, a description of at most 1024; each option has its emoji, 1️⃣ to 9️⃣ by default (so at most 9 options without -emojis). Answers the stored row's timestamp; the poll's id (Poll.id) is in its content once known (in a room, after its reflection).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "anonymous": {"type": "bool", "required": false, "doc": "Ask for the voters not to be shown: honoured by a gateway that bridges it; a vote sent by tacky is seen by the chat whatever this says."},
+            "allow_multiple": {"type": "bool", "required": false, "doc": "Since 1.2.0. Whether a vote may choose more than one option."},
+            "deadline": {"type": "timestamp_us", "required": false, "doc": "Since 1.2.0. When voting ends (an XEP-0082 date-time on the wire, to the second); 0 or absent for none."},
+            "description": {"type": "string", "required": false, "doc": "Since 1.2.0. Longer words on the poll, shown under its question."},
+            "emojis": {"type": "list<string>", "required": false, "doc": "Since 1.2.0. One emoji per option, each a single emoji and all different, in place of 1️⃣ to 9️⃣."},
+            "hide_results": {"type": "bool", "required": false, "doc": "Since 1.2.0. Ask readers to hide the counts until they have voted."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "multiple": {"type": "bool", "required": false, "doc": "Whether a vote may choose more than one option."},
             "options": {"type": "list<string>", "required": true, "doc": "The answers offered, at least two, in order."},
             "question": {"type": "string", "required": true, "doc": "The question asked."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."}
@@ -9887,11 +9911,11 @@
         },
         "vote": {
           "kind": "request",
-          "doc": "Vote in a poll, replacing our earlier vote: a bodyless message naming the poll, inside the OMEMO envelope in an encrypted chat. Refused for a closed poll, choices out of range or more than one where the poll is not multiple.",
+          "doc": "Vote in a poll, replacing our earlier vote (since 1.2.0 the Fluux protocol): our XEP-0444 reactions on it become the chosen options' emojis beside our other reactions, which stay. Refused for a closed poll, one past its deadline, choices out of range or more than one where the poll takes one.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "choices": {"type": "list<int>", "required": true, "doc": "The option indexes chosen, from 0; one unless the poll is multiple; empty withdraws our vote."},
+            "choices": {"type": "list<int>", "required": true, "doc": "The option indexes chosen, from 0; one unless the poll is allow_multiple; empty withdraws our vote."},
             "id": {"type": "string", "required": true, "doc": "The poll (Poll.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."}
           },
@@ -9900,7 +9924,7 @@
       },
       "events": {
         "Updated": {
-          "doc": "A poll changed: a vote, a withdrawal, its author's results or its close.",
+          "doc": "A poll changed (since 1.2.0 the Fluux protocol): a reaction that changes its tally, its close, the creator's answer, or a <poll-closed/> message's check.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

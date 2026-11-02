@@ -273,7 +273,8 @@ proc isArgs {module method} {
         payment/invoices            { return [list acc $A] }
         payment/pay                 { return [list acc $A session inv1 proof_type lightning-preimage proof abc] }
         polls/close                 { return [list acc $A jid $P id p1] }
-        polls/send                  { return [list acc $A jid $P question Lunch? options {pizza sushi} multiple 0] }
+        polls/results               { return [list acc $A jid $P id p1] }
+        polls/send                  { return [list acc $A jid $P question Lunch? options {pizza sushi} allow_multiple 0] }
         polls/vote                  { return [list acc $A jid $P id p1 choices 1] }
         presence/get                { return [list acc $A jid $P] }
         presence/is_online          { return [list acc $A jid $P] }
@@ -512,7 +513,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 518 answered}
+    } -result {all 519 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

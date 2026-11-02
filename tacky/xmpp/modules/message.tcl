@@ -2437,7 +2437,6 @@ snit::type tacky_message {
             edit     { $self ApplyEditVerdict $chatJid $r }
             retract  { $self ApplyRetractVerdict $chatJid $r }
             sources  { $self ApplySourcesVerdict $chatJid $r }
-            vote     { $client polls ApplyVote $chatJid $r }
             call     { $self ApplyCallVerdict $chatJid $r }
             default  { return 0 }
         }
@@ -3865,6 +3864,10 @@ snit::type tacky_message {
         # OMEMO envelope with the body; its columns go on the row.
         set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
         lappend extra {*}[dict getdef $contentOpt nodes {}]
+        # Hints beside any encryption (a poll's <store/>).
+        if {[dict exists $contentOpt outside]} {
+            dict set more outside [concat [dict getdef $more outside {}] [dict get $contentOpt outside]]
+        }
         # stickers send's sticker (internal: no host sends -sticker), a dict
         # {pack ID attachment ATT}: its <sticker/> and XEP-0447 share are
         # content, inside an OMEMO envelope with the body (StickerNodes);
@@ -7825,6 +7828,30 @@ snit::type tacky_message {
         {*}$callback $result
     }
 
+    # Messages one archive query fetched by id (polls.tcl FetchPoll, the
+    # {urn:xmpp:mam:2}ids field), stored as a page's are, an island with
+    # holes on both sides; a result carrying none of $ids (an archive that
+    # ignored the field and answered with its newest) is not stored.
+    method StoreFetched {chatJid results ids} {
+        set keep {}
+        foreach r $results {
+            set fwd [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]
+            set have [list [xsearch $r -get @id]]
+            if {$fwd ne ""} {
+                lappend have [xsearch $fwd -get @id] \
+                    [xsearch $fwd origin-id -ns urn:xmpp:sid:0 -get @id]
+            }
+            foreach id $ids {
+                if {$id ne "" && $id in $have} { lappend keep $r; break }
+            }
+        }
+        if {![llength $keep]} return
+        lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
+        if {[llength $toStore]} { $messagestore store $toStore }
+        $self PlaceFarEdgeHole $chatJid $parsed older
+        $self PlaceFarEdgeHole $chatJid $parsed newer
+    }
+
     # goto_reply -chat $jid -reply_id $rid ?-reply_to $jid? ?-limit 50?
     #           ?-tag $tag? -command $cb
     # Resolve an XEP-0461 reply target in the local store and jump to it
@@ -8620,14 +8647,6 @@ snit::type tacky_message {
         if {$sources ne ""} {
             return [dict create verdict sources timestamp $ts {*}$sources]
         }
-        # A poll's vote (urn:tacky:poll:0): folded into the poll like a
-        # reaction, never a message of its own (polls.tcl ParseVote).
-        if {[$client has polls]} {
-            set vote [$client polls ParseVote $chatJid $msgNode]
-            if {$vote ne ""} {
-                return [dict create verdict vote timestamp $ts clock $clock {*}$vote]
-            }
-        }
         return ""
     }
 
@@ -8803,9 +8822,9 @@ snit::type tacky_message {
         if {$card ne ""} { dict set columns contact $card }
         if {[$client has polls]} {
             set poll [$client polls ParsePoll $plainNode]
-            if {$poll ne ""} {
+            if {$poll ne "" && ![dict exists $poll closes]} {
                 dict set columns poll $poll
-                if {[WholeFallbackFor $plainNode urn:tacky:poll:0] || [string match "📊 *" $body]} {
+                if {[WholeFallbackFor $plainNode urn:fluux:poll:0] || [string match "📊 *" $body]} {
                     set norevision 1
                 }
             }
@@ -9008,6 +9027,8 @@ snit::type tacky_message {
         set agg [$messagestore reactionsForMessage $chatJid $targetTs]
         $client emit message <Reactions> -jid $chatJid \
             -timestamp $targetTs -reactions $agg
+        # A poll's votes are its reactions (urn:fluux:poll:0).
+        if {[$client has polls]} { $client polls OnReactions $chatJid $targetTs }
     }
 
     # Apply an `edit`/`retract` verdict to the store and, when the target is
@@ -9151,6 +9172,11 @@ snit::type tacky_message {
             if {$patches} {
                 $self ApplyPendingPatches $chatJid $ts $ids
             }
+            # A poll or a poll's close (urn:fluux:poll:0): the close checked
+            # against its poll, a late poll's creator asked (polls OnStored).
+            if {[dict get $row poll] ne "" && [$client has polls]} {
+                $client polls OnStored $chatJid $ts
+            }
             if {$caption} {
                 $self FoldCaption $chatJid $row 0
             } elseif {[llength [dict get $row attachments]] > 0} {
@@ -9249,6 +9275,7 @@ snit::type tacky_message {
                     if {![$self AttachAuthorOk $chatJid [dict get $patch author] $row]} continue
                     $self ApplySourcesVerdict $chatJid $patch
                 }
+
                 retract {
                     if {![$self RetractionAllowed $chatJid $patch $row]} {
                         # The room's moderation names its stanza-id: a row
@@ -10863,8 +10890,8 @@ proc ContentNodes {row} {
         lappend out [content::contact_node $card] [content::fallback_node urn:tacky:contact:0]
     }
     set poll [dict getdef $row poll ""]
-    if {$poll ne "" && [llength [info commands ::tacky_polls::PollNode]]} {
-        lappend out [::tacky_polls::PollNode $poll] [content::fallback_node urn:tacky:poll:0]
+    if {$poll ne "" && ![catch {dict size $poll}] && [llength [info commands ::tacky_polls::Nodes]]} {
+        lappend out {*}[::tacky_polls::Nodes $poll]
     }
     return $out
 }

@@ -187,7 +187,7 @@ namespace eval ::tacky::core::wire {
             dismiss get_invoice invoices pay
         }
         polls {
-            close send vote
+            close results send vote
         }
         presence {
             get idle is_online own resources set set_idle
@@ -664,6 +664,7 @@ namespace eval ::tacky::core::wire {
         payment/invoices {acc}
         payment/pay {acc session}
         polls/close {acc id jid}
+        polls/results {acc id jid}
         polls/send {acc jid options question}
         polls/vote {acc choices id jid}
         presence/get {acc jid}
@@ -912,7 +913,7 @@ namespace eval ::tacky::core::wire {
         omemo/wipe_own_device {device int}
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}
-        polls/send {anonymous bool multiple bool options list silent bool}
+        polls/send {allow_multiple bool deadline int emojis list hide_results bool options list silent bool}
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
         presence/set_idle {since int}

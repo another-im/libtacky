@@ -1,5 +1,5 @@
 # libtacky's own content (1.1.5, content-spec.md): contact cards
-# (urn:tacky:contact:0), polls (urn:tacky:poll:0),
+# (urn:tacky:contact:0),
 # service messages (urn:tacky:service:0), hidden links and spoilers
 # (urn:tacky:spans:0), venues and live locations (XEP-0080 with
 # urn:tacky:live-location:0), and the push hint (urn:tacky:push-hint:0).
@@ -85,192 +85,7 @@ test content-dice-is-gone \
 
 # --- polls --------------------------------------------------------------------
 
-test content-poll-send-row-and-wire \
-    {polls send writes the poll with its options and fallback; the row is a poll with no votes} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        $::_client conn clear
-        set ts [tacky polls send -acc $acc -jid bob@example.com -question Lunch? \
-            -options {Pizza Ramen} -multiple 1]
-        set st [lindex [ct_written] end]
-        set row [ct_last bob@example.com]
-        set p [dict get $row content poll]
-        list [expr {[dict get $row timestamp] == $ts}] \
-             [xsearch $st poll -ns urn:tacky:poll:0 option -gather body] \
-             [xsearch $st poll -ns urn:tacky:poll:0 -get @multiple] \
-             [xsearch $st body -get body] \
-             [dict get $p question] [dict get $p options] [dict get $p multiple] \
-             [dict get $p counts] [dict get $p total] [dict get $p results] \
-             [expr {[dict get $p id] eq [dict get $row origin_id]}]
-    } -result [list 1 {Pizza Ramen} 1 "\U0001F4CA Lunch?\n1. Pizza\n2. Ramen\n(several answers allowed)" \
-        Lunch? {Pizza Ramen} 1 {0 0} 0 0 1]
-
-test content-poll-votes-fold-in \
-    {votes from bob are folded per voter, the last one winning; an empty one withdraws; none is a row} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        tacky polls send -acc $acc -jid bob@example.com -question Q -options {a b c}
-        set pid [dict get [ct_last bob@example.com] content poll id]
-        set ::updates {}
-        tacky listen polls <Updated> -jid bob@example.com \
-            {apply {{ev} { lappend ::updates [dict get $ev -poll counts] }}}
-        foreach {id ch} {v1 2 v2 1} {
-            $::_client conn feed [j message -type chat -id $id -from bob@example.com/pc {
-                j vote -ns urn:tacky:poll:0 -poll $pid { j choice -body $ch }
-            }]
-        }
-        set mid [dict get [ct_last bob@example.com] content poll]
-        $::_client conn feed [j message -type chat -id v3 -from bob@example.com/pc {
-            j vote -ns urn:tacky:poll:0 -poll $pid
-        }]
-        list [llength [ct_rows bob@example.com]] [dict get $mid counts] [dict get $mid votes] \
-             [dict get [ct_last bob@example.com] content poll counts] $::updates
-    } -result {1 {0 1 0} {bob@example.com 1} {0 0 0} {{0 0 1} {0 1 0} {0 0 0}}}
-
-test content-poll-our-vote-goes-out \
-    {polls vote sends a bodyless vote naming the poll, with <store/> and <no-push/>; our choice is in my_choices} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
-            j body -body "📊 Q"
-            j poll -ns urn:tacky:poll:0 {
-                j question -body Q
-                j option -id 0 -body x
-                j option -id 1 -body y
-            }
-        }]
-        $::_client conn clear
-        tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {1}
-        set st [lindex [ct_written] end]
-        set p [dict get [ct_last bob@example.com] content poll]
-        list [llength [xsearch $st body]] [xsearch $st vote -ns urn:tacky:poll:0 -get @poll] \
-             [xsearch $st vote -ns urn:tacky:poll:0 choice -gather body] \
-             [llength [xsearch $st store -ns urn:xmpp:hints]] \
-             [xsearch $st no-push -ns urn:tacky:push-hint:0 -get @kind] \
-             [dict get $p my_choices] [dict get $p counts] \
-             [catch {tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {0 1}}]
-    } -result {0 P1 1 1 vote 1 {0 1} 1}
-
-test content-poll-vote-before-the-poll-waits \
-    {a vote that comes before its poll is kept and counts once the poll is stored} \
-    {*}$common -body {
-        $::_client conn feed [j message -type chat -id v9 -from bob@example.com/pc {
-            j vote -ns urn:tacky:poll:0 -poll P9 { j choice -body 0 }
-        }]
-        set before [llength [ct_rows bob@example.com]]
-        $::_client conn feed [j message -type chat -id P9 -from bob@example.com/pc {
-            j body -body "📊 Q"
-            j poll -ns urn:tacky:poll:0 {
-                j question -body Q
-                j option -id 0 -body x
-                j option -id 1 -body y
-            }
-        }]
-        list $before [dict get [ct_last bob@example.com] content poll counts]
-    } -result {0 {1 0}}
-
-test content-poll-orphan-cap-spares-votes-on-stored-polls \
-    {votes naming polls not stored are capped at 100 per voter and 500 per chat, and the cap never deletes a vote on a stored poll, ours or a contact's (the audit of 2026-10-26 #10)} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
-            j body -body "📊 Q"
-            j poll -ns urn:tacky:poll:0 {
-                j question -body Q
-                j option -id 0 -body x
-                j option -id 1 -body y
-            }
-        }]
-        tacky polls vote -acc $acc -jid bob@example.com -id P1 -choices {1}
-        $::_client conn feed [j message -type chat -id v1 -from bob@example.com/pc {
-            j vote -ns urn:tacky:poll:0 -poll P1 { j choice -body 0 }
-        }]
-        set ts [expr {[clock microseconds] + 1000000}]
-        foreach voter {bob@example.com eve1@x eve2@x eve3@x eve4@x eve5@x} {
-            for {set i 0} {$i < 130} {incr i} {
-                $::_client message messagestore applyVote bob@example.com fake-$voter-$i $voter 0 0 [incr ts] "" ""
-            }
-        }
-        set p [dict get [ct_last bob@example.com] content poll]
-        set db [[$::_client message messagestore cget -store] db]
-        list [dict get $p counts] [dict get $p my_choices] \
-            [$db eval {SELECT count(*) FROM poll_vote WHERE poll_id LIKE 'fake-%'}] \
-            [$db eval {SELECT count(*) FROM poll_vote WHERE poll_id LIKE 'fake-eve5@%'}]
-    } -result {{1 1} 1 500 100}
-
-test content-poll-close-and-results \
-    {polls close corrects our poll closed; later votes do not count; a gateway's results correction is the count} \
-    {*}$common -body {
-        ct_plain bob@example.com
-        tacky polls send -acc $acc -jid bob@example.com -question Q -options {a b}
-        set row [ct_last bob@example.com]
-        set pid [dict get $row content poll id]
-        $::_client conn clear
-        tacky polls close -acc $acc -jid bob@example.com -id $pid
-        set st [lindex [ct_written] end]
-        $::_client conn feed [j message -type chat -id late -from bob@example.com/pc {
-            j vote -ns urn:tacky:poll:0 -poll $pid { j choice -body 0 }
-        }]
-        set p [dict get [ct_last bob@example.com] content poll]
-        # bob's poll, with the gateway's results as its correction
-        $::_client conn feed [j message -type chat -id G1 -from bob@example.com/pc {
-            j body -body "📊 R"
-            j poll -ns urn:tacky:poll:0 {
-                j question -body R
-                j option -id 0 -body x
-                j option -id 1 -body y
-            }
-        }]
-        $::_client conn feed [j message -type chat -id G2 -from bob@example.com/pc {
-            j body -body "📊 R (closed)"
-            j replace -ns urn:xmpp:message-correct:0 -id G1
-            j poll -ns urn:tacky:poll:0 -closed 1 {
-                j question -body R
-                j option -id 0 -body x
-                j option -id 1 -body y
-                j results -total 7 {
-                    j option -id 0 -voters 2
-                    j option -id 1 -voters 5 -chosen 1 -correct 1
-                }
-            }
-        }]
-        set g [dict get [ct_last bob@example.com] content poll]
-        list [expr {[xsearch $st replace -ns urn:xmpp:message-correct:0 -get @id] eq $pid}] \
-             [xsearch $st poll -ns urn:tacky:poll:0 -get @closed] \
-             [xsearch $st no-push -ns urn:tacky:push-hint:0 -get @kind] \
-             [dict get $p closed] [dict get $p counts] \
-             [dict get $g closed] [dict get $g counts] [dict get $g total] \
-             [dict get $g results] [dict get $g my_choices] [dict get $g correct] \
-             [dict getdef [ct_last bob@example.com] has_history 0]
-    } -result {1 1 poll-results 1 {0 0} 1 {2 5} 7 1 1 1 0}
-
-test content-poll-chosen-marks-our-choice-in-a-1-1-chat-only \
-    {a results correction's `chosen` is a gateway's word for our own vote in a 1:1 chat; in a room it is the author's say-so and marks nothing (the audit of 2026-10-26 #36)} \
-    {*}$common -body {
-        set poll [$::_client polls ParsePoll [j message {
-            j poll -ns urn:tacky:poll:0 {
-                j question -body Q
-                j option -id 0 -body x
-                j option -id 1 -body y
-                j results -total 3 { j option -id 0 -voters 1; j option -id 1 -voters 2 -chosen 1 }
-            }
-        }]]
-        set out {}
-        foreach chat {bob@example.com room@muc.example.com?join} {
-            set row [dict create poll $poll chat_jid $chat server_id s1 origin_id "" own_id "" encryption ""]
-            lappend out [dict get [poll_view $row {}] my_choices]
-        }
-        set out
-    } -result {1 {}}
-
-test content-poll-room-vote-needs-an-occupant-id \
-    {a room vote with no occupant id is dropped (ParseVote)} \
-    {*}$common -body {
-        $::_client polls ParseVote room@muc.example.com?join [j message -type groupchat \
-            -from room@muc.example.com/x { j vote -ns urn:tacky:poll:0 -poll p { j choice -body 0 } }]
-    } -result {}
-
-# --- service messages ------------------------------------------------------------
+# Polls are urn:fluux:poll:0 since 1.2.0: tests/client/test_polls.tcl.
 
 test content-service-pin-from-the-peer \
     {a service message from the peer is a notice row with its kind, never unread; a pin's reply is resolved} \
@@ -399,7 +214,7 @@ test content-location-live-moves-keep-no-revision \
     } -result {90 1 3.0 4.0 1 0 1}
 
 test content-correction-to-a-poll-or-live-place-keeps-a-revision \
-    {a correction that turns words into a poll or a live location, or rewrites a poll's question, keeps a revision under preserve_history; only a tally, a close or a live move keeps none (the audit of 2026-10-26 #13)} \
+    {a correction that turns words into a poll or a live location, or rewrites a poll's question, keeps a revision under preserve_history; the same poll again with its fallback marked whole, or a live move, keeps none (the audit of 2026-10-26 #13)} \
     {*}$common -body {
         $::_client conn feed [j message -type chat -id T1 -from bob@example.com/pc {
             j body -body "I owe you 500"
@@ -407,7 +222,7 @@ test content-correction-to-a-poll-or-live-place-keeps-a-revision \
         $::_client conn feed [j message -type chat -id T2 -from bob@example.com/pc {
             j body -body "ok"
             j replace -ns urn:xmpp:message-correct:0 -id T1
-            j poll -ns urn:tacky:poll:0 { j question -body ok; j option -id 0 -body x; j option -id 1 -body y }
+            j poll -ns urn:fluux:poll:0 { j title -body ok; j option -emoji 1️⃣ -body x; j option -emoji 2️⃣ -body y }
         }]
         set a [dict getdef [ct_last bob@example.com] has_history 0]
         $::_client conn feed [j message -type chat -id T3 -from bob@example.com/pc {
@@ -422,12 +237,12 @@ test content-correction-to-a-poll-or-live-place-keeps-a-revision \
         set b [dict getdef [ct_last bob@example.com] has_history 0]
         $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
             j body -body "Q"
-            j poll -ns urn:tacky:poll:0 { j question -body Q; j option -id 0 -body x; j option -id 1 -body y }
+            j poll -ns urn:fluux:poll:0 { j title -body Q; j option -emoji 1️⃣ -body x; j option -emoji 2️⃣ -body y }
         }]
         $::_client conn feed [j message -type chat -id P2 -from bob@example.com/pc {
             j body -body "Q2"
             j replace -ns urn:xmpp:message-correct:0 -id P1
-            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y }
+            j poll -ns urn:fluux:poll:0 { j title -body Q2; j option -emoji 1️⃣ -body x; j option -emoji 2️⃣ -body y }
         }]
         set c [dict getdef [ct_last bob@example.com] has_history 0]
         # The same poll with a new tally and the fallback marked whole keeps
@@ -435,21 +250,19 @@ test content-correction-to-a-poll-or-live-place-keeps-a-revision \
         # rewrite of what was said and keeps one (the audit of 2026-10-27 N6).
         $::_client conn feed [j message -type chat -id P3 -from bob@example.com/pc {
             j body -body "📊 Q2"
-            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y }
+            j poll -ns urn:fluux:poll:0 { j title -body Q2; j option -emoji 1️⃣ -body x; j option -emoji 2️⃣ -body y }
         }]
         $::_client conn feed [j message -type chat -id P5 -from bob@example.com/pc {
             j body -body "Q2 tally: 1"
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:poll:0
+            j fallback -ns urn:xmpp:fallback:0 -for urn:fluux:poll:0
             j replace -ns urn:xmpp:message-correct:0 -id P3
-            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y
-                j results -total 1 { j option -id 0 -voters 1 } }
+            j poll -ns urn:fluux:poll:0 { j title -body Q2; j option -emoji 1️⃣ -body x; j option -emoji 2️⃣ -body y }
         }]
         set d [dict getdef [ct_last bob@example.com] has_history 0]
         $::_client conn feed [j message -type chat -id P4 -from bob@example.com/pc {
             j body -body "I owe you nothing"
             j replace -ns urn:xmpp:message-correct:0 -id P3
-            j poll -ns urn:tacky:poll:0 { j question -body Q2; j option -id 0 -body x; j option -id 1 -body y
-                j results -total 2 { j option -id 0 -voters 2 } }
+            j poll -ns urn:fluux:poll:0 { j title -body Q2; j option -emoji 1️⃣ -body x; j option -emoji 2️⃣ -body y }
         }]
         set e [dict getdef [ct_last bob@example.com] has_history 0]
         list $a $b $c $d $e
@@ -568,21 +381,3 @@ code} {{type bold offset 2 length 9} {type italic offset 7 length 4} {type code 
 test content-styling-flatten-plain \
     {a body with no directive is itself with no entities} \
     -body { styling::flatten "2 + 2" } -result {text {2 + 2} entities {}}
-
-test content-poll-encrypted-vote-has-words \
-    {an encrypted vote carries its words as the body for a reader of OMEMO 0.3 alone; a received vote with words is still a vote, no row} \
-    {*}$common -body {
-        set p {question Lunch? options {Pizza Ramen} multiple 1}
-        set a [::tacky_polls::VoteBody $p {0 1}]
-        set b [::tacky_polls::VoteBody $p {}]
-        $::_client conn feed [j message -type chat -id P5 -from bob@example.com/pc {
-            j body -body "📊 Q"
-            j poll -ns urn:tacky:poll:0 { j question -body Q; j option -id 0 -body x; j option -id 1 -body y }
-        }]
-        $::_client conn feed [j message -type chat -id V5 -from bob@example.com/pc {
-            j body -body "📊 Voted: y (on: Q)"
-            j vote -ns urn:tacky:poll:0 -poll P5 { j choice -body 1 }
-            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:poll:0
-        }]
-        list $a $b [llength [ct_rows bob@example.com]] [dict get [ct_last bob@example.com] content poll counts]
-    } -result [list "\U0001F4CA Voted: Pizza, Ramen (on: Lunch?)" "\U0001F4CA Withdrew my vote on: Lunch?" 1 {0 1}]
