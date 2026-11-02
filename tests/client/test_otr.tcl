@@ -1104,3 +1104,101 @@ test otr-state-says-where-smp-stands \
             [dict get [::otrt::last $::otrt::RBARE otr <State>] -smp] \
             [dict get $entry otr_fingerprint_changed]
     } -result {none running {} asked {whose balcony?} asked {whose balcony?} none none none 0}
+
+# ---- urn:tacky:otr:0 and the whitespace tag (otr-0.md) ------------------------------
+
+# Whether a client's own caps carry FEAT.
+proc ::otrt::advertises {cl feat} {
+    expr {$feat in [set [lindex [$cl.caps info vars features] 0]]}
+}
+
+# romeo's device FULL comes online for juliet with d's caps: the presence,
+# and every iq and message between the two (c's disco#info to it and its
+# answer) until nothing moves.
+proc ::otrt::online {full} {
+    set p [d presence ownStanza]
+    dict set p attrs from $full
+    c conn feed $p
+    for {set i 0} {$i < 40} {incr i} {
+        update
+        set moved 0
+        foreach {src dst} {c d d c} {
+            set stanzas [$src conn get_written]
+            $src conn clear
+            foreach s $stanzas {
+                if {[dict get $s tag] ni {iq message}} continue
+                set from [expr {$src eq "d" ? $full : [$src cget -jid]}]
+                dict set s attrs from $from
+                $dst conn feed $s
+                set moved 1
+            }
+        }
+        update
+        if {!$moved} break
+    }
+}
+
+test otr-advertises-urn-tacky-otr-0-while-enabled \
+    {the account's caps carry urn:tacky:otr:0; otr_enabled 0 withdraws it, back to 1 advertises it again} \
+    {*}$::otrt::common -body {
+        set out [list [::otrt::advertises c urn:tacky:otr:0]]
+        [c cget -owner] setting set -key otr_enabled -value 0
+        c otr OnSetting otr_enabled 0
+        lappend out [::otrt::advertises c urn:tacky:otr:0]
+        [c cget -owner] setting set -key otr_enabled -value 1
+        c otr OnSetting otr_enabled 1
+        lappend out [::otrt::advertises c urn:tacky:otr:0]
+    } -result {1 0 1}
+
+test otr-a-contact-announcing-otr-is-capable-and-start-asks-that-device \
+    {romeo's garden announces urn:tacky:otr:0: his row is otr_capable (not otr_tagged), and a bare start asks garden over a device with a better priority that announces nothing} \
+    {*}$::otrt::common -body {
+        set before [dict get [::otrt::entry c $::otrt::RBARE] otr_capable]
+        c conn feed [j presence -from $::otrt::RBARE/phone -to $::otrt::JFULL { j priority -body 9 }]
+        ::otrt::online $::otrt::RFULL
+        set e [::otrt::entry c $::otrt::RBARE]
+        set ranked [c otr resources -jid $::otrt::RBARE]
+        list $before [dict get $e otr_capable] [dict get $e otr_tagged] \
+            [lindex $ranked 0] [c otr start -jid $::otrt::RBARE]
+    } -result {0 1 0 romeo@montague.lit/phone romeo@montague.lit/garden}
+
+test otr-a-capable-contact-is-said-again-when-caps-change-it \
+    {romeo's device turns OTR off and on again, back to caps juliet knows: the presence re-emits his row with otr_capable 1 though show and callable stay} \
+    {*}$::otrt::common -body {
+        ::otrt::online $::otrt::RFULL
+        [c cget -owner] setting set -key otr_enabled -value 0
+        d otr OnSetting otr_enabled 0
+        ::otrt::online $::otrt::RFULL
+        set off [dict get [::otrt::entry c $::otrt::RBARE] otr_capable]
+        [c cget -owner] setting set -key otr_enabled -value ""
+        d otr OnSetting otr_enabled 1
+        set ::_emitted {}
+        # Caps juliet resolved already: nothing to ask, callable stays 1.
+        ::otrt::online $::otrt::RFULL
+        set items [lmap e [::otrt::events $::otrt::JBARE chatlist <Item>] {
+            if {[dict get $e -jid] ne $::otrt::RBARE} continue
+            list [dict get $e -item otr_capable] [dict get $e -item callable]
+        }]
+        list $off $items
+    } -result {0 {{1 1}}}
+
+test otr-a-whitespace-tag-marks-the-contact-tagged-for-good \
+    {a contact's v3 whitespace tag: the row is otr_tagged, the store keeps it, and a fresh module (a restart) still says so; a room's, a stranger's and a carbon's mark nobody} \
+    {*}$::otrt::common -body {
+        set tag "\x20\x09\x20\x20\x09\x09\x09\x09\x20\x09\x20\x09\x20\x09\x20\x20\x20\x20\x09\x09\x20\x20\x09\x09"
+        set before [dict get [::otrt::entry c $::otrt::RBARE] otr_tagged]
+        c conn feed [j message -from room@conference.capulet.lit/romeo -to $::otrt::JFULL -type groupchat -id g1 {
+            j body -body "hi all$tag"
+        }]
+        c conn feed [::otrt::chat nobody@else.example/x "hi$tag"]
+        update
+        set none [[c store] module_get_text [c account_id] otr tagged]
+        c conn feed [::otrt::chat $::otrt::RFULL "hi there$tag"]
+        update
+        set fresh [tacky_otr %AUTO% -client c]
+        set out [list $before $none [dict get [::otrt::entry c $::otrt::RBARE] otr_tagged] \
+            [[c store] module_get_text [c account_id] otr tagged] [$fresh tagged $::otrt::RBARE] \
+            [$fresh tagged room@conference.capulet.lit] [$fresh tagged nobody@else.example]]
+        $fresh destroy
+        set out
+    } -result {0 {} 1 romeo@montague.lit 1 0 0}

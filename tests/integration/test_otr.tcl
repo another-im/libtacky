@@ -300,4 +300,33 @@ namespace eval ::test::otr_int {
                 [llength [lsearch -all -glob $jarch {?OTR*}]] [llength [lsearch -all -glob $rarch {?OTR*}]] \
                 [llength [lsearch -all -glob $jarch {*off the*}]] [llength [lsearch -all -glob $rarch {*off the*}]]
         } -result {{} 1 0 0 0 0}
+
+    test otr-int-announced-by-caps-and-by-the-whitespace-tag \
+        {romeo's disco#info to juliet's device lists urn:tacky:otr:0; romeo's plaintext with OTR's v3 whitespace tag marks him otr_tagged on juliet's side, beside the request it makes} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set jfull [full $JULIET]
+            set var ::test::otr_int::_disco
+            set $var ""
+            [tacky client $ROMEO] disco info -jid $jfull \
+                -command [list apply {{var info} { set $var [list ok $info] }} $var] \
+                -onerror [list apply {{var err} { set $var [list error $err] }} $var]
+            wait_var $var $::test::otr_int::TIMEOUT
+            lassign [set $var] how info
+            if {$how ne "ok"} { error "disco#info was refused: $info" }
+            set tag "\x20\x09\x20\x20\x09\x09\x09\x09\x20\x09\x20\x09\x20\x09\x20\x20\x20\x20\x09\x09\x20\x20\x09\x09"
+            set before [[tacky client $JULIET] otr tagged $ROMEO]
+            await otr <Request> [list -acc $JULIET -jid [full $ROMEO]] {
+                [tacky client $ROMEO] write [j message -to $jfull -type chat -id ws[clock microseconds] {
+                    j body -body "speak you OTR?$tag"
+                }]
+            }
+            set entry {}
+            foreach e [[tacky client $JULIET] chatlist get] {
+                if {[dict get $e jid] eq $ROMEO} { set entry $e }
+            }
+            list [expr {"urn:tacky:otr:0" in [dict get $info features]}] $before \
+                [[tacky client $JULIET] otr tagged $ROMEO] [dict get $entry otr_tagged]
+        } -result {1 0 1 1}
 }

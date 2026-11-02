@@ -50,6 +50,7 @@ All private PEP nodes of the account, sealed to its own devices.
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
+| `urn:tacky:otr:0` | Disco feature: this device takes OTR v3 secret chats (XEP-0364); the fallback is OTR's v3 whitespace tag, or the query | Implemented | v1.2.0 | [otr-0.md](otr-0.md) |
 | `urn:tacky:silent:0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
 | `urn:tacky:animation:0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read only) | v1.1.15 | [animation-0.md](animation-0.md) |
 | `urn:tacky:schedule:0` | Scheduled messages: submit, list, change, cancel and send now at a scheduler (the user's server, or the gateway that serves the chat), headlines of each change, the release matched by origin-id | Implemented (the client side) | v1.1.4 | [schedule-0.md](schedule-0.md) |

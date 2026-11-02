@@ -22,6 +22,11 @@ Secret chats
   courier; no gateway speaks it yet (WIP).
 - docs/proposals/relayed-e2e.md: the structural split of the relayed
   end-to-end layers assessed, not started.
+- OTR is announced: `urn:tacky:otr:0` in disco#info and caps while
+  otr_enabled is on (docs/protocol/otr-0.md). ChatEntry `otr_capable` (a
+  device online announces it) and `otr_tagged` (a message of theirs carried
+  OTR's v3 whitespace tag, remembered); `otr start` with a bare JID asks a
+  device that announces OTR first.
 
 Tags
 - TagFilter `chats` (always shown) and `exclude` (never shown), and the

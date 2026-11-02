@@ -34,7 +34,9 @@
 #
 # Public API (wire methods; schema module `otr`):
 #   start      -jid FULL|BARE      the entry and the ?OTRv3? query; a bare JID
-#                                  picks the most available resource
+#                                  picks the most available resource that
+#                                  announces urn:tacky:otr:0, else the most
+#                                  available one
 #   accept     -jid FULL           a pending request answered
 #   decline    -jid FULL           a pending request dropped, nothing sent; a
 #                                  chat once had stays as it was
@@ -50,6 +52,9 @@
 #   smp_abort  -jid FULL
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
+# Advertised: urn:tacky:otr:0 in disco#info and the caps hash while
+# otr_enabled is on (docs/protocol/otr-0.md), so a peer's front end can
+# tell before it asks that this device takes the ?OTRv3? query.
 # Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
 # -trust -ssid -ssid_bold -by -fingerprint_changed -smp -smp_question, <Smp>
 # -jid -phase -question,
@@ -68,12 +73,19 @@
 #   Resend MSG             message.tcl RetrySend for a secret chat
 #   RefuseWrite WHAT       raises {OTR REFUSED secret}
 #   OnSetting KEY VALUE    client.tcl SettingChanged: otr_enabled 0 ends sessions
+#                          and withdraws urn:tacky:otr:0, 1 advertises it
+#   capable BARE           1 when a device of the contact online has
+#                          urn:tacky:otr:0 in its caps (ChatEntry.otr_capable)
+#   tagged BARE            1 when a message of the contact carried OTR's
+#                          whitespace tag offering v3 (ChatEntry.otr_tagged)
 #
 # Storage: the DSA key in otr_key (op_otr_key_put), per account and device;
 # peer fingerprints and their trust in otr_fingerprint
 # (op_otr_fingerprint_put), keyed by the peer's bare JID; module_state
 # `otr` keys instance_tag and chats (the JIDs of the secret chats the user
-# started or accepted, a pending request on one of them included).
+# started or accepted, a pending request on one of them included) and
+# tagged (the bare JIDs whose messages carried a v3 whitespace tag: a fact
+# about the contact, kept until the account goes, whatever its chats do).
 #
 # Rules kept:
 #   1. Nothing of a secret chat goes on the wire in clear: `send` stores the
@@ -121,10 +133,13 @@ namespace eval ::tacky::xmpp::client::otr {
     variable NS_EME     urn:xmpp:eme:0
     variable NS_OTR     urn:xmpp:otr:0
     variable NS_PUSH    urn:tacky:push-hint:0
+    # Our announcement that this device speaks OTR v3 (otr-0.md).
+    variable NS_CAPS    urn:tacky:otr:0
     variable HINTS {no-copy no-store no-permanent-store}
     variable MODULE otr
     variable KEY_TAG instance_tag
     variable KEY_CHATS chats
+    variable KEY_TAGGED tagged
     # The notification text of a secret chat's message (notify.tcl).
     variable PREVIEW "Secret message"
 
@@ -238,6 +253,9 @@ snit::type tacky_otr {
     # When this module was made (clock microseconds): a pending row of ours
     # stamped before it is a previous run's (Resend).
     variable Started 0
+    # bare JID -> 1: a contact whose messages carried OTR's whitespace tag
+    # offering v3 (WhitespaceOffer), kept in module_state `tagged`.
+    variable Tagged
 
     constructor args {
         $self configurelist $args
@@ -246,7 +264,11 @@ snit::type tacky_otr {
         set accountId [$client account_id]
         set Chats [dict create]
         set Started [clock microseconds]
+        set Tagged [dict create]
         $self LoadChats
+        if {[$self Enabled]} {
+            $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
+        }
     }
 
     destructor {
@@ -266,12 +288,57 @@ snit::type tacky_otr {
     }
 
     method LoadChats {} {
+        $self LoadTagged
         set text ""
         catch {set text [$store module_get_text $accountId \
             $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS]}
         foreach jid $text {
             dict set Chats $jid [dict merge [$self Fresh] {known 1}]
         }
+    }
+
+    method LoadTagged {} {
+        set text ""
+        catch {set text [$store module_get_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_TAGGED]}
+        foreach bare $text { dict set Tagged $bare 1 }
+    }
+
+    # A contact's message carried the v3 whitespace tag: remembered once,
+    # and the chat-list row said again for its otr_tagged.
+    method NoteTagged {bare} {
+        if {[dict exists $Tagged $bare]} return
+        dict set Tagged $bare 1
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_TAGGED \
+            [lsort [dict keys $Tagged]]]]
+        catch {$client chatlist EmitEntry $bare}
+    }
+
+    method tagged {bare} {
+        catch {set bare [jid norm [jid bare $bare]]}
+        dict exists $Tagged $bare
+    }
+
+    # The contact's online full JIDs whose caps carry urn:tacky:otr:0, best
+    # first as Ranked orders them.
+    method CapableResources {bare} {
+        set bare [jid norm [jid bare $bare]]
+        if {[catch {$client presence resources -jid $bare} rs]} { return {} }
+        set out {}
+        foreach full [$self Ranked $bare] {
+            set info [dict getdef [dict getdef $rs [jid resource $full] {}] client {}]
+            if {$::tacky::xmpp::client::otr::NS_CAPS in [dict getdef $info features {}]} {
+                lappend out $full
+            }
+        }
+        return $out
+    }
+
+    # A contact with a device online announcing OTR (ChatEntry.otr_capable).
+    method capable {bare} {
+        if {![$self Enabled]} { return 0 }
+        expr {[llength [$self CapableResources $bare]] > 0}
     }
 
     # The chats the user started or accepted, a request on one of them
@@ -300,7 +367,12 @@ snit::type tacky_otr {
     # foreign-encryption notice. Send, edit, retract, SMP and `accept` are
     # refused while it is 0 ({OTR REFUSED disabled}).
     method OnSetting {key value} {
-        if {$key ne "otr_enabled" || [$self Enabled]} return
+        if {$key ne "otr_enabled"} return
+        if {[$self Enabled]} {
+            $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
+            return
+        }
+        $client caps removeFeature $::tacky::xmpp::client::otr::NS_CAPS
         set live {}
         dict for {jid c} $Chats {
             if {[dict get $c armed] || [$self StateOf $jid] eq "encrypted"} { lappend live $jid }
@@ -591,16 +663,19 @@ snit::type tacky_otr {
     }
 
     # A plaintext message with OTR's whitespace tag offering version 3 from
-    # a contact's device we have no secret chat with: a pending request,
-    # the message itself left to the ordinary chat.
+    # a contact's device: the contact is remembered as speaking OTR
+    # (`tagged`), and from a device we have no secret chat with it is a
+    # pending request, the message itself left to the ordinary chat.
     method WhitespaceOffer {stanza body} {
         set tag [::tacky::xmpp::otr::whitespace_tag $body]
         if {$tag eq "" || ![dict get $tag offers3]} return
         set from [xsearch $stanza -get @from]
         if {[xsearch $stanza -get @type] in {groupchat headline error}} return
         if {![catch {$client IsCarbon} carbon] && $carbon ne ""} return
-        if {$from eq "" || [jid resource $from] eq "" || [dict exists $Chats $from]} return
+        if {$from eq "" || [jid resource $from] eq ""} return
         if {[$self RefusalFor $from] ne "" || ![$self KnownPeer $from]} return
+        $self NoteTagged [jid norm [jid bare $from]]
+        if {[dict exists $Chats $from]} return
         $self Receive $from "?OTRv3?"
     }
 
@@ -1100,7 +1175,12 @@ snit::type tacky_otr {
         if {[jid resource $jid] eq "" && ![string match {*\?join} $jid]} {
             set why [$self RefusalFor $jid/x]
             if {$why ne ""} { $self Refuse $why $jid }
-            set best [lindex [$self Ranked [jid norm [jid bare $jid]]] 0]
+            # A device that announces OTR first (urn:tacky:otr:0): the
+            # most available one may be a client that would show the
+            # query as text.
+            set bare [jid norm [jid bare $jid]]
+            set best [lindex [$self CapableResources $bare] 0]
+            if {$best eq ""} { set best [lindex [$self Ranked $bare] 0] }
             if {$best eq ""} { $self Refuse offline $jid }
             set jid $best
         }

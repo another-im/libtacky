@@ -31,7 +31,7 @@ test stubs-no-reserved-feature-is-advertised \
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*mmn* *link-metadata* *ogp.me*
-                         *rdf-syntax* *reporting* *webxdc* *otr* *bytestreams*
+                         *rdf-syntax* *reporting* *webxdc* *xmpp:otr* *bytestreams*
                          *markup:emoji*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
