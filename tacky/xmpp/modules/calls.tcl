@@ -3766,8 +3766,10 @@ snit::type tacky_calls {
         return $out
     }
 
+    # Only the call's peer's: a session-initiate is read here after its
+    # handler, which may have refused it (a third party naming our sid).
     method NotePeerCategory {sid jingle from} {
-        if {![dict exists $Calls $sid]} return
+        if {![$self PeerMatches $sid $from]} return
         set k [PeerVideoCategory $jingle]
         if {$k eq ""} return
         $self SetPeerCategory $sid $k
@@ -3823,7 +3825,7 @@ snit::type tacky_calls {
     # mixer's words and not verified. urn:xmpp:coin:1 is advertised; we mix
     # nothing ourselves (group calls are XEP-0272 Muji).
     method OnFocus {sid from jingleNode} {
-        if {![dict exists $Calls $sid]} return
+        if {![$self PeerMatches $sid $from]} return
         set f [coin::parse_focus $jingleNode]
         if {$f eq ""} return
         if {[dict get $Calls $sid focus] == $f} return
