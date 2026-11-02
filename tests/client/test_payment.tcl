@@ -152,6 +152,53 @@ test payment-a-pending-retry-goes-again-after-its-delay \
             [xsearch $m payment -ns $NS_PAY -get @session]
     } -match glob -result [list 1 * $BOT_SESSION]
 
+test payment-payment-pending-forever-is-held-for-the-user-again \
+    {a service answering every paid retry payment-pending is retried PENDING_MAX times, then the invoice is <InvoiceRequired> again (reason payment-pending) and nothing more is armed (audit 2026-11-02 W3-3)} \
+    {*}$pay_common -body {
+        set id [pay_bot_refuses]
+        tacky payment pay -acc $acc -session $BOT_SESSION -proof_type preimage -proof x
+        set pending [j message -type error -id $id -from $BOT {
+            j error -type wait {
+                j payment-required -ns $::NS_PAY -reason payment-pending -retry-after 60
+            }
+        }]
+        set ::pay_events {}
+        for {set i 0} {$i < 12} {incr i} {
+            $::_client conn feed $pending
+            update
+            # The retry the timer would make, at once.
+            set r [set [$::_client.payment info vars Retries]]
+            if {[dict exists $r $BOT_SESSION]} {
+                after cancel [dict get $r $BOT_SESSION]
+                $::_client.payment Retry $BOT_SESSION [lindex [pay_written message] end]
+                update
+            }
+        }
+        list [llength [lsearch -all [pay_names] PaymentPending]] [lindex [pay_names] end] \
+            [pay_event InvoiceRequired -reason] \
+            [dict size [set [$::_client.payment info vars Retries]]] \
+            [lmap i [tacky payment invoices -acc $acc] { dict get $i session }]
+    } -result [list 8 InvoiceRequired payment-pending 0 $BOT_SESSION]
+
+test payment-a-chat-state-does-not-spend-an-armed-payment \
+    {a payment armed by get_invoice for a bot rides the first message with a body, not a chat state sent to the bot before it (audit 2026-11-02 W3-2)} \
+    {*}$pay_common -body {
+        set ::pay_got ""
+        tacky payment get_invoice -acc $acc -jid conference.shakespeare.lit -service message -target $BOT \
+            -command {apply {{r} { set ::pay_got $r }}}
+        set iq [lindex [pay_written iq] end]
+        $::_client conn feed [pay_fx xep0518-invoice-result.xml [xsearch $iq -get @id]]
+        update
+        set s [dict get $::pay_got session]
+        tacky payment pay -acc $acc -session $s -proof_type preimage -proof p1
+        $::_client conn clear
+        $::_client write [j message -to $BOT -type chat -id cs1 {
+            j composing -ns http://jabber.org/protocol/chatstates
+        }]
+        tacky message send -acc $acc -chat $BOT -body "Summarize."
+        lmap m [pay_written message] { xsearch $m payment -ns $::NS_PAY -get @session }
+    } -match glob -result [list {} 3c91b2e4-*]
+
 test payment-refused-again-with-a-new-invoice-holds-the-new-one \
     {a paid retry refused verification-failed with a fresh invoice is <InvoiceRequired> again under the new session and that reason; the old session is gone} \
     {*}$pay_common -body {

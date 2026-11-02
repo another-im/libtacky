@@ -23,9 +23,13 @@ if 0 {
     same id), a room join through `muc join` again, anything else (another
     presence, an IQ) written again as it went. An invoice `get_invoice`
     asked for refused nothing: `pay` arms it for the next message or
-    available presence we send to its target (a join, a first message). A retry answered type wait, reason payment-pending, is
-    <PaymentPending> and goes again by itself after retry-after seconds
-    (RETRY_MIN to RETRY_MAX); one refused again (verification-failed,
+    available presence we send to its target (a join, a first message
+    with a body or an encrypted payload: never a chat state, receipt or
+    marker ahead of it). A retry answered type wait, reason
+    payment-pending, is <PaymentPending> and goes again by itself after
+    retry-after seconds (RETRY_MIN to RETRY_MAX), PENDING_MAX times
+    running at most, then is <InvoiceRequired> again with that reason, for
+    the user to `pay` again or dismiss; one refused again (verification-failed,
     payment-expired, ...) is <InvoiceRequired> again with the reason, under
     the new invoice when the service sent one; a <receipt/> naming a paid
     session, from the entity that issued it, is <Receipt> and ends it.
@@ -214,6 +218,9 @@ snit::type tacky_payment {
     typevariable MAX_INVOICES 32
     typevariable RETRY_MIN 5
     typevariable RETRY_MAX 86400
+    # A paid session answered payment-pending this many times running is
+    # held for the user again instead of retried once more.
+    typevariable PENDING_MAX 8
     # A paid invoice no receipt or refusal followed is forgotten after this.
     typevariable PAID_KEEP 86400
 
@@ -228,6 +235,16 @@ snit::type tacky_payment {
     }
 
     # --- the client's hooks ------------------------------------------------
+
+    # A message the user wrote (a body or an encrypted payload), as
+    # client.tcl's CarriesContent: a chat state, receipt or marker to the
+    # target goes before the first message and must not spend the payment.
+    proc CarriesContent {stanza} {
+        foreach c [dict getdef $stanza children {}] {
+            if {[dict get $c tag] in {body encrypted}} { return 1 }
+        }
+        return 0
+    }
 
     # Every stanza we write (client.tcl write): kept for a refusal to find,
     # and given a payment armed for it. Answers the stanza to write.
@@ -246,7 +263,8 @@ snit::type tacky_payment {
                         || ($akind eq "any" && $kind ne "iq" && $to ne ""
                             && [jid norm [jid bare $to]] eq $key
                             && [dict getdef $attrs type ""] ni {error result}
-                            && ($kind ne "presence" || [dict getdef $attrs type ""] eq ""))} {
+                            && ($kind ne "presence" || [dict getdef $attrs type ""] eq "")
+                            && ($kind ne "message" || [CarriesContent $stanza]))} {
                     if {[xsearch $stanza payment -ns $::payreq::NS] eq ""} {
                         dict lappend stanza children $node
                     }
@@ -324,15 +342,23 @@ snit::type tacky_payment {
         set paid ""
         set p [lindex [xsearch $sentStanza payment -ns $::payreq::NS] 0]
         if {$p ne ""} { set paid [xsearch $p -get @session] }
-        # The answer to a retry of ours.
-        if {$paid ne "" && [dict exists $Invoices $paid]} {
+        # The answer to a retry of ours, while it is paid (one held again
+        # waits for the user's `pay`, whatever a late answer says).
+        if {$paid ne "" && [dict exists $Invoices $paid]
+                && [dict get $Invoices $paid state] eq "paid"} {
             set inv [dict get $Invoices $paid]
-            if {[dict get $req type] eq "wait" && [dict get $req reason] eq "payment-pending"} {
+            if {[dict get $req type] eq "wait" && [dict get $req reason] eq "payment-pending"
+                    && [dict getdef $inv pending 0] < $PENDING_MAX} {
                 set after [dict get $req retry_after]
+                dict set Invoices $paid pending [expr {[dict getdef $inv pending 0] + 1}]
                 $client emit payment <PaymentPending> -session $paid -retry_after $after
                 $self ScheduleRetry $paid $sentStanza $after
                 return
             }
+            # Past PENDING_MAX the session is held again (reason
+            # payment-pending) for the user to retry with `pay` or dismiss:
+            # a service answering payment-pending forever does not make us
+            # write the stanza every RETRY_MIN seconds for good.
             set new [dict get $req invoice]
             dict unset Invoices $paid
             if {$new eq ""} {
