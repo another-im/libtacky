@@ -10032,9 +10032,8 @@ snit::type tacky_message {
                 } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
                         && $b eq $myBare && [jid resource $mjid] eq ""} {
                     set named 1
-                } elseif {[string match xmpp:?* [dict get $m uri]]} {
+                } elseif {[set who [MentionUriJid [dict get $m uri]]] ne ""} {
                     # The JID without the ?query an xmpp: URI may carry (?message).
-                    set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
                     if {![catch {jid norm [jid bare $who]} bare]} {
                         set res [jid resource $who]
                         set named [expr {($res eq "" && $bare in $me) || "$bare/$res" in $me}]
@@ -10140,7 +10139,7 @@ snit::type tacky_message {
                 continue
             }
             if {[dict getdef $m jid ""] eq ""} {
-                set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
+                set who [MentionUriJid [dict get $m uri]]
                 set bare [jid norm [jid bare $who]]
                 set nick [jid resource $who]
                 if {$room ne "" && $bare eq $room} {
@@ -10305,7 +10304,8 @@ proc ParseMentions {msgNode wireBody fbRanges} {
         set uri [xsearch $ref -get @uri]
         if {![string is entier -strict $b] || ![string is entier -strict $e]
                 || $b < 0 || $e <= $b || $e > $len} continue
-        if {![MentionUriOk $uri]} continue
+        set uri [MentionUriFromWire $uri]
+        if {$uri eq ""} continue
         set nb [reply::map_offset $fbRanges $b]
         set ne [reply::map_offset $fbRanges [expr {$e - 1}]]
         if {$nb < 0 || $ne < 0} continue
@@ -10352,8 +10352,8 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
         if {$group ne ""} {
             if {$room eq "" || ![regexp {^urn:xmpp:mentions:0#([a-z]+)$} $group -> what]} continue
             set uri [xsearch $el -get @uri]
-            if {$uri ne "" && ([catch {jid norm [string range $uri 5 end]} u]
-                    || ![string match xmpp:* $uri] || $u ne $room)} continue
+            if {$uri ne "" && ([set uri [MentionUriFromWire $uri]] eq ""
+                    || [catch {jid norm [MentionUriJid $uri]} u] || $u ne $room)} continue
             switch -- $what {
                 channel     { dict set m kind everyone }
                 moderators  { dict set m kind role; dict set m role moderator }
@@ -10383,26 +10383,103 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
     return $out
 }
 
+# A mention's uri has two forms. The row, the host's -mentions and every
+# comparison here keep it as xmpp: and the JID as it is: room@service/nick
+# with the nick's spaces, '#', '%' and letters untouched (MentionUriJid
+# reads it, a ?query cut off as libtacky's JIDs cut one). The wire carries
+# an RFC 5122 URI: the localpart and the resourcepart percent-encoded as
+# UTF-8 (MentionUriWire), so a nick such as "Anna Bee" or "No #1" names
+# that occupant for every RFC 5122 reader; what arrives is parsed as one
+# (MentionUriFromWire): the ?query and #fragment cut off, the parts
+# decoded. A part whose percent-encoding does not decode is taken as it
+# is, the raw form senders before 1.2.0-beta3 wrote (a '%' in a nick); a
+# raw nick's spaces and letters need no decoding and read as they did.
+
+# The JID a mention uri of the row's form names, without the ?query a URI
+# may add, or "" when it names none.
+proc MentionUriJid {uri} {
+    if {![regexp -nocase {^xmpp:(.+)$} $uri -> who]} { return "" }
+    set who [lindex [split $who ?] 0]
+    if {$who eq "" || ![jid valid $who]} { return "" }
+    return $who
+}
+
+# A JID's localpart, domain and resourcepart (a resourcepart may hold '/'
+# and '@'), and whether it has a resource at all: split as RFC 7622 3.1
+# splits one, at the first '/' and then the first '@' before it.
+proc MentionJidParts {who} {
+    set slash [string first / $who]
+    if {$slash >= 0} {
+        set bare [string range $who 0 [expr {$slash - 1}]]
+        set res [string range $who [expr {$slash + 1}] end]
+    } else {
+        set bare $who
+        set res ""
+    }
+    set at [string first @ $bare]
+    set node [expr {$at >= 0 ? [string range $bare 0 [expr {$at - 1}]] : ""}]
+    list $node [string range $bare [expr {$at + 1}] end] $res [expr {$slash >= 0}]
+}
+
+# The RFC 5122 URI a mention of the row's form goes out as: the localpart
+# and resourcepart percent-encoded (everything but RFC 3986's unreserved
+# characters, which RFC 5122 lets any part hold encoded), the domain as it
+# is. A plain JID (bob@example.com, room@service/Alice) is unchanged.
+proc MentionUriWire {uri} {
+    set who [MentionUriJid $uri]
+    if {$who eq ""} { return $uri }
+    lassign [MentionJidParts $who] node domain res hasRes
+    set out xmpp:
+    if {$node ne ""} { append out [::tacky::UriEncode $node] @ }
+    append out $domain
+    if {$hasRes} { append out / [::tacky::UriEncode $res] }
+    return $out
+}
+
+# A mention uri off the wire (RFC 5122, or the raw form of older senders)
+# in the row's form, xmpp: and the JID decoded, or "" when it names no JID.
+# The authority form (xmpp://account/jid) names the JID after it. A part
+# that decodes to a '?' ("Anna%3Fx") names nobody the row's form can say
+# (a JID's '?' starts its query here, as in room@service?join): such a
+# reference is left out rather than read as room/Anna, someone else.
+proc MentionUriFromWire {uri} {
+    if {![regexp -nocase {^xmpp:([^?#]*)} [string trim $uri] -> path]} { return "" }
+    if {[string range $path 0 1] eq "//"} {
+        set slash [string first / $path 2]
+        if {$slash < 0} { return "" }
+        set path [string range $path [expr {$slash + 1}] end]
+    }
+    lassign [MentionJidParts $path] node domain res hasRes
+    set parts {}
+    foreach p [list $node $domain $res] {
+        if {[catch {::tacky::UriDecode $p} d]} { set d $p }
+        lappend parts $d
+    }
+    lassign $parts node domain res
+    set who [expr {$node ne "" ? "$node@$domain" : $domain}]
+    if {$hasRes} { append who /$res }
+    if {$who eq "" || [MentionUriJid xmpp:$who] ne $who} { return "" }
+    return xmpp:$who
+}
+
 # A mention uri compared as its JID: normalised, without the ?query.
 proc MentionUriKey {uri} {
-    set who [lindex [split [string range $uri 5 end] ?] 0]
-    if {[catch {jid norm $who} n]} { return $uri }
+    set who [MentionUriJid $uri]
+    if {$who eq "" || [catch {jid norm $who} n]} { return $uri }
     return $n
 }
 
 # Whether a mention uri names an occupant of $room (room@service/nick).
 proc MentionUriInRoom {uri room} {
-    if {$room eq "" || ![string match xmpp:?* $uri]} { return 0 }
-    set who [lindex [split [string range $uri 5 end] ?] 0]
-    expr {![catch {jid norm [jid bare $who]} bare] && $bare eq $room
+    if {$room eq ""} { return 0 }
+    set who [MentionUriJid $uri]
+    expr {$who ne "" && ![catch {jid norm [jid bare $who]} bare] && $bare eq $room
           && [jid resource $who] ne ""}
 }
 
 # An xmpp: URI naming a JID (RFC 5122), without the query a URI may add.
 proc MentionUriOk {uri} {
-    if {![string match xmpp:?* $uri]} { return 0 }
-    set who [lindex [split [string range $uri 5 end] ?] 0]
-    expr {$who ne "" && [jid valid $who]}
+    expr {[MentionUriJid $uri] ne ""}
 }
 
 # The caller's -mentions for a body we send, as the dicts the row keeps;
@@ -10518,7 +10595,7 @@ proc MentionNodes {mentions shift} {
         set kind [dict getdef $m kind ""]
         if {$kind in {"" user}} {
             lappend out [j reference -ns urn:xmpp:reference:0 -type mention \
-                {*}$span -uri [dict get $m uri]]
+                {*}$span -uri [MentionUriWire [dict get $m uri]]]
         }
         switch -- $kind {
             user {

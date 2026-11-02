@@ -680,3 +680,56 @@ test mentions-explicit-noping-on-everyone-leaves-our-nick-in-the-text \
         }]
         lmap r [mn_room_rows room@muc.example.com] { dict get $r mentions_me }
     } -result {1 0}
+
+test mentions-uri-wire-form-is-rfc-5122 \
+    {a mention uri goes out with its localpart and resourcepart percent-encoded as UTF-8, a plain JID unchanged, and reads back as the JID it names} \
+    -body {
+        set out {}
+        foreach uri [list xmpp:bob@example.com xmpp:room@muc.example.com/Alice \
+                         "xmpp:room@muc.example.com/Anna Bee" "xmpp:room@muc.example.com/No #1 100%" \
+                         "xmpp:room@muc.example.com/Анна" xmpp:muc.example.com] {
+            set w [MentionUriWire $uri]
+            lappend out $w [expr {[MentionUriFromWire $w] eq $uri}]
+        }
+        set out
+    } -result {xmpp:bob@example.com 1 xmpp:room@muc.example.com/Alice 1 xmpp:room@muc.example.com/Anna%20Bee 1 xmpp:room@muc.example.com/No%20%231%20100%25 1 xmpp:room@muc.example.com/%D0%90%D0%BD%D0%BD%D0%B0 1 xmpp:muc.example.com 1}
+
+test mentions-uri-off-the-wire-cuts-query-and-fragment-and-takes-the-raw-form \
+    {a mention uri read off the wire loses its ?query and #fragment, decodes its parts, takes a part that does not decode as it is (the raw form of older senders), and names nobody when it decodes to a '?' or to no JID} \
+    -body {
+        lmap uri [list xmpp:room@muc.example.com/Anna%20Bee?message xmpp:room@muc.example.com/Anna#x \
+                      "xmpp:room@muc.example.com/Anna Bee" xmpp:room@muc.example.com/100% \
+                      xmpp:%62ob@example.com xmpp://me@example.com/bob@example.com \
+                      xmpp:room@muc.example.com/Anna%3Fx xmpp:bob%40x@example.com https://example.com xmpp:] {
+            MentionUriFromWire $uri
+        }
+    } -result {{xmpp:room@muc.example.com/Anna Bee} xmpp:room@muc.example.com/Anna {xmpp:room@muc.example.com/Anna Bee} xmpp:room@muc.example.com/100% xmpp:bob@example.com xmpp:bob@example.com {} {} {} {}}
+
+test mentions-send-percent-encodes-a-nick-and-keeps-it-plain-on-the-row \
+    {a mention of an occupant whose nick has a space, '#', '%' or letters beyond ASCII goes out as an RFC 5122 URI, still names their occupant id, and the row keeps the uri as the caller gave it} \
+    {*}$common -body {
+        set nick "Anna #1 100% А"
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com $nick occ-anna
+        tacky message send -acc $acc -chat room@muc.example.com?join -body "hi $nick" \
+            -mentions [list [dict create begin 3 end [expr {3 + [string length $nick]}] uri xmpp:room@muc.example.com/$nick]]
+        set row [lindex [mn_room_rows room@muc.example.com] end]
+        list [mn_wire room@muc.example.com] [dict get [lindex [dict get $row mentions] 0] uri]
+    } -result {{{{3 17 xmpp:room@muc.example.com/Anna%20%231%20100%25%20%D0%90}} {{begin 3 end 17 occupantid occ-anna}}} {xmpp:room@muc.example.com/Anna #1 100% А}}
+
+test mentions-an-encoded-reference-to-our-nick-mentions-us \
+    {a reference to our occupant percent-encoded (RFC 5122) or raw (older senders) counts as a mention and the row keeps the nick decoded; one encoding a '?' names nobody, not the occupant before it} \
+    {*}$common -body {
+        mn_join room@muc.example.com {me too}
+        set n 0
+        foreach uri [list xmpp:room@muc.example.com/me%20too "xmpp:room@muc.example.com/me too" \
+                         xmpp:room@muc.example.com/me%20too%3Fx] {
+            $::_client conn feed [j message -type groupchat -id m[incr n] -from room@muc.example.com/alice {
+                j body -body "hey you, $n"
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 4 -end 7 -uri $uri
+            }]
+        }
+        lmap r [mn_room_rows room@muc.example.com] {
+            list [dict get $r mentions_me] [lmap m [dict get $r mentions] { dict get $m uri }]
+        }
+    } -result {{1 {{xmpp:room@muc.example.com/me too}}} {1 {{xmpp:room@muc.example.com/me too}}} {0 {}}}
