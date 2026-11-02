@@ -271,8 +271,15 @@ namespace eval ::test::schedule_int {
                     list [dict get $d device] [dict get $d fingerprint] [dict get $d trust]
                 }]
             }
+            # Romeo's own device list has to have landed before it is the
+            # baseline: a fixed 3 s was too short on a host at load 25 (the
+            # merged tree's whole set of 2026-11-02, Prosody: the list still
+            # empty, the case's third result 0 for the keys alone), so the
+            # wait is for the list, 3 s at least and 20 s at most.
             set end [expr {[clock milliseconds] + 3000}]
-            while {[clock milliseconds] < $end} {
+            set most [expr {[clock milliseconds] + 20000}]
+            while {[clock milliseconds] < $end
+                    || ([clock milliseconds] < $most && [llength [ownKeys $c $ROMEO]] == 0)} {
                 after 100 {set ::test::schedule_int::tick 1}
                 vwait ::test::schedule_int::tick
             }
