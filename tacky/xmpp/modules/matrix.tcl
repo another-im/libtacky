@@ -2882,6 +2882,13 @@ snit::type tacky_matrix {
                 return ""
             }
             m.call.* {
+                # A call's signalling in the clear in an encrypted chat is
+                # no peer's: its SDP would name whoever wrote it (the
+                # gateway) as the call's other end.
+                if {[$self ChatWasEncrypted $chat]} {
+                    jlog inform "matrix: a call event in the clear in the encrypted $chat ignored"
+                    return ""
+                }
                 if {$content ne ""} { $self CallEvent $chat $room $f $etype $content $stanza $ctx }
                 return ""
             }
