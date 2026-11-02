@@ -1,0 +1,822 @@
+# The fixture of the Matrix suites (test_matrix.tcl, test_matrix_calls.tcl):
+# two clients on mock connections -- juliet's devices c (balcony) and e
+# (tomb) -- and this file playing the account's server and a fake gateway at
+# mx.example (urn:tacky:matrix-e2e:0, docs/protocol/matrix-e2e-0.md), behind
+# which a scripted Matrix user @bob:matrix.org has two devices whose crypto
+# is tacky::olm itself (the binding when built, else matrix_olm_standin.tcl)
+# and the protocol package: every key, signature, Olm message and Megolm
+# event is made and checked by real engines, and the gateway only relays.
+# ::mxg::makeEnv builds a suite's tacky_env (its extra arguments are
+# tacky_type's, e.g. a media backend for the call suite).
+package provide tacky::matrixfixture 0.1
+
+package require tacky::testhelpers
+package require tacky::matrixolmstandin
+package require tacky::olm
+package require tacky::xmpp::matrix
+
+namespace eval ::mxg {
+    variable NS urn:tacky:matrix-e2e:0
+    variable GW mx.example
+    variable ME @juliet:capulet.lit
+    variable BOB @bob:matrix.org
+    variable BOBJID bob%matrix.org@mx.example
+    # client -> full JID
+    variable Dev {
+        c juliet@capulet.lit/balcony
+        e juliet@capulet.lit/tomb
+    }
+}
+
+proc ::mxg::M {cmd args} { tailcall ::tacky::xmpp::matrix::$cmd {*}$args }
+proc ::mxg::full {cl} { dict get $::mxg::Dev $cl }
+proc ::mxg::clientOf {full} {
+    dict for {cl f} $::mxg::Dev { if {$f eq $full} { return $cl } }
+    return ""
+}
+
+proc ::mxg::reset {} {
+    foreach v {Devices Bound Otks Fallback Xsign Rooms Got Events Peer Sent Refuse Held} {
+        set ::mxg::$v [dict create]
+    }
+    array unset ::mxg::Answers
+    array set ::mxg::Answers {}
+    set ::mxg::Seq 0
+    set ::mxg::EvSeq 0
+    set ::mxg::Iq 0
+    set ::mxg::Got {}
+    set ::mxg::Events {}
+    set ::mxg::Deaf {}
+    set ::mxg::Hold {}
+    set ::mxg::Carbons 1
+    set ::mxg::Features 1
+    # The upload service's blobs (GET url -> bytes), the mxcs the gateway
+    # minted (url -> mxc) and where each mxc's copy is (mxc -> url), the
+    # transfers answered, and a knob failing the next PUTs.
+    array unset ::mxg::Blobs
+    array set ::mxg::Blobs {}
+    set ::mxg::Media [dict create]
+    set ::mxg::MxcUrl [dict create]
+    set ::mxg::Handled {}
+    set ::mxg::FailPut 0
+    set ::mxg::NextBlob 0
+    set ::mxg::Calls 1
+}
+
+# ---- the gateway's delivery to our devices -----------------------------------
+
+proc ::mxg::deliver {cl payload} {
+    set id gw[incr ::mxg::Iq]
+    if {$cl in $::mxg::Deaf || [info commands ::$cl] eq ""} { return $id }
+    $cl conn feed [j iq -type set -id $id -from $::mxg::GW -to [full $cl] { j #as-is $payload }]
+    return $id
+}
+
+# A to-device message to our device (mxid dev) from SENDER.
+proc ::mxg::toDevice {dev type sender content} {
+    set cl ""
+    dict for {key full} $::mxg::Bound {
+        lassign $key m d
+        if {$m eq $::mxg::ME && $d eq $dev} { set cl [clientOf $full] }
+    }
+    if {$cl eq ""} return
+    set seq [incr ::mxg::Seq]
+    if {$cl in $::mxg::Hold} {
+        dict lappend ::mxg::Held $cl [list $seq $type $sender $content]
+        return
+    }
+    deliver $cl [j to-device -ns $::mxg::NS -seq $seq -type $type -sender $sender \
+        -message_id m$seq -body [M jtext $content]]
+}
+
+proc ::mxg::release {cl} {
+    set ::mxg::Hold [lsearch -all -inline -not -exact $::mxg::Hold $cl]
+    foreach h [dict getdef $::mxg::Held $cl {}] {
+        lassign $h seq type sender content
+        deliver $cl [j to-device -ns $::mxg::NS -seq $seq -type $type -sender $sender \
+            -message_id m$seq -body [M jtext $content]]
+    }
+    dict unset ::mxg::Held $cl
+}
+
+proc ::mxg::answer {cl iq type {payload ""}} {
+    set st [j iq -type $type -id [xsearch $iq -get @id] -from [xsearch $iq -get @to] -to [full $cl] {
+        if {$payload ne ""} { j #as-is $payload }
+    }]
+    $cl conn feed $st
+}
+
+proc ::mxg::refuse {cl iq cond {app ""}} {
+    answer $cl $iq error [j error -type cancel {
+        j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        if {$app ne ""} { j $app -ns $::mxg::NS }
+    }]
+}
+
+# ---- the pump ---------------------------------------------------------------------
+
+proc ::mxg::pump {{rounds 80}} {
+    set moved 1
+    for {set i 0} {$i < $rounds && $moved} {incr i} {
+        update
+        set moved 0
+        foreach cl {c e} {
+            if {[info commands ::$cl] eq ""} continue
+            set written [$cl conn get_written]
+            $cl conn clear
+            foreach s $written {
+                set moved 1
+                switch -- [dict get $s tag] {
+                    iq { ::mxg::iq $cl $s }
+                    message { ::mxg::message $cl $s }
+                }
+            }
+        }
+        update
+        if {[::mxg::transfers]} { set moved 1 }
+    }
+}
+
+# The host's transfers (the clients' owner is the driver, -transfer host):
+# a PUT lands its bytes as a blob under the slot's GET url, a GET of a blob
+# writes it to the transfer's file.
+proc ::mxg::transfers {} {
+    set moved 0
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+        set d [lrange $e 2 end]
+        set tok [dict get $d -id]
+        if {$tok in $::mxg::Handled} continue
+        lappend ::mxg::Handled $tok
+        set moved 1
+        if {[dict get $d -method] eq "PUT"} {
+            if {$::mxg::FailPut > 0} {
+                incr ::mxg::FailPut -1
+                tacky file transfer_done -id $tok -status 500 -error ""
+                continue
+            }
+            set f [open [dict get $d -path] rb]; set bytes [read $f]; close $f
+            set ::mxg::Blobs([string map {/put/ /get/} [dict get $d -url]]) $bytes
+            tacky file transfer_done -id $tok -status 201 -error ""
+        } else {
+            set url [dict get $d -url]
+            if {![info exists ::mxg::Blobs($url)]} {
+                tacky file transfer_done -id $tok -status 404 -error ""
+                continue
+            }
+            set f [open [dict get $d -path] wb]; puts -nonewline $f $::mxg::Blobs($url); close $f
+            tacky file transfer_done -id $tok -status 200 -error ""
+        }
+    }
+    return $moved
+}
+
+proc ::mxg::server {cl s} {
+    set q [lindex [dict get $s children] 0]
+    set to [xsearch $s -get @to]
+    # The account's upload service (XEP-0363): a slot per request.
+    if {$to eq "upload.capulet.lit"} {
+        switch -- [dict getdef $q ns ""] {
+            http://jabber.org/protocol/disco#info {
+                answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
+                    j feature -var urn:xmpp:http:upload:0
+                }]
+            }
+            urn:xmpp:http:upload:0 {
+                set name [xsearch $q -get @filename]
+                set n [incr ::mxg::NextBlob]
+                answer $cl $s result [j slot -ns urn:xmpp:http:upload:0 {
+                    j put -url https://upload.capulet.lit/put/$n/$name
+                    j get -url https://upload.capulet.lit/get/$n/$name
+                }]
+            }
+            default { answer $cl $s error [j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }] }
+        }
+        return
+    }
+    switch -- [dict getdef $q ns ""] {
+        http://jabber.org/protocol/disco#items {
+            answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid $::mxg::GW
+                j item -jid upload.capulet.lit
+            }]
+        }
+        http://jabber.org/protocol/pubsub {
+            if {[xsearch $q publish -get node] ne ""} {
+                answer $cl $s result
+            } else {
+                answer $cl $s error [j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+            }
+        }
+        default { answer $cl $s result }
+    }
+}
+
+proc ::mxg::iq {cl s} {
+    set to [xsearch $s -get @to]
+    set type [xsearch $s -get @type]
+    if {$type in {result error}} {
+        set ::mxg::Answers([xsearch $s -get @id]) $s
+        return
+    }
+    set server [lindex [split [full $cl] @/] 1]
+    if {$to eq "" || $to eq $server || $to eq "upload.$server" || [string match juliet@capulet.lit* $to]} {
+        ::mxg::server $cl $s
+        return
+    }
+    set domain [lindex [split [lindex [split $to /] 0] @] end]
+    if {$domain ne $::mxg::GW} {
+        answer $cl $s error [j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+        return
+    }
+    set q [lindex [dict get $s children] 0]
+    lappend ::mxg::Got [list $cl $s]
+    if {[dict getdef $q ns ""] eq "http://jabber.org/protocol/disco#info"} {
+        answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category gateway -type matrix
+            j feature -var http://jabber.org/protocol/disco#info
+            if {$::mxg::Features} { j feature -var $::mxg::NS }
+            if {$::mxg::Features && $::mxg::Calls} { j feature -var $::mxg::NS#calls }
+        }]
+        return
+    }
+    set tag [dict get $q tag]
+    if {[dict exists $::mxg::Refuse $tag]} {
+        refuse $cl $s {*}[dict get $::mxg::Refuse $tag]
+        return
+    }
+    ::mxg::gw::$tag $cl $s $q $to
+}
+
+# The device a client registered.
+proc ::mxg::devOf {cl} {
+    dict for {key full} $::mxg::Bound {
+        if {$full eq [full $cl]} { return [lindex $key 1] }
+    }
+    return ""
+}
+
+namespace eval ::mxg::gw {}
+
+proc ::mxg::gw::device {cl s q to} {
+    set dev [xsearch $q -get @id]
+    dict for {key full} $::mxg::Bound {
+        if {[lindex $key 1] eq $dev && $full ne [::mxg::full $cl]} {
+            ::mxg::refuse $cl $s conflict bound-elsewhere
+            return
+        }
+    }
+    dict set ::mxg::Bound [list $::mxg::ME $dev] [::mxg::full $cl]
+    ::mxg::answer $cl $s result [j device -ns $::mxg::NS -id $dev -user $::mxg::ME -stream_id 1]
+}
+
+proc ::mxg::gw::keys-upload {cl s q to} {
+    set dev [::mxg::devOf $cl]
+    if {$dev eq ""} { ::mxg::refuse $cl $s not-authorized; return }
+    set dk [xsearch $q device-keys -get body]
+    if {$dk ne ""} {
+        set t [::mxg::M jparse $dk]
+        if {[catch {::mxg::M check_device_keys $t $::mxg::ME $dev}]} {
+            ::mxg::refuse $cl $s not-acceptable bad-signature
+            return
+        }
+        dict set ::mxg::Devices $::mxg::ME $dev $t
+    }
+    set ed [::mxg::M jval [dict get $::mxg::Devices $::mxg::ME $dev] keys ed25519:$dev]
+    foreach {el fb} {one-time-keys 0 fallback-keys 1} {
+        set text [xsearch $q $el -get body]
+        if {$text eq ""} continue
+        set obj [::mxg::M jparse $text]
+        foreach k [::mxg::M jkeys $obj] {
+            set ko [::mxg::M jget $obj $k]
+            ::mxg::M check_key_object $ko $::mxg::ME $dev $ed
+            if {$fb} {
+                dict set ::mxg::Fallback "$::mxg::ME $dev" [list $k $ko]
+            } else {
+                dict lappend ::mxg::Otks "$::mxg::ME $dev" [list $k $ko]
+            }
+        }
+    }
+    ::mxg::answer $cl $s result [j keys-upload -ns $::mxg::NS {
+        j count -algorithm signed_curve25519 -body [llength [dict getdef $::mxg::Otks "$::mxg::ME $dev" {}]]
+    }]
+}
+
+proc ::mxg::gw::signing-keys {cl s q to} {
+    set m [::mxg::M jparse [xsearch $q master -get body]]
+    set sk [::mxg::M jparse [xsearch $q self-signing -get body]]
+    set mpub [::mxg::M check_csk $m $::mxg::ME master]
+    if {![::mxg::M verify_json $sk $::mxg::ME ed25519:$mpub $mpub]} {
+        ::mxg::refuse $cl $s not-acceptable bad-signature
+        return
+    }
+    dict set ::mxg::Xsign $::mxg::ME [dict create master $m self $sk]
+    ::mxg::answer $cl $s result
+}
+
+proc ::mxg::gw::keys-query {cl s q to} {
+    set users [xsearch $q user -gather @id]
+    ::mxg::answer $cl $s result [j keys-query -ns $::mxg::NS {
+        foreach u $users {
+            set o [::mxg::M jobj]
+            set dk [::mxg::M jobj]
+            dict for {dev t} [dict getdef $::mxg::Devices $u {}] { set dk [::mxg::M jput $dk $dev $t] }
+            set o [::mxg::M jput $o device_keys $dk]
+            if {[dict exists $::mxg::Xsign $u]} {
+                set o [::mxg::M jput $o master_key [dict get $::mxg::Xsign $u master]]
+                set o [::mxg::M jput $o self_signing_key [dict get $::mxg::Xsign $u self]]
+            }
+            j user -id $u -stream_id 1 -fresh 1 -body [::mxg::M jtext $o]
+        }
+    }]
+}
+
+# A one-time key of (mxid dev), else its fallback, else none.
+proc ::mxg::claimOne {m d} {
+    set list [dict getdef $::mxg::Otks "$m $d" {}]
+    if {[llength $list]} {
+        dict set ::mxg::Otks "$m $d" [lrange $list 1 end]
+        return [list {*}[lindex $list 0] 0]
+    }
+    if {[dict exists $::mxg::Fallback "$m $d"]} {
+        return [list {*}[dict get $::mxg::Fallback "$m $d"] 1]
+    }
+    return {}
+}
+
+proc ::mxg::gw::keys-claim {cl s q to} {
+    set got {}
+    xsearch $q key -script k {
+        lappend got [list [xsearch $k -get @user] [xsearch $k -get @device]]
+    }
+    ::mxg::answer $cl $s result [j keys-claim -ns $::mxg::NS {
+        foreach g $got {
+            lassign $g m d
+            set c [::mxg::claimOne $m $d]
+            if {![llength $c]} {
+                j missing -user $m -device $d
+                continue
+            }
+            lassign $c id ko fb
+            j key -user $m -device $d -algorithm signed_curve25519 -id $id -fallback $fb \
+                -body [::mxg::M jtext $ko]
+        }
+    }]
+}
+
+# Our to-device messages: to our own devices through the queue, to bob's
+# devices into the scripted peer.
+proc ::mxg::gw::to-device {cl s q to} {
+    set type [xsearch $q -get @type]
+    set sender $::mxg::ME
+    set from [::mxg::devOf $cl]
+    ::mxg::answer $cl $s result
+    xsearch $q user -script u {
+        set mxid [xsearch $u -get @id]
+        xsearch $u device -script d {
+            set dev [xsearch $d -get @id]
+            set content [::mxg::M jparse [xsearch $d -get body]]
+            lappend ::mxg::Events [list todevice $mxid $dev $type $content $from]
+            if {$mxid eq $::mxg::ME} {
+                ::mxg::toDevice $dev $type $sender $content
+            } elseif {$mxid eq $::mxg::BOB} {
+                ::mxg::peer::onToDevice $dev $type $sender $from $content
+            }
+        }
+    }
+}
+
+proc ::mxg::roomOfJid {jid} {
+    dict for {id r} $::mxg::Rooms {
+        if {[dict get $r jid] eq $jid} { return $id }
+    }
+    return ""
+}
+
+proc ::mxg::roomInfo {id} {
+    set r [dict get $::mxg::Rooms $id]
+    j room-info -ns $::mxg::NS -id $id -version 9 -direct [dict get $r direct] -power 100 \
+        {*}[expr {[dict get $r encrypted] ? [list -encryption m.megolm.v1.aes-sha2 \
+            -rotation_period_ms 604800000 -rotation_period_msgs [dict get $r rotation_msgs]] : {}}] {
+        dict for {m st} [dict get $r members] { j member -id $m -membership $st }
+    }
+}
+
+proc ::mxg::gw::room-info {cl s q to} {
+    set id [::mxg::roomOfJid $to]
+    if {$id eq ""} { ::mxg::refuse $cl $s item-not-found; return }
+    ::mxg::answer $cl $s result [::mxg::roomInfo $id]
+}
+
+proc ::mxg::newRoom {jid direct encrypted members} {
+    set id "!r[incr ::mxg::EvSeq]:matrix.org"
+    dict set ::mxg::Rooms $id [dict create jid $jid direct $direct encrypted $encrypted \
+        members $members rotation_msgs 100]
+    return $id
+}
+
+proc ::mxg::gw::encryption {cl s q to} {
+    set id [::mxg::roomOfJid $to]
+    if {$id eq ""} {
+        set id [::mxg::newRoom $to 1 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+    }
+    dict set ::mxg::Rooms $id encrypted 1
+    ::mxg::answer $cl $s result [::mxg::roomInfo $id]
+}
+
+proc ::mxg::gw::redact {cl s q to} {
+    set ev [xsearch $q -get @event]
+    lappend ::mxg::Events [list redact $to $ev]
+    ::mxg::answer $cl $s result [j sent -ns $::mxg::NS -event "\$red[incr ::mxg::EvSeq]"]
+}
+
+proc ::mxg::gw::event-id {cl s q to} {
+    set id [xsearch $q -get @id]
+    if {![dict exists $::mxg::Sent $id]} { ::mxg::refuse $cl $s item-not-found; return }
+    lassign [dict get $::mxg::Sent $id] ev room
+    ::mxg::answer $cl $s result [j event-id -ns $::mxg::NS -event $ev -room $room]
+}
+
+# <media-id/>: an mxc minted for an upload of the account's store, the
+# same for the same url; a url elsewhere refused.
+proc ::mxg::gw::media-id {cl s q to} {
+    set url [xsearch $q -get @url]
+    lappend ::mxg::Events [list media-id $cl $url [xsearch $q -get @mime] [xsearch $q -get @size]]
+    if {![string match https://upload.capulet.lit/* $url]} { ::mxg::refuse $cl $s not-allowed; return }
+    if {![dict exists $::mxg::Media $url]} {
+        set mxc "mxc://capulet.lit/m[incr ::mxg::EvSeq]"
+        dict set ::mxg::Media $url $mxc
+        dict set ::mxg::MxcUrl $mxc $url
+    }
+    ::mxg::answer $cl $s result [j media-id -ns $::mxg::NS -mxc [dict get $::mxg::Media $url]]
+}
+
+# <media-fetch/>: where the gateway's copy of an mxc is (ours from the
+# table, a remote one re-hosted: both are the store's urls here).
+proc ::mxg::gw::media-fetch {cl s q to} {
+    set mxc [xsearch $q -get @mxc]
+    lappend ::mxg::Events [list media-fetch $cl $mxc]
+    if {![dict exists $::mxg::MxcUrl $mxc]} { ::mxg::refuse $cl $s item-not-found; return }
+    set url [dict get $::mxg::MxcUrl $mxc]
+    ::mxg::answer $cl $s result [j media-fetch -ns $::mxg::NS -url $url \
+        -size [expr {[info exists ::mxg::Blobs($url)] ? [string length $::mxg::Blobs($url)] : 0}] \
+        -mime application/octet-stream]
+}
+
+proc ::mxg::gw::resume {cl s q to} {
+    set dev [::mxg::devOf $cl]
+    if {$dev eq ""} { ::mxg::refuse $cl $s not-authorized; return }
+    ::mxg::answer $cl $s result [j resume -ns $::mxg::NS -device $dev -queued 0 \
+        -count [llength [dict getdef $::mxg::Otks "$::mxg::ME $dev" {}]]]
+}
+
+# Our messages: a room event to bob's DM (to the peer, <sent/> back to the
+# sender, a carbon to the account's other device).
+proc ::mxg::message {cl s} {
+    set to [xsearch $s -get @to]
+    if {[lindex [split [lindex [split $to /] 0] @] end] ne $::mxg::GW} return
+    set ev [xsearch $s event -ns $::mxg::NS -get node]
+    set id [xsearch $s -get @id]
+    set room [::mxg::roomOfJid [lindex [split $to /] 0]]
+    set evid "\$e[incr ::mxg::EvSeq]"
+    dict set ::mxg::Sent $id [list $evid $room]
+    lappend ::mxg::Events [list message $cl $to [xsearch $ev -get @type] $evid \
+        [expr {$ev eq "" ? [xsearch $s body -get body] : [::mxg::M jparse [xsearch $ev -get body]]}] $id]
+    if {$ev ne ""} {
+        $cl conn feed [j message -from $::mxg::GW -to [full $cl] {
+            j sent -ns $::mxg::NS -id $id -event $evid -room $room
+            j no-store -ns urn:xmpp:hints
+        }]
+        ::mxg::peer::onRoomEvent $room $evid [xsearch $ev -get @type] [::mxg::M jparse [xsearch $ev -get body]]
+    }
+    if {$::mxg::Carbons} {
+        foreach other {c e} {
+            if {$other eq $cl || [info commands ::$other] eq "" || $other in $::mxg::Deaf} continue
+            $other conn feed [j message -from juliet@capulet.lit -to [full $other] -type chat {
+                j sent -ns urn:xmpp:carbons:2 {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j #as-is [dict replace $s attrs [dict merge [dict get $s attrs] \
+                            [dict create from [full $cl]]]]
+                    }
+                }
+            }]
+        }
+    }
+}
+
+# A room event from bob to every online device of ours.
+proc ::mxg::fromBob {room type content {evid ""} {extra {}}} {
+    if {$evid eq ""} { set evid "\$b[incr ::mxg::EvSeq]" }
+    set ::mxg::LastStanza [bobStanza $room $type $content $evid $extra]
+    foreach cl {c e} {
+        if {[info commands ::$cl] eq "" || $cl in $::mxg::Deaf} continue
+        $cl conn feed $::mxg::LastStanza
+    }
+    return $evid
+}
+
+proc ::mxg::bobStanza {room type content evid extra} {
+        j message -type chat -from $::mxg::BOBJID -to juliet@capulet.lit -id x$evid {
+            if {$type eq "m.room.encrypted"} {
+                j body -body "Encrypted message (Matrix)"
+                j encryption -ns urn:xmpp:eme:0 -namespace $::mxg::NS -name Matrix
+            } elseif {[dict exists $extra body]} {
+                j body -body [dict get $extra body]
+            }
+            j event -ns $::mxg::NS -type $type -id $evid -room $room -sender $::mxg::BOB \
+                -ts 1761390000000 {*}[dict getdef $extra attrs {}] \
+                -body [expr {$content eq "" ? "" : [::mxg::M jtext $content]}]
+            j x -ns p1:matrix -room_id $room
+        }
+}
+
+# ---- the scripted Matrix user: bob, two devices -------------------------------------
+
+namespace eval ::mxg::peer {}
+
+proc ::mxg::peer::reset {} {
+    variable Acc
+    variable Sess
+    variable In
+    variable Out
+    variable Got
+    foreach d [array names Acc] { catch {::tacky::olm account free $Acc($d)} }
+    array unset Acc
+    array set Acc {}
+    set Sess [dict create]
+    set In [dict create]
+    set Out [dict create]
+    set Got {}
+    foreach dev {BOBPHONEAA BOBLAPTOPB} {
+        set Acc($dev) [::tacky::olm account new]
+        ::tacky::olm account generate_one_time_keys $Acc($dev) 5
+        set dk [::mxg::M device_keys $Acc($dev) $::mxg::BOB $dev]
+        dict set ::mxg::Devices $::mxg::BOB $dev $dk
+        set otks [::mxg::M one_time_keys_json $Acc($dev) $::mxg::BOB $dev]
+        foreach k [::mxg::M jkeys $otks] {
+            dict lappend ::mxg::Otks "$::mxg::BOB $dev" [list $k [::mxg::M jget $otks $k]]
+        }
+        ::tacky::olm account mark_published $Acc($dev)
+    }
+}
+
+proc ::mxg::peer::id {dev} { ::tacky::olm account identity $::mxg::peer::Acc($dev) }
+
+# Our devices' keys as the gateway has them: {dev {curve ed}}.
+proc ::mxg::peer::ours {} {
+    set out {}
+    dict for {dev t} [dict getdef $::mxg::Devices $::mxg::ME {}] {
+        lappend out $dev [list [::mxg::M jval $t keys curve25519:$dev] [::mxg::M jval $t keys ed25519:$dev]]
+    }
+    return $out
+}
+
+# Olm from bob's DEV to our device ODEV: TYPE CONTENT, a session made from a
+# claimed key when there is none.
+proc ::mxg::peer::olm {dev odev type content {tamper {}}} {
+    variable Sess
+    lassign [dict get [ours] $odev] curve ed
+    if {![dict exists $Sess "$dev $curve"]} {
+        lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+        set otk [::mxg::M jval $ko key]
+        dict set Sess "$dev $curve" [::tacky::olm session outbound $::mxg::peer::Acc($dev) $curve $otk]
+    }
+    set h [dict get $Sess "$dev $curve"]
+    set me [id $dev]
+    set plain [::mxg::M olm_wrap [dict getdef $tamper sender $::mxg::BOB] \
+        [dict getdef $tamper keys [dict get $me ed25519]] \
+        [dict getdef $tamper recipient $::mxg::ME] [dict getdef $tamper recipient_keys $ed] $type $content]
+    set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+    ::mxg::toDevice $odev m.room.encrypted $::mxg::BOB \
+        [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+}
+
+# Bob's DEV outbound Megolm session in ROOM, shared with every device of
+# ours that has not had it (unless -noshare).
+proc ::mxg::peer::outbound {dev room {share 1} {only {}}} {
+    variable Out
+    if {![dict exists $Out "$dev $room"]} {
+        set g [::tacky::olm group new]
+        dict set Out "$dev $room" [dict create g $g shared {} key0 [::tacky::olm group session_key $g]]
+    }
+    set o [dict get $Out "$dev $room"]
+    set g [dict get $o g]
+    if {$share} {
+        foreach {odev keys} [ours] {
+            if {[llength $only] && $odev ni $only} continue
+            if {$odev in [dict get $o shared]} continue
+            # The key from the session's start: a late one still opens the
+            # first messages.
+            olm $dev $odev m.room_key [::mxg::M room_key $room [::tacky::olm group id $g] [dict get $o key0]]
+            dict lappend o shared $odev
+        }
+        dict set Out "$dev $room" $o
+    }
+    return $g
+}
+
+proc ::mxg::peer::rotate {dev room} {
+    variable Out
+    dict unset Out "$dev $room"
+}
+
+# Bob writes TEXT from DEV in ROOM: the event id.
+proc ::mxg::peer::say {dev room text {extra {}} {share 1}} {
+    set g [outbound $dev $room $share]
+    set content [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr $text]]
+    foreach {k v} $extra { set content [::mxg::M jput $content {*}$k $v] }
+    sayContent $dev $room m.room.message $content $g
+}
+
+# Bob sends the file NAME of BYTES from DEV in ROOM, Element's way: the
+# bytes AES-CTR encrypted under a fresh key, the ciphertext on his
+# homeserver (here a blob the gateway re-hosts under the account's store,
+# mxc -> url) and the EncryptedFile inside the Megolm event; the event id.
+proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0}} {
+    set g [outbound $dev $room $share]
+    set enc [::mxg::M encrypt_file $bytes]
+    set n [incr ::mxg::NextBlob]
+    set url https://upload.capulet.lit/get/$n/$name
+    set mxc mxc://matrix.org/bob$n
+    set ::mxg::Blobs($url) [dict get $enc ciphertext]
+    dict set ::mxg::MxcUrl $mxc $url
+    set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr $mxc]]
+    set kind [expr {[string match image/* $mime] ? "image" : "file"}]
+    set content [::mxg::M media_content $kind $name $mime [string length $bytes] $w $h 0 $fileObj]
+    sayContent $dev $room m.room.message $content $g
+}
+
+proc ::mxg::peer::sayContent {dev room type content g {plainRoom ""}} {
+    if {$plainRoom eq ""} { set plainRoom $room }
+    set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $plainRoom $type $content]]]
+    set me [id $dev]
+    set ev [::mxg::M megolm_event [dict get $me curve25519] $dev [::tacky::olm group id $g] $ct]
+    ::mxg::fromBob $room m.room.encrypted $ev
+}
+
+# A to-device message for bob's DEV (our room key, a verification step).
+proc ::mxg::peer::onToDevice {dev type sender from content} {
+    variable Sess
+    variable In
+    variable Got
+    if {$type ne "m.room.encrypted"} {
+        lappend Got [list $dev $type $content]
+        return
+    }
+    set me [id $dev]
+    set b [::mxg::M olm_body $content [dict get $me curve25519]]
+    set sk [dict get $b sender_key]
+    set plain ""
+    if {[dict exists $Sess "$dev $sk"]} {
+        catch {set plain [::tacky::olm session decrypt [dict get $Sess "$dev $sk"] [dict get $b type] [dict get $b body]]}
+    }
+    if {$plain eq ""} {
+        set r [::tacky::olm session inbound $::mxg::peer::Acc($dev) $sk [dict get $b body]]
+        dict set Sess "$dev $sk" [dict get $r session]
+        set plain [dict get $r plaintext]
+    }
+    lassign [dict get [ours] $from] curve ed
+    set p [::mxg::M olm_check [encoding convertfrom utf-8 $plain] $sender $ed $::mxg::BOB [dict get $me ed25519]]
+    set ptype [::mxg::M jval $p type]
+    set c [::mxg::M jget $p content]
+    lappend Got [list $dev $ptype $c]
+    if {$ptype eq "m.room_key"} {
+        dict set In "$dev [::mxg::M jval $c session_id]" [::tacky::olm inbound new [::mxg::M jval $c session_key]]
+    }
+}
+
+# Our room event: bob's devices decrypt what they hold the key of.
+proc ::mxg::peer::onRoomEvent {room evid type content} {
+    variable In
+    variable Got
+    if {$type ne "m.room.encrypted"} {
+        lappend Got [list room $type $content $evid]
+        return
+    }
+    set sid [::mxg::M jval $content session_id]
+    foreach dev {BOBPHONEAA BOBLAPTOPB} {
+        if {![dict exists $In "$dev $sid"]} {
+            lappend Got [list $dev undecryptable $evid]
+            continue
+        }
+        set r [::tacky::olm inbound decrypt [dict get $In "$dev $sid"] [::mxg::M jval $content ciphertext]]
+        set p [::mxg::M megolm_check [encoding convertfrom utf-8 [dict get $r plaintext]] $room]
+        lappend Got [list $dev read [::mxg::M jval $p type] [::mxg::M jget $p content] $evid]
+    }
+}
+
+# What bob's DEV read: {type content evid} of our room events.
+proc ::mxg::peer::read {dev} {
+    set out {}
+    foreach g $::mxg::peer::Got {
+        if {[lindex $g 0] eq $dev && [lindex $g 1] eq "read"} { lappend out [lrange $g 2 end] }
+    }
+    return $out
+}
+
+# ---- reading the clients --------------------------------------------------------
+
+proc ::mxg::sent {cl tag} {
+    set out {}
+    foreach g $::mxg::Got {
+        lassign $g from s
+        if {$from ne $cl} continue
+        if {[dict get [lindex [dict get $s children] 0] tag] eq $tag} { lappend out $s }
+    }
+    return $out
+}
+
+proc ::mxg::events {module event {acc ""}} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne $module || [lindex $e 1] ne $event} continue
+        set d [lrange $e 2 end]
+        if {$acc ne "" && [dict exists $d -acc] && [dict get $d -acc] ne $acc} continue
+        lappend out $d
+    }
+    return $out
+}
+proc ::mxg::last {module event {acc ""}} { lindex [events $module $event $acc] end }
+
+proc ::mxg::code {script} {
+    if {![catch {uplevel 1 $script} msg opts]} { return "no error: $msg" }
+    return [lrange [dict get $opts -errorcode] 0 2]
+}
+
+proc ::mxg::rows {cl chat} {
+    lmap r [$cl message messagestore rows $chat] {
+        if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""} continue
+        set r
+    }
+}
+proc ::mxg::bodies {cl chat} { lmap r [rows $cl $chat] { dict get $r body } }
+proc ::mxg::field {cl chat f} { lmap r [rows $cl $chat] { dict get $r $f } }
+
+# Both devices up: registered, keys uploaded, our devices known to each other.
+proc ::mxg::up {{clients {c e}}} {
+    # A device not brought up hears nothing.
+    foreach cl {c e} {
+        if {$cl ni $clients} { lappend ::mxg::Deaf $cl }
+    }
+    foreach cl $clients {
+        $cl conn fire_ready 0
+    }
+    pump
+}
+
+# A DM with bob, encrypted, both sides present.
+proc ::mxg::dm {} {
+    newRoom $::mxg::BOBJID 1 1 [dict create $::mxg::ME join $::mxg::BOB join]
+}
+
+# The clients' owner: the backend under the ::tacky driver.
+proc ::mxg::owner {args} { [info object namespace ::tacky]::backend {*}$args }
+
+proc ::mxg::mkfile {name bytes} {
+    set path [file join $::mxg::dir $name]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    return $path
+}
+proc ::mxg::readb {path} {
+    set f [open $path rb]; set b [read $f]; close $f
+    return $b
+}
+# A client's download of URL: the path it landed at, or the words it failed with.
+proc ::mxg::fetch {cl url {auto 0}} {
+    set ::mxg::got NONE
+    set ::mxg::why ""
+    $cl file download -url $url -auto $auto -command {set ::mxg::got} \
+        -onerror {set ::mxg::why}
+    pump
+    expr {$::mxg::got ne "NONE" ? $::mxg::got : "failed: $::mxg::why"}
+}
+
+# EXTRA: more of tacky_type's arguments (a media backend); SETUP: a script
+# run after the fixture's own setup.
+proc ::mxg::makeEnv {{extra {}} {setup {}}} {
+    tacky_env -mock conn -capture-emit 1 -backend-args [concat {-transfer host} $extra] \
+        -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
+            -owner ::mxg::owner} \
+        -extra-setup [string cat {
+        set ::mxg::dir [makeDirectory matrix]
+        file mkdir [file join $::mxg::dir e data] [file join $::mxg::dir e cache]
+        tacky_client e -host capulet.lit -port 5222 -username juliet -password pass -resource tomb \
+            -owner ::mxg::owner -data-dir [file join $::mxg::dir e data] -cache-dir [file join $::mxg::dir e cache]
+        foreach cl {c e} {
+            $cl conn configure -bound-jid [::mxg::full $cl]
+            [$cl store] commit [list \
+                [::tacky::core::storage::op_roster_put [$cl account_id] $::mxg::GW -subscription both -name Matrix] \
+                [::tacky::core::storage::op_roster_put [$cl account_id] $::mxg::BOBJID -subscription both -name Bob]]
+        }
+        ::mxg::reset
+        ::mxg::peer::reset
+        set ::_emitted {}
+        } "\n" $setup] -extra-cleanup {
+        catch {e destroy}
+        foreach k {matrix_e2e_enabled matrix_encrypt_dms} {
+            catch {[c cget -owner] setting set -key $k -value ""}
+        }
+        removeDirectory matrix
+    }
+}
+

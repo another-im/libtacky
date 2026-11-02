@@ -1,0 +1,432 @@
+# Matrix 1:1 calls (tacky/xmpp/modules/matrixcall.tcl over calls.tcl's
+# signalling seam): a call with a Matrix user through the gateway is a
+# tacky_calls call whose JMI and Jingle are turned into the Matrix VoIP
+# module's events and back. On matrix_fixture.tcl's fake gateway and
+# scripted bob, with tacky::mockmedia for the media (driven by hand: the
+# offers, answers and candidates below are generated).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::matrixfixture
+package require tacky::callshelpers
+package require tacky::mockmedia
+package require tacky::olm
+package require tacky::xmpp::matrix
+
+namespace eval ::mxc {
+    variable env [::mxg::makeEnv {} {
+        mockmedia::reset
+        ::tacky::media open mock
+    }]
+    # Our backend's offer (libdatachannel's shape: a mid, a stream).
+    variable OFFER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio\r\na=msid-semantic: WMS ours\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\na=msid:ours track1\r\n"
+    # Our answer to bob's offer (his mids).
+    variable ANSWER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=msid-semantic: WMS ours\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:active\r\na=mid:0\r\na=sendrecv\r\na=msid:ours track1\r\n"
+    # Bob's (libwebrtc's shape: numbered mids, his stream).
+    variable BOB_OFFER "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=msid:bobs bobtrack\r\n"
+    variable BOB_VIDEO_OFFER "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=msid:bobs bobtrack\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:1\r\na=sendrecv\r\na=msid:bobs bobvideo\r\n"
+    variable BOB_ANSWER "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE audio\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:active\r\na=mid:audio\r\na=sendrecv\r\na=msid:bobs bobtrack\r\n"
+    # Bob's offer again with new ICE credentials (a restart), then on hold
+    # (the new credentials kept).
+    variable BOB_RESTART "v=0\r\no=- 2 3 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob2\r\na=ice-pwd:newpwdnewpwdnewpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=msid:bobs bobtrack\r\na=candidate:1 1 udp 2122260223 192.0.2.9 41000 typ host\r\n"
+    variable BOB_HOLD "v=0\r\no=- 2 4 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\na=msid-semantic: WMS bobs\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob2\r\na=ice-pwd:newpwdnewpwdnewpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendonly\r\na=msid:bobs bobtrack\r\n"
+}
+
+proc ::mxc::M {cmd args} { tailcall ::tacky::xmpp::matrix::$cmd {*}$args }
+
+# A call event's content: the common fields and the rest.
+proc ::mxc::content {callId party args} {
+    set c [M jobj call_id [M jstr $callId] party_id [M jstr $party] version [M jstr 1]]
+    foreach {k v} $args { set c [M jput $c $k $v] }
+    return $c
+}
+
+proc ::mxc::invite {callId party sdp args} {
+    content $callId $party offer [M jobj type [M jstr offer] sdp [M jstr $sdp]] \
+        lifetime [M jint 60000] {*}$args
+}
+
+proc ::mxc::answer {callId party sdp} {
+    content $callId $party answer [M jobj type [M jstr answer] sdp [M jstr $sdp]]
+}
+
+proc ::mxc::candidates {callId party args} {
+    set list {}
+    foreach {cand mid idx} $args {
+        set o [M jobj candidate [M jstr $cand]]
+        if {$mid ne ""} { set o [M jput $o sdpMid [M jstr $mid]] }
+        if {$idx ne ""} { set o [M jput $o sdpMLineIndex [M jint $idx]] }
+        lappend list $o
+    }
+    content $callId $party candidates [M jarr {*}$list]
+}
+
+# Bob's event in the plain DM ROOM.
+proc ::mxc::plain {room type content {extra {}}} {
+    ::mxg::fromBob $room $type $content "" $extra
+    ::mxg::pump
+}
+
+# Bob's event inside Megolm in the encrypted DM ROOM.
+proc ::mxc::sealed {room type content} {
+    set g [::mxg::peer::outbound BOBPHONEAA $room]
+    ::mxg::peer::sayContent BOBPHONEAA $room $type $content $g
+    ::mxg::pump
+}
+
+# What bob's phone read of our Megolm events, by type: {content evid} ...
+proc ::mxc::read {type} {
+    set out {}
+    foreach r [::mxg::peer::read BOBPHONEAA] {
+        if {[lindex $r 0] eq $type} { lappend out [lrange $r 1 end] }
+    }
+    return $out
+}
+
+# Our plain events the gateway took, by type: the contents.
+proc ::mxc::sentPlain {type} {
+    set out {}
+    foreach e $::mxg::Events {
+        if {[lindex $e 0] eq "message" && [lindex $e 3] eq $type} { lappend out [lindex $e 5] }
+    }
+    return $out
+}
+
+proc ::mxc::pc {} {
+    lindex [lindex [mockmedia::calls CreatePeer] end] 0
+}
+
+# The call events, without the stamps that vary.
+proc ::mxc::events {} {
+    set out {}
+    foreach e [calls_events] {
+        set d [lrange $e 1 end]
+        foreach k {-since -duration_ms} { if {[dict exists $d $k]} { dict unset d $k } }
+        lappend out [list [lindex $e 0] {*}$d]
+    }
+    return $out
+}
+
+proc ::mxc::lastEvent {name} {
+    lindex [lsearch -all -inline -index 0 [::mxc::events] $name] end
+}
+
+# An outgoing call to bob in the encrypted DM, up to our invite: the sid.
+proc ::mxc::callOut {{room ""}} {
+    if {$room eq ""} { set room [::mxg::dm] }
+    set sid [c calls start -to $::mxg::BOBJID]
+    ::mxg::pump
+    mockmedia::drive localDescription [pc] $::mxc::OFFER offer
+    ::mxg::pump
+    return $sid
+}
+
+# Bob's call to us in the plain DM ROOM: rings.
+proc ::mxc::callIn {room {callId bobcall1} {sdp ""}} {
+    if {$sdp eq ""} { set sdp $::mxc::BOB_OFFER }
+    plain $room m.call.invite [invite $callId BOBPARTY $sdp]
+}
+
+# Accept bob's call and answer it: our answer goes out.
+proc ::mxc::takeIn {callId} {
+    c calls accept -sid $callId
+    ::mxg::pump
+    mockmedia::drive localDescription [pc] $::mxc::ANSWER answer
+    ::mxg::pump
+}
+
+proc ::mxc::plainDm {} {
+    ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+}
+
+# ---- discovery -------------------------------------------------------------------
+
+test matrix-calls-a-chat-is-callable-when-its-gateway-carries-calls \
+    {the chat list's callable is 1 for a Matrix 1:1 chat whose gateway advertises urn:tacky:matrix-e2e:0#calls, and 0 (with start refused) when it does not} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set with [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]
+        set room [::mxg::newRoom !abc%matrix.org@mx.example 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set roomCallable [c matrix Callable !abc%matrix.org@mx.example?join]
+        set ::mxg::Calls 0
+        c matrix OnDisco $::mxg::GW [j iq -type result { j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category gateway -type matrix
+            j feature -var $::mxg::NS
+        }}]
+        set without [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]
+        set refused [catch {c calls start -to $::mxg::BOBJID} err]
+        list $with $roomCallable $without $refused [string match "*takes no calls*" $err]
+    } -result {1 0 0 1 1}
+
+# ---- our call -------------------------------------------------------------------
+
+test matrix-calls-our-call-in-an-encrypted-dm \
+    {start proceeds at once (no JMI on the wire), the offer goes to bob inside Megolm as m.call.invite with our SDP as it is, the invitee and our stream; candidates are batched, the end-of-candidates marker sent when gathering completes; bob's answer is applied as it came, select_answer names his party, <Active> on connected; our hangup is m.call.hangup user_hangup and the row says ended} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set sid [::mxc::callOut]
+        set out [list [::mxc::events] [llength [::mxc::sentPlain m.call.invite]]]
+        set inv [lindex [::mxc::read m.call.invite] end]
+        set c [lindex $inv 0]
+        lappend out [list [::mxc::M jval $c call_id] [::mxc::M jval $c version] [::mxc::M jval $c lifetime] \
+            [::mxc::M jval $c invitee] [expr {[::mxc::M jval $c offer sdp] eq $::mxc::OFFER}] \
+            [::mxc::M jval $c offer type] [::mxc::M jval $c sdp_stream_metadata ours purpose] \
+            [string length [::mxc::M jval $c party_id]]]
+        # Candidates: two in one batch, then the marker.
+        mockmedia::drive iceCandidate [::mxc::pc] "candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host" audio
+        mockmedia::drive iceCandidate [::mxc::pc] "candidate:2 1 udp 1686052607 198.51.100.7 50001 typ srflx raddr 192.0.2.1 rport 50000" audio
+        ::mxg::pump
+        set before [llength [::mxc::read m.call.candidates]]
+        after 260
+        ::mxg::pump
+        set cands [lindex [lindex [::mxc::read m.call.candidates] end] 0]
+        set list [::mxc::M jlist [::mxc::M jget $cands candidates]]
+        lappend out $before [llength $list] [::mxc::M jval [lindex $list 0] candidate] \
+            [::mxc::M jval [lindex $list 0] sdpMid] [::mxc::M jval [lindex $list 0] sdpMLineIndex] \
+            [::mxc::M jval [lindex $list 1] candidate]
+        mockmedia::drive gatheringState [::mxc::pc] complete
+        ::mxg::pump
+        set last [::mxc::M jlist [::mxc::M jget [lindex [lindex [::mxc::read m.call.candidates] end] 0] candidates]]
+        lappend out [llength $last] [::mxc::M jval [lindex $last 0] candidate]
+        # Bob answers.
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxc::sealed $room m.call.answer [::mxc::answer $sid BOBPARTY $::mxc::BOB_ANSWER]
+        set applied [lindex [mockmedia::calls SetRemoteDescription] end]
+        lappend out [expr {[lsearch -exact $applied -sdp] >= 0 && [lindex $applied [lsearch -exact $applied -sdp]+1] eq $::mxc::BOB_ANSWER}] \
+            [lindex $applied [lsearch -exact $applied -type]+1]
+        set sel [lindex [lindex [::mxc::read m.call.select_answer] end] 0]
+        lappend out [::mxc::M jval $sel selected_party_id] [::mxc::M jval $sel call_id]
+        mockmedia::drive connectionState [::mxc::pc] connected
+        ::mxg::pump
+        lappend out [lindex [::mxc::lastEvent <Active>] 0]
+        c calls hangup -sid $sid
+        ::mxg::pump
+        set hang [lindex [lindex [::mxc::read m.call.hangup] end] 0]
+        lappend out [::mxc::M jval $hang reason] [::mxc::lastEvent <Ended>] \
+            [lreplace [lindex [calls_logged $::mxg::BOBJID] end] 2 2]
+        string map [list $sid SID] $out
+    } -result [list {{<Outgoing> -sid SID -to bob%matrix.org@mx.example -video 0}} 0 {SID 1 60000 @bob:matrix.org 1 offer m.usermedia 8} 0 2 {candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host generation 0} audio 0 {candidate:2 1 udp 1686052607 198.51.100.7 50001 typ srflx raddr 192.0.2.1 rport 50000 generation 0} 1 {} 1 answer BOBPARTY SID <Active> user_hangup {<Ended> -sid SID -outcome ended -direction out -video 0} {ended out 0 SID}]
+
+test matrix-calls-bobs-reject-and-hangup-end-our-call \
+    {m.call.reject to our invite is declined; m.call.hangup with ice_failed after the answer fails the call; nothing of JMI reaches the stream} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set sid [::mxc::callOut]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxc::sealed $room m.call.reject [::mxc::content $sid BOBPARTY]
+        set out [list [::mxc::lastEvent <Ended>]]
+        set sid2 [::mxc::callOut $room]
+        ::mxc::sealed $room m.call.answer [::mxc::answer $sid2 BOBPARTY $::mxc::BOB_ANSWER]
+        mockmedia::drive connectionState [::mxc::pc] connected
+        ::mxg::pump
+        ::mxc::sealed $room m.call.hangup [::mxc::content $sid2 BOBPARTY reason [::mxc::M jstr ice_failed]]
+        lappend out [::mxc::lastEvent <Failed>]
+        set jmi 0
+        foreach g $::mxg::Got {
+            if {[llength [xsearch [lindex $g 1] propose -ns urn:xmpp:jingle-message:0]]} { incr jmi }
+        }
+        lappend out $jmi [llength [mockmedia::calls ClosePeer]]
+        string map [list $sid SID $sid2 SID2] $out
+    } -result {{<Ended> -sid SID -outcome declined -direction out -video 0} {<Failed> -sid SID2 -outcome failed -direction out -video 0 -reason {the peer reported connectivity-error}} 0 2}
+
+test matrix-calls-an-unanswered-invite-rings-out \
+    {the setup watch on a call nobody answered hangs up with invite_timeout and the call is unanswered, not failed} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set sid [::mxc::callOut]
+        c.calls OnSetupTimeout $sid
+        ::mxg::pump
+        set hang [lindex [lindex [::mxc::read m.call.hangup] end] 0]
+        string map [list $sid SID] [list [::mxc::M jval $hang reason] [::mxc::lastEvent <Ended>]]
+    } -result {invite_timeout {<Ended> -sid SID -outcome unanswered -direction out -video 0}}
+
+test matrix-calls-a-busy-peer-and-a-second-answer \
+    {bob's hangup user_busy before the answer is a decline; a second device's answer after the first is ignored} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set sid [::mxc::callOut]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxc::sealed $room m.call.hangup [::mxc::content $sid BOBPARTY reason [::mxc::M jstr user_busy]]
+        set out [list [::mxc::lastEvent <Ended>]]
+        set sid2 [::mxc::callOut $room]
+        ::mxc::sealed $room m.call.answer [::mxc::answer $sid2 BOBPARTY $::mxc::BOB_ANSWER]
+        ::mxc::sealed $room m.call.answer [::mxc::answer $sid2 BOBLAPTOP $::mxc::BOB_ANSWER]
+        lappend out [llength [mockmedia::calls SetRemoteDescription]] \
+            [llength [::mxc::read m.call.select_answer]]
+        string map [list $sid SID $sid2 SID2] $out
+    } -result {{<Ended> -sid SID -outcome declined -direction out -video 0} 1 1}
+
+# ---- bob's call ------------------------------------------------------------------
+
+test matrix-calls-bobs-call-in-a-plain-dm \
+    {m.call.invite as the gateway's plain <event/> rings (<Incoming>, video read off the SDP); accept makes bob's offer the session, his candidates sent before our answer are drained into the pc, our answer is m.call.answer with our SDP; his hangup ends it with the row logged} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room bobcall1 $::mxc::BOB_VIDEO_OFFER
+        set out [list [::mxc::lastEvent <Incoming>]]
+        ::mxc::plain $room m.call.candidates [::mxc::candidates bobcall1 BOBPARTY \
+            "candidate:1 1 udp 2122260223 192.0.2.5 40000 typ host" 0 "" \
+            "candidate:2 1 tcp 1518280447 192.0.2.5 9 typ host tcptype active" 0 "" \
+            "candidate:3 1 udp 2122260223 192.0.2.5 40002 typ host" "" 1 \
+            "" "" ""]
+        lappend out [llength [mockmedia::calls AddRemoteCandidate]]
+        ::mxc::takeIn bobcall1
+        set applied [lindex [mockmedia::calls SetRemoteDescription] end]
+        lappend out [expr {[lindex $applied [lsearch -exact $applied -sdp]+1] eq $::mxc::BOB_VIDEO_OFFER}] \
+            [lindex $applied [lsearch -exact $applied -type]+1]
+        set cands [mockmedia::calls AddRemoteCandidate]
+        lappend out [llength $cands] [lindex [lindex $cands 0] [lsearch -exact [lindex $cands 0] -mid]+1] \
+            [lindex [lindex $cands 1] [lsearch -exact [lindex $cands 1] -mid]+1]
+        set ans [lindex [::mxc::sentPlain m.call.answer] end]
+        lappend out [::mxc::M jval $ans call_id] [expr {[::mxc::M jval $ans answer sdp] eq $::mxc::ANSWER}] \
+            [::mxc::M jval $ans answer type] [string length [::mxc::M jval $ans party_id]]
+        mockmedia::drive connectionState [::mxc::pc] connected
+        ::mxg::pump
+        lappend out [lindex [::mxc::lastEvent <Active>] 0]
+        ::mxc::plain $room m.call.hangup [::mxc::content bobcall1 BOBPARTY reason [::mxc::M jstr user_hangup]]
+        lappend out [::mxc::lastEvent <Ended>] [lreplace [lindex [calls_logged $::mxg::BOBJID] end] 2 2] \
+            [llength [::mxc::sentPlain m.call.hangup]]
+    } -result {{<Incoming> -sid bobcall1 -from bob%matrix.org@mx.example -video 1} 0 1 offer 2 0 1 bobcall1 1 answer 8 <Active> {<Ended> -sid bobcall1 -outcome ended -direction in -video 1} {ended in 1 bobcall1} 0}
+
+test matrix-calls-declined-busy-and-rung-out \
+    {our decline is m.call.reject; a second invite while one rings is answered m.call.hangup user_busy and missed; a ring that times out sends nothing (bob's other devices keep ringing); bob's hangup while we ring is a missed call} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room bobcall1
+        ::mxc::callIn $room bobcall2
+        set out [list [::mxc::lastEvent <Ended>] [::mxc::M jval [lindex [::mxc::sentPlain m.call.hangup] end] reason] \
+            [::mxc::M jval [lindex [::mxc::sentPlain m.call.hangup] end] call_id]]
+        c calls reject -sid bobcall1
+        ::mxg::pump
+        lappend out [::mxc::lastEvent <Ended>] [::mxc::M jval [lindex [::mxc::sentPlain m.call.reject] end] call_id]
+        ::mxc::callIn $room bobcall3
+        set n [llength $::mxg::Events]
+        c.calls OnRingTimeout bobcall3
+        ::mxg::pump
+        lappend out [::mxc::lastEvent <Ended>] [expr {[llength $::mxg::Events] - $n}]
+        ::mxc::callIn $room bobcall4
+        ::mxc::plain $room m.call.hangup [::mxc::content bobcall4 BOBPARTY reason [::mxc::M jstr invite_timeout]]
+        lappend out [::mxc::lastEvent <Ended>]
+    } -result {{<Ended> -sid bobcall2 -outcome missed -direction in -video 0} user_busy bobcall2 {<Ended> -sid bobcall1 -outcome declined -direction in -video 0} bobcall1 {<Ended> -sid bobcall3 -outcome missed -direction in -video 0} 0 {<Ended> -sid bobcall4 -outcome missed -direction in -video 0}}
+
+test matrix-calls-a-stale-invite-and-another-user-s \
+    {an invite our server stamped older than the ring timeout is missed without ringing; an invite naming another invitee, or one in a room, is ignored} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        set old [clock format [expr {[clock seconds] - 120}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set delay [j delay -ns urn:xmpp:delay -from capulet.lit -stamp $old]
+        set st [::mxg::bobStanza $room m.call.invite [::mxc::invite stale1 BOBPARTY $::mxc::BOB_OFFER] {$s1} {}]
+        dict lappend st children $delay
+        c conn feed $st
+        ::mxg::pump
+        set out [list [::mxc::lastEvent <Ended>] [llength [::mxc::events]]]
+        ::mxc::plain $room m.call.invite [::mxc::invite other1 BOBPARTY $::mxc::BOB_OFFER invitee [::mxc::M jstr @carol:matrix.org]]
+        set rjid !abc%matrix.org@mx.example
+        set rroom [::mxg::newRoom $rjid 0 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+        c matrix decryptRoom $rjid [j message -type groupchat -from $rjid/bob:matrix.org -to [::mxg::full c] {
+            j event -ns $::mxg::NS -type m.call.invite -id {$r1} -room $rroom -sender $::mxg::BOB \
+                -body [::mxc::M jtext [::mxc::invite roomcall BOBPARTY $::mxc::BOB_OFFER]]
+        }]
+        ::mxg::pump
+        lappend out [llength [::mxc::events]] [llength [c calls list]]
+    } -result {{<Ended> -sid stale1 -outcome missed -direction in -video 0} 1 1 0}
+
+test matrix-calls-answered-elsewhere \
+    {select_answer naming another party ends our answered call as other_device; our other device's answer, seen through the DM, stops a ring the same way} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room bobcall1
+        ::mxc::takeIn bobcall1
+        ::mxc::plain $room m.call.select_answer [::mxc::content bobcall1 BOBPARTY selected_party_id [::mxc::M jstr OTHERDEV]]
+        set out [list [::mxc::lastEvent <Ended>]]
+        ::mxc::callIn $room bobcall2
+        ::mxc::plain $room m.call.answer [::mxc::answer bobcall2 JULIETE $::mxc::ANSWER] \
+            [dict create attrs [list -sender $::mxg::ME]]
+        lappend out [::mxc::lastEvent <Ended>] [llength [c calls list]]
+    } -result {{<Ended> -sid bobcall1 -outcome other_device -direction in -video 0} {<Ended> -sid bobcall2 -outcome other_device -direction in -video 0} 0}
+
+test matrix-calls-glare \
+    {bob's invite with the lesser call id while ours is out: ours is hung up and his taken on the user's behalf; with the greater, his is ignored} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        set sid [::mxc::callOut $room]
+        # Ours is tk-...: "a..." sorts before it, "z..." after.
+        ::mxc::plain $room m.call.invite [::mxc::invite abc BOBPARTY $::mxc::BOB_OFFER]
+        set out [list [::mxc::lastEvent <Ended>] [::mxc::M jval [lindex [::mxc::sentPlain m.call.hangup] end] call_id] \
+            [lindex [::mxc::lastEvent <Incoming>] 1] [llength [mockmedia::calls CreatePeer]]]
+        ::mxc::plain $room m.call.hangup [::mxc::content abc BOBPARTY reason [::mxc::M jstr user_hangup]]
+        set sid2 [::mxc::callOut $room]
+        ::mxc::plain $room m.call.invite [::mxc::invite zzz BOBPARTY $::mxc::BOB_OFFER]
+        lappend out [llength [c calls list]] [lindex [lindex [c calls list] 0] 1]
+        string map [list $sid SID $sid2 SID2] $out
+    } -result {{<Ended> -sid SID -outcome unanswered -direction out -video 0} SID -sid 2 1 SID2}
+
+# ---- during the call ---------------------------------------------------------------
+
+test matrix-calls-stream-metadata-hold-and-mute \
+    {bob's sdp_stream_metadata (in his answer and _changed) is <PeerState>; our hold and mute go as sdp_stream_metadata_changed on our stream} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        set sid [::mxc::callOut $room]
+        set ans [::mxc::answer $sid BOBPARTY $::mxc::BOB_ANSWER]
+        set ans [::mxc::M jput $ans sdp_stream_metadata [::mxc::M jobj bobs [::mxc::M jobj purpose [::mxc::M jstr m.usermedia] audio_muted [::mxc::M jbool 1]]]]
+        ::mxc::plain $room m.call.answer $ans
+        set out [list [::mxc::lastEvent <PeerState>]]
+        ::mxc::plain $room m.call.sdp_stream_metadata_changed [::mxc::content $sid BOBPARTY sdp_stream_metadata \
+            [::mxc::M jobj bobs [::mxc::M jobj purpose [::mxc::M jstr m.usermedia] audio_muted [::mxc::M jbool 0] video_muted [::mxc::M jbool 0]]]]
+        lappend out [::mxc::lastEvent <PeerState>]
+        c calls set_hold -sid $sid -on 1
+        ::mxg::pump
+        set m [lindex [::mxc::sentPlain m.call.sdp_stream_metadata_changed] end]
+        lappend out [::mxc::M jval $m sdp_stream_metadata ours audio_muted] [::mxc::M jval $m sdp_stream_metadata ours video_muted]
+        c calls set_hold -sid $sid -on 0
+        c calls set_mute -sid $sid -on 1 -media audio
+        ::mxg::pump
+        set m [lindex [::mxc::sentPlain m.call.sdp_stream_metadata_changed] end]
+        lappend out [::mxc::M jval $m sdp_stream_metadata ours audio_muted] [::mxc::M jval $m sdp_stream_metadata ours video_muted] \
+            [llength [::mxc::sentPlain m.call.sdp_stream_metadata_changed]]
+        string map [list $sid SID] $out
+    } -result {{<PeerState> -sid SID -held 0 -audio_muted 1 -video_muted 0} {<PeerState> -sid SID -held 0 -audio_muted 0 -video_muted 0} true true true false 3}
+
+test matrix-calls-negotiate \
+    {bob's negotiate with new ICE credentials is an ICE restart (this backend cannot follow: a <Warning>, nothing applied); one that only turns his lines sendonly is read as a hold; our own restart's credentials go as m.call.negotiate with our offer} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room bobcall1
+        ::mxc::takeIn bobcall1
+        set n [llength [mockmedia::calls SetRemoteDescription]]
+        ::mxc::plain $room m.call.negotiate [::mxc::content bobcall1 BOBPARTY \
+            description [::mxc::M jobj type [::mxc::M jstr offer] sdp [::mxc::M jstr $::mxc::BOB_RESTART]] lifetime [::mxc::M jint 10000]]
+        set out [list [::mxc::lastEvent <Warning>] [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}]]
+        ::mxc::plain $room m.call.negotiate [::mxc::content bobcall1 BOBPARTY \
+            description [::mxc::M jobj type [::mxc::M jstr offer] sdp [::mxc::M jstr $::mxc::BOB_HOLD]] lifetime [::mxc::M jint 10000]]
+        lappend out [::mxc::lastEvent <PeerState>]
+        # Our restart: calls.tcl sends its new credentials alone.
+        c.calls SendIceCredentials bobcall1
+        ::mxg::pump
+        set neg [lindex [::mxc::sentPlain m.call.negotiate] end]
+        lappend out [::mxc::M jval $neg description type] [expr {[::mxc::M jval $neg description sdp] eq $::mxc::ANSWER}]
+    } -result {{<Warning> -sid bobcall1 -reason {the peer restarted ICE; this media backend cannot follow}} 0 {<PeerState> -sid bobcall1 -held 1 -audio_muted 0 -video_muted 0} answer 1}
+
+test matrix-calls-list-and-the-seam \
+    {calls list shows the Matrix call as any; the gateway's <sent/> for a call event makes no row; a Matrix call's Jingle never reaches the stream as an iq} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        set sid [::mxc::callOut $room]
+        set row [lindex [c calls list] 0]
+        set iqs 0
+        foreach g $::mxg::Got {
+            set s [lindex $g 1]
+            if {[dict get $s tag] eq "iq" && [llength [xsearch $s jingle -ns urn:xmpp:jingle:1]]} { incr iqs }
+        }
+        string map [list $sid SID] [list [dict get $row sid] [dict get $row peer] [dict get $row direction] \
+            [dict get $row state] [dict get $row encryption] $iqs [llength [::mxg::rows c $::mxg::BOBJID]]]
+    } -result {SID bob%matrix.org@mx.example outgoing proceeded none 0 0}
