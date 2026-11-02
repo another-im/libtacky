@@ -1,8 +1,10 @@
 # Changes
 
-## 1.2.0-beta1 (not yet tagged)
+## 1.2.0-beta1 — 2026-11-02
 
-On 1.1.21 (84cbed8b).
+Built on 1.1.21 (84cbed8b).
+Built with Rust 1.99.1 (the crates' rust-version 1.91), emsdk 6.0.13 for the
+wasm build, Tcl 9.0 and SQLCipher 4.14.0.
 
 Secret chats
 - OTR stanzas carry `urn:tacky:push-hint:0` `<no-push kind='otr'/>`, so no
