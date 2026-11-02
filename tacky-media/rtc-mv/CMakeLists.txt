@@ -77,6 +77,7 @@ if(NOT RTCMV_CORE_ONLY)
     src/rtcmv_sender.c
     src/rtcmv_receiver.c
     src/rtcmv_camera.c
+    src/rtcmv_camshare.c
     src/rtcmv_camera_test.c)
 
   if(RTCMV_BUNDLE_LIBVPX OR RTCMV_BUNDLE_LIBDATACHANNEL)

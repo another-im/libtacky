@@ -154,7 +154,7 @@ test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1}
 
 test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]

@@ -2075,8 +2075,9 @@ test groupcall-redial-replaces-a-leg-not-up {a new initiate from a peer whose le
             [lmap row [c.calls list] { dict get $row sid }] [gc_nicks_left]
     } -result {result bob-sid2 {}}
 
-# datachannel opens the camera per pc: the first leg gets it, the others
-# only receive, and the user is told once.
+# A backend that opens the camera per pc (no sharedCapture; datachannel
+# before 1.2.0): the first leg gets it, the others only receive, and the
+# user is told once.
 test groupcall-no-shared-capture-warns {a video join on a backend without sharedCapture warns and still announces video} \
     {*}$groupcall_env -body {
         mockmedia::capabilities {

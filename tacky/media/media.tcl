@@ -66,8 +66,10 @@
 #                 connections at once (a mesh group call). webrtc opens one
 #                 camera for the process, held while any sender or preview
 #                 uses it, and declares 1, as do the page and the app, which
-#                 own their devices; datachannel opens the camera once per
-#                 pc, so it leaves it 0 and a group call sends it no video
+#                 own their devices; datachannel shares one capture of each
+#                 camera among every pc's sender since 1.2.0 (rtc-mv's
+#                 camshare) and declares 1 too; a backend that leaves it 0
+#                 sends a group call's camera to one leg
 #   preview       openPreview works: the camera shows as a self-view with
 #                 no pc (a group call's, which outlives every leg), on the
 #                 one camera every pc's sender shares (so it comes with
