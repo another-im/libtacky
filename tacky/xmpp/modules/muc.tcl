@@ -464,6 +464,7 @@ snit::type tacky_muc {
         if {$info eq ""} return
         set trusted [$self TrustsOccupantId $roomJid]
         dict set Rooms($roomJid) info $info
+        $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
         if {![info exists Hidden($roomJid)]} { $self CheckAvatar $roomJid [dict get $info form] }
         # The occupants' ids were withheld until the room vouched for them.
@@ -613,6 +614,20 @@ snit::type tacky_muc {
         array set opts {-command "" -onerror "" -withrefused 0}
         array set opts $args
         set roomJid [jid norm $opts(-jid)]
+        # XEP-0463: a room that confirmed our versioned list this join
+        # answers from it, nothing asked.
+        set cached [$self MavMembers $roomJid]
+        if {$cached ne "NONE"} {
+            if {$opts(-command) ne ""} {
+                set cmd $opts(-command)
+                if {$opts(-withrefused)} {
+                    after 0 [list {*}$cmd $cached 0]
+                } else {
+                    after 0 [list {*}$cmd $cached]
+                }
+            }
+            return
+        }
         set tag [incr MembersSerial]
         set MembersPending($tag) [dict create left 3 items {} error "" \
             command $opts(-command) onerror $opts(-onerror) \
@@ -738,7 +753,8 @@ snit::type tacky_muc {
             leaving 0 occupants [dict create] \
             serial [incr JoinSerial] pinging 0 nextPing 0 \
             info [dict create fetched 0 features {} name "" form {}] \
-            infoPending 0 created 0 show "" status "" ext {}]
+            infoPending 0 created 0 show "" status "" ext {} \
+            mav [$self MavStart $opts(-jid)]]
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
             lappend JoinCallbacks($opts(-jid)) \
@@ -768,6 +784,10 @@ snit::type tacky_muc {
                 }
                 if {$historyAttrs ne ""} {
                     j history {*}$historyAttrs
+                }
+                if {[dict get $Rooms($opts(-jid)) mav asked]} {
+                    j #as-is [::tacky::mucaffver::request \
+                        [dict get $Rooms($opts(-jid)) mav until]]
                 }
             }
         }]
@@ -2111,6 +2131,7 @@ snit::type tacky_muc {
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {
         set occupant [$self ParseItem $mucX $nick $stanza]
+        $self MavStanza $roomJid $stanza
 
         # Nick may have been rewritten by service (status 210)
         dict set Rooms($roomJid) nick $nick
@@ -2192,6 +2213,7 @@ snit::type tacky_muc {
         set occupant [$self ParseItem $mucX $nick $stanza]
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
+        $self MavStanza $roomJid $stanza
         if {![info exists Hidden($roomJid)]} {
             $client avatar OnVCardPresence [xsearch $stanza -get @from] $stanza
         }
@@ -2201,6 +2223,7 @@ snit::type tacky_muc {
     }
 
     method OnUnavailable {roomJid nick stanza mucX} {
+        $self MavStanza $roomJid $stanza
         set codes [$self ParseStatusCodes $mucX]
         # 110 marks presence about us, but some servers leave it off a
         # removal (MongooseIM's kick carries only 307). A room's nick is
@@ -2336,6 +2359,14 @@ snit::type tacky_muc {
         set mucX [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]
         if {[llength $mucX] > 0} {
             set mucX [lindex $mucX 0]
+
+            # XEP-0463: the room's versioned affiliations; the join's
+            # answer is the room's own bookkeeping, nothing to show.
+            if {$type_ ne "error" && [jid valid $from] && [jid resource $from] eq ""
+                    && [info exists Rooms([jid norm $from])]
+                    && [xsearch $mucX mav -ns urn:xmpp:muc:affiliations:1] ne ""} {
+                if {[$self MavStanza [jid norm $from] $stanza]} { return 1 }
+            }
 
             set inviteNodes [xsearch $mucX invite]
             if {$fromRoom && [llength $inviteNodes] > 0} {
@@ -3308,6 +3339,128 @@ snit::type tacky_muc {
         unset -nocomplain Rooms($roomJid)
         unset -nocomplain JoinResults($roomJid)
         $self CancelJoinTimer $roomJid
+    }
+
+    # -- XEP-0463 MUC Affiliations Versioning (since 1.2.0) ---------------
+    #
+    # A room that advertised urn:xmpp:muc:affiliations:1 is remembered (the
+    # account's store, module state muc_mav, key the room: {until U list
+    # {jid affiliation ..}}), and every later join of it carries <mav/> in
+    # its muc <x/>: since the version kept, or a bootstrap when none is.
+    # The room's answer before our presence (a full list, or the changes
+    # since) is laid over the kept list (mucaffver.tcl); its 110
+    # self-presence names the version, which confirms the list when it is
+    # ours; each later change it stamps with since and until moves it on.
+    # Anything that does not follow (a since not ours, a change naming no
+    # JID, a version we did not reach) forgets the list, so the next join
+    # asks for all of it again. While confirmed, `members` answers from it
+    # (owners, admins and members) instead of the three XEP-0045 queries.
+    # Nothing is advertised; a room without the feature sees no <mav/>.
+
+    method MavGet {roomJid} {
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] muc_mav [list $roomJid]]}
+        if {[catch {dict size $v}] || ![dict exists $v until] || ![dict exists $v list]} { return "" }
+        return $v
+    }
+
+    method MavPut {roomJid until list} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] muc_mav [list $roomJid] [dict create until $until list $list]]]}
+    }
+
+    method MavForget {roomJid} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] muc_mav [list $roomJid]]]}
+    }
+
+    # The mav state a join starts from.
+    method MavStart {roomJid} {
+        set kept [$self MavGet $roomJid]
+        if {$kept eq ""} {
+            return [dict create asked 0 until "" list {} confirmed 0]
+        }
+        set until [dict get $kept until]
+        dict create asked 1 until $until \
+            list [expr {$until eq "" ? {} : [dict get $kept list]}] confirmed 0
+    }
+
+    # The room's disco#info said whether it versions its affiliations.
+    method MavFeature {roomJid has} {
+        if {[info exists Hidden($roomJid)]} return
+        set kept [$self MavGet $roomJid]
+        if {$has && $kept eq ""} {
+            $self MavPut $roomJid "" {}
+        } elseif {!$has && $kept ne ""} {
+            $self MavForget $roomJid
+            dict set Rooms($roomJid) mav confirmed 0
+        }
+    }
+
+    # A stanza of the room's (its message or an occupant's presence) read
+    # for <mav/>; 1 when it was the join's answer, nothing else in it.
+    method MavStanza {roomJid stanza} {
+        if {![info exists Rooms($roomJid)]} { return 0 }
+        set st [dict get $Rooms($roomJid) mav]
+        if {![dict get $st asked]} { return 0 }
+        set d [::tacky::mucaffver::parse $stanza]
+        if {$d eq ""} { return 0 }
+        set until [dict get $d until]
+        switch -- [dict get $d kind] {
+            full {
+                dict set st list [::tacky::mucaffver::apply {} $d]
+                dict set st until $until
+                set answer 1
+            }
+            diff {
+                # The same change told twice (an occupant's presence and the
+                # room's message): applied once.
+                if {$until ne "" && $until eq [dict get $st until]} { return 0 }
+                set raw [llength [xsearch [lindex [xsearch $stanza x \
+                    -ns http://jabber.org/protocol/muc#user] 0] item]]
+                if {[dict get $d since] ne [dict get $st until]
+                        || $raw != [llength [dict get $d items]]} {
+                    $self MavLost $roomJid "a change since [dict get $d since]"
+                    return [expr {[dict get $stanza tag] eq "message"
+                        && ![dict get $Rooms($roomJid) joined]}]
+                }
+                dict set st list [::tacky::mucaffver::apply [dict get $st list] $d]
+                dict set st until $until
+                set answer [expr {[dict get $stanza tag] eq "message"
+                    && ![dict get $Rooms($roomJid) joined]}]
+            }
+            version {
+                if {$until ne [dict get $st until]} {
+                    $self MavLost $roomJid "version $until"
+                    return 0
+                }
+                dict set st confirmed 1
+                set answer 0
+            }
+        }
+        dict set Rooms($roomJid) mav $st
+        if {$until ne ""} { $self MavPut $roomJid $until [dict get $st list] }
+        return $answer
+    }
+
+    method MavLost {roomJid why} {
+        jlog debug "$roomJid: affiliations version lost ($why); all of them next join"
+        dict set Rooms($roomJid) mav confirmed 0
+        dict set Rooms($roomJid) mav asked 0
+        $self MavPut $roomJid "" {}
+    }
+
+    # The members `members` answers from the confirmed list, or NONE.
+    method MavMembers {roomJid} {
+        if {![info exists Rooms($roomJid)] || ![dict get $Rooms($roomJid) joined]
+                || ![dict get $Rooms($roomJid) mav confirmed]} { return NONE }
+        set out {}
+        dict for {j a} [dict get $Rooms($roomJid) mav list] {
+            if {$a in {owner admin member}} {
+                lappend out [dict create jid [jid norm $j] affiliation $a nick ""]
+            }
+        }
+        return $out
     }
 
     # -- XEP-0488 MUC Token Invite (since 1.2.0) ---------------------------
