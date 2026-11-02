@@ -507,6 +507,28 @@ namespace eval ::test::mx_int {
     }
 
     proc cleanup {} {
+        # Romeo's subscription to the gateway goes with the suite: it lives
+        # in the server's roster, and a later suite on the same rig
+        # (test_schedule's, a domain he is not registered with) would find
+        # him registered with this component's domain.
+        catch {
+            set acc [tacky client romeo@example.local]
+            set gone {}
+            foreach item [$acc roster get] {
+                if {[string match *[gw] [dict get $item jid]]} {
+                    $acc roster remove -jid [dict get $item jid]
+                    lappend gone [dict get $item jid]
+                }
+            }
+            set end [expr {[clock milliseconds] + 3000}]
+            while {[llength $gone] && [clock milliseconds] < $end} {
+                if {![llength [lmap i [$acc roster get] {
+                        if {[dict get $i jid] ni $gone} continue
+                        set i }]]} break
+                after 100 {set ::test::mx_int::_tick 1}
+                vwait ::test::mx_int::_tick
+            }
+        }
         catch {tacky destroy}
         httpDown
     }

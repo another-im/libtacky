@@ -46,6 +46,19 @@ namespace eval ::test::album_int {
         lindex [dict get [[tacky client $acc] message messagestore get latest $chat] messages] end
     }
 
+    # The newest of acc's rows in chat after mark (a timestamp) that is a
+    # media row with that caption, or "".
+    proc albumAfter {acc chat mark caption} {
+        set found ""
+        foreach m [dict get [[tacky client $acc] message messagestore get latest $chat] messages] {
+            if {[dict get $m timestamp] <= $mark} continue
+            if {[dict getdef $m content type ""] ne "media"} continue
+            if {[dict get $m content caption] ne $caption} continue
+            set found $m
+        }
+        return $found
+    }
+
     # Wait until [cond] (a script in this namespace) is true.
     proc until {cond} {
         variable TIMEOUT
@@ -95,12 +108,14 @@ namespace eval ::test::album_int {
             set mark [expr {max($mark, [clock microseconds] - 200000)}]
             tacky message send_album -acc $ROMEO -chat $JULIET \
                 -files [list [dict create path $a] [dict create path $b]] -caption "our trip"
-            until {[set r [latest $::test::album_int::JULIET $::test::album_int::ROMEO]] ne ""
-                && [dict exists $r content attachments]
+            # The album is looked for among the rows after the mark, not
+            # taken as Juliet's newest: the catch-up may still be filing the
+            # earlier suites' rows around it.
+            set ::test::album_int::mark $mark
+            until {[set r [albumAfter $::test::album_int::JULIET $::test::album_int::ROMEO \
+                        $::test::album_int::mark "our trip"]] ne ""
                 && [llength [lsearch -all -inline -not [lmap x [dict get $r content attachments] {
-                    dict get $x url }] ""]] == 2
-                && [dict get $r content caption] eq "our trip"}
-            set r [latest $JULIET $ROMEO]
+                    dict get $x url }] ""]] == 2}
             set rows [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
                 if {[dict get $m timestamp] <= $mark} continue
                 set m
@@ -122,7 +137,7 @@ namespace eval ::test::album_int {
             # The archive brings the suite's earlier messages too: what counts
             # is that the caption is no text row of its own.
             set texts [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
-                if {[dict get $m content type] ne "text" || [dict get $m content body] ne "look"} continue
+                if {[dict getdef $m content type ""] ne "text" || [dict get $m content body] ne "look"} continue
                 set m
             }]
             list [llength $texts] [llength [dict get [latest $JULIET $ROMEO] content attachments]]

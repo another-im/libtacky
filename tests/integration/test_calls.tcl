@@ -202,8 +202,10 @@ namespace eval ::test::calls_int {
     proc loggedCalls {acc peer} {
         set out {}
         foreach m [dict get [[tacky client $acc] message messagestore get latest $peer] messages] {
-            set c [dict get $m content]
-            if {[dict get $c type] ne "call"} continue
+            # A retracted row (an earlier suite's, on a rig they share) has
+            # no content.
+            set c [dict getdef $m content {}]
+            if {[dict getdef $c type ""] ne "call"} continue
             lappend out [list [dict get $c state] [dict get $c direction] \
                 [expr {[dict get $c duration_ms] > 0}]]
         }

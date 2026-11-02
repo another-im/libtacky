@@ -105,13 +105,19 @@ namespace eval ::test::apps_int {
             variable JULIET
             variable B
             set app 018fe972-ea89-7f4b-90f8-729b85b7f32d
+            # Juliet's rows with Romeo after this point: on a rig the earlier
+            # suites used, her catch-up files theirs too.
+            set mark [expr {[clock microseconds] - 200000}]
             tacky webxdc send_update -acc $ROMEO -jid $JULIET -app_id $app \
                 -payload {{"move":"e4"}} -info "Romeo moved."
             set ju [tacky client $JULIET]
             waitUntil {[llength [updates $ju $ROMEO $app]] && [llength [updates $B $JULIET $app]]}
             list [updates $ju $ROMEO $app] [updates $B $JULIET $app] \
                 [updates [tacky client $ROMEO] $JULIET $app] \
-                [llength [dict get [$ju message messagestore get latest $ROMEO] messages]] \
+                [llength [lmap m [dict get [$ju message messagestore get latest $ROMEO] messages] {
+                    if {[dict get $m timestamp] <= $mark} continue
+                    set m
+                }]] \
                 [seen Update $JULIET]
         } -result {{{1 romeo@example.local 0 {{"move":"e4"}}}} {{1 romeo@example.local 1 {{"move":"e4"}}}} {{1 romeo@example.local 1 {{"move":"e4"}}}} 0 1}
 
