@@ -21,7 +21,7 @@
 # tacky calls set_screen_share -acc $jid -sid $sid -enabled 0|1
 #   ;# XEP-0507 (since 1.2.0): the video contents' category told the peer
 # tacky calls conference_info  -acc $jid -sid $sid
-#   ;# reserved since 1.1.6 (XEP-0298 Coin): answers "not implemented"
+#   ;# XEP-0298 Coin (since 1.2.0): what the call's mixer last said
 #
 # Enumeration and the persisted preferred device + volume live on the
 # process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
@@ -368,6 +368,8 @@ snit::type tacky_calls {
         set Calls [dict create]
         set SdpErrors [dict create]
         $client iq handler set urn:xmpp:jingle:1 [mymethod OnJingleIq]
+        $client iq handler set $::coin::NS_INFO [mymethod OnConferenceIq]
+        $client caps addFeature $::coin::NS_COIN
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
 
@@ -461,7 +463,7 @@ snit::type tacky_calls {
             pending_fingerprints "" \
             held 0 audio_muted 0 video_muted 0 \
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
-            screen 0 peer_category "" \
+            screen 0 peer_category "" focus 0 conference "" \
             video_local $wantVideo video_remote 0 \
             vtrack -1 vsend 0 vrecv 0 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
@@ -2525,6 +2527,12 @@ snit::type tacky_calls {
         set action [xsearch $jingle -get @action]
         set sid [xsearch $jingle -get @sid]
         set from [xsearch $stanza -get @from]
+        # XEP-0298: a mixer's conference information, its <jingle sid/>
+        # naming the session and no action.
+        if {$action eq "" && [xsearch $stanza conference-info -ns $::coin::NS_INFO] ne ""} {
+            $self OnConferenceIq $stanza
+            return
+        }
 
         # A file transfer (XEP-0234: a file-transfer description in the
         # session-initiate, or a sid jinglefile.tcl holds) is that module's,
@@ -2551,6 +2559,7 @@ snit::type tacky_calls {
         if {$action eq "session-initiate"} {
             $self HandleSessionInitiate $stanza $jingle $sid $from
             $self NotePeerCategory $sid $jingle $from
+            $self OnFocus $sid $from $jingle
             return
         }
         if {$action ni $JINGLE_ACTIONS} {
@@ -2569,6 +2578,7 @@ snit::type tacky_calls {
             session-accept    {
                 $self HandleSessionAccept $stanza $jingle $sid $from
                 $self NotePeerCategory $sid $jingle $from
+                $self OnFocus $sid $from $jingle
             }
             session-terminate { $self HandleSessionTerminate $stanza $jingle $sid $from }
             transport-info    { $self HandleTransportInfo   $stanza $jingle $sid $from }
@@ -2587,7 +2597,15 @@ snit::type tacky_calls {
         }
         switch -- $action {
             session-info {
-                $self HandleSessionInfo $stanza $jingle $sid
+                # XEP-0298: a session-info turning the call into a
+                # conference or back, its one payload the focus element.
+                set kids [dict get $jingle children]
+                if {[llength $kids] == 1 && [coin::parse_focus $jingle] ne ""} {
+                    $self AckIq $stanza
+                    $self OnFocus $sid $from $jingle
+                } else {
+                    $self HandleSessionInfo $stanza $jingle $sid
+                }
             }
             content-add {
                 # XEP-0166 §7.2.1: acknowledge, then accept or reject. A
@@ -3675,30 +3693,124 @@ snit::type tacky_calls {
         $self SetPeerCategory $sid [PeerVideoCategory $jingle]
     }
 
-    # -- reserved: XEP-0298 Coin (since 1.1.6) -----------------------------
+    # -- XEP-0298 Coin (since 1.2.0) --------------------------------------
     #
-    # Reserved in the wire API, not implemented: answers "not implemented:
-    # calls conference_info (XEP-0298; reserved in the API at 1.1.6)",
-    # sends nothing and advertises
-    # no urn:xmpp:coin:1. What it will do: when the peer of a call is a
-    # mixer (its session-initiate, session-accept or session-info carries
-    # <conference-info xmlns='urn:xmpp:coin:1' isfocus='true'/>), keep the
-    # RFC 4575 conference-info documents it sends in IQs naming the
-    # session, merged by version (state full, partial, deleted), answer
-    # them with conference_info and announce each with <ConferenceInfo>.
-    # The element builders and parsers are modules/coin.tcl's.
-    tackymethod conference_info {args} {
-        tacky_not_implemented "calls conference_info" XEP-0298 1.1.6
+    # A call's peer that mixes it says so with <conference-info
+    # xmlns='urn:xmpp:coin:1' isfocus='true'/> in its session-initiate,
+    # session-accept or a session-info (OnFocus), and sends RFC 4575
+    # conference-info documents in IQ sets, with or without a <jingle sid/>
+    # naming the session (OnConferenceIq). A document is taken only from the
+    # call's peer, the one its sid names or else its one call with that
+    # peer; it is merged by version into the call's ConferenceInfo (state
+    # full replaces it, partial updates users and their endpoints by
+    # entity, a user or endpoint state deleted removes it, a document state
+    # deleted empties it; an older or equal version is ignored), answered by
+    # conference_info and told as <ConferenceInfo>. Users' URIs are the
+    # mixer's words and not verified. urn:xmpp:coin:1 is advertised; we mix
+    # nothing ourselves (group calls are XEP-0272 Muji).
+    method OnFocus {sid from jingleNode} {
+        if {![dict exists $Calls $sid]} return
+        set f [coin::parse_focus $jingleNode]
+        if {$f eq ""} return
+        if {[dict get $Calls $sid focus] == $f} return
+        dict set Calls $sid focus $f
+        $client emit calls <ConferenceInfo> -sid $sid -info [$self ConferenceOf $sid]
     }
 
-    # Hooks of the Coin implementation to come; nothing calls them and no
-    # IQ handler is registered for urn:ietf:params:xml:ns:conference-info,
-    # which the IQ layer still answers service-unavailable.
-    #   OnFocus: a Jingle action's <conference-info isfocus/> (coin::parse_focus).
-    #   OnConferenceInfo: a mixer's document (coin::parse_info), merged into
-    #   the call's ConferenceInfo by version.
-    method OnFocus {sid from jingleNode} {}
-    method OnConferenceInfo {sid from iqNode} {}
+    method OnConferenceIq {stanza} {
+        set from [xsearch $stanza -get @from]
+        set sid [xsearch $stanza jingle -ns urn:xmpp:jingle:1 -get @sid]
+        if {$sid eq ""} {
+            set found {}
+            dict for {s call} $Calls {
+                if {[$self PeerMatches $s $from]} { lappend found $s }
+            }
+            if {[llength $found] == 1} { set sid [lindex $found 0] }
+        }
+        if {$sid eq "" || ![$self PeerMatches $sid $from]} {
+            $self IqError $stanza unknown-session
+            return
+        }
+        set doc [coin::parse_info $stanza]
+        if {$doc eq ""} {
+            $self IqError $stanza bad-request
+            return
+        }
+        $self AckIq $stanza
+        if {[$self MergeConference $sid $doc]} {
+            $client emit calls <ConferenceInfo> -sid $sid -info [$self ConferenceOf $sid]
+        }
+    }
+
+    # Merge a parsed document into the call's; 1 when it changed anything.
+    method MergeConference {sid doc} {
+        set cur [dict get $Calls $sid conference]
+        set v [dict get $doc version]
+        if {$cur ne "" && [string is entier -strict $v]
+                && [string is entier -strict [dict get $cur version]]
+                && $v <= [dict get $cur version]} {
+            return 0
+        }
+        switch -- [dict get $doc state] {
+            deleted {
+                set new [dict replace $doc users {}]
+            }
+            partial {
+                if {$cur eq ""} {
+                    set new [dict replace $doc state full]
+                    dict set new users [lmap u [dict get $doc users] {
+                        if {[dict get $u state] eq "deleted"} continue
+                        set u
+                    }]
+                } else {
+                    set new $cur
+                    foreach k {entity version subject display user_count} {
+                        if {[dict get $doc $k] ne ""} { dict set new $k [dict get $doc $k] }
+                    }
+                    dict set new users [coin_merge_list [dict get $cur users] \
+                        [dict get $doc users] user]
+                }
+            }
+            default {
+                set new [dict replace $doc users [lmap u [dict get $doc users] {
+                    if {[dict get $u state] eq "deleted"} continue
+                    set u
+                }]]
+            }
+        }
+        dict set Calls $sid conference $new
+        return 1
+    }
+
+    # The call's ConferenceInfo as the wire answers it.
+    method ConferenceOf {sid} {
+        set c [dict get $Calls $sid conference]
+        set out [dict create focus [dict get $Calls $sid focus] users {}]
+        if {$c eq ""} { return $out }
+        dict set out entity [dict get $c entity]
+        dict set out subject [dict get $c subject]
+        foreach k {version user_count} {
+            if {[string is entier -strict [dict get $c $k]]} { dict set out $k [dict get $c $k] }
+        }
+        dict set out users [lmap u [dict get $c users] {
+            dict create entity [dict get $u entity] display [dict get $u display] \
+                endpoints [lmap ep [dict get $u endpoints] {
+                    dict create entity [dict get $ep entity] display [dict get $ep display] \
+                        status [dict get $ep status] \
+                        media [lmap m [dict get $ep media] {
+                            dict create id [dict get $m id] type [dict get $m type] \
+                                display [dict get $m display] status [dict get $m status]
+                        }]
+                }]
+        }]
+        return $out
+    }
+
+    tackymethod conference_info {args} {
+        set sid [dict get $args -sid]
+        if {![dict exists $Calls $sid]} { error "conference_info: no such call $sid" }
+        $self ConferenceOf $sid
+    }
 }
 
 # =========================================================================
@@ -4207,4 +4319,38 @@ proc jingle_terminate_payload {sid reason {text ""}} {
     dict set jingle attrs action session-terminate
     dict set jingle attrs sid $sid
     return $jingle
+}
+
+# XEP-0298's partial merge (RFC 4575 section 4.6): $cur's users (or a
+# user's endpoints, $kind endpoint) updated by $upd's, matched by entity: a
+# deleted one goes, a partial user keeps its endpoints merged the same way,
+# anything else replaces or joins the list.
+proc coin_merge_list {cur upd kind} {
+    foreach u $upd {
+        set e [dict get $u entity]
+        set i -1
+        set n 0
+        foreach c $cur {
+            if {[dict get $c entity] eq $e} { set i $n; break }
+            incr n
+        }
+        set st [dict getdef $u state ""]
+        if {$st eq "deleted"} {
+            if {$i >= 0} { set cur [lreplace $cur $i $i] }
+            continue
+        }
+        if {$i >= 0 && $kind eq "user" && $st eq "partial"} {
+            set old [lindex $cur $i]
+            set m $old
+            if {[dict get $u display] ne ""} { dict set m display [dict get $u display] }
+            dict set m endpoints [coin_merge_list [dict get $old endpoints] \
+                [dict get $u endpoints] endpoint]
+            lset cur $i $m
+        } elseif {$i >= 0} {
+            lset cur $i $u
+        } else {
+            lappend cur $u
+        }
+    }
+    return $cur
 }

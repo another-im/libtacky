@@ -385,7 +385,7 @@
       }
     },
     "ConferenceEndpoint": {
-      "doc": "A device of a user on a mixed call (RFC 4575 <endpoint/>). Reserved since 1.1.6.",
+      "doc": "A device of a user on a mixed call (RFC 4575 <endpoint/>). Since 1.2.0 (reserved at 1.1.6).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -396,7 +396,7 @@
       }
     },
     "ConferenceInfo": {
-      "doc": "A call's conference as its mixer describes it (XEP-0298 Coin over RFC 4575 conference-info). Reserved since 1.1.6; nothing returns it yet.",
+      "doc": "A call's conference as its mixer describes it (XEP-0298 Coin over RFC 4575 conference-info). Since 1.2.0 (reserved at 1.1.6).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -409,7 +409,7 @@
       }
     },
     "ConferenceMedia": {
-      "doc": "A stream an endpoint sends on a mixed call (RFC 4575 <media/>). Reserved since 1.1.6.",
+      "doc": "A stream an endpoint sends on a mixed call (RFC 4575 <media/>). Since 1.2.0 (reserved at 1.1.6).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -420,7 +420,7 @@
       }
     },
     "ConferenceUser": {
-      "doc": "A user on a mixed call (RFC 4575 <user/>). Reserved since 1.1.6.",
+      "doc": "A user on a mixed call (RFC 4575 <user/>). Since 1.2.0 (reserved at 1.1.6).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -3282,14 +3282,13 @@
         },
         "conference_info": {
           "kind": "request",
-          "doc": "The conference information a call's mixer last sent (XEP-0298 Coin, RFC 4575): who is on the call through the peer and what each sends. Empty `users` when the peer does not mix the call.",
+          "doc": "The conference information a call's mixer last sent (XEP-0298 Coin over RFC 4575, since 1.2.0): whether the peer said it mixes the call, and who is on it through the peer and what each sends, merged by version from the documents the peer sent. Empty `users` when the peer sent none. The users' URIs are the mixer's words, not verified. An error for an unknown call.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
           },
-          "reply": "ConferenceInfo",
-          "notes": "Reserved since 1.1.6 and not implemented: every call answers the error \"not implemented: calls conference_info (XEP-0298; reserved in the API at 1.1.6)\" and sends nothing."
+          "reply": "ConferenceInfo"
         },
         "data_low": {
           "kind": "request",
@@ -3511,15 +3510,13 @@
           }
         },
         "ConferenceInfo": {
-          "doc": "The peer of a call announced itself a mixer, or sent new conference information (XEP-0298); the whole merged state.",
+          "doc": "The peer of a call announced itself a mixer or not (its session-initiate, session-accept or a session-info), or sent new conference information (XEP-0298); the whole merged state.",
           "since": "1.1.6",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "info": {"type": "ConferenceInfo", "required": true, "doc": "The conference as it now stands."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
-          },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
         "Encryption": {
           "doc": "A call's encryption was established.",

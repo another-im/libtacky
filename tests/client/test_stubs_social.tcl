@@ -1,8 +1,9 @@
 # The social, media and call protocols skeletoned in 1.1.6 (area E): XEP-0277
 # Microblogging with its comments, XEP-0501 Pubsub Stories (over XEP-0472),
 # XEP-0491 WebXDC, XEP-0507 Jingle Content Category, XEP-0298 Coin and
-# XEP-0483 HTTP Online Meetings (WebXDC and meetings are live since 1.2.0:
-# test_webxdc.tcl, test_meetings.tcl; their wire forms still read here). Their wire methods answer the reserved
+# XEP-0483 HTTP Online Meetings (WebXDC, content category, Coin and meetings
+# are live since 1.2.0: test_webxdc.tcl, test_calls_category.tcl,
+# test_calls_coin.tcl, test_meetings.tcl; their wire forms still read here). Their wire methods answer the reserved
 # error ("reserved in the API at 1.1.6" for the ones added then) and nothing else (the ones reserved at 0.9.9-alpha6 are
 # test_microblog's, test_stubs_messaging's and test_stubs_groups'; the ones
 # added in 1.1.6 are here), nothing of them is advertised, and their pure
@@ -62,7 +63,6 @@ proc ss_wire {node} {
 # module method {wire arguments besides acc} reference
 set ssStubs {
     microblog retract_comment {jid bob@example.com id post1 comment c1} XEP-0277
-    calls     conference_info {sid tk-1}                               XEP-0298
 }
 
 proc ss_frame {module method acc wargs token} {
@@ -129,10 +129,10 @@ test stubs-social-the-new-events-are-reserved \
     {the events added in 1.1.6 are in the schema marked dead: a host may subscribe, nothing emits them} \
     -body {
         set mods [dict get [ss_schema] modules]
-        lmap {m e} {stories Retracted calls ConferenceInfo} {
+        lmap {m e} {stories Retracted} {
             list $m $e [dict get $mods $m events $e dead] [dict get $mods $m events $e since]
         }
-    } -result {{stories Retracted true 1.1.6} {calls ConferenceInfo true 1.1.6}}
+    } -result {{stories Retracted true 1.1.6}}
 
 test stubs-social-replies-and-events-are-typed-on-the-wire \
     {conference_info, services and create answer objects or lists, and the new events carry them or bytes, so tacky::core::wire types each rather than sending a Tcl value as text} \
@@ -144,11 +144,11 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of microblog, social feed or stories, WebXDC, content category, Coin or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 is advertised since 1.2.0): a peer is told nothing we do not do} \
+    {our caps name none of microblog, social feed or stories, WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {microblog|social-feed|stor(y|ies)|webxdc|category|coin|conference-info|online-meetings:initiate} $v]} {
+            if {[regexp {microblog|social-feed|stor(y|ies)|webxdc|category|online-meetings:initiate} $v]} {
                 set v
             } else continue
         }]
@@ -162,7 +162,6 @@ test stubs-social-the-modules-and-hooks-are-installed-and-silent \
         set node [j message -from bob@example.com]
         $::_client.microblog OnEvent bob@example.com $node
         $::_client.stories OnEvent bob@example.com $node
-        $::_client.calls OnConferenceInfo tk-1 bob@example.com/x $node
         $::_client.calls OnFocus tk-1 bob@example.com/x $node
         list [expr {[info commands $::_client.meetings] ne ""}] \
             [expr {[llength [$::_client.conn get_written]] - $before}]

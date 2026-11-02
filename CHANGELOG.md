@@ -23,3 +23,6 @@ Apps, payments and meetings
 - XEP-0507 Jingle Content Category (WIP): `calls set_screen_share` marks
   the video slides or speaker in a description-info and tells
   `<ScreenShare>`; the peer's categories are `CallRow.category`.
+- XEP-0298 Coin (WIP), as a participant: a mixing peer's focus element and
+  its RFC 4575 documents, merged by version, are `calls conference_info`
+  and `<ConferenceInfo>`; `urn:xmpp:coin:1` is advertised.
