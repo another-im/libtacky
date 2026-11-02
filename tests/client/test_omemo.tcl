@@ -3541,6 +3541,38 @@ test omemo-v2-envelope-from-another-sender-is-refused {an envelope whose <from/>
         ::test::omemo::readAs
     } -result {{{[OMEMO] Message refused: written for another conversation}} urn:xmpp:omemo:2 sce}
 
+# XEP-0420: the <time/> affix is checked against the stanza's time (since
+# 1.2.0). A live message has no stamp we vouch for, so now stands in: a
+# <time/> two days ahead of it is refused, one two days behind is read (it
+# may have waited in offline storage).
+proc ::test::omemo::envelopeAt {text offset} {
+    set env [::tacky::xmpp::sce::wrap [list [j body -ns jabber:client -body $text]] \
+        -to $::test::omemo::JBARE -from $::test::omemo::ROMEO -time 0]
+    set stamp [clock format [expr {[clock seconds] + $offset}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    dict lappend env children [dict create tag time ns "" attrs [list stamp $stamp] body {} tail {} children {}]
+    return [::tacky::xmpp::sce::serialize $env]
+}
+
+test omemo-v2-envelope-time-ahead-of-the-stanza-is-refused {an envelope whose <time/> is two days after the stanza's time is the sce placeholder} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set r [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::envelopeAt "from the future" 172800]]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]]
+        ::test::omemo::readAs
+    } -result {{{[OMEMO] Message refused: written for another conversation}} urn:xmpp:omemo:2 sce}
+
+test omemo-v2-envelope-time-behind-a-live-stanza-is-read {an envelope written two days before a live stanza arrives (no stamp to vouch for) is read} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set r [$::R encrypt v2 [list $::test::omemo::JBARE] [::test::omemo::envelopeAt "kept offline" -172800]]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]]
+        lindex [::test::omemo::readAs] 0
+    } -result {{kept offline}}
+
 test omemo-v2-envelope-for-someone-else-is-refused {an envelope written for another recipient, delivered to juliet, is refused} \
     {*}$common -body {
         ::test::omemo::up

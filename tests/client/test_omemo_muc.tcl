@@ -895,12 +895,16 @@ proc ::t::mamPage {msgs} {
     if {$iq eq ""} { error "no MAM query to the room" }
     set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
     set i 0
+    # Minutes ago, in order: an OMEMO 2 envelope's <time/> is checked against
+    # the archive's stamp (XEP-0420), and the envelopes are written now.
+    set base [expr {[clock seconds] - 600}]
     foreach m $msgs {
         incr i
+        set stamp [clock format [expr {$base + 60 * $i}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
         c mam onResultMessage [j message -from $ROOM {
             j result -ns urn:xmpp:mam:2 -id arch$i -queryid $qid {
                 j forwarded -ns urn:xmpp:forward:0 {
-                    j delay -ns urn:xmpp:delay -stamp 2026-09-30T10:0$i:00Z
+                    j delay -ns urn:xmpp:delay -stamp $stamp
                     j #as-is $m
                 }
             }

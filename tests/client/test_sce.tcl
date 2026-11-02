@@ -245,6 +245,16 @@ test sce-unwrap-checks-the-time-against-the-stanza {with -stamp, more than -skew
         [dict get [::tacky::xmpp::sce::unwrap [sce_env time -] -from $R -to $J -stamp 0] time]
 } -result {1791619200 TIME_SKEW TIME_SKEW TIME_SKEW {}}
 
+test sce-unwrap-bounds-the-time-behind-the-stanza-apart {-behind bounds how far the <time> may be before the stanza's, -skew how far after; a negative -behind leaves the past unbounded} -body {
+    set t 1791619200
+    list [dict get [::tacky::xmpp::sce::unwrap [sce_env] -from $R -to $J -stamp [expr {$t + 7200}] -skew 60 -behind 7200] time] \
+        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env] -from $R -to $J -stamp [expr {$t + 7201}] -skew 60 -behind 7200 }] \
+        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env] -from $R -to $J -stamp [expr {$t - 61}] -skew 60 -behind 7200 }] \
+        [dict get [::tacky::xmpp::sce::unwrap [sce_env] -from $R -to $J -stamp [expr {$t + 400 * 86400}] -behind -1] time] \
+        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env] -from $R -to $J -stamp [expr {$t - 3601}] -behind -1 }] \
+        [sce_code { ::tacky::xmpp::sce::unwrap [sce_env] -from $R -to $J -stamp $t -behind soon }]
+} -result {1791619200 TIME_SKEW TIME_SKEW 1791619200 TIME_SKEW USAGE}
+
 test sce-unwrap-refuses-bad-usage {its own -from/-to must be JIDs, options known and typed} -body {
     list [sce_code { ::tacky::xmpp::sce::unwrap [sce_env] -to $J }] \
         [sce_code { ::tacky::xmpp::sce::unwrap [sce_env] -from $R -to "x y@z" }] \
