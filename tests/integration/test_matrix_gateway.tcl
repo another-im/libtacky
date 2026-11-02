@@ -512,21 +512,15 @@ namespace eval ::test::mx_int {
         # (test_schedule's, a domain he is not registered with) would find
         # him registered with this component's domain.
         catch {
+            # By name: [roster get] does not list a transport.
             set acc [tacky client romeo@example.local]
-            set gone {}
-            foreach item [$acc roster get] {
-                if {[string match *[gw] [dict get $item jid]]} {
-                    $acc roster remove -jid [dict get $item jid]
-                    lappend gone [dict get $item jid]
+            if {[$acc roster subscription -jid [gw]] ne ""} {
+                $acc roster remove -jid [gw]
+                set end [expr {[clock milliseconds] + 3000}]
+                while {[clock milliseconds] < $end && [$acc roster subscription -jid [gw]] ne ""} {
+                    after 100 {set ::test::mx_int::_tick 1}
+                    vwait ::test::mx_int::_tick
                 }
-            }
-            set end [expr {[clock milliseconds] + 3000}]
-            while {[llength $gone] && [clock milliseconds] < $end} {
-                if {![llength [lmap i [$acc roster get] {
-                        if {[dict get $i jid] ni $gone} continue
-                        set i }]]} break
-                after 100 {set ::test::mx_int::_tick 1}
-                vwait ::test::mx_int::_tick
             }
         }
         catch {tacky destroy}

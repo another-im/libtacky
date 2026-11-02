@@ -140,7 +140,7 @@ namespace eval ::test::otr_int {
         set out {}
         foreach e [[tacky client $acc] conn console 1] {
             set xml [dict get $e xml]
-            if {![string match <message* $xml] || ![string match *?OTR* $xml]} continue
+            if {![string match <message* $xml] || ![string match {*\?OTR*} $xml]} continue
             lappend out [list [expr {[string match out* [dict get $e dir]] ? "out" : "in"}] $xml]
         }
         return $out
@@ -286,7 +286,7 @@ namespace eval ::test::otr_int {
                     if {[string match *urn:xmpp:mds:displayed:0* $xml] && [string match *$peerFull* $xml]} {
                         lappend bad [list $acc mds $xml]
                     }
-                    if {[string match *$peerFull* $xml] && ![string match *?OTR* $xml]
+                    if {[string match *$peerFull* $xml] && ![string match {*\?OTR*} $xml]
                             && [string match <message* $xml]} {
                         lappend bad [list $acc clear $xml]
                     }

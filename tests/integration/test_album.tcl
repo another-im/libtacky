@@ -60,11 +60,15 @@ namespace eval ::test::album_int {
     }
 
     # Wait until [cond] (a script in this namespace) is true.
-    proc until {cond} {
+    proc until {cond {timeout ""} {onTimeout ""}} {
         variable TIMEOUT
-        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        if {$timeout eq ""} { set timeout $TIMEOUT }
+        set deadline [expr {[clock milliseconds] + $timeout}]
         while {![namespace eval [namespace current] [list expr $cond]]} {
-            if {[clock milliseconds] > $deadline} { error "timed out waiting for: $cond" }
+            if {[clock milliseconds] > $deadline} {
+                if {$onTimeout ne ""} { catch {namespace eval [namespace current] $onTimeout} }
+                error "timed out waiting for: $cond"
+            }
             after 100 [list set [namespace current]::tick 1]
             vwait [namespace current]::tick
         }
@@ -101,11 +105,13 @@ namespace eval ::test::album_int {
             # Juliet's catch-up brings whatever the rig's earlier suites
             # left between the two in the archive (test_schedule's three
             # messages when it ran first), and it may land after this point, so
-            # the mark is the clock as well as Juliet's newest row: only the
-            # rows after the send count.
-            set before [latest $JULIET $ROMEO]
-            set mark [expr {$before eq "" ? 0 : [dict get $before timestamp]}]
-            set mark [expr {max($mark, [clock microseconds] - 200000)}]
+            # the mark is the clock, not Juliet's newest row (which may even
+            # lie ahead of it: a message scheduled for later): only the rows
+            # after the send count.
+            set mark [expr {[clock microseconds] - 200000}]
+            # Two uploads and three messages: on the first suite of a fresh
+            # rig, beside a second rig starting, 20 s were seen too short,
+            # so this wait has 60 s.
             tacky message send_album -acc $ROMEO -chat $JULIET \
                 -files [list [dict create path $a] [dict create path $b]] -caption "our trip"
             # The album is looked for among the rows after the mark, not
@@ -115,7 +121,14 @@ namespace eval ::test::album_int {
             until {[set r [albumAfter $::test::album_int::JULIET $::test::album_int::ROMEO \
                         $::test::album_int::mark "our trip"]] ne ""
                 && [llength [lsearch -all -inline -not [lmap x [dict get $r content attachments] {
-                    dict get $x url }] ""]] == 2}
+                    dict get $x url }] ""]] == 2} 60000 {
+                foreach m [dict get [[tacky client $::test::album_int::JULIET] message messagestore get latest $::test::album_int::ROMEO] messages] {
+                    if {[dict get $m timestamp] <= $::test::album_int::mark} continue
+                    puts stderr "album-int juliet row: ts=[dict get $m timestamp] type=[dict getdef $m content type -] caption=[dict getdef $m content caption -] atts=[llength [dict getdef $m content attachments {}]]"
+                }
+                set mine [lindex [dict get [[tacky client $::test::album_int::ROMEO] message messagestore get latest $::test::album_int::JULIET] messages] end]
+                puts stderr "album-int romeo newest: status=[dict getdef $mine server_status -] fail=[dict getdef $mine fail_reason -] type=[dict getdef $mine content type -] mark=$::test::album_int::mark now=[clock microseconds]"
+            }
             set rows [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
                 if {[dict get $m timestamp] <= $mark} continue
                 set m

@@ -243,6 +243,20 @@ namespace eval ::test::schedule_int {
             variable EvilAsked
             set dom [dict get [server_component] domain]
             set c [tacky client $ROMEO]
+            # Not registered with it: a subscription an earlier suite left
+            # in the server's roster (the gateway suites') goes first, and
+            # the case waits for it ([roster get] does not list a transport,
+            # so the domain is asked by name).
+            if {[$c roster subscription -jid $dom] in {to both from}} {
+                puts stderr "schedule-int: romeo was subscribed to $dom: removed first"
+                $c roster remove -jid $dom
+                set end [expr {[clock milliseconds] + 5000}]
+                while {[clock milliseconds] < $end
+                        && [$c roster subscription -jid $dom] in {to both from}} {
+                    after 100 {set ::test::schedule_int::tick 1}
+                    vwait ::test::schedule_int::tick
+                }
+            }
             $c omemo set_enabled -jid x@$dom -value 0
             # Romeo's own devices once his sign-in settled: id, key, trust.
             proc ownKeys {c jid} {
