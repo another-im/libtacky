@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 1.2.0-beta2 — 2026-11-02
+
+Built on 1.2.0-beta1 (a0e177f2), with the same toolchain.
 
 Fixes
 - A bodiless message under a XEP-0466 timer that shares a file (the
