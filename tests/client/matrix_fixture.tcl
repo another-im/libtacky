@@ -88,6 +88,7 @@ proc ::mxg::toDevice {dev type sender content} {
         if {$m eq $::mxg::ME && $d eq $dev} { set cl [clientOf $full] }
     }
     if {$cl eq ""} return
+    set ::mxg::LastToDevice [list $dev $type $sender $content]
     set seq [incr ::mxg::Seq]
     if {$cl in $::mxg::Hold} {
         dict lappend ::mxg::Held $cl [list $seq $type $sender $content]

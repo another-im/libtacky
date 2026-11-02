@@ -133,6 +133,15 @@ namespace eval ::tacky::xmpp::client::matrix {
     # A <to-device/> iq's JSON is kept under this many bytes (the gateway
     # takes 64 KiB).
     variable TODEVICE_MAX 40000
+    # A device whose Olm message opens nowhere gets a new session at most
+    # this often; and at most OLM_MAX sessions are kept with one device.
+    variable UNWEDGE_MS 3600000
+    # Incoming verification requests open at once, per user and in all; an
+    # ended verification is forgotten this long after.
+    variable SAS_OPEN_USER 3
+    variable SAS_OPEN_MAX 20
+    variable SAS_KEEP_MS 600000
+    variable OLM_MAX 5
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
     variable THUMB_MAX 65536
     variable QuerySeq 0
@@ -392,6 +401,7 @@ snit::type tacky_matrix {
     method OnReady {args} {
         set Live 1
         set Resumed 0
+        set Waiting ""
         set Registering 0
         set Resuming 0
         set OwnQueried 0
@@ -636,8 +646,14 @@ snit::type tacky_matrix {
     method Tick {{now ""}} {
         set TickTimer ""
         if {$now eq ""} { set now [clock milliseconds] }
-        # SAS timeouts.
+        # SAS timeouts; one ended SAS_KEEP_MS ago is forgotten.
         dict for {txn s} $Sas {
+            if {[dict exists $s ended_at]} {
+                if {$now - [dict get $s ended_at] >= $::tacky::xmpp::client::matrix::SAS_KEEP_MS} {
+                    dict unset Sas $txn
+                }
+                continue
+            }
             set r [::tacky::xmpp::matrix::sas tick [dict get $s s] $now]
             $self SasStep $txn $r
         }
@@ -1181,6 +1197,7 @@ snit::type tacky_matrix {
             set op [$self SessionOp olm/[dict get $dev curve25519]/$sid $h $m $d]
             ::tacky::olm session free $h
             $store commit [list $op]
+            $self PruneOlm [dict get $dev curve25519]
             lappend got $m/$d
         }
         set missing {}
@@ -1334,15 +1351,26 @@ snit::type tacky_matrix {
         $self Work
     }
 
-    # The taken items, oldest first, one at a time.
+    # The taken items, oldest first, one at a time. An item whose work
+    # waits for an answer (an Olm message from a device whose keys are
+    # asked first) stays in the inbox, and the ones after it wait, until
+    # that answer (rule 5 kept for that path too: a room key killed in
+    # between was lost for good, AUDIT-B B14); it is taken again at the
+    # next connection when the answer never came.
     method Work {} {
-        if {$Working} return
+        if {$Working || $Waiting ne ""} return
         set Working 1
         try {
             foreach k [$self Keys inbox/*] {
                 set item [$self Get $k]
-                if {[catch {$self Item [dict get $item tag] [::tacky::core::xml::parse [dict get $item xml]]} err]} {
-                    jlog warn "matrix: a gateway item was dropped: $err"
+                set r ""
+                if {[catch {$self Item [dict get $item tag] [::tacky::core::xml::parse [dict get $item xml]] $k} r]} {
+                    jlog warn "matrix: a gateway item was dropped: $r"
+                    set r ""
+                }
+                if {$r eq "wait"} {
+                    set Waiting $k
+                    break
                 }
                 if {[$self Has $k]} { $self Del $k }
             }
@@ -1350,14 +1378,26 @@ snit::type tacky_matrix {
             set Working 0
         }
     }
+    # The inbox key whose work waits for an answer, "" for none.
+    variable Waiting ""
 
-    method Item {tag node} {
+    # The waiting item KEY is done (or dropped): out of the inbox, and the
+    # ones after it worked through.
+    method ItemDone {key} {
+        if {$key eq ""} return
+        if {$Waiting eq $key} { set Waiting "" }
+        if {[$self Has $key]} { $self Del $key }
+        $self Work
+    }
+
+    # One item; "wait" when it is not done yet (ItemDone ends it).
+    method Item {tag node {key ""}} {
         switch -- $tag {
             to-device {
                 set etype [xsearch $node -get @type]
                 set sender [xsearch $node -get @sender]
                 set content [::tacky::xmpp::matrix::jparse [xsearch $node -get body]]
-                $self OnToDevice $etype $sender $content
+                return [$self OnToDevice $etype $sender $content $key]
             }
             devices-changed {
                 set users {}
@@ -1388,9 +1428,9 @@ snit::type tacky_matrix {
     }
 
     # One to-device event for this device.
-    method OnToDevice {etype sender content} {
+    method OnToDevice {etype sender content {key ""}} {
         switch -glob -- $etype {
-            m.room.encrypted { $self OnOlm $sender $content }
+            m.room.encrypted { return [$self OnOlm $sender $content $key] }
             m.key.verification.* { $self SasToDevice $etype $sender $content }
             m.room_key_request { $self OnKeyRequest $sender "" $content }
             m.room_key.withheld - org.matrix.room_key.withheld { $self OnWithheld $sender $content }
@@ -1409,7 +1449,7 @@ snit::type tacky_matrix {
 
     # An Olm message: the session found (or made from a pre-key message),
     # the five checks, then the plaintext's type.
-    method OnOlm {sender content} {
+    method OnOlm {sender content {key ""}} {
         set id [::tacky::olm account identity $Acc]
         set ours [dict get $id curve25519]
         set b [::tacky::xmpp::matrix::olm_body $content $ours]
@@ -1417,16 +1457,26 @@ snit::type tacky_matrix {
         set found [$self DeviceByCurve $sender $sk]
         if {![llength $found]} {
             # A device we have not seen: its keys first, then the message.
-            $self Query [list $sender] [mymethod OnOlmQueried $sender $content]
-            return
+            $self Query [list $sender] [mymethod OnOlmQueried $sender $content $key]
+            return [expr {$key ne "" ? "wait" : ""}]
         }
         $self OpenOlm $sender $content $b $found
+        return
     }
 
-    method OnOlmQueried {sender content ok} {
+    method OnOlmQueried {sender content key ok} {
+        # Done already (a second answer after a reconnect took it again).
+        if {$key ne "" && ![$self Has $key]} return
+        if {!$ok && $key ne ""} {
+            # The keys could not be asked: the item stays for the next try.
+            jlog inform "matrix: an Olm message from $sender waits: its sender's keys were not answered"
+            if {$Waiting eq $key} { set Waiting "" }
+            return
+        }
         if {[catch {$self OlmQueried $sender $content} err]} {
             jlog inform "matrix: an Olm message from $sender dropped: $err"
         }
+        $self ItemDone $key
     }
 
     method OlmQueried {sender content} {
@@ -1470,14 +1520,26 @@ snit::type tacky_matrix {
             }
         }
         if {$plain eq ""} {
-            # Nothing opens it: a new session announced with m.dummy.
+            # Nothing opens it (a duplicate, a replayed pre-key message,
+            # garbage): the sessions the peer still uses are kept, and the
+            # device is "unwedged" -- a new outbound session from a claimed
+            # key, announced with m.dummy -- at most once an UNWEDGE_MS
+            # (AUDIT-B B11: every such message deleted them all, costing
+            # the peer a one-time key and every room key after it).
+            if {[llength $ops]} { $store commit $ops }
+            set now [clock milliseconds]
+            if {$now - [dict getdef $Unwedged $sk 0] < $::tacky::xmpp::client::matrix::UNWEDGE_MS} {
+                jlog inform "matrix: an Olm message from $sender $dev does not decrypt; ignored"
+                return
+            }
+            dict set Unwedged $sk $now
             jlog inform "matrix: an Olm message from $sender $dev does not decrypt; a new session"
-            foreach k $keys { lappend ops [$self DelOp $k] }
-            $store commit $ops
-            $self SendOlm [list $sender $dev] m.dummy [::tacky::xmpp::matrix::jobj] ""
+            set need [list $sender $dev]
+            $self Claim $need [mymethod OnEnsureClaimed $need [mymethod OnUnwedged $sender $dev]]
             return
         }
         $store commit $ops
+        $self PruneOlm $sk
         set p [::tacky::xmpp::matrix::olm_check [encoding convertfrom utf-8 $plain] $sender \
             [dict get $d ed25519] [$self OwnMxid] [dict get $id ed25519]]
         set etype [::tacky::xmpp::matrix::jval $p type]
@@ -1491,6 +1553,23 @@ snit::type tacky_matrix {
             m.dummy {}
             default { jlog debug "matrix: an Olm $etype from $sender ignored" }
         }
+    }
+
+    method OnUnwedged {mxid dev missing} {
+        if {[llength $missing]} return
+        $self SendOlm [list $mxid $dev] m.dummy [::tacky::xmpp::matrix::jobj] ""
+    }
+    # Curve25519 key -> when its device was last given a new session.
+    variable Unwedged {}
+
+    # The Olm sessions with the device of CURVE beyond the OLM_MAX most
+    # recently used go (AUDIT-B B19: every pre-key message that opened none
+    # made one more, and each message tried them all).
+    method PruneOlm {curve} {
+        set keys [lsort -command [mymethod ByUse] [$self Keys olm/$curve/*]]
+        set extra [lrange $keys $::tacky::xmpp::client::matrix::OLM_MAX end]
+        if {![llength $extra]} return
+        $store commit [lmap k $extra { $self DelOp $k }]
     }
 
     method ByUse {a b} {
@@ -1612,23 +1691,47 @@ snit::type tacky_matrix {
         $self SendOlm [list $sender $rdev] m.forwarded_room_key $fwd ""
     }
 
-    # An m.room_key.withheld: the placeholders of that session say why.
-    method OnWithheld {sender c} {
+    # An m.room_key.withheld: the placeholders of that session say why --
+    # taken only from the session's sender (a device of SENDER's owns the
+    # sender key the placeholders wait under) or from ourselves (our own
+    # devices answer our key requests), and in the code's own words, never
+    # the peer's free text (AUDIT-B B10: anyone who knew a session id could
+    # write into another's placeholders). A sender not known yet is asked
+    # first (QUERIED 1 after that).
+    method OnWithheld {sender c {queried 0}} {
         set room [::tacky::xmpp::matrix::jval $c room_id]
         set sid [::tacky::xmpp::matrix::jval $c session_id]
         set code [::tacky::xmpp::matrix::jval $c code]
-        set reason [::tacky::xmpp::matrix::jval $c reason]
         set k pending/$room/$sid
         set p [$self Get $k]
         if {$p eq ""} return
-        dict set p withheld [dict create code $code reason $reason]
+        set sk [::tacky::xmpp::matrix::jval $c sender_key]
+        set want [dict getdef $p sender_key ""]
+        if {$sk ne "" && $want ne "" && $sk ne $want} {
+            jlog inform "matrix: a withheld from $sender names another sender key; ignored"
+            return
+        }
+        if {$sender ne [$self OwnMxid] && $want ne ""
+                && ![llength [$self DeviceByCurve $sender $want]]} {
+            if {!$queried} {
+                $self Query [list $sender] [mymethod OnWithheldQueried $sender $c]
+            } else {
+                jlog inform "matrix: a withheld from $sender, not the session's sender, ignored"
+            }
+            return
+        }
+        dict set p withheld [dict create code $code reason ""]
         $self Put $k $p
-        set text [WithheldText $code $reason]
+        set text [WithheldText $code ""]
         foreach e [dict getdef $p events {}] {
             lassign $e chat evid
             $self PlaceholderText $chat $evid $text
             $client emit matrix <DecryptFailed> -jid $chat -reason withheld -text $text
         }
+    }
+
+    method OnWithheldQueried {sender c ok} {
+        $self OnWithheld $sender $c 1
     }
 
     proc WithheldText {code reason} {
@@ -1638,7 +1741,7 @@ snit::type tacky_matrix {
             m.unauthorised "this device may not have the key"
             m.unavailable "the key is not available"
             m.no_olm "the sender's device has no secure channel to this device"
-        } $code $reason]
+        } $code "the sender's device did not share it"]
         return "The key to this message was withheld: $why."
     }
 
@@ -3524,6 +3627,7 @@ snit::type tacky_matrix {
         }
         if {$after in {done cancelled}} {
             catch {::tacky::xmpp::matrix::sas free [dict get $e s]}
+            if {![dict exists $Sas $key ended_at]} { dict set Sas $key ended_at [clock milliseconds] }
         }
     }
 
@@ -3546,13 +3650,51 @@ snit::type tacky_matrix {
         return ""
     }
 
+    # Whether an incoming verification request of SENDER's under TXN is
+    # taken: from ourselves, a user we share a room with or a contact, under a txn no
+    # other verification here has (B21: it replaced that one), and while
+    # SENDER has fewer than SAS_OPEN_USER open ones and all users fewer
+    # than SAS_OPEN_MAX (AUDIT-B B17: a stranger's requests in a loop were
+    # kept for ever, each taking the user's verification sheet over).
+    method SasAdmit {sender txn} {
+        if {[dict exists $Sas $txn]} { return 0 }
+        if {$sender ne [$self OwnMxid] && ![llength [$self RoomsOf $sender]] && ![$self InRoster $sender]} {
+            jlog debug "matrix: a verification request from $sender, no contact sharing a room with us, ignored"
+            return 0
+        }
+        set mine 0
+        set all 0
+        dict for {k e} $Sas {
+            if {[dict get $e s stage] in {done cancelled}} continue
+            incr all
+            if {[dict get $e mxid] eq $sender} { incr mine }
+        }
+        if {$mine >= $::tacky::xmpp::client::matrix::SAS_OPEN_USER
+                || $all >= $::tacky::xmpp::client::matrix::SAS_OPEN_MAX} {
+            jlog inform "matrix: a verification request from $sender ignored: too many open"
+            return 0
+        }
+        return 1
+    }
+
+    # Whether MXID is a contact: a roster item on a Matrix gateway whose
+    # JID is MXID's.
+    method InRoster {mxid} {
+        if {[catch {$client roster get} items]} { return 0 }
+        foreach it $items {
+            set j [dict getdef $it jid ""]
+            if {$j ne "" && [$self IsMatrix $j] && [$self PeerMxid $j] eq $mxid} { return 1 }
+        }
+        return 0
+    }
+
     # A to-device verification event.
     method SasToDevice {etype sender content} {
         set txn [::tacky::xmpp::matrix::jval $content transaction_id]
         if {$txn eq ""} return
         set now [clock milliseconds]
         if {$etype eq "m.key.verification.request"} {
-            if {[$self SasFind $sender $txn] ne ""} return
+            if {[$self SasFind $sender $txn] ne "" || ![$self SasAdmit $sender $txn]} return
             set dev [::tacky::xmpp::matrix::jval $content from_device]
             set s [::tacky::xmpp::matrix::sas new responder to_device $txn \
                 [dict create user [$self OwnMxid] device [$self OwnDevice]] \
@@ -3575,7 +3717,7 @@ snit::type tacky_matrix {
         if {$etype eq "m.room.message"} {
             if {[::tacky::xmpp::matrix::jval $content to] ne [$self OwnMxid]} return
             set txn [dict get $f id]
-            if {$txn eq "" || [$self SasFind $sender $txn] ne ""} return
+            if {$txn eq "" || [$self SasFind $sender $txn] ne "" || ![$self SasAdmit $sender $txn]} return
             set s [::tacky::xmpp::matrix::sas new responder room $txn \
                 [dict create user [$self OwnMxid] device [$self OwnDevice]] \
                 [dict create user $sender device [::tacky::xmpp::matrix::jval $content from_device]] $now]
@@ -3598,17 +3740,25 @@ snit::type tacky_matrix {
         set ops {}
         set user [$self Get user/$mxid]
         set masterOk 0
+        set macd [dict getdef $s their_keys {}]
         foreach kid [dict get $s verified] {
             set id [string range $kid 8 end]
             if {$id eq $dev} {
                 set d [$self Get device/$mxid/$dev]
+                # The key the MACs proved, not whatever the row holds now: a
+                # key changed under the device id meanwhile stays blocked
+                # (AUDIT-B B12).
+                if {$d ne "" && [dict get $d ed25519] ne [dict getdef $macd $kid ""]} {
+                    jlog inform "matrix: $mxid $dev changed its key during the verification; not verified"
+                    set d ""
+                }
                 if {$d ne ""} {
                     dict set d trust verified
                     dict set d verified_by sas
                     dict set d attention 0
                     lappend ops [$self PutOp device/$mxid/$dev $d]
                 }
-            } elseif {$id eq [dict getdef $user master ""]} {
+            } elseif {$id eq [dict getdef $user master ""] && [dict getdef $macd $kid ""] eq $id} {
                 set masterOk 1
             }
         }

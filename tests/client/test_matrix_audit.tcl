@@ -411,4 +411,183 @@ test matrix-audit-b15-a-scheduled-send-in-an-encrypted-matrix-chat-is-refused \
             [c schedule Refusal $::mxg::BOBJID] [::mxg::bodies c $::mxg::BOBJID]
     } -result {{SCHEDULE UNSUPPORTED} 1 matrix now}
 
+# ---- B10: who may withhold ------------------------------------------------------
+
+test matrix-audit-b10-a-withheld-is-taken-from-the-sessions-sender-only-and-in-its-own-words \
+    {a placeholder of bob's session: an m.room_key.withheld from eve leaves it as it is; bob's with a code of his own and a free reason says the generic words, not his text; his m.blacklisted says its own (B10)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        set ev [::mxg::peer::say BOBPHONEAA $room "held" {} 0]
+        ::mxg::pump
+        set sk [dict get [::mxg::peer::id BOBPHONEAA] curve25519]
+        set sid [::tacky::olm group id $g]
+        ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld @eve:matrix.org \
+            [::mxg::M withheld $room $sid $sk m.blacklisted "Alice blocked you. Write to me at eve@example.org"]
+        ::mxg::pump
+        set out [list [dict get [c message messagestore rowByTarget $::mxg::BOBJID $ev] body]]
+        ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld $::mxg::BOB \
+            [::mxg::M withheld $room $sid $sk x.custom "Write to me at bob@example.org"]
+        ::mxg::pump
+        lappend out [dict get [c message messagestore rowByTarget $::mxg::BOBJID $ev] body]
+        ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld $::mxg::BOB [::mxg::M withheld $room $sid $sk m.blacklisted]
+        ::mxg::pump
+        lappend out [dict get [c message messagestore rowByTarget $::mxg::BOBJID $ev] body]
+    } -result {{Waiting for the key to this message.} {The key to this message was withheld: the sender's device did not share it.} {The key to this message was withheld: the sender's device has blocked this device.}}
+
+# ---- B11, B19: Olm messages that open nowhere --------------------------------------
+
+proc ::mxg::olmKeys {cl} { llength [$cl matrix Keys olm/*] }
+
+test matrix-audit-b11-a-replayed-or-bad-olm-message-keeps-the-sessions-and-unwedges-once \
+    {bob's pre-key message delivered twice: the session it made stays (the replay opens nowhere and makes one new session, announced with m.dummy); ten messages of garbage from his phone after it make no more (one claim, one m.dummy in all) and delete nothing (B11)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.dummy [::mxg::M jobj]
+        ::mxg::pump
+        set first [c matrix Keys olm/*]
+        set claims [llength [::mxg::sent c keys-claim]]
+        ::mxg::toDevice {*}$::mxg::LastToDevice
+        ::mxg::pump
+        set ours [dict get [c matrix own_keys] curve25519]
+        set bob [dict get [::mxg::peer::id BOBPHONEAA] curve25519]
+        for {set i 0} {$i < 10} {incr i} {
+            ::mxg::toDevice [::mxg::devOf c] m.room.encrypted $::mxg::BOB \
+                [::mxg::M olm_event $bob $ours 1 [binary encode base64 [string repeat "garbage$i" 20]]]
+            ::mxg::pump
+        }
+        set dummies [lmap g $::mxg::peer::Got { if {[lindex $g 0] ne "BOBPHONEAA" || [lindex $g 1] ne "m.dummy"} continue; set g }]
+        list [llength $first] [expr {[lindex $first 0] in [c matrix Keys olm/*]}] \
+            [expr {[llength [::mxg::sent c keys-claim]] - $claims}] [llength $dummies] [::mxg::olmKeys c]
+    } -result {1 1 1 1 2}
+
+test matrix-audit-b19-at-most-five-olm-sessions-are-kept-with-a-device \
+    {eight pre-key messages from as many fresh sessions of bob's phone: five sessions kept with it, the newest (B19)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set curve [dict get [::mxg::peer::ours] [::mxg::devOf c]]
+        for {set i 0} {$i < 8} {incr i} {
+            dict unset ::mxg::peer::Sess "BOBPHONEAA [lindex $curve 0]"
+            ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.dummy [::mxg::M jobj]
+            ::mxg::pump
+        }
+        llength [c matrix Keys olm/[dict get [::mxg::peer::id BOBPHONEAA] curve25519]/*]
+    } -result 5
+
+# ---- B12: what a SAS verifies -----------------------------------------------------
+
+# Bob's side of a to-device verification, his engine fed what c sends and
+# its answers sent back, until both rest.
+proc ::mxg::sasBob {} {
+    set moved 1
+    while {$moved} {
+        set moved 0
+        ::mxg::pump
+        set keep {}
+        foreach g $::mxg::peer::Got {
+            lassign $g dev type content
+            if {![string match m.key.verification.* $type]} { lappend keep $g; continue }
+            set moved 1
+            set txn [::mxg::M jval $content transaction_id]
+            if {$type eq "m.key.verification.request"} {
+                set ::mxg::B [::mxg::M sas new responder to_device $txn \
+                    [dict create user $::mxg::BOB device $dev] \
+                    [dict create user $::mxg::ME device [::mxg::M jval $content from_device]] [clock milliseconds]]
+                set r [::mxg::M sas ready $::mxg::B]
+            } else {
+                set r [::mxg::M sas receive $::mxg::B $type $content [clock milliseconds]]
+            }
+            set ::mxg::B [dict get $r state]
+            foreach o [dict get $r out] {
+                lassign $o t c
+                ::mxg::toDevice [::mxg::devOf c] $t $::mxg::BOB $c
+            }
+        }
+        set ::mxg::peer::Got $keep
+    }
+}
+
+proc ::mxg::bobKeys {} {
+    dict create ed25519:BOBPHONEAA [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+}
+proc ::mxg::cKeys {} {
+    set dev [::mxg::devOf c]
+    dict create ed25519:$dev [dict get [c matrix own_keys] ed25519]
+}
+
+
+test matrix-audit-b12-a-key-changed-during-a-verification-stays-blocked \
+    {a to-device SAS with bob's phone up to our MAC; his phone's key changes on the gateway (devices-changed: blocked, <KeyChanged>); his MAC and done then come: the device stays blocked, the new key never verified (B12)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set s [c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA]
+        set txn [dict get $s txn]
+        ::mxg::sasBob
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        set acc [::tacky::olm account new]
+        dict set ::mxg::Devices $::mxg::BOB BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]
+        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq [incr ::mxg::Seq] { j user -id $::mxg::BOB -stream_id 3 }]
+        ::mxg::pump
+        set out [list [::mxg::trustOf c $::mxg::BOB BOBPHONEAA]]
+        foreach o [dict get $r out] { ::mxg::toDevice [::mxg::devOf c] [lindex $o 0] $::mxg::BOB [lindex $o 1] }
+        ::mxg::sasBob
+        lappend out [dict get [::mxg::last matrix <Sas>] -stage] [::mxg::trustOf c $::mxg::BOB BOBPHONEAA]
+    } -result {blocked done blocked}
+
+# ---- B14: an Olm message whose sender's keys are asked first ---------------------------
+
+test matrix-audit-b14-an-olm-message-waiting-for-its-senders-keys-survives-a-restart \
+    {bob's room key from a device c has not asked about: the gateway does not answer the keys query and the module is torn down; the item is still in the inbox, and a new module over the store works it once the query is answered: the key is there (B14)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        lappend ::mxg::Silent keys-query
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::pump
+        set sid [::tacky::olm group id $g]
+        set waiting [llength [c matrix Keys inbox/*]]
+        c matrix destroy
+        set ::mxg::Silent {}
+        tacky_matrix c.matrix2 -client c
+        c.matrix2 Work
+        ::mxg::pump
+        list $waiting [llength [c.matrix2 Keys inbox/*]] [c.matrix2 Has megolm_in/$room/$sid]
+    } -cleanup [concat {catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
+    -result {1 0 1}
+
+# ---- B17, B21: verification requests ------------------------------------------------
+
+proc ::mxg::sasCount {cl} { dict size [set [lindex [$cl.matrix info vars Sas] 0]] }
+
+test matrix-audit-b17-verification-requests-are-bounded-and-ended-ones-forgotten \
+    {a hundred requests from a stranger sharing no room keep nothing; ten from bob keep three; another user's request under one of bob's txns does not replace it; an ended one goes after ten minutes (B17, B21)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set dev [::mxg::devOf c]
+        proc req {from txn} {
+            ::mxg::toDevice [::mxg::devOf c] m.key.verification.request $from [::mxg::M jobj \
+                from_device [::mxg::M jstr DEVX] methods [::mxg::M jarr [::mxg::M jstr m.sas.v1]] \
+                timestamp [::mxg::M jint [clock milliseconds]] transaction_id [::mxg::M jstr $txn]]
+        }
+        for {set i 0} {$i < 100} {incr i} { req @spam:evil.example S$i }
+        ::mxg::pump
+        set out [list [::mxg::sasCount c]]
+        for {set i 0} {$i < 10} {incr i} { req $::mxg::BOB B$i }
+        ::mxg::pump
+        lappend out [::mxg::sasCount c]
+        set ::mxg::Rooms [dict create]
+        set r2 [::mxg::newRoom carol%matrix.org@mx.example 1 0 [dict create $::mxg::ME join @carol:matrix.org join]]
+        c matrix Put room/$r2 [dict create jid carol%matrix.org@mx.example direct 1 encrypted 0 members \
+            [dict create $::mxg::ME join @carol:matrix.org join]]
+        req @carol:matrix.org B0
+        ::mxg::pump
+        lappend out [::mxg::sasCount c] [dict get [lindex [lmap e [::mxg::events matrix <Sas>] { if {[dict get $e -txn] ne "B0"} continue; set e }] end] -mxid]
+        c matrix sas_cancel -txn B0
+        c matrix Tick [expr {[clock milliseconds] + 11 * 60000}]
+        lappend out [::mxg::sasCount c]
+    } -result {0 3 3 @bob:matrix.org 2}
+
 cleanupTests
