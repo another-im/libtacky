@@ -208,7 +208,9 @@ snit::type tacky_payment {
     # session -> the after id of a pending retry.
     variable Retries {}
 
-    typevariable SENT_KEEP 64
+    # Each kept stanza is the wire form, a file share or a ciphertext up to
+    # the stream's bound: few are kept.
+    typevariable SENT_KEEP 32
     typevariable MAX_INVOICES 32
     typevariable RETRY_MIN 5
     typevariable RETRY_MAX 86400
