@@ -2092,6 +2092,8 @@ snit::type tacky_muc {
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
             $self JoinResult $roomJid [dict create error $errorType]
             set text [dict get [stanza_error $stanza] text]
+            # XEP-0488: a join whose password was an invite link's token.
+            if {[::tacky::muctoken::expired $stanza]} { set text "The invite link has expired" }
             if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
                 set text "Could not join the room"
             }
@@ -3308,33 +3310,135 @@ snit::type tacky_muc {
         $self CancelJoinTimer $roomJid
     }
 
-    # -- reserved: XEP-0488 MUC Token Invite (0.9.9-alpha6) -------------
+    # -- XEP-0488 MUC Token Invite (since 1.2.0) ---------------------------
     #
-    # Reserved in the wire API, not implemented (reserved.tcl): each answers
-    # "not implemented: muc <method> (XEP-0488; ...)", sends nothing and
-    # advertises nothing. What they will do: create_invite_link asks the
-    # room (XEP-0488 0.1.0, urn:xmpp:muc-token-invite:0) for a token that
-    # admits whoever presents it, ?-expires seconds? (its `delay`) and
-    # ?-reusable 0|1? (no `counter`, or 1), and answers the xmpp: URI
-    # carrying it (xmpp:room?join;password=TOKEN); revoke_invite_link
-    # withdraws a token; invite_links (since 1.1.6) lists the tokens we may
-    # revoke; join_by_link joins the room such a URI names, presenting the
-    # token as the join's password, and answers the room's JID. The wire
-    # shapes are muctoken.tcl's skeleton (since 1.1.6).
-    tackymethod create_invite_link {args} {
-        tacky_not_implemented "muc create_invite_link" XEP-0488
+    # Join-by-link (muctoken.tcl builds and reads the wire shapes,
+    # urn:xmpp:muc-token-invite:0). create_invite_link asks the room for a
+    # token that admits whoever presents it as a join's password (making
+    # them a member), ?-expires seconds? its `delay`, ?-reusable 0|1? no
+    # `counter` or 1 (single-use by default), and answers the xmpp: URI
+    # carrying it; revoke_invite_link withdraws one (a token or that URI);
+    # invite_links lists those the room lets us revoke; join_by_link joins
+    # the room such a URI names, the token as the join's password, and
+    # answers the room's JID; an expired token is told as such. A room whose
+    # disco#info has answered without the feature is not asked. The URI is
+    # all an invitee's client needs, whether it speaks this XEP or not.
+
+    method create_invite_link {args} {
+        array set opts {-command "" -onerror "" -expires "" -reusable 0}
+        array set opts $args
+        set room [$self TokenRoom $opts(-jid)]
+        set req {}
+        if {$opts(-expires) ne ""} {
+            if {![string is entier -strict $opts(-expires)] || $opts(-expires) <= 0} {
+                error "muc create_invite_link: -expires is a number of seconds"
+            }
+            lappend req -delay $opts(-expires)
+        }
+        if {![string is true -strict $opts(-reusable)]} { lappend req -counter 1 }
+        set iq [::tacky::muctoken::request $room {*}$req]
+        $client iq request -type set -to $room -payload [lindex [dict get $iq children] 0] \
+            -command [mymethod OnTokenMade $room $opts(-command) $opts(-onerror)]
     }
 
-    tackymethod revoke_invite_link {args} {
-        tacky_not_implemented "muc revoke_invite_link" XEP-0488
+    method OnTokenMade {room command onerror stanza} {
+        if {[$self TokenRefused $onerror $stanza "The room made no invite link"]} return
+        set t [::tacky::muctoken::parse_token $stanza]
+        if {$t eq ""} {
+            $self Refuse $onerror "The room answered without a token"
+            return
+        }
+        if {$command ne ""} { {*}$command [::tacky::muctoken::uri $room [dict get $t token]] }
     }
 
-    tackymethod join_by_link {args} {
-        tacky_not_implemented "muc join_by_link" XEP-0488
+    method revoke_invite_link {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set room [$self TokenRoom $opts(-jid)]
+        set token $opts(-token)
+        set u [::tacky::muctoken::parse_uri $token]
+        if {$u ne ""} { set token [dict get $u token] }
+        if {[string trim $token] eq ""} { error "muc revoke_invite_link: -token is empty" }
+        set iq [::tacky::muctoken::revoke $room $token]
+        $client iq request -type set -to $room -payload [lindex [dict get $iq children] 0] \
+            -command [mymethod OnTokenRevoked $opts(-command) $opts(-onerror)]
     }
 
-    tackymethod invite_links {args} {
-        tacky_not_implemented "muc invite_links" XEP-0488 1.1.6
+    method OnTokenRevoked {command onerror stanza} {
+        if {[$self TokenRefused $onerror $stanza "The room did not revoke the link"]} return
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    method invite_links {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set room [$self TokenRoom $opts(-jid)]
+        set iq [::tacky::muctoken::list_request $room]
+        $client iq request -type get -to $room -payload [lindex [dict get $iq children] 0] \
+            -command [mymethod OnTokenList $room $opts(-command) $opts(-onerror)]
+    }
+
+    method OnTokenList {room command onerror stanza} {
+        if {[$self TokenRefused $onerror $stanza "The room listed no invite links"]} return
+        set out {}
+        foreach t [::tacky::muctoken::parse_tokens $stanza] {
+            set l [dict create token [dict get $t token] \
+                uri [::tacky::muctoken::uri $room [dict get $t token]]]
+            if {[dict get $t delay] ne ""} { dict set l expires_in [dict get $t delay] }
+            if {[dict get $t counter] ne ""} { dict set l uses_left [dict get $t counter] }
+            if {[dict get $t creator] ne ""} { dict set l creator [dict get $t creator] }
+            lappend out $l
+        }
+        if {$command ne ""} { {*}$command $out }
+    }
+
+    method join_by_link {args} {
+        array set opts {-command "" -onerror "" -nick ""}
+        array set opts $args
+        set u [::tacky::muctoken::parse_uri $opts(-uri)]
+        if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
+        set room [jid norm [dict get $u room]]
+        if {![jid valid $room] || [jid resource $room] ne ""} {
+            error "muc join_by_link: the link names no room"
+        }
+        set nick $opts(-nick)
+        if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
+        if {$nick eq ""} { set nick [jid node [$client account_id]] }
+        $self join -jid $room -nick $nick -password [dict get $u token] \
+            -command [list apply {{cmd room r} { if {$cmd ne ""} { {*}$cmd $room } }} $opts(-command) $room] \
+            -onerror $opts(-onerror)
+    }
+
+    # The room a token request goes to: a bare JID, and one whose
+    # disco#info, if in, offers token invites.
+    method TokenRoom {jid} {
+        set room [jid norm $jid]
+        if {![jid valid $room] || [jid resource $room] ne ""} {
+            error "muc: -jid is a room's bare JID"
+        }
+        if {![$self MayHave $room urn:xmpp:muc-token-invite:0]} {
+            error "The room does not hand out invite links (XEP-0488)"
+        }
+        return $room
+    }
+
+    # 1 when $stanza is a refusal (told to $onerror): an error iq, or, as the
+    # specification's examples write it, a result carrying an <error/>.
+    method TokenRefused {onerror stanza fallback} {
+        if {[xsearch $stanza -get @type] ne "error" && [xsearch $stanza error] eq ""} { return 0 }
+        set err [stanza_error $stanza]
+        set text [dict get $err text]
+        if {$text eq ""} {
+            set text [switch -- [dict get $err condition] {
+                forbidden { string cat "The room does not let us manage invite links" }
+                item-not-found { string cat "No such invite link" }
+                feature-not-implemented - service-unavailable {
+                    string cat "The room does not hand out invite links (XEP-0488)" }
+                default { string cat "$fallback ([dict get $err condition])" }
+            }]
+        }
+        $self Refuse $onerror $text
+        return 1
     }
 
     # -- XEP-0317 Hats (since 1.2.0) ---------------------------------------
@@ -3392,7 +3496,7 @@ snit::type tacky_muc {
         }
         $client adhoc execute -jid $room -node [::tacky::hats::node $name] -action execute \
             -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $opts(-onerror)] \
-            -onerror [mymethod HatsRefused $opts(-onerror)]
+            -onerror [mymethod Refuse $opts(-onerror)]
     }
 
     method OnHatsStage {room name values submitted command onerror stage} {
@@ -3416,16 +3520,16 @@ snit::type tacky_muc {
             }
             $client adhoc execute {*}$ex \
                 -command [mymethod OnHatsStage $room $name $values 1 $command $onerror] \
-                -onerror [mymethod HatsRefused $onerror]
+                -onerror [mymethod Refuse $onerror]
             return
         }
         if {$status ne "completed"} {
-            $self HatsRefused $onerror "The room did not complete the hats command ($status)"
+            $self Refuse $onerror "The room did not complete the hats command ($status)"
             return
         }
         foreach n [dict get $stage notes] {
             if {[dict get $n type] eq "error"} {
-                $self HatsRefused $onerror [dict get $n text]
+                $self Refuse $onerror [dict get $n text]
                 return
             }
         }
@@ -3437,7 +3541,7 @@ snit::type tacky_muc {
         if {$command ne ""} { {*}$command $out }
     }
 
-    method HatsRefused {onerror text} {
-        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc hats: $text" }
+    method Refuse {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc: $text" }
     }
 }

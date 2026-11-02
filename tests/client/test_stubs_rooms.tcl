@@ -16,7 +16,6 @@ set acc user@example.com
 
 # module method {wire arguments besides acc} reference
 set stubs {
-    muc    invite_links   {jid room@muc.example.com}                         XEP-0488
     spaces delete         {jid space@example.com}                            XEP-0503
     spaces add_room       {jid space@example.com room room@muc.example.com name R} XEP-0503
     spaces remove_room    {jid space@example.com room room@muc.example.com}  XEP-0503

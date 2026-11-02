@@ -1178,7 +1178,7 @@
       }
     },
     "MucInviteLink": {
-      "doc": "One XEP-0488 token invite to a room (muc invite_links). Since 1.1.6, reserved: nothing returns it yet.",
+      "doc": "One XEP-0488 token invite to a room (muc invite_links), since 1.2.0.",
       "kind": "object",
       "fields": {
         "creator": {"type": "string", "doc": "Who made it, as the room says; absent when it does not."},
@@ -7562,7 +7562,7 @@
             "reusable": {"type": "bool", "required": false, "doc": "Whether the token admits more than one person (0 or 1); single-use when left out."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc create_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Sends <request xmlns='urn:xmpp:muc-token-invite:0'/> (counter 1 unless reusable, delay from expires); refused without a round trip by a room whose disco#info answered without the feature, and a refusal (forbidden: the room keeps links to its admins, or muc#roomconfig_allowinvites is off) reaches the error in words. Neither Prosody 13 nor ejabberd 26.09 hands tokens out yet."
         },
         "decline": {
           "kind": "notify",
@@ -7718,7 +7718,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "list<MucInviteLink>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: muc invite_links (XEP-0488; reserved in the API at 0.9.9-alpha6)\", the one error of every reserved method, and sends nothing."
+          "notes": "Since 1.2.0. Sends <tokens/> and reads the room's listing."
         },
         "is_joined": {
           "kind": "request",
@@ -7749,11 +7749,11 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "nick": {"type": "string", "required": false, "doc": "The nick to join with; the account's default nick when left out."},
+            "nick": {"type": "string", "required": false, "doc": "The nick to join with; the account's default nick (bookmarks default_nick, else the account's user name) when left out."},
             "uri": {"type": "string", "required": true, "doc": "The xmpp: invite URI."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc join_by_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. A join with the URI's password, so it works in any room the token is a password of; a room's <expired-token/> fails it with \"The invite link has expired\"."
         },
         "kick": {
           "kind": "request",
@@ -7916,10 +7916,10 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
-            "token": {"type": "string", "required": true, "doc": "The token, as in the URI create_invite_link answered."}
+            "token": {"type": "string", "required": true, "doc": "The token, or the URI create_invite_link answered (its password is read out)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: muc revoke_invite_link (XEP-0488; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "notes": "Since 1.2.0. Sends <revoke/> with the token; an unknown one answers \"No such invite link\"."
         },
         "role": {
           "kind": "request",
