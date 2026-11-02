@@ -32,3 +32,8 @@ package ifneeded tacky::xmpp::otr 0.1 [list source [file join $dir otr.tcl]]
 # and one chat's state machine over tacky::crypto's mtproto commands; no
 # XMPP in it, the state a dict its caller keeps.
 package ifneeded tacky::xmpp::mtproto 0.1 [list source [file join $dir mtproto.tcl]]
+# Signal chats through a gateway, the end-to-end layer (signal.tcl, since
+# 1.2.0): the Signal Protocol session over tacky::omemo's ratchet, Signal's
+# Content and padding, the device's and the gateway's XML, safety numbers;
+# no XMPP I/O in it.
+package ifneeded tacky::xmpp::signal 0.1 [list source [file join $dir signal.tcl]]

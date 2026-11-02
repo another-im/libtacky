@@ -209,6 +209,9 @@ namespace eval ::tacky::core::wire {
             certificates get ignore_certificate_errors list pull set
             trust_certificate untrust_certificate
         }
+        signal {
+            devices fingerprint link status unlink verify
+        }
         spaces {
             add_room create delete join leave list remove_room
         }
@@ -683,6 +686,12 @@ namespace eval ::tacky::core::wire {
         setting/set {key value}
         setting/trust_certificate {host sha256}
         setting/untrust_certificate {host}
+        signal/devices {acc jid}
+        signal/fingerprint {acc jid}
+        signal/link {acc gateway}
+        signal/status {acc}
+        signal/unlink {acc}
+        signal/verify {acc jid verified}
         spaces/add_room {acc jid room}
         spaces/create {acc name}
         spaces/delete {acc jid}
@@ -875,6 +884,7 @@ namespace eval ::tacky::core::wire {
         schedule/send_now {timestamp int}
         search/services {refresh bool}
         search/submit {form dict values dict}
+        signal/verify {verified bool}
         spaces/create {private bool}
         status/set {expires int}
         stickers/add_files {paths list}

@@ -256,6 +256,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         space       {rooms list}
         socks5_proxy {port int}
         mix_channel {contact list nodes list}
+        signal_status {linked bool device_id int}
+        signal_device {device_id int registration_id int session bool}
+        signal_safety_number {verified bool}
         mix_participant {available bool}
         invoice     {expires int options {list payment_option}}
         payment_option {}
@@ -387,6 +390,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         mix/messages            {list message}
         mix/config              form
         mix/access              list
+        signal/status           signal_status
+        signal/devices          {list signal_device}
+        signal/fingerprint      signal_safety_number
         payment/invoices        {list invoice}
         payment/get_invoice     invoice
         microblog/posts         {list microblog_post}
