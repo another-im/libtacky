@@ -365,6 +365,55 @@ test omemo-muc-public-room-is-refused {a room anyone may join, or that hides rea
             $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body] [dict get $st offered]
     } -result {0 {not_members_only anonymous} 0 1 {OMEMO needs a members-only, non-anonymous room; lab@chat.capulet.lit is not (not_members_only, anonymous)} 0 {hello all} 0}
 
+test omemo-muc-anonymous-room-refused {a room that hides real JIDs cannot be switched on} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join {http://jabber.org/protocol/muc muc_membersonly muc_semianonymous} {}
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [catch {c omemo set_enabled -jid $::t::ROOM -value 1}]
+    } -result {anonymous 1}
+
+test omemo-muc-unknown-room-refused {a room that has never said what it is cannot be switched on} \
+    {*}$::t::common -body {
+        ::t::up
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [catch {c omemo set_enabled -jid $::t::ROOM?join -value 1}]
+    } -result {unknown 1}
+
+test omemo-muc-remembers-an-open-room {a room seen open is still known as one after leaving it} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_semianonymous} {}
+        ::t::leave
+        dict get [c omemo room_status -jid $::t::ROOM] reasons
+    } -result {not_members_only anonymous}
+
+test omemo-muc-room-turning-public-is-told {a room that stops being private, or becomes so, says <Enabled> once, against what it said the time before} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join $::t::PRIVATE {}
+        ::t::leave
+        ::t::join $::t::PRIVATE {}
+        ::t::leave
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_nonanonymous} {}
+        lmap e [::t::events <Enabled>] {
+            if {[dict get $e -jid] ne $::t::ROOM} continue
+            dict get $e -value
+        }
+    } -result {1 0}
+
+test omemo-muc-room-memory-handed-to-muc {what this module kept of a room's eligibility before muc kept it is muc's at the next connection, and gone from here} \
+    {*}$::t::common -body {
+        set other open@chat.capulet.lit
+        [c store] commit [list \
+            [::tacky::core::storage::op_module_put_text [c account_id] omemo_muc eligible/$::t::ROOM ok] \
+            [::tacky::core::storage::op_module_put_text [c account_id] omemo_muc eligible/$other not_members_only]]
+        ::t::up
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [dict get [c omemo room_status -jid $other] reasons] [c omemo is_enabled -jid $::t::ROOM] \
+            [[c store] module_prefix [c account_id] omemo_muc eligible/]
+    } -result {{} not_members_only 1 {}}
+
 # Audit S13: a room that cannot use OMEMO drives no key fetches and keeps
 # no occupant-ids, whoever it names; an eligible room's are forgotten when we
 # leave it on purpose.
