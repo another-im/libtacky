@@ -205,6 +205,11 @@ pub struct Reader {
     parser: RawParser,
     builder: TreeBuilder,
     pending: Vec<u8>,
+    /// How much of `pending` the parser has consumed. Cut off at the next
+    /// [`Reader::feed`] rather than after every event: draining the front
+    /// per event moved the rest of the buffer each time, a token's worth of
+    /// parse paying for up to a whole read's worth of copying.
+    pos: usize,
     framing: Framing,
     /// Whether the header has been reported yet (`Open` framing only).
     header_seen: bool,
@@ -260,7 +265,7 @@ impl core::fmt::Debug for Reader {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Reader")
             .field("framing", &self.framing)
-            .field("buffered", &self.pending.len())
+            .field("buffered", &(self.pending.len() - self.pos))
             .finish_non_exhaustive()
     }
 }
@@ -272,6 +277,7 @@ impl Reader {
             parser: new_parser(),
             builder: TreeBuilder::new(),
             pending: Vec::new(),
+            pos: 0,
             framing,
             header_seen: false,
             closed: false,
@@ -320,6 +326,7 @@ impl Reader {
     ///
     /// [`reset`]: Reader::reset
     pub fn restart(&mut self) {
+        self.pending.drain(..self.pos);
         let pending = core::mem::take(&mut self.pending);
         *self = Self::new(self.framing);
         self.pending = pending;
@@ -355,6 +362,10 @@ impl Reader {
             self.after_close = self.after_close.saturating_add(bytes.len());
             return;
         }
+        if self.pos > 0 {
+            self.pending.drain(..self.pos);
+            self.pos = 0;
+        }
         self.pending.extend_from_slice(bytes);
     }
 
@@ -367,8 +378,9 @@ impl Reader {
     /// after it.
     fn close(&mut self) {
         self.closed = true;
-        self.after_close = self.after_close.saturating_add(self.pending.len());
+        self.after_close = self.after_close.saturating_add(self.pending.len() - self.pos);
         self.pending = Vec::new();
+        self.pos = 0;
     }
 
     /// Take the next complete item, if one is available.
@@ -399,13 +411,14 @@ impl Reader {
                 }
             }
 
-            let mut slice: &[u8] = &self.pending;
+            let mut slice: &[u8] = &self.pending[self.pos..];
+            let before = slice.len();
             let result = self.parser.parse(&mut slice, false);
             // rxml advances the slice even when it wants more data, so the
-            // consumed prefix must be dropped on every path or those bytes are
+            // consumed prefix must be passed on every path or those bytes are
             // fed twice.
-            let consumed = self.pending.len() - slice.len();
-            self.pending.drain(..consumed);
+            let consumed = before - slice.len();
+            self.pos += consumed;
 
             let depth_before = self.builder.depth();
 
@@ -653,7 +666,7 @@ pub fn parse_element(text: &str) -> Result<Element, Error> {
     // another document on it. Checked on the unread bytes rather than by
     // parsing on: `next` drains what rxml consumed even when it then asks
     // for more, so a second call would have eaten the evidence.
-    if r.pending.iter().all(|b| b.is_ascii_whitespace()) {
+    if r.pending[r.pos..].iter().all(|b| b.is_ascii_whitespace()) {
         Ok(el)
     } else {
         Err(Error::Xml("content after the root element".into()))
@@ -914,6 +927,41 @@ mod tests {
             assert_eq!(back, el, "{xml} written as {}", String::from_utf8_lossy(&out));
             assert_eq!(Writer::new(Framing::Open).stanza(&el).unwrap().into_bytes(), out);
         }
+    }
+
+    /// One read holding several stanzas and the start of the next (a
+    /// WebSocket transport hands over every frame it holds at once): each
+    /// comes out whole and in order, the part read so far waits for the
+    /// rest, and a restart keeps exactly the bytes not yet parsed.
+    #[test]
+    fn a_read_of_many_stanzas_parses_each_once_and_keeps_the_rest() {
+        let mut r = opened();
+        let one = |i: usize| format!("<message id='m{i}'><body>{}</body></message>", "x".repeat(i * 50));
+        let mut read: String = (0..40).map(one).collect();
+        read.push_str("<message id='m40'><bo");
+        feed_str(&mut r, &read);
+        for i in 0..40 {
+            match r.next() {
+                Ok(Some(Incoming::Stanza(el))) => {
+                    assert_eq!(el.attr("id"), Some(format!("m{i}").as_str()));
+                    assert_eq!(el.get_child("body", "jabber:client").unwrap().text(), "x".repeat(i * 50));
+                }
+                other => panic!("stanza {i}: {other:?}"),
+            }
+        }
+        assert!(matches!(r.next(), Ok(None)));
+        feed_str(&mut r, "dy>last</body></message><iq id='q'/>");
+        match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => assert_eq!(el.attr("id"), Some("m40")),
+            other => panic!("{other:?}"),
+        }
+        // The <iq/> is unread: a restart keeps it (and nothing before it)
+        // for the new document.
+        r.restart();
+        assert!(format!("{r:?}").contains("buffered: 12"), "{r:?}");
+        feed_str(&mut r, "");
+        r.reset();
+        assert!(format!("{r:?}").contains("buffered: 0"), "{r:?}");
     }
 
     #[test]

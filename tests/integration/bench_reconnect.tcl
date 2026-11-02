@@ -16,6 +16,12 @@
 # store on disk in BENCH_DIR (/src/_build/bench-reconnect; the default is a transient
 # one in the image's /tmp), BENCH_PROF=1 the CPU by procedure (exclusive,
 # with the wrapping's own cost in it) and the account store's statements, BENCH_DEBUG=1 the debug log to a file.
+# The user scale of 2026-10-30 (60,000 rows, 200 chats, 500 contacts):
+# BENCH_KEYED=1 an encrypted store (a random raw key) whose history rows carry
+# a 900-byte raw_xml as received rows do, BENCH_CHATS (50) the chats the
+# history is spread over besides romeo and juliet, BENCH_CONTACTS (0) roster
+# contacts added before the history, e.g. BENCH_HISTORY=60000 BENCH_KEYED=1
+# BENCH_CHATS=200 BENCH_CONTACTS=500.
 # The figures go to stderr as `bench: ...` lines; the one test passes when
 # every catch-up completes, timing is never asserted (ROBOTS.md).
 #
@@ -117,14 +123,14 @@ namespace eval ::bench::rc {
         for {set i 0} {$i < $n} {incr i} {
             set r [expr {$i % 10}]
             if {$r < 4} { set chat romeo@$HOST } elseif {$r < 8} { set chat juliet@$HOST } else {
-                set chat other[expr {$i % 50}]@$HOST
+                set chat other[expr {$i % [env BENCH_CHATS 50]}]@$HOST
             }
             set own [expr {$i % 3 == 0}]
             lappend batch [dict create timestamp [expr {$base + $i * 1000000}] \
                 chat_jid $chat from_jid [expr {$own ? "$ME/old" : "$chat/phone"}] \
                 body "history line $i [string repeat y [expr {$i % 80}]]" \
                 server_id hist$i own_id [expr {$own ? "own$i" : ""}] \
-                origin_id org$i raw_xml ""]
+                origin_id org$i raw_xml [expr {[env BENCH_KEYED 0] ? "<message id='org$i'>[string repeat r 900]</message>" : ""}]]
             if {[llength $batch] == 500 || $i == $n - 1} {
                 foreach m $batch { lappend by([dict get $m chat_jid]) $m }
                 foreach c [array names by] { $me message messagestore store $by($c) }
@@ -152,6 +158,11 @@ namespace eval ::bench::rc {
             say "store on disk: $dir"
         }
         server_tacky {*}$args
+        if {[env BENCH_KEYED 0]} {
+            package require tacky::crypto
+            tacky storage encrypt -key [::tacky::crypto::random 32]
+            say "store keyed"
+        }
         set waits {}
         foreach u [list {*}$TACKY search6a] {
             tacky account add -acc $u@$HOST -password [pass $u] -domain $HOST -username $u
@@ -208,6 +219,13 @@ namespace eval ::bench::rc {
         }
         foreach u $TACKY { ping $u@$HOST }
         ping $ME
+        set nc [env BENCH_CONTACTS 0]
+        if {$nc} {
+            set t0 [clock milliseconds]
+            for {set i 0} {$i < $nc} {incr i} { $me roster item -jid contact$i@$HOST -name "Contact $i" -groups {Friends} }
+            ping $ME
+            say "roster: $nc contacts added in [expr {[clock milliseconds] - $t0}] ms"
+        }
         History $me
         after 2000 {set ::bench::rc::settle 1}
         vwait ::bench::rc::settle

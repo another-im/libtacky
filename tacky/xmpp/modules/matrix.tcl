@@ -318,8 +318,10 @@ snit::type tacky_matrix {
         foreach {k v} $args { lappend ops [$self PutOp $k $v] }
         $store commit $ops
     }
+    # The keys of St matching the glob PATTERN, sorted: filtered by `dict
+    # keys` itself, not a script run once per key of the whole state.
     method Keys {pattern} {
-        lsort [lmap k [dict keys $St] { if {![string match $pattern $k]} continue; set k }]
+        lsort [dict keys $St $pattern]
     }
 
     # The `account` row's field F.

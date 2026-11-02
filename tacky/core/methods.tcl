@@ -216,7 +216,7 @@ namespace eval ::tacky::core::wire {
             form listing services submit unlist
         }
         setting {
-            certificates get ignore_certificate_errors list pull set
+            certificates get get_many ignore_certificate_errors list pull set
             trust_certificate untrust_certificate
         }
         signal {
@@ -725,6 +725,7 @@ namespace eval ::tacky::core::wire {
         search/submit {acc service values}
         search/unlist {acc service}
         setting/get {key}
+        setting/get_many {keys}
         setting/ignore_certificate_errors {host}
         setting/pull {key}
         setting/set {key value}
@@ -936,6 +937,7 @@ namespace eval ::tacky::core::wire {
         schedule/send_now {timestamp int}
         search/services {refresh bool}
         search/submit {form dict values dict}
+        setting/get_many {keys list}
         signal/verify {verified bool}
         spaces/create {private bool}
         status/set {expires int}

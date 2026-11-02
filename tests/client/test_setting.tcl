@@ -237,6 +237,32 @@ test setting-tls-ca-file-reaches-built-clients {a client built before the settin
         list $before [expr {$after eq [list $pem]}] $cleared
     } -result {{} 1 {}}
 
+# -- get_many --------------------------------------------------------------
+
+test setting-get-many-answers-what-each-get-does {get_many maps each key asked to what get answers for it: set, unset, cleared, text beyond ASCII, a key asked twice} \
+    {*}$common \
+    -body {
+        tacky setting set -key theme -value dark
+        tacky setting set -key name -value "Jos\u00e9 \U0001F600"
+        tacky setting set -key gone -value x
+        tacky setting set -key gone -value ""
+        set keys {theme name gone never theme}
+        set many [tacky setting get_many -keys $keys]
+        list $many [expr {$many eq [dict create {*}[concat {*}[lmap k $keys { list $k [tacky setting get -key $k] }]]]}] \
+            [tacky setting get_many -keys {}]
+    } -result [list [list theme dark name "Jos\u00e9 \U0001F600" gone {} never {}] 1 {}]
+
+test setting-get-many-with-acc-reads-that-account {get_many -acc reads the account's own settings as get -acc does, and answers a -command once} \
+    {*}$common \
+    -body {
+        tacky account add -acc a@example.com
+        tacky setting set -acc a@example.com -key k -value v
+        tacky setting set -key k -value installation
+        set ::_cb {}
+        tacky setting get_many -acc a@example.com -keys {k j} -command ::_test_cb
+        list [tacky setting get_many -acc a@example.com -keys {k j}] [tacky setting get_many -keys {k}] $::_cb
+    } -result {{k v j {}} {k installation} {{k v j {}}}}
+
 # -- per account through the installation's module ------------------------
 
 test setting-acc-scopes-to-the-account {-acc reads and writes that account's own settings, apart from the installation's and each other's} \
