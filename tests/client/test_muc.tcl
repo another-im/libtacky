@@ -3644,6 +3644,30 @@ test muc-error-fails-the-refused-send {a room's error with the id of our message
             [c message messagestore count room@muc.example.com]
     } -result {failed resource-constraint {Slow mode: wait 25 s} {failed resource-constraint {Slow mode: wait 25 s}} 1 0}
 
+test muc-error-while-rejoining-fails-nothing {a room's error with the id of our message, arriving while we are joining the room again, leaves the row as it was} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "replayed"
+        set sent ""
+        foreach w [c.conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @type] eq "groupchat"} { set sent $w }
+        }
+        c.conn feed [muc_presence from room@muc.example.com/me type unavailable self 1]
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j message -type error -from room@muc.example.com -id [xsearch $sent -get @id] {
+            j body -body "replayed"
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Only occupants are allowed to send messages to the conference"
+            }
+        }]
+        set row [lindex [c message messagestore rows room@muc.example.com?join] end]
+        list [dict get $row server_status] [dict get $row fail_reason] \
+            [c message messagestore count room@muc.example.com]
+    } -result {pending {} 0}
+
 test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
     {*}$muc_common \
     -body {

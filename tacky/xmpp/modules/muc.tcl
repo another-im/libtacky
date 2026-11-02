@@ -3337,10 +3337,18 @@ snit::type tacky_muc {
     # id: the row in the room's chat goes to failed with the condition and
     # the room's text, as a 1:1 bounce does (message MarkOutgoingFailed,
     # within its bounce window). An id that names no row of ours changes
-    # nothing.
+    # nothing. An error while we are not (yet) in the room is no refusal of
+    # the message: it is a send a fresh session replayed before the rejoin
+    # (the stale room left, the bookmark joining it again), which the room
+    # answers not-acceptable as from a non-occupant although it took the
+    # first copy; the row stays as it was, for the catch-up to settle.
     method FailRoomSend {roomJid stanza} {
         set id [xsearch $stanza -get @id]
         if {$id eq ""} return
+        if {![dict get $Rooms($roomJid) joined]} {
+            jlog debug "$roomJid: an error for $id while not joined; the row is left as it is"
+            return
+        }
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
