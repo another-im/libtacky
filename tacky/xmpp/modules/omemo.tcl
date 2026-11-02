@@ -7651,6 +7651,34 @@ snit::type tacky_omemo {
         }
     }
 
+    # encrypt_content for a trust message: keyed for authenticated devices
+    # alone (XEP-0450 4: "to each own endpoint with an already authenticated
+    # key", "to the endpoint whose key has been authenticated", "to each
+    # other endpoint with an already authenticated key"), so a device we did
+    # not authenticate -- a planted one among them -- never reads which keys
+    # we trust and refuse. Raises {TACKY_OMEMO_TERMINAL ATM} when none is left.
+    method AtmEncrypt {to content} {
+        set peer [jid bare $to]
+        if {"v2" ni [$self ModeProfiles $peer]} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
+                "$peer is set to OMEMO 0.3 alone, and this is sent under OMEMO 2"
+        }
+        set r [$self PlanWith $peer v2]
+        set keep {}
+        foreach t [dict get $r targets] {
+            lassign $t jid dev
+            if {$jid eq $accountJid && $dev == $Device} continue
+            if {[$self AtmAuthenticated $jid $dev]} { lappend keep $t }
+        }
+        if {![llength $keep]} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL ATM} \
+                "no authenticated device to send a trust message to"
+        }
+        dict set r targets $keep
+        set sealed [tacky::omemo::ratchet payload seal [$self SceSeal $content $peer] -profile v2]
+        return [$self Element $r v2 $sealed]
+    }
+
     # One trust message to $to (a bare JID), sealed under OMEMO 2.
     method AtmSend {to owners {tries 0}} {
         if {![llength $owners]} return
@@ -7658,7 +7686,7 @@ snit::type tacky_omemo {
             jlog warn "ATM: no trust message for $to: $tm"
             return
         }
-        if {[catch {$self encrypt_content $to [list $tm]} enc opts]} {
+        if {[catch {$self AtmEncrypt $to [list $tm]} enc opts]} {
             set ec [dict getdef $opts -errorcode ""]
             if {[lindex $ec 0] eq "TACKY_OMEMO_NOT_READY" && $tries < $::xmpp::client::omemo::ATM_TRIES} {
                 set t ""

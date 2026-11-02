@@ -225,6 +225,30 @@ test atm-verifying-our-device-tells-it-everything {verifying our phone with auto
              [expr {$dis eq [list [list $::test::atm::JBARE 0 1 [list [list $::test::atm::ROMEO {} [list [::test::atm::hex $::R]]]]]]}]
     } -result {1 1}
 
+# The OMEMO 2 messages juliet wrote, each {to {rid ..}}: whom each was
+# keyed for.
+proc ::test::atm::keyed {} {
+    set out {}
+    foreach s [c written] {
+        if {[dict get $s tag] ne "message"} continue
+        set enc [lindex [xsearch $s encrypted -ns urn:xmpp:omemo:2] 0]
+        if {$enc eq ""} continue
+        lappend out [list [xsearch $s -get @to] [lsort -integer [xsearch $enc header keys key -gather @rid]]]
+    }
+    return $out
+}
+
+test atm-a-trust-message-is-keyed-for-authenticated-devices-alone {XEP-0450 4: verifying romeo's 4242 with auto trust on sends romeo a trust message keyed for 4242 alone, not for his blind-trusted 5151; our own phone, blind-trusted too, gets none, so no trust message goes to ourselves at all} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted -blind 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted -blind 1
+        c clear
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        ::test::atm::keyed
+    } -result {{romeo@montague.lit 4242}}
+
 # -- receiving ----------------------------------------------------------------------
 
 test atm-our-verified-device-speaks-for-anyone {a trust message from our verified phone trusting romeo's 5151 and distrusting his 4242 is applied (5151 verified, 4242 refused), told as <TrustSynced>, and nothing reaches the chat} \

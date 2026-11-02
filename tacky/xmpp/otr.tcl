@@ -771,6 +771,10 @@ proc ::tacky::xmpp::otr::ReceiveData {stVar rdVar resVar now} {
     dict set res text [encoding convertfrom -profile replace utf-8 $text]
     # An empty human-readable part is a heartbeat: nothing to show.
     dict set res status [expr {$text eq "" ? "none" : "plaintext"}]
+    # One SMP TLV of each type per message, as libotr takes them
+    # (otrl_tlv_find): a message repeating one would cost an exponentiation
+    # or an answer each (a TLV 6 back per out-of-order one).
+    set smpSeen {}
     foreach tlv $tlvs {
         lassign $tlv type value
         if {$type == 1} {
@@ -781,7 +785,10 @@ proc ::tacky::xmpp::otr::ReceiveData {stVar rdVar resVar now} {
             dict set res ended 1
             break
         }
-        if {$type >= 2 && $type <= 7} { ReceiveSmp st $type $value res }
+        if {$type >= 2 && $type <= 7 && $type ni $smpSeen} {
+            lappend smpSeen $type
+            ReceiveSmp st $type $value res
+        }
     }
     # libotr's heartbeat: a message came and we sent nothing for a while.
     if {$text ne "" && [dict get $st msgstate] eq "encrypted"

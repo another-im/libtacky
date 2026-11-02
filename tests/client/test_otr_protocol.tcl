@@ -528,3 +528,17 @@ test otr-protocol-a-query-while-encrypted-keeps-the-peer-instance-tag \
     ::t::close $a $b
     list $type $receiver [expr {$receiver2 == $tagb}] $got $states [expr {[dict get $da their_tag] == $tagb}]
 } -result {2 0 1 {{still here}} {encrypted encrypted} 1}
+
+test otr-protocol-one-smp-tlv-of-a-type-per-message \
+    {a Data Message carrying the same SMP TLV many times is taken once per type, as libotr's otrl_tlv_find takes it: 200 out-of-order message 3s get one abort back, not 200 Data Messages, and 50 message 1s one question} -body {
+    lassign [::t::encrypted] a b
+    set tlvs [lrepeat 200 [list 4 [binary format I 0]]]
+    set r [::tacky::xmpp::otr::receive $b [lindex [::tacky::xmpp::otr::send $a "" $tlvs] 0]]
+    set out [list [llength [dict get $r send]] [dict get [dict get $r smp] event]]
+    set m1 [lindex [::tacky::xmpp::otr::smp_start $a s] 0]
+    set one [lindex [dict get [::tacky::xmpp::otr::receive $b $m1] tlvs] 0]
+    set r [::tacky::xmpp::otr::receive $b [lindex [::tacky::xmpp::otr::send $a "" [lrepeat 50 $one]] 0]]
+    lappend out [llength [dict get $r send]] [dict get [dict get $r smp] event]
+    ::t::close $a $b
+    set out
+} -result {1 aborted 0 asked}

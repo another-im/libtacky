@@ -1213,3 +1213,17 @@ test mtproto-protocol-a-thousand-messages-with-holes-and-rekeys \
         [llength [dict get $::t::S(a) held]] [llength [dict get $::t::S(b) held]] \
         [llength [dict get $got a]] [llength [dict get $got b]] [expr {[llength [dict get $got a]] + [llength [dict get $got b]]}]
 } -match glob -result {1 1 {} 1 1 1 ready ready 0 0 * * 1002}
+
+test mtproto-protocol-a-negative-ttl-from-the-peer-is-not-taken \
+    {a SetMessageTTL of -5 from the peer is passed on as its service item but leaves the chat's ttl as it was; one of 60 sets it} -body {
+    ::t::ready
+    set before [::t::d b ttl]
+    set m1 [::t::forge a 2 3 [dict create _ decryptedMessageService random_id 95 \
+        action [dict create _ decryptedMessageActionSetMessageTTL ttl_seconds -5]]]
+    set r1 [::t::pump a b [list $m1]]
+    set mid [::t::d b ttl]
+    set m2 [::t::forge a 2 5 [dict create _ decryptedMessageService random_id 96 \
+        action [dict create _ decryptedMessageActionSetMessageTTL ttl_seconds 60]]]
+    ::t::pump a b [list $m2]
+    list [::t::actions $r1 b] [expr {$mid == $before}] [::t::d b ttl]
+} -result {SetMessageTTL 1 60}

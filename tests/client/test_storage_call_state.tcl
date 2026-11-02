@@ -804,6 +804,21 @@ test closemain-what-a-sealed-message-tells \
         {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
+test closemain-a-sealed-otr-message-is-a-secret-notice \
+    {notify <Sealed> tells of an OTR body (a Data Message or a query) as kind secret under the secret chat's JID, the sender's full JID, so a locked host shows "Secret chat" and names no one (audit 2026-11-02 UI2-2); a room's OTR-looking body stays the room's} \
+    -body {
+        set own alice@example.com/res
+        lmap m [list \
+            [j message -from Bob@Example.com/phone -type chat { j body -body "?OTR:AAMDAQAAAAEAAAAB" }] \
+            [j message -from bob@example.com/phone -type chat { j body -body "?OTRv23?" }] \
+            [j message -from room@muc.example.com/Ann -type groupchat { j body -body "?OTR:AAMD" }]] {
+            ::tacky::callinbox::notice $m $own ""
+        }
+    } -result [list \
+        {chat bob@example.com/phone nick {} kind secret encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com/phone nick {} kind secret encrypted 1 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann kind groupchat encrypted 1 silent 0 id {} server_id {}}]
+
 test closemain-a-sealed-silent-message-says-so \
     {notify <Sealed> says a message came with the silent marker, urn:tacky:silent:0 or XEP-0334's proposed <no-notify/>, beside its payload} \
     -body {
