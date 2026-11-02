@@ -183,6 +183,11 @@ Review
   results are handled; the camera share's races are closed.
 - With polls Fluux-only, 1.1.x poll votes (`poll_vote`) are dropped when a
   store opens.
+- Happy Eyeballs' race checks the TLS name of the domain on every target,
+  and a host-meta's WebSocket endpoint on another host is refused.
+- Performance: every store keeps 100 prepared statements (the sqlite3
+  package's default was 10); `chatlist get` reads each installation setting
+  once and counts unread rows by a seek per chat.
 
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
