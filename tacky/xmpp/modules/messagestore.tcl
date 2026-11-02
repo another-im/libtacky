@@ -3187,11 +3187,13 @@ snit::type tacky_messagestore {
             AND ($chatJid = '' OR chat_jid=$chatJid) ORDER BY chat_jid, timestamp}
     }
 
-    # The attachments column of every row that may name an aesgcm:// url
-    # (file.tcl's at-rest walk), and nothing else of the rows.
+    # The attachments column of every row that may name an aesgcm://, an
+    # mtproto: or an mxc:// url (file.tcl's at-rest walk, which keeps only
+    # the encrypted ones), and nothing else of the rows.
     method omemoAttachmentLists {} {
         $db eval {SELECT attachments FROM chat_message WHERE account_id=$account
-            AND (attachments LIKE '%aesgcm:%' OR attachments LIKE '%mtproto:%')}
+            AND (attachments LIKE '%aesgcm:%' OR attachments LIKE '%mtproto:%'
+                 OR attachments LIKE '%mxc:%')}
     }
 
     # Whether a chat holds any row stamped with $encryption (message.tcl

@@ -1414,7 +1414,8 @@ snit::type tacky_file {
             if {$row ne {}} { $self Unseal $hash $full $row $url }
             return
         }
-        if {![is_aesgcm_url $url] && ![string match -nocase mtproto:* $url]} return
+        if {![is_aesgcm_url $url] && ![string match -nocase mtproto:* $url]
+                && ![is_mxc_keyed_url $url]} return
         set hash [$self UrlHash $url]
         set row [$self AttachKeyRow $hash]
         if {[$self OnTheFly]} {
@@ -1438,12 +1439,22 @@ snit::type tacky_file {
         # An MTProto secret chat's file: its url carries no key, so a
         # plaintext one is sealed under a fresh key (KeepMtproto), unless
         # another account's row opens it already.
-        if {[string match -nocase mtproto:* $url]} {
+        # An encrypted Matrix file likewise: its url's key and iv are the
+        # Matrix EncryptedFile's, not an at-rest key, and the bytes on disk
+        # are the plaintext only when they encrypt (AES-256-CTR) to the
+        # ciphertext whose SHA-256 the url names (mxc_plain).
+        if {[string match -nocase mtproto:* $url] || [is_mxc_keyed_url $url]} {
             set data [read_file $full]
             # Only a plaintext: one of the reference's plaintext size. A
             # sealed file whose key row is gone is ciphertext of another
             # size (the tag), and sealing it again would lose it: left.
-            if {![catch {$client mtproto PlainSize $url} want] && $want ne ""
+            if {[is_mxc_keyed_url $url]} {
+                if {![mxc_plain $url $data]} {
+                    unset data
+                    jlog warn "attachment seal: a Matrix file is no plaintext and has no key: left"
+                    return
+                }
+            } elseif {![catch {$client mtproto PlainSize $url} want] && $want ne ""
                     && [string length $data] != $want} {
                 unset data
                 jlog warn "attachment seal: an MTProto secret chat's file is no plaintext and has no key: left"
@@ -1712,7 +1723,8 @@ snit::type tacky_file {
             foreach att $atts {
                 if {![dict exists $att url]} continue
                 set url [dict get $att url]
-                if {[is_aesgcm_url $url] || [string match -nocase mtproto:* $url]} {
+                if {[is_aesgcm_url $url] || [string match -nocase mtproto:* $url]
+                        || [is_mxc_keyed_url $url]} {
                     dict set out [$self UrlHash $url] $url
                 }
             }
@@ -2754,6 +2766,26 @@ proc is_remote_attachment_url {url} {
 # through the Matrix module, which asks the gateway where its copy is.
 proc is_mxc_url {url} {
     return [string match -nocase "mxc://*" $url]
+}
+
+# An encrypted Matrix file's url: an mxc with the key, iv and hash in its
+# fragment (160 hex digits). Such a file is kept at rest as the mode says,
+# as an OMEMO or MTProto one is; a plain mxc as any plain share.
+proc is_mxc_keyed_url {url} {
+    return [regexp -nocase {^mxc://[^#]+#[0-9a-f]{160}$} $url]
+}
+
+# Whether DATA is the plaintext of the encrypted Matrix file URL names:
+# AES-256-CTR under the url's key and iv gives the ciphertext whose SHA-256
+# the url carries (CTR is its own inverse, so this is the upload's own
+# encryption done again).
+proc mxc_plain {url data} {
+    set b [binary decode hex [lindex [split $url #] end]]
+    set iv [string range $b 0 15]
+    set key [string range $b 16 47]
+    set sha [string range $b 48 79]
+    ::tacky::crypto::equal [::tacky::crypto::digest sha-256 \
+        [::tacky::crypto::aes_ctr $key $iv $data]] $sha
 }
 
 # A url that names a cached copy by hash: a remote one, or a direct

@@ -745,6 +745,39 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         lappend out [::mxg::fetch e [dict get $att2 url]]
     } -result {matrix image pic.png 950 image/png 640 480 1 1 1 1 2 {failed: decrypt: the file's SHA-256 does not match}}
 
+test matrix-a-file-at-rest-follows-the-mode \
+    {an encrypted Matrix file fetched is AES-256-GCM ciphertext at rest under a key row of its own by default, read opens it; with its key row gone it is not sealed a second time (the bytes do not encrypt to the url's hash) and opens again with its row; keep_attachments_decrypted 1 makes it plaintext, 0 seals it again; a plain mxc is kept as it came} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set bytes [string repeat "matrix secret " 40]
+        ::mxg::peer::sendFile BOBPHONEAA $room rest.bin $bytes application/octet-stream
+        ::mxg::pump
+        set url [dict get [lindex [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments] 0] url]
+        set out [list [expr {[::mxg::fetchBytes e $url] eq $bytes}]]
+        set full [e file AttachPath $url]
+        set disk [::mxg::readb $full]
+        set hash [e file UrlHash $url]
+        lappend out [string first "matrix secret" $disk] [llength [e file AttachKeyRow $hash]] \
+            [mxc_plain $url $bytes] [mxc_plain $url $disk]
+        set row [e file AttachKeyRow $hash]
+        e file DropAttachKey $hash
+        e file ReadCacheClear
+        catch {e file read -url $url}
+        lappend out [expr {[::mxg::readb $full] eq $disk}]
+        e file StoreAttachKey $hash {*}$row
+        lappend out [expr {[e file read -url $url] eq $bytes}]
+        [c cget -owner] setting set -key keep_attachments_decrypted -value 1
+        e file OnSetting keep_attachments_decrypted 1
+        while {[e file Sweeping]} { update }
+        lappend out [expr {[::mxg::readb $full] eq $bytes}] [llength [e file AttachKeyRow $hash]]
+        [c cget -owner] setting set -key keep_attachments_decrypted -value 0
+        e file OnSetting keep_attachments_decrypted 0
+        while {[e file Sweeping]} { update }
+        lappend out [string first "matrix secret" [::mxg::readb $full]] [expr {[e file read -url $url] eq $bytes}]
+    } -cleanup [concat {catch {[c cget -owner] setting set -key keep_attachments_decrypted -value ""};} [dict get $::mxg::common -cleanup]] \
+    -result {1 -1 2 1 0 1 1 1 0 -1 1}
+
 test matrix-a-picture-goes-with-its-thumbnail-and-an-album-as-files \
     {a picture with a thumbnail: two ciphertexts up, two mxcs, info.thumbnail_file inside the event decrypting to the thumbnail; send_album: each file its own event and the caption a text after them} \
     {*}$::mxg::common -body {
