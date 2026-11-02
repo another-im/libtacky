@@ -73,20 +73,29 @@ Matrix (through a gateway that speaks `urn:tacky:matrix-e2e:0`)
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now
-  takes; the Windows image moves from 1.98.1 to 1.99.1. The wasm build keeps
-  a second rustup toolchain, 1.85.1 with the wasm32-unknown-emscripten std:
-  the newest Rust that links with Debian trixie's emscripten 3.1.69 and
-  binaryen 120, which the app's web image builds its worker with.
-- The crates' `rust-version` stays 1.85 for that worker (cargo refuses a
-  crate whose floor is above its toolchain); tacky-core's lock stays on
-  icu 2.1, as icu 2.4 and idna_adapter 1.2.2 need 1.86 to 1.88.
-- Every lock file (the four crates' and their fuzz packages', eight) is
+  takes; the Windows image moves from 1.98.1 to 1.99.1. The same toolchain,
+  with the wasm32-unknown-emscripten std, builds the wasm floor: Debian
+  trixie's emscripten 3.1.69 (binaryen 120), which linked only a Rust up to
+  1.85.1 there (a second toolchain until now), gives way to emsdk 6.0.13
+  (LLVM, binaryen 133 and emcc pinned by the emsdk tag and its commit
+  35659964), its cache complete with the zlib port and writable, so
+  docker/in-image.sh seeds no copy of it any more; clang-19, which came in
+  with Debian's emscripten, is installed by name for the fuzz targets. The
+  wasm crates link there with -C panic=abort, as in the app's web image
+  since 2026-11-02.
+- The crates' `rust-version` is 1.88 (it was 1.85, for that 1.85.1 worker
+  toolchain), the floor the tests already needed (time and rcgen). With it
+  tacky-core's lock moves from icu 2.1 to icu 2.4 (icu_collections,
+  _locale_core, _normalizer and _properties with their data, _provider) and
+  idna_adapter 1.2.1 to 1.2.2, which need 1.86 to 1.88; the other nine
+  locks do not move.
+- Every lock file (the five crates' and their fuzz packages', ten) is
   `cargo update`d within semver and that floor, on 1.1.20's: aws-lc-rs
   1.19.0 with aws-lc-sys 0.47.0, tokio 1.54.1, hickory-resolver 0.24.4,
   webpki-roots 1.0.11, log 0.4.35, utf8_iter 1.1.0. The dev-only time
-  0.3.55 and rcgen 0.14.10 (with yasna 0.6) are kept past the floor with
-  `cargo update --precise`, so RUSTSEC-2026-0009 is retired and only the
-  tests need 1.88. `make audit`: no advisory.
+  0.3.55 and rcgen 0.14.10 (with yasna 0.6) are taken with
+  `cargo update --precise` and stay there, so RUSTSEC-2026-0009 is
+  retired. `make audit`: no advisory.
 - No crate changes major version. Left at theirs: hickory-resolver 0.24
   (0.26 is async-only and reads Android's and Apple's DNS settings through
   their platform APIs) and the RustCrypto 0.10 generation with crypto-bigint

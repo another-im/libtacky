@@ -16,11 +16,9 @@ build=/src/_build/linux
 mkdir -p "$build"
 export CARGO_HOME=$build/.cargo
 export CCACHE_DIR=$build/.ccache
-export EM_CACHE=$build/.emcache
-if [ ! -e "$EM_CACHE/sysroot_install.stamp" ]; then
-    mkdir -p "$EM_CACHE"
-    cp -a /usr/share/emscripten/cache/. "$EM_CACHE"/
-fi
+# Emscripten's cache is the image's own (emsdk's, complete and writable,
+# docker/linux.Dockerfile); until 1.2.0 a copy of Debian's frozen one was
+# seeded under $build/.emcache here.
 
 # One make per goal, in the order given, the NAME=VALUE variables passed to
 # each; the default is `all` and then `test`. Never one `make all test`: the

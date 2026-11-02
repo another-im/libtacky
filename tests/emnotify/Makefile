@@ -44,7 +44,8 @@ TCL_LIB  := $(TCL_OBJ)/libtcl.stamp
 # Debian's emscripten keeps its sysroot read-only and frozen (FROZEN_CACHE),
 # so -sUSE_ZLIB=1 cannot fetch the port into it: unless the caller has set
 # them, a writable cache seeded from the distribution's and a thawed config
-# go under OUTDIR.
+# go under OUTDIR. (The build image's emsdk cache is writable and has the
+# port, and the image sets EM_CONFIG: nothing here applies there.)
 EM_SEED     ?= /usr/share/emscripten/cache
 EM_DEB_CONF ?= /usr/share/emscripten/.emscripten
 EM_READY    :=

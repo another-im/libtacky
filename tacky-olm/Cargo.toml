@@ -29,7 +29,7 @@ name = "tacky-olm"
 description = "Olm and Megolm (Matrix end-to-end encryption) over vodozemac, with a C ABI"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "GPL-3.0-or-later"
 repository = "https://dev.another.im/another-im/libtacky"
 

@@ -8,9 +8,9 @@
 #                        tacky-omemo, libdatachannel, rtc-ma, rtc-mv, the Tcl
 #                        extensions) and the bundled interpreter
 #   rustc, cargo         Rust 1.99.1 from rustup (pinned below) with
-#                        llvm-tools, and 1.85.1 with the
-#                        wasm32-unknown-emscripten std for the wasm floor;
-#                        the crates claim 1.85 (rust-version)
+#                        llvm-tools and the wasm32-unknown-emscripten std,
+#                        one toolchain for the native tree and the wasm
+#                        floor; the crates claim 1.88 (rust-version)
 #   tcl9.0, tcl9.0-dev   the interpreter the suites and _build/ext/ run on
 #   tdom, tcllib         tests/client/xmlpeer.tcl plays the server with tdom
 #   tk9.0, xvfb, xauth   the Tk half of rtc-mv's viewer and the Tk client's
@@ -21,8 +21,10 @@
 #   libspeexdsp-dev      rtc-ma includes <speex/speex_jitter.h>
 #   no libssl-dev: the crypto library is LibreSSL, built from its pinned
 #   tarball by deps.mk; leaving OpenSSL out proves nothing reaches for it.
-#   emscripten, nodejs   the wasm floor (make release's libtacky-wasm) and
-#                        tclemnotify's suite, which runs a wasm Tcl under node
+#   emsdk, nodejs        the wasm floor (make release's libtacky-wasm) and
+#                        tclemnotify's suite, which runs a wasm Tcl under node:
+#                        emsdk's emscripten 6.0.13 (pinned below), Debian's node
+#   clang-19             fuzz.mk's compiler, with libclang-rt-19-dev
 #
 # Driven by docker/run.sh; the image is libtacky-build:linux, never the
 # workspace's another-im-build tags.
@@ -39,8 +41,8 @@ RUN apt-get update \
         zlib1g-dev libspeexdsp-dev \
         libx11-dev libxext-dev libxss-dev libxft-dev libxcursor-dev \
         libfontconfig-dev libfreetype-dev \
-        emscripten nodejs \
-        llvm-19 \
+        nodejs \
+        clang-19 llvm-19 \
     && rm -rf /var/lib/apt/lists/*
 
 # The interpreter the makefiles read (deps.mk: TCLSH9, TCL9_INCLUDE,
@@ -58,15 +60,18 @@ ENV PATH=/usr/lib/ccache:$PATH
 # llvm-profdata and llvm-cov are this rustc's LLVM; Debian's llvm-19 cannot
 # read a newer rustc's profiles), its bin/ on PATH directly so no rustup
 # proxy needs a CARGO_HOME of its own (docker/in-image.sh points CARGO_HOME
-# under the build tree). The wasm build keeps RUST_WASM_VERSION, the newest
-# Rust known to link with this Debian emscripten (3.1.69, binaryen 120):
-# 1.88's and 1.99.1's emscripten std use wasm exceptions, which this pair
-# cannot link (emcc hands wasm-opt --enable-bulk-memory-opt, which it does
-# not know), and 1.90's refuses -C panic=abort (tried 2026-10-28). It is the version
-# anotherim-js's web image builds the worker's archive with, and the reason
-# the crates claim rust-version 1.85; it is handed to the wasm build by name.
+# under the build tree), and with the wasm32-unknown-emscripten std, so the
+# wasm floor is built by the same toolchain. Until 1.2.0 the wasm build had a
+# second one, 1.85.1, the newest Rust that linked with Debian's emscripten
+# (3.1.69, binaryen 120): a newer Rust's emscripten std uses wasm exceptions,
+# which that pair could not link (emcc handed wasm-opt
+# --enable-bulk-memory-opt, which it did not know), and 1.90's refused -C
+# panic=abort there (tried 2026-10-28). emsdk's emscripten (below) links
+# 1.99.1's with -C panic=abort, as anotherim-js's web image does since
+# 2026-11-02, which is what let the crates' rust-version leave 1.85 for
+# 1.88. ANOTHER_IM_WASM_CARGO / ANOTHER_IM_WASM_RUSTC (the names
+# platforms/wasm.mk and docker/in-image.sh read) name that toolchain by path.
 ARG RUST_VERSION=1.99.1
-ARG RUST_WASM_VERSION=1.85.1
 ENV RUSTUP_HOME=/opt/rust/rustup
 # rustup-init itself pinned by version and checksum, as common.Dockerfile
 # pins it (until 2026-09-29 this ran https://sh.rustup.rs, whatever it served
@@ -80,28 +85,49 @@ RUN curl -fsSL -o /tmp/rustup-init \
     && CARGO_HOME=/opt/rust/cargo RUSTUP_INIT_SKIP_PATH_CHECK=yes \
        /tmp/rustup-init -y --no-modify-path \
         --profile minimal --default-toolchain ${RUST_VERSION} --component llvm-tools \
-    && CARGO_HOME=/opt/rust/cargo /opt/rust/cargo/bin/rustup toolchain install ${RUST_WASM_VERSION} \
-        --profile minimal --target wasm32-unknown-emscripten \
+        --target wasm32-unknown-emscripten \
     && rm -f /tmp/rustup-init \
     && rm -rf /opt/rust/cargo/registry /opt/rust/cargo/git \
     && chmod -R a+rX /opt/rust
 ENV PATH=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin:$PATH
 ENV ANOTHER_IM_RUST_LLVM_BIN=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin
-ENV ANOTHER_IM_WASM_CARGO=/opt/rust/rustup/toolchains/${RUST_WASM_VERSION}-x86_64-unknown-linux-gnu/bin/cargo
-ENV ANOTHER_IM_WASM_RUSTC=/opt/rust/rustup/toolchains/${RUST_WASM_VERSION}-x86_64-unknown-linux-gnu/bin/rustc
+ENV ANOTHER_IM_WASM_CARGO=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin/cargo
+ENV ANOTHER_IM_WASM_RUSTC=/opt/rust/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin/rustc
 
-# Debian's emscripten config freezes its cache (a read-only prebuilt sysroot
-# with no ports); the same config with the freeze off, EM_CACHE pointed at a
-# writable copy docker/in-image.sh seeds under the build tree.
-RUN sed 's/^FROZEN_CACHE *=.*/FROZEN_CACHE = False/' /usr/share/emscripten/.emscripten \
-        > /opt/emscripten.config \
-    && grep -q 'FROZEN_CACHE = False' /opt/emscripten.config
-ENV EM_CONFIG=/opt/emscripten.config
+# Emscripten from emsdk, pinned by its release tag and the commit that tag
+# names, the same pair as anotherim-js's web image: emsdk then installs that
+# release's LLVM, binaryen and emscripten (and the node it runs them on),
+# whose hashes the tag's emscripten-releases-tags.json fixes. Until 1.2.0
+# this was Debian's emscripten 3.1.69 (binaryen 120), which held the wasm
+# build's Rust at 1.85.1 (above).
+#
+# The cache is complete for this tree's builds: emsdk's prebuilt sysroot and
+# the zlib port Tcl links with -sUSE_ZLIB=1 (platforms/wasm.mk,
+# tests/emnotify), built here (its build tree dropped), so no build fetches
+# or compiles a library at run time. It is left world-writable because emcc
+# keeps memo files there (symbol lists, compiled JS libraries) as the
+# invoking user; those last only as long as the container. With the cache
+# usable as it is, docker/in-image.sh no longer seeds a copy under the build
+# tree (that was for Debian's read-only, frozen one), and EM_CONFIG is
+# emsdk's own.
+ARG EMSDK_VERSION=6.0.13
+ARG EMSDK_COMMIT=35659964bc2762fffec0d257997fb61475f765b7
+RUN git clone --depth 1 --branch ${EMSDK_VERSION} https://github.com/emscripten-core/emsdk /opt/emsdk \
+    && test "$(git -C /opt/emsdk rev-parse HEAD)" = "${EMSDK_COMMIT}" \
+    && cd /opt/emsdk && ./emsdk install ${EMSDK_VERSION} && ./emsdk activate ${EMSDK_VERSION} \
+    && rm -rf /opt/emsdk/.git /opt/emsdk/downloads/* \
+    && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/embuilder build zlib \
+    && rm -rf /opt/emsdk/upstream/emscripten/cache/build \
+    && chmod -R a+rX /opt/emsdk && chmod -R a+rwX /opt/emsdk/upstream/emscripten/cache
+ENV EMSDK=/opt/emsdk
+ENV EM_CONFIG=/opt/emsdk/.emscripten
+ENV PATH=/opt/emsdk/upstream/emscripten:$PATH
 
 # clang-19's compiler-rt (libclang_rt.fuzzer, .asan, .ubsan_standalone,
 # .tsan) for fuzz.mk's `make fuzz` and `make test-tsan`, which are not part
-# of the gate: clang-19 itself comes in with emscripten, its runtime
-# libraries do not. A layer of its own, so the ones above stay cached.
+# of the gate: clang-19 is installed above (until 1.2.0 it came in with
+# Debian's emscripten), its runtime libraries are not. A layer of its own,
+# so the ones above stay cached.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libclang-rt-19-dev \
     && rm -rf /var/lib/apt/lists/*
