@@ -392,8 +392,12 @@ $(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h
 # The interpreter's tree, copied rather than symlinked: emcc's file packager
 # follows what it is given, and the checkout stays read-only. Of Tcl's
 # library only what the backend reads goes in, since a page downloads all of
-# it (3.2 MB of 10.3 before 1.2.0): of the encodings ascii and iso8859-1
-# (utf-8 and the rest the backend names are built in), no tzdata (the
+# it (3.1 MB of 10.3 before 1.2.0): of the encodings the single-byte tables
+# (an `S` on the file's second line: cp125x, koi8-*, iso8859-*, mac*, ...,
+# which linkmeta's decode_page takes from a page's <meta charset>, so a
+# legacy Cyrillic or Central European preview still reads) but none of the
+# double-byte, multi-byte and escape ones (the CJK sets, 1.4 MB: a page in
+# one decodes as UTF-8, as for any charset Tcl lacks), no tzdata (the
 # backend formats in :localtime, which is C, and :UTC, which clock.tcl
 # defines itself), no msgs (clock's locales; the backend formats in the C
 # locale, and msgcat, which clock.tcl requires, stays), and none of the
@@ -403,7 +407,10 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	mkdir -p $(@D)/tcl/tcllib $(@D)/tcl/bin
 	cp -r $(TCL_SRC)/library $(@D)/tcl/library
 	rm -rf $(addprefix $(@D)/tcl/library/,tzdata msgs tcltest http cookiejar)
-	find $(@D)/tcl/library/encoding -name '*.enc' ! -name ascii.enc ! -name iso8859-1.enc -delete
+	for f in $(@D)/tcl/library/encoding/*.enc; do \
+	    [ "$$(sed -n 2p $$f | cut -c1)" = S ] || rm -f $$f; done
+	for e in ascii iso8859-1 cp1251 cp1252 koi8-r koi8-u iso8859-2 iso8859-5; do \
+	    test -f $(@D)/tcl/library/encoding/$$e.enc || { echo "wasm fs: $$e.enc not staged" >&2; exit 1; }; done
 	for m in $(TCLLIB_MODULES); do cp -r $(TCLLIB_DIR)/modules/$$m $(@D)/tcl/tcllib/$$m; done
 	cp -r $(TACKY_DIR)/tacky $(@D)/tcl/tacky
 	# The browser runs on `remote`: nothing of the datachannel backend's Tcl
