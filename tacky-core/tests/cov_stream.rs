@@ -91,6 +91,7 @@ fn connect_refuses_a_config_that_cannot_work() {
         proxy_port: 0,
         proxy_username: tacky_core::view::tacky_str_t::EMPTY,
         proxy_password: tacky_core::view::tacky_str_t::EMPTY,
+        happy_eyeballs: 0,
     };
     // SAFETY: a live handle and a readable config.
     assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
@@ -168,10 +169,70 @@ fn the_srv_walk_steps_over_a_dead_target_to_the_next() {
     assert!(s.binding(3).is_ok());
 }
 
+/// XEP-0495: with happy_eyeballs the targets of one SRV priority are raced,
+/// so a dead target (a port whose SYNs are dropped) weighted first does
+/// not cost the step before the live one of the same priority is secured;
+/// a lower priority waits for the group.
+#[test]
+fn happy_eyeballs_races_an_srv_priority_group() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    cfg.happy_eyeballs = true;
+    // A target whose connect hangs; without one (another kernel) the
+    // TEST-NET-1 address, which a network may refuse at once instead.
+    let stall = stalled_port();
+    let mut dead = match &stall {
+        Some((_, _, port)) => record("127.0.0.1", *port, true),
+        None => record("192.0.2.1", 9, true),
+    };
+    dead.weight = 65535;
+    let mut live = record("127.0.0.1", r.port, true);
+    live.weight = 1;
+    let mut later = record("127.0.0.1", closed_port(), true);
+    later.priority = 9;
+    cfg.srv_lookup = Some(srv(vec![dead, live, later]));
+    let t0 = Instant::now();
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(link) = open else { panic!("{open:?} {logs:?}") };
+    assert!(t0.elapsed() < Duration::from_secs(4), "{:?}", t0.elapsed());
+    assert_eq!((link.endpoint_source, link.direct_tls), ("srv", true));
+    assert_eq!(s.link().map(|l| l.port), Some(r.port));
+    assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("(happy eyeballs)"))), "{logs:?}");
+}
+
+/// XEP-0495: a group whose every target refuses gives way to the next
+/// priority, which is dialled as before.
+#[test]
+fn happy_eyeballs_moves_to_the_next_priority_when_the_group_fails() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    cfg.happy_eyeballs = true;
+    let mut live = record("127.0.0.1", r.port, true);
+    live.priority = 5;
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), true), record("127.0.0.1", closed_port(), false), live]));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(_) = open else { panic!("{open:?} {logs:?}") };
+    assert_eq!(s.link().map(|l| l.port), Some(r.port));
+    assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("happy eyeballs over 2 target(s)"))), "{logs:?}");
+}
+
 /// An HTTPS server on loopback with a certificate of its own for
 /// `localhost`, answering one request for host-meta with an XRD naming
 /// `url`; its port and its certificate, DER.
 fn host_meta_server(url: &str) -> (u16, Vec<u8>) {
+    host_meta_server_with(url, false)
+}
+
+/// [`host_meta_server`], or with `json` a domain that has the JSON
+/// document alone (XEP-0156 §3): the XML request answered 404, the next
+/// connection's request for host-meta.json with a JRD naming `url`.
+fn host_meta_server_with(url: &str, json: bool) -> (u16, Vec<u8>) {
     let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
     params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])));
     let key = rcgen::KeyPair::generate().unwrap();
@@ -190,22 +251,30 @@ fn host_meta_server(url: &str) -> (u16, Vec<u8>) {
         "<?xml version='1.0'?><XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\
          <Link rel='urn:xmpp:alt-connections:websocket' href='{url}'/></XRD>"
     );
+    let jrd = format!(r#"{{"links":[{{"rel":"urn:xmpp:alt-connections:websocket","href":"{url}"}}]}}"#);
     std::thread::spawn(move || {
-        let (tcp, _) = l.accept().unwrap();
-        let mut tls = rustls::StreamOwned::new(rustls::ServerConnection::new(server_cfg).unwrap(), tcp);
-        let mut req = Vec::new();
-        let mut buf = [0u8; 4096];
-        while !req.windows(4).any(|w| w == b"\r\n\r\n") {
-            // A client that refused the certificate hangs up here.
-            match tls.read(&mut buf) {
-                Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
-                _ => return,
+        for _ in 0..(if json { 2 } else { 1 }) {
+            let (tcp, _) = l.accept().unwrap();
+            let mut tls = rustls::StreamOwned::new(rustls::ServerConnection::new(server_cfg.clone()).unwrap(), tcp);
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                // A client that refused the certificate hangs up here.
+                match tls.read(&mut buf) {
+                    Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                    _ => return,
+                }
             }
+            let asked_json = req.starts_with(b"GET /.well-known/host-meta.json ");
+            let reply = match (json, asked_json) {
+                (false, _) => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{xrd}", xrd.len()),
+                (true, true) => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{jrd}", jrd.len()),
+                (true, false) => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned(),
+            };
+            tls.write_all(reply.as_bytes()).unwrap();
+            tls.conn.send_close_notify();
+            tls.flush().unwrap();
         }
-        let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{xrd}", xrd.len());
-        tls.write_all(reply.as_bytes()).unwrap();
-        tls.conn.send_close_notify();
-        tls.flush().unwrap();
     });
     (hm_port, cert.der().to_vec())
 }
@@ -233,6 +302,27 @@ fn host_meta_names_the_websocket_when_every_target_refuses() {
     let (h, _) = rust_until(&mut s, |e| matches!(e, Event::Header(_)));
     let Event::Header(h) = h else { unreachable!() };
     assert_eq!((h.tag.as_str(), h.attr("id")), ("open", Some("r1")));
+}
+
+/// XEP-0156's JSON host-meta (since 1.2.0): a domain without the XML
+/// document names its WebSocket in host-meta.json, asked next within the
+/// same deadline, and the stream goes there.
+#[test]
+fn the_json_host_meta_names_the_websocket_when_the_xml_one_is_not_there() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Wss));
+    let (hm_port, hm_cert) = host_meta_server_with(&format!("wss://localhost:{}/xmpp-websocket", r.port), true);
+    let pem = format!("{}{}", r.cert_pem, relay::pem_of(&hm_cert));
+    let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+    cfg.trust = TlsTrust::from_pem(&pem).unwrap();
+    cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
+    cfg.discover_websocket = true;
+    cfg.host_meta_at = Some(("127.0.0.1".into(), hm_port));
+    let mut s = Stream::new(None);
+    s.connect(cfg).unwrap();
+    let (open, logs) = rust_until(&mut s, |e| matches!(e, Event::Open(_) | Event::Closed(..)));
+    let Event::Open(link) = open else { panic!("{open:?} after {logs:?}") };
+    assert_eq!((link.transport, link.endpoint_source), ("websocket", "host-meta"));
+    assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("/.well-known/host-meta: "))), "{logs:?}");
 }
 
 /// A time-limited exception for the domain accepts any certificate the

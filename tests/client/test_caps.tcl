@@ -1140,3 +1140,130 @@ test caps-occupant-fallbacks-are-bounded {the vers occupants named and no one wa
     for {set i 1} {$i <= 300} {incr i} { caps_occupant_presence $i nick$i }
     list [llength [caps_flood_asked]] [c.caps FallbackOnlyVers]
 } -result {0 256}
+
+# -- XEP-0390 Entity Capabilities 2.0, beside XEP-0115 (since 1.2.0) ---------
+
+test caps2-own-presence-carries-both {our presence carries XEP-0115's <c/> and a caps 2.0 <c/> whose sha-256 and sha3-256 hash our own disco#info answer, which names urn:xmpp:caps} {*}$caps_common -body {
+    set q [c.caps BuildQueryNode]
+    set set [::tacky::caps2::parse [c presence ownStanza]]
+    list [expr {"urn:xmpp:caps" in [xsearch $q feature -gather @var]}] \
+        [dict keys $set] \
+        [::tacky::caps2::verify $q sha-256 [dict get $set sha-256]] \
+        [::tacky::caps2::verify $q sha3-256 [dict get $set sha3-256]] \
+        [xsearch [c presence ownStanza] c -ns http://jabber.org/protocol/caps -get @hash] \
+        [expr {[dict get [c.caps own] hashes] eq $set}]
+} -result {1 {sha-256 sha3-256} 1 1 sha-1 1}
+
+# The node string differs per run (the hash names our features), so the
+# test above globs; this one pins the node by building it again.
+test caps2-hash-node-is-the-hash-of-the-answer {the node answered is urn:xmpp:caps#sha-256.<the sha-256 of that very answer>} {*}$caps_common -body {
+    set set [::tacky::caps2::parse [j presence { j #as-is [c.caps c2Node] }]]
+    set n [::tacky::caps2::node sha-256 [dict get $set sha-256]]
+    c.conn feed [j iq -type get -from peer@example.com/phone -id h2 {
+        j query -ns http://jabber.org/protocol/disco#info -node $n
+    }]
+    expr {[xsearch [lindex [c.conn get_written] end] query -get @node] eq $n}
+} -result 1
+
+test caps2-feature-change-rehashes {a feature added changes both hashes and the old hash node is no longer answered} {*}$caps_common -body {
+    set old [::tacky::caps2::parse [j presence { j #as-is [c.caps c2Node] }]]
+    c.caps addFeature urn:example:new
+    set new [::tacky::caps2::parse [j presence { j #as-is [c.caps c2Node] }]]
+    c.conn feed [j iq -type get -from peer@example.com/phone -id h3 {
+        j query -ns http://jabber.org/protocol/disco#info -node [::tacky::caps2::node sha-256 [dict get $old sha-256]]
+    }]
+    list [expr {$old ne $new}] [xsearch [lindex [c.conn get_written] end] -get @type]
+} -result {1 error}
+
+# XEP-0390 §4.5.1's simple example.
+set ::caps2Simple {<query xmlns="http://jabber.org/protocol/disco#info">
+  <identity category="client" name="BombusMod" type="mobile"/>
+  <feature var="http://jabber.org/protocol/si"/>
+  <feature var="http://jabber.org/protocol/bytestreams"/>
+  <feature var="http://jabber.org/protocol/chatstates"/>
+  <feature var="http://jabber.org/protocol/disco#info"/>
+  <feature var="http://jabber.org/protocol/disco#items"/>
+  <feature var="urn:xmpp:ping"/>
+  <feature var="jabber:iq:time"/>
+  <feature var="jabber:iq:privacy"/>
+  <feature var="jabber:iq:version"/>
+  <feature var="http://jabber.org/protocol/rosterx"/>
+  <feature var="urn:xmpp:time"/>
+  <feature var="jabber:x:oob"/>
+  <feature var="http://jabber.org/protocol/ibb"/>
+  <feature var="http://jabber.org/protocol/si/profile/file-transfer"/>
+  <feature var="urn:xmpp:receipts"/>
+  <feature var="jabber:iq:roster"/>
+  <feature var="jabber:iq:last"/>
+</query>}
+
+# Present a caps 2.0 hash set (and optionally a XEP-0115 ver) from
+# peer@example.com/x; returns the disco#info asked, "" for none.
+proc caps2_present {hashset {legacy ""}} {
+    c.conn clear
+    c.conn feed [j presence -from peer@example.com/x {
+        if {$legacy ne ""} {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.com -ver $legacy
+        }
+        j #as-is [::tacky::caps2::element $hashset]
+    }]
+    lindex [lmap s [c.conn get_written] {
+        if {![llength [xsearch $s query -ns http://jabber.org/protocol/disco#info]]} continue
+        set s
+    }] end
+}
+
+proc caps2_answer {req queryNode} {
+    c.conn feed [j iq -type result -from [xsearch $req -get @to] -id [xsearch $req -get @id] {
+        j #as-is $queryNode
+    }]
+}
+
+test caps2-peer-hash-asked-verified-cached {a peer's caps 2.0 hash is asked at its hash node (before its XEP-0115 ver), verified and cached; its presence names it} {*}$caps_common -body {
+    set q [::tacky::core::xml::parse $::caps2Simple]
+    set set [::tacky::caps2::hashset $q]
+    set req [caps2_present $set [c.caps HashDiscoQuery $q]]
+    set asked [xsearch $req query -get @node]
+    caps2_answer $req $q
+    set key sha-256.[dict get $set sha-256]
+    list [expr {$asked eq [::tacky::caps2::node sha-256 [dict get $set sha-256]]}] \
+        [dict get [c.caps discoFor $key] name] \
+        [dict get [dict get [c presence resources -jid peer@example.com] x] client_form] \
+        [dict get [dict get [dict get [c presence resources -jid peer@example.com] x] client] ver]
+} -result [list 1 BombusMod mobile sha-256.kzBZbkqJ3ADrj7v08reD1qcWUwNGHaidNUgD7nHpiw8=]
+
+
+test caps2-forged-answer-not-cached {an answer that does not hash to the caps 2.0 hash asked is not cached} {*}$caps_common -body {
+    set q [::tacky::core::xml::parse $::caps2Simple]
+    set set [::tacky::caps2::hashset $q]
+    set req [caps2_present $set]
+    caps2_answer $req [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Forged
+        j feature -var urn:xmpp:jingle:1
+    }]
+    c.caps discoFor sha-256.[dict get $set sha-256]
+} -result {}
+
+test caps2-only-sha3-is-taken {a peer offering sha3-256 alone is asked at its sha3-256 node} {*}$caps_common -body {
+    set q [::tacky::core::xml::parse $::caps2Simple]
+    set set [dict remove [::tacky::caps2::hashset $q] sha-256]
+    set req [caps2_present $set]
+    caps2_answer $req $q
+    list [xsearch $req query -get @node] [dict get [c.caps discoFor sha3-256.[dict get $set sha3-256]] name]
+} -result {urn:xmpp:caps#sha3-256.79mdYAfU9rEdTOcWDO7UEAt6E56SUzk/g6TnqUeuD9Q= BombusMod}
+
+test caps2-sha1-and-junk-fall-back-to-xep-0115 {a caps 2.0 set with only sha-1 or a value that is no base64 is ignored, XEP-0115's ver is asked instead} {*}$caps_common -body {
+    set q [::tacky::core::xml::parse $::caps2Simple]
+    set ver [c.caps HashDiscoQuery $q]
+    set r1 [caps2_present {sha-1 abcdefghijklmnopqrstuvwxyz0=} $ver]
+    set r2 [caps2_present {sha-256 {a#b c}}]
+    list [expr {[xsearch $r1 query -get @node] eq "http://example.com#$ver"}] $r2
+} -result {1 {}}
+
+test caps2-cached-hash-asks-nothing {a second presence naming a cached caps 2.0 hash asks nothing} {*}$caps_common -body {
+    set q [::tacky::core::xml::parse $::caps2Simple]
+    set set [::tacky::caps2::hashset $q]
+    caps2_answer [caps2_present $set] $q
+    caps2_present $set
+} -result {}
+

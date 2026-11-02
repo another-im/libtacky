@@ -598,12 +598,12 @@ tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 r
 tacky_test link-parse-uri-register-with-account {an XEP-0445 link naming its account: register, the JID normalised, its user name and domain, the token decoded} \
     -body {
         wait_call tacky account parse_uri -uri "xmpp:Juliet@Example.COM?register;preauth=YWJj%2B%2F%3D"
-    } -result {action register jid juliet@example.com domain example.com username juliet preauth YWJj+/= ibr 0 name {}}
+    } -result {action register jid juliet@example.com domain example.com username juliet preauth YWJj+/= ibr 0 name {} params {}}
 
 tacky_test link-parse-uri-register-server-only {an XEP-0445 link naming only its server: no JID or user name} \
     -body {
         wait_call tacky account parse_uri -uri "xmpp:Example.COM?register;preauth=tok#frag"
-    } -result {action register jid {} domain example.com username {} preauth tok ibr 0 name {}}
+    } -result {action register jid {} domain example.com username {} preauth tok ibr 0 name {} params {}}
 
 tacky_test link-parse-uri-register-without-token {a registration link without a token is a plain one (XEP-0147): preauth empty} \
     -body {
@@ -633,19 +633,33 @@ tacky_test link-parse-uri-roster-ibr {a XEP-0379 invitation with ibr=y says its 
         list [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?roster;preauth=T;ibr=y;name=Romeo%20M"] \
              [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?roster;preauth=T"] ibr] \
              [wait_call_error tacky account parse_uri -uri "xmpp:romeo@example.com?roster;ibr=y"]
-    } -result {{action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {Romeo M}} 0 {the link offers registration without an invitation token}}
+    } -result {{action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {Romeo M} params {}} 0 {the link offers registration without an invitation token}}
 
 tacky_test link-parse-uri-login-hides-the-token {a device link is login, and its FAST token is not repeated} \
     -body {
         wait_call tacky account parse_uri \
             -uri "xmpp:user@example.com?login;token=secret;ua=$::UA;mech=HT-SHA-256-NONE"
-    } -result {action login jid user@example.com domain example.com username user preauth {} ibr 0 name {}}
+    } -result {action login jid user@example.com domain example.com username user preauth {} ibr 0 name {} params {}}
 
-tacky_test link-parse-uri-other-query-types {a link of another query type, or no xmpp: URI, is refused} \
+tacky_test link-parse-uri-other-query-types {since 1.2.0 the other query types of XEP-0147's registry are read: join names the room (bare) and its password, message its chat and body, subject and type (unknown keys dropped), invite the invitee bare, subscribe and vcard nothing more, trust-message its encryption} \
     -body {
-        list [wait_call_error tacky account parse_uri -uri "xmpp:room@muc.example.com?join"] \
+        list [wait_call tacky account parse_uri -uri "xmpp:Room@MUC.example.com/nick?join;password=s%20e;x=1"] \
+             [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?message;subject=Hi;body=Wherefore%0Aart%20thou;type=chat;foo=bar"] params] \
+             [dict get [wait_call tacky account parse_uri -uri "xmpp:room@muc.example.com?invite;jid=Romeo@Example.com/x;password=p"] params] \
+             [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?subscribe"] \
+             [dict get [wait_call tacky account parse_uri -uri "xmpp:example.com?command;node=ping;action=execute"] params] \
+             [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?trust-message;encryption=urn:xmpp:omemo:2;trust=00"] params]
+    } -result {{action join jid room@muc.example.com domain muc.example.com username room preauth {} ibr 0 name {} params {password {s e}}} {body {Wherefore
+art thou} subject Hi type chat} {jid romeo@example.com password p} {action subscribe jid romeo@example.com domain example.com username romeo preauth {} ibr 0 name {} params {}} {action execute node ping} {encryption urn:xmpp:omemo:2}}
+
+tacky_test link-parse-uri-refusals {a query type not in XEP-0147's registry, an address that is none, a control character outside a body, an invitee that is no address, and no xmpp: URI are refused} \
+    -body {
+        list [wait_call_error tacky account parse_uri -uri "xmpp:room@muc.example.com?frobnicate"] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:?join"] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:romeo@example.com?message;subject=a%0Ab"] \
+             [wait_call_error tacky account parse_uri -uri "xmpp:room@muc.example.com?invite;jid=@@"] \
              [wait_call_error tacky account parse_uri -uri "https://example.com/i/abc"]
-    } -result {{not a link libtacky acts on (query type is "join": login, register or roster)} {not an xmpp: URI}}
+    } -result {{not a link libtacky reads (query type is "frobnicate": login, register, roster or one of XEP-0147's registry)} {the link names no address} {the link's subject is malformed} {the link's invitee is no address} {not an xmpp: URI}}
 
 tacky_test link-add-from-uri-register-link-makes-no-account {add_from_uri of an XEP-0445 link answers what it names, makes no account, and holds the token for the domain} \
     -modes direct \
@@ -658,5 +672,12 @@ test link-parse-uri-json {account/parse_uri crosses the wire as an object, ibr a
     package require tacky::core::wire
 } -body {
     ::tacky::core::wire::jsonify convert account/parse_uri \
-        {action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {}}
-} -result {{"action":"roster","jid":"romeo@example.com","domain":"example.com","username":"romeo","preauth":"T","ibr":true,"name":""}}
+        {action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {} params {}}
+} -result {{"action":"roster","jid":"romeo@example.com","domain":"example.com","username":"romeo","preauth":"T","ibr":true,"name":"","params":{}}}
+
+test link-parse-uri-json-params {since 1.2.0 a link's params cross as an object of strings} -setup {
+    package require tacky::core::wire
+} -body {
+    ::tacky::core::wire::jsonify convert account/parse_uri \
+        {action join jid r@muc.example.com domain muc.example.com username r preauth {} ibr 0 name {} params {password 12}}
+} -result {{"action":"join","jid":"r@muc.example.com","domain":"muc.example.com","username":"r","preauth":"","ibr":false,"name":"","params":{"password":"12"}}}

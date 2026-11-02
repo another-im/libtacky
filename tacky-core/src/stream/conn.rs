@@ -92,6 +92,12 @@ pub struct Config {
     pub discover_websocket: bool,
     /// Each connect step's bound.
     pub step_timeout: Duration,
+    /// For [`Endpoint::Srv`]: XEP-0495 Happy Eyeballs, the targets of one
+    /// SRV priority raced together ([`super::transport::race_group`])
+    /// rather than dialled one after another; the next priority only
+    /// once the whole group failed. Off: one target at a time, each one's
+    /// own addresses still raced (RFC 8305).
+    pub happy_eyeballs: bool,
     /// A SOCKS5 proxy every candidate is dialled through, named to it and
     /// never resolved here. Through one, [`Endpoint::Srv`] looks nothing
     /// up -- neither SRV nor XEP-0156's host-meta, both of which would ask
@@ -117,6 +123,7 @@ impl Config {
             trust: TlsTrust::native(),
             discover_websocket: false,
             step_timeout: STEP_TIMEOUT,
+            happy_eyeballs: false,
             proxy: None,
             srv_lookup: None,
             host_meta_at: None,
@@ -914,6 +921,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
     let cfg = &ctx.cfg;
     let domain = cfg.domain.as_str();
     let srv = cfg.endpoint == Endpoint::Srv;
+    let mut priorities: Vec<u16> = Vec::new();
     let candidates = match &cfg.endpoint {
         Endpoint::Srv if cfg.proxy.is_some() => {
             // A lookup here would leave the proxy: the domain itself, by
@@ -922,10 +930,12 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
             vec![Candidate::StartTls { host: domain.to_owned(), port: 5222 }]
         }
         Endpoint::Srv => {
-            let found = match &cfg.srv_lookup {
-                Some(lookup) => super::srv::resolve_with(domain, lookup),
-                None => super::srv::resolve(domain),
+            let ranked = match &cfg.srv_lookup {
+                Some(lookup) => super::srv::resolve_with_ranked(domain, lookup),
+                None => super::srv::resolve_ranked(domain),
             };
+            let (p, found): (Vec<u16>, Vec<Candidate>) = ranked.into_iter().unzip();
+            priorities = p;
             let list: Vec<String> = found.iter().map(ToString::to_string).collect();
             ctx.log(LogLevel::Info, format!("SRV lookup for {domain}: {} candidate(s): {}", found.len(), list.join(", ")));
             if found.is_empty() {
@@ -949,9 +959,51 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
     let srv = srv && cfg.proxy.is_none();
     let source = if srv { "srv" } else { "manual" };
     let mut walk = Walk::default();
-    for c in &candidates {
+    // XEP-0495: a priority group of more than one target is raced first;
+    // its winner secured, or the group's targets walked one by one as
+    // without it when the race or the winner's TLS failed (the winner
+    // passed over then).
+    let mut group_end = 0usize;
+    let mut skip_until = 0usize;
+    let mut skip_one: Option<usize> = None;
+    for (n, c) in candidates.iter().enumerate() {
         if ctx.cut() {
             return Err(Fail::new(ClosedCode::Eof, "closed by the host"));
+        }
+        if n < skip_until || skip_one == Some(n) {
+            continue;
+        }
+        if srv && cfg.happy_eyeballs && n >= group_end {
+            group_end = (n..candidates.len()).find(|&k| priorities[k] != priorities[n]).unwrap_or(candidates.len());
+            if group_end - n > 1 {
+                match race(ctx, &candidates[n..group_end]) {
+                    Ok((t, clear, i)) => {
+                        ctx.log(LogLevel::Info, format!("connected to {} (happy eyeballs)", candidates[n + i]));
+                        return Ok(Dialled { t, source, clear });
+                    }
+                    Err((f, winner)) => {
+                        ctx.log(LogLevel::Warn, format!("happy eyeballs over {} target(s): {}", group_end - n, f.reason));
+                        if f.code == ClosedCode::Cert {
+                            return Err(f);
+                        }
+                        walk.failed(f);
+                        match winner {
+                            // The winner connected and failed above TCP:
+                            // the others are walked as without the race.
+                            Some(i) => skip_one = Some(n + i),
+                            // Nothing connected within the step: every
+                            // address of the group has had its chance.
+                            None => {
+                                skip_until = group_end;
+                                continue;
+                            }
+                        }
+                        if skip_one == Some(n) {
+                            continue;
+                        }
+                    }
+                }
+            }
         }
         match attempt(ctx, c) {
             Ok((t, clear)) => {
@@ -1072,6 +1124,35 @@ fn attempt(ctx: &Ctx, c: &Candidate) -> Result<(Transport, Option<Vec<u8>>), Fai
         Ok(clear) => Ok((t, clear)),
         Err(f) if f.code == ClosedCode::Cert => Err(f),
         Err(f) => Err(refused().unwrap_or(f)),
+    }
+}
+
+/// XEP-0495 over one SRV priority group: the targets' TCP connects raced
+/// ([`super::transport::race_group`]), the winner secured as [`attempt`]
+/// secures one. A failure says which target won, if one connected.
+fn race(ctx: &Ctx, group: &[Candidate]) -> Result<(Transport, Option<Vec<u8>>, usize), (Fail, Option<usize>)> {
+    let cfg = &ctx.cfg;
+    let trace = |line: String| ctx.log(LogLevel::Debug, line);
+    let stop = || ctx.cut();
+    let (tcp, i) = super::transport::race_group(group, cfg.step_timeout, &stop, &trace)
+        .map_err(|e| (Fail::new(code_of(&e), e.to_string()), None))?;
+    let refused = || {
+        cfg.trust.rejected.take().map(|r| Fail {
+            code: ClosedCode::Cert,
+            reason: format!("the certificate for {} was refused: {} ({})", r.host, r.reason, r.detail),
+            cert: Some(r),
+        })
+    };
+    let mut t = Transport::over(&group[i], tcp, &cfg.domain, &cfg.trust, &|tcp| ctx.publish(tcp))
+        .map_err(|e| (refused().unwrap_or_else(|| Fail::new(code_of(&e), e.to_string())), Some(i)))?;
+    let secured = secure(ctx, &mut t);
+    if secured.is_err() {
+        t.shutdown();
+    }
+    match secured {
+        Ok(clear) => Ok((t, clear, i)),
+        Err(f) if f.code == ClosedCode::Cert => Err((f, Some(i))),
+        Err(f) => Err((refused().unwrap_or(f), Some(i))),
     }
 }
 

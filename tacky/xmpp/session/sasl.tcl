@@ -629,6 +629,10 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
         Put $S upgrades $asked
     }
 
+    # XEP-0509: a pipelined attempt names the config version it assumed.
+    set cv [iap::Carried $S]
+    if {$cv ne ""} { lappend kids $cv }
+
     Note $S $name [dict get $pick cbtype] 1
     Dset $S auth fast [expr {[llength $fastMechs] || $token ne ""}]
     session::Send $S [E authenticate $NS_SASL2 [dict create mechanism $name] $kids]
@@ -666,7 +670,14 @@ proc ::tacky::xmpp::session::sasl::Handle {S node} {
     set tag [dict get $node tag]
     set ns [dict get $node ns]
     if {$tag eq "features" && $ns eq $NS_STREAM} {
-        if {![Take $S done 0]} { return 0 }
+        if {![Take $S done 0]} {
+            # XEP-0509: the features behind a pipelined <authenticate/>.
+            if {[iap::Pipelining $S] || [Dget $S iap retry 0]} {
+                iap::Features $S $node
+                return 1
+            }
+            return 0
+        }
         PostAuth $S $node
         return 1
     }
@@ -978,6 +989,14 @@ proc ::tacky::xmpp::session::sasl::OAuthFailure {S cond} {
 # A SASL2 <failure/>: a refused OAuth token or FAST token is followed by the
 # next credential on the same stream, the server still holding its offer.
 proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
+    # XEP-0509 §4.3: the server's config changed since the version kept;
+    # refused without prejudice, and asked again from its features.
+    if {[iap::Pipelining $S] && [iap::Mismatch $node]} {
+        Put $S mech ""
+        iap::Refused $S
+        return
+    }
+    iap::Done $S
     set cond [Condition $node]
     set kind [Take $S kind]
     if {[Take $S mech] eq ""} {
@@ -1110,6 +1129,7 @@ proc ::tacky::xmpp::session::sasl::Success2 {S node} {
     Put $S mech ""
     Put $S done 1
     Set $S authenticated 1
+    iap::Done $S
     Log $S "authenticated with [Dget $S auth sasl_mechanism] (SASL2)"
     set token [Child $node token $NS_FAST]
     if {[Child $node resumed $NS_SM] ne "" || [Child $node bound urn:xmpp:bind:0] ne ""} {

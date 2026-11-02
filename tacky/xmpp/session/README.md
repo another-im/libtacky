@@ -75,9 +75,11 @@ whose `-domain` is its own, is pinged only when it is set, the ping carries
 `from` = `-domain`, and only an answer from DOMAIN counts. `-sm 0` (default
 1) asks for no XEP-0198 even when the server offers it: no `<enable/>` and
 no `<resume/>`, on either path. `-iap` (XEP-0509 Initial Authentication
-Pipelining) and `-happy-eyeballs` (XEP-0495) are booleans, 0 by default:
-skeleton knobs since 1.1.6 that nothing reads yet (iap.tcl, eyeballs.tcl),
-so a session dials the same with them on or off.
+Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
+booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
+priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
+with the stream open where an earlier stream advertised a config version
+(both since 1.2.0).
 
 ## Files and owners
 

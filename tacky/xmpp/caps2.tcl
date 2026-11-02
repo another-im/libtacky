@@ -1,10 +1,14 @@
 # caps2.tcl - XEP-0390 Entity Capabilities 2.0 (version 0.3.2, 2018-03-05,
-# Deferred), as plain procs over node dicts. A skeleton since 1.1.6: the
-# namespaces, the Hash Function Input of §4.1, a Capability Hash Set over
-# it, the <c/> element and the Capability Hash Node both ways. Nothing
-# calls it: libtacky advertises no urn:xmpp:caps, sends no <c
-# xmlns='urn:xmpp:caps'/> in presence, never reads one and asks nobody for
-# a caps2 node; XEP-0115 (modules/caps.tcl) is what is spoken.
+# Deferred), as plain procs over node dicts: the namespaces, the Hash
+# Function Input of §4.1, a Capability Hash Set over it, the <c/> element
+# and the Capability Hash Node both ways. Since 1.2.0 the caps module
+# (modules/caps.tcl, its -caps2 option, on by default) speaks it beside
+# XEP-0115: urn:xmpp:caps advertised, our hash set in every presence and
+# its hash nodes answered, a peer's set read before its XEP-0115 ver,
+# asked at its hash node, verified here and cached in the caps table under
+# ALGO.BASE64. Not spoken: the server-side optimisations of §6.1
+# (urn:xmpp:caps:optimize, :gratuitous) and a server's caps 2.0 stream
+# feature.
 #
 #   ::tacky::caps2::input QUERY ?LANG?   -> the octet string §4.1 builds from a
 #                                           disco#info <query/> node; an error
@@ -30,12 +34,6 @@
 #   ::tacky::caps2::verify QUERY ALGO BASE64 ?LANG?
 #                                        -> 1 when QUERY hashes to BASE64 under
 #                                           ALGO (§4.4 steps 3-4), else 0
-#
-# The state and store hooks (empty; documented for the implementation):
-#
-#   ::tacky::caps2::Learn ACC FROM HASHSET   a peer's presence carried a set
-#   ::tacky::caps2::Cached ALGO BASE64       -> the cached query, "" when none
-#   ::tacky::caps2::Store ALGO BASE64 QUERY  keep a verified query
 #
 # The hash functions are tacky::crypto::digest's (XEP-0300 names: sha-256,
 # sha-512, sha3-256, sha3-512, blake2b-256, blake2b-512 as it has them),
@@ -193,16 +191,3 @@ proc ::tacky::caps2::verify {query algo value {lang ""}} {
     if {[catch {hashset $query [list $algo] $lang} set]} { return 0 }
     return [expr {[dict get $set $algo] eq $value}]
 }
-
-# -- hooks, empty until XEP-0390 is spoken --------------------------------------
-
-# A peer's presence carried HASHSET: look it up (Cached), else ask FROM for
-# one of its nodes and Store the answer once verify says it hashes.
-proc ::tacky::caps2::Learn {acc from hashset} { return }
-
-# The disco#info query cached under ALGO and BASE64, "" when none.
-proc ::tacky::caps2::Cached {algo value} { return "" }
-
-# Keep QUERY, verified, under ALGO and BASE64 (the caps module's table, as
-# XEP-0115's ver is kept).
-proc ::tacky::caps2::Store {algo value query} { return }

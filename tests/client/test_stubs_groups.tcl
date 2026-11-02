@@ -1,9 +1,9 @@
 # The group, account and call level features reserved in the wire API at
 # 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0488 MUC token
 # invites, XEP-0401 account invitations and XEP-0450 automatic trust
-# management, of which XEP-0450 is still reserved (XEP-0012 last activity,
-# once here, is asked since 1.1.5: test_content.tcl; since 1.2.0 XEP-0488
-# and XEP-0401 are live: test_muc_token.tcl, test_register_invite.tcl;
+# management, all live since 1.2.0 (XEP-0012 last activity, once here, is
+# asked since 1.1.5: test_content.tcl; XEP-0488: test_muc_token.tcl;
+# XEP-0401: test_register_invite.tcl; XEP-0450: test_omemo_atm.tcl;
 # XEP-0501 stories: test_stories.tcl; XEP-0503 spaces: test_spaces.tcl;
 # XEP-0507 screen sharing: test_calls_category.tcl). Each
 # method is on the wire and answers one error through the ordinary error
@@ -17,8 +17,6 @@ set acc user@example.com
 
 # module method {wire arguments besides acc} reference
 set stubs {
-    omemo    set_auto_trust      {enabled 1}                                 XEP-0450
-    omemo    auto_trust          {}                                          XEP-0450
 }
 
 proc reserved_error {module method ref} {

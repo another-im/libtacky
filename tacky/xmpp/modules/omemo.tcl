@@ -93,6 +93,12 @@
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
 #                            (NewRowTrust; trust says why a trust is refused)
+# The module omemo_atm (XEP-0450, since 1.2.0; the ATM section below):
+#   enabled                  1 with automatic trust management on
+#   postponed                {{jid dev xml} ..}: trust messages from devices
+#                            not authenticated yet
+#   bykey                    {jid pin} -> trusted|untrusted: what a trust
+#                            message said of a key no device holds yet
 # A backup carries the device/ and pending/ rows alone (backup.tcl): a
 # restored install is a new device that keeps what the user decided about
 # others. Blind trust, the
@@ -201,6 +207,16 @@ namespace eval ::xmpp::client::omemo {
     # "jid device" -> the fingerprint the user trusted themselves (Verified):
     # blind trust writes none, so it is told apart from a person's word.
     variable VERIFIED_MODULE omemo_verified
+    # XEP-0450 (the module's ATM section): its rows (enabled, postponed,
+    # bykey), the most key owners one message names, how often and how far
+    # apart a send waiting for keys is tried, the most messages kept from
+    # devices not yet authenticated and keys kept before their device came.
+    variable ATM_MODULE omemo_atm
+    variable ATM_MAX_OWNERS 64
+    variable ATM_TRIES 5
+    variable ATM_RETRY_MS 3000
+    variable ATM_MAX_POSTPONED 32
+    variable ATM_MAX_BYKEY 256
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
     # other devices (urn:tacky:omemo-trust:0).
     variable DECISION_MODULE omemo_decision
@@ -1275,6 +1291,7 @@ snit::type tacky_omemo {
         after cancel $SpkForgetToken
         after cancel $NewDeviceRetry
         after cancel $DecisionRetryToken
+        foreach t $AtmTimers { after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
         $self CancelBundleTimers
@@ -2946,6 +2963,7 @@ snit::type tacky_omemo {
     method NewRowMade {jid dev} {
         set k [list $jid $dev]
         $self RetryDecisions $jid $dev
+        $self AtmNewRow $jid $dev
         if {![$self DeviceWaits $jid $dev]} return
         if {[llength [$self ListedProfiles $jid $dev]]} {
             $self EmitNewDevice $jid $dev
@@ -4507,6 +4525,15 @@ snit::type tacky_omemo {
             return
         }
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
+        # XEP-0450: a trust message rides in a :2 envelope; one with no body
+        # is nothing for the chat.
+        if {$kind eq "plaintext" && [dict get $r p] eq "v2"} {
+            set tm [$self AtmFind [dict get $r content]]
+            if {$tm ne ""} {
+                $self AtmReceived $peerJid [dict get $r dev] $tm
+                if {![dict get [dict getdef $r envelope {has_body 0}] has_body]} return
+            }
+        }
         $client message OnMessage [$self PlainOf $stanza $r]
     }
 
@@ -6933,6 +6960,8 @@ snit::type tacky_omemo {
         $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $newState}]
         # The user's word syncs to our other devices; a blind trust does not.
         if {!$blind} { $self RecordDecision $peerJid $peerDev $newState }
+        # XEP-0450: and goes out as trust messages when auto trust is on.
+        if {!$blind} { $self AtmDecided $peerJid $peerDev $newState }
         if {$current eq $newState} {
             if {$new ne $row} { $self EmitTrustList $peerJid }
             return
@@ -7485,24 +7514,380 @@ snit::type tacky_omemo {
         dict get $::xmpp::client::omemo::MODES [$self ModeOf $jid]
     }
 
-    # Automatic trust management (XEP-0450 over XEP-0434 trust messages) is
-    # reserved: nothing is sent and no feature advertised yet, and omemo
-    # <TrustSynced> is reserved with it. So are a XEP-0434 Trust Message
-    # URI of a JID's keys (trust_uri, for a QR code) and applying a scanned
-    # one (apply_trust_uri), XEP-0450's initial authentication (since
-    # 1.1.6). The elements, the URI and the hooks are tacky/xmpp/tm.tcl's
-    # and atm.tcl's (skeletons since 1.1.6), unused until then.
+    # -- XEP-0450 Automatic Trust Management over XEP-0434 trust messages -----
+    #
+    # Spoken since 1.2.0, per account and off by default (set_auto_trust;
+    # the omemo_atm module's `enabled` row). Keys are OMEMO 2's: a device's
+    # Ed25519 identity as its :2 bundle published it (the row's key_v2, our
+    # own from the ratchet), so a device known under 0.3 alone takes no part.
+    # A key is authenticated when the user verified its device (trusted, not
+    # blind: Verified) or an authenticated trust message said so; our own
+    # device always is.
+    #
+    # Sending (AtmDecided, on every trust the user sets by hand, a scanned
+    # Trust Message URI's included, never a blind trust): a trust message
+    # (tm.tcl, usage urn:xmpp:atm:1, encryption urn:xmpp:omemo:2) in an
+    # OMEMO 2 SCE envelope (encrypt_content: the recipient's usable devices
+    # and ours), a <store/> hint and no body. Authenticating a contact's key
+    # tells our own devices that key, and the contact our own authenticated
+    # keys; authenticating one of our devices tells our devices every key we
+    # have authenticated and distrusted; a distrust goes to our own devices.
+    # A send whose keys are not fetched yet is tried again (ATM_RETRY_MS, at
+    # most ATM_TRIES times).
+    #
+    # Receiving (AtmReceived, from DispatchDecrypt: a live 1:1 OMEMO 2
+    # message whose envelope holds a <trust-message/>; one with no body ends
+    # there): ignored with auto trust off, or when not ATM's or not OMEMO 2's;
+    # from a device whose key is not authenticated it is kept (postponed, at
+    # most ATM_MAX_POSTPONED) and acted on once that key is; from one of our
+    # devices every owner counts, from a contact's only that contact's own
+    # keys (§5.2). A trust makes the device trusted and verified, a distrust
+    # untrusted (a compromised device stays so; our own device is never
+    # touched); a key no device holds yet is kept (bykey, at most
+    # ATM_MAX_BYKEY) and applied when a device with it first comes
+    # (NewRowMade). Each JID whose devices changed is told as <TrustSynced>
+    # beside <TrustChanged> and <TrustList>. Not done: trust messages in the
+    # archive (a catch-up reads them as bodiless messages), and a send aimed
+    # at authenticated devices alone (encrypt_content writes for every
+    # usable one, blind-trusted included).
+    #
+    # trust_uri and apply_trust_uri are XEP-0434 §8's Trust Message URI for a
+    # QR code: the keys of a JID we have authenticated (ours, this device's
+    # first, for our own) and distrusted, and the user's scan of one applied
+    # as their own decisions (trust, with what that sends).
+
+    variable AtmTimers {}
+
+    method AtmText {key} {
+        if {[catch {$self Text $::xmpp::client::omemo::ATM_MODULE $key} v]} { return "" }
+        return $v
+    }
+    method AtmPut {key value} {
+        catch {$self PutText $::xmpp::client::omemo::ATM_MODULE $key $value}
+    }
+
+    method AtmOn {} { expr {$Keys ne "" && [$self AtmText enabled] eq "1"} }
+
     tackymethod set_auto_trust {args} {
-        tacky_not_implemented "omemo set_auto_trust" XEP-0450
+        set on [string is true -strict [dict get $args -enabled]]
+        $self AtmPut enabled [expr {$on ? 1 : 0}]
+        if {$on} { $self AtmReplayAll }
+        return ""
     }
+
     tackymethod auto_trust {args} {
-        tacky_not_implemented "omemo auto_trust" XEP-0450
+        expr {[$self AtmText enabled] eq "1"}
     }
+
+    # A device's OMEMO 2 key, raw (32 bytes), "" when it published none.
+    method AtmKey {jid dev} {
+        if {$Keys eq ""} { return "" }
+        if {$jid eq $accountJid && $dev == $Device} {
+            return [tacky::omemo::ratchet store identity $Keys {*}[popt v2]]
+        }
+        set hex [dict getdef [$self Row $jid $dev] key_v2 ""]
+        if {$hex eq "" || [catch {binary decode hex $hex} k]} { return "" }
+        return $k
+    }
+
+    method AtmAuthenticated {jid dev} {
+        if {$jid eq $accountJid && $dev == $Device} { return 1 }
+        set row [$self Row $jid $dev]
+        if {$row eq "" || [dict get $row trust] ne "trusted" || [dict getdef $row blind 0]} { return 0 }
+        return [$self Verified $jid $dev [dict get $row key]]
+    }
+
+    # {jid J trust {K ..} distrust {K ..}}: the keys of $jid's devices we
+    # authenticated and distrusted, this device's first for our own.
+    method AtmOwner {jid} {
+        set trust {}
+        set distrust {}
+        if {$jid eq $accountJid} {
+            set k [$self AtmKey $jid $Device]
+            if {$k ne ""} { lappend trust $k }
+        }
+        foreach dev [lsort -integer [dict keys [dict getdef $Devs $jid {}]]] {
+            if {$jid eq $accountJid && $dev == $Device} continue
+            set k [$self AtmKey $jid $dev]
+            if {$k eq ""} continue
+            if {[$self AtmAuthenticated $jid $dev]} {
+                lappend trust $k
+            } elseif {[dict get [$self Row $jid $dev] trust] in {untrusted compromised}} {
+                lappend distrust $k
+            }
+        }
+        dict create jid $jid trust $trust distrust $distrust
+    }
+
+    proc AtmHasKeys {owner} {
+        expr {[llength [dict get $owner trust]] || [llength [dict get $owner distrust]]}
+    }
+
+    # The user set $jid/$dev to $state by hand.
+    method AtmDecided {jid dev state} {
+        if {$state eq "trusted"} { $self AtmReplay $jid $dev }
+        if {![$self AtmOn] || $state ni {trusted untrusted}} return
+        set k [$self AtmKey $jid $dev]
+        if {$k eq ""} return
+        set kind [expr {$state eq "trusted" ? "trust" : "distrust"}]
+        set owner [dict create jid $jid trust {} distrust {}]
+        dict set owner $kind [list $k]
+        if {$state eq "trusted" && $jid eq $accountJid} {
+            # Our new device learns everything we decided; our others learn it.
+            set owners {}
+            foreach j [lsort -unique [linsert [dict keys $Devs] 0 $accountJid]] {
+                set o [$self AtmOwner $j]
+                if {[AtmHasKeys $o]} { lappend owners $o }
+                if {[llength $owners] >= $::xmpp::client::omemo::ATM_MAX_OWNERS} break
+            }
+            $self AtmSend $accountJid $owners
+            return
+        }
+        $self AtmSend $accountJid [list $owner]
+        if {$state eq "trusted"} {
+            set own [$self AtmOwner $accountJid]
+            dict set own distrust {}
+            $self AtmSend $jid [list $own]
+        }
+    }
+
+    # One trust message to $to (a bare JID), sealed under OMEMO 2.
+    method AtmSend {to owners {tries 0}} {
+        if {![llength $owners]} return
+        if {[catch {::tacky::atm::message $owners} tm]} {
+            jlog warn "ATM: no trust message for $to: $tm"
+            return
+        }
+        if {[catch {$self encrypt_content $to [list $tm]} enc opts]} {
+            set ec [dict getdef $opts -errorcode ""]
+            if {[lindex $ec 0] eq "TACKY_OMEMO_NOT_READY" && $tries < $::xmpp::client::omemo::ATM_TRIES} {
+                set t ""
+                set t [after $::xmpp::client::omemo::ATM_RETRY_MS [list catch [list $self AtmResend $to $owners [expr {$tries + 1}]]]]
+                lappend AtmTimers $t
+                return
+            }
+            jlog inform "ATM: no trust message to $to: $enc"
+            return
+        }
+        $client write [j message -to $to -type chat {
+            j #as-is $enc
+            j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO -namespace [ns v2]
+            j store -ns $::xmpp::client::omemo::NS_HINTS
+        }]
+        jlog debug "ATM: trust message to $to ([llength $owners] key owner(s))"
+    }
+
+    method AtmResend {to owners tries} {
+        set AtmTimers [lrange $AtmTimers 1 end]
+        $self AtmSend $to $owners $tries
+    }
+
+    # The <trust-message/> of a :2 envelope's other content, {} for none.
+    method AtmFind {content} {
+        foreach c $content {
+            if {[dict get $c tag] ne "trust-message" || [dict get $c ns] ne $::tacky::tm::NS} continue
+            if {[catch {::tacky::tm::parse $c} parsed]} {
+                jlog debug "ATM: a malformed trust message: $parsed"
+                return {}
+            }
+            return $parsed
+        }
+        return {}
+    }
+
+    # A trust message from $from's device $dev (a parsed one).
+    method AtmReceived {from dev parsed} {
+        if {![$self AtmOn] || ![::tacky::atm::is_atm $parsed]} return
+        if {[dict get $parsed encryption] ne [ns v2]} return
+        set from [jid bare $from]
+        if {$from eq $accountJid && $dev == $Device} return
+        if {![$self AtmAuthenticated $from $dev]} {
+            $self AtmPostpone $from $dev $parsed
+            return
+        }
+        $self AtmApply $from $dev $parsed
+    }
+
+    method AtmApply {from dev parsed} {
+        set own [expr {$from eq $accountJid}]
+        set changed {}
+        foreach o [dict get $parsed owners] {
+            if {[catch {jid norm [jid bare [dict get $o jid]]} j]} continue
+            # §5.2: a contact speaks for its own keys alone.
+            if {!$own && $j ne $from} continue
+            foreach k [dict get $o trust] { $self AtmKeyDecision $j $k trusted changed }
+            foreach k [dict get $o distrust] { $self AtmKeyDecision $j $k untrusted changed }
+        }
+        dict for {j devs} $changed {
+            $client emit omemo <TrustSynced> -jid $j -device_ids $devs
+            $self EmitTrustList $j
+        }
+    }
+
+    # Key $k of $jid to $state, the device holding it found by its pin; one
+    # no device holds yet waits for it (bykey). $changedVar: jid -> devices.
+    method AtmKeyDecision {jid k state changedVar} {
+        upvar 1 $changedVar changed
+        if {[string length $k] != 32 || [catch {pinOf v2 $k} pin]} return
+        if {$jid eq $accountJid && $pin eq [$self Fingerprint $accountJid $Device]} return
+        set dev ""
+        dict for {d row} [dict getdef $Devs $jid {}] {
+            if {[dict get $row key] eq $pin} { set dev $d; break }
+        }
+        if {$dev eq ""} {
+            set by [$self AtmText bykey]
+            if {[catch {dict size $by}]} { set by {} }
+            dict set by [list $jid $pin] $state
+            while {[dict size $by] > $::xmpp::client::omemo::ATM_MAX_BYKEY} {
+                set by [dict remove $by [lindex [dict keys $by] 0]]
+            }
+            $self AtmPut bykey $by
+            return
+        }
+        set row [$self Row $jid $dev]
+        set before [dict get $row trust]
+        if {$before eq "compromised"} return
+        if {$state eq "trusted" && [$self AtmAuthenticated $jid $dev]} return
+        if {$state eq "untrusted" && $before eq "untrusted"} return
+        set new [dict replace $row trust $state]
+        dict unset new blind
+        $self PutRow $jid $dev $new
+        $self NoteVerified $jid $dev $state
+        dict lappend changed $jid $dev
+        if {$before ne $state} {
+            $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
+        }
+        jlog inform "ATM: $jid/$dev $state by a trust message"
+        if {$state eq "trusted"} { $self AtmReplay $jid $dev }
+    }
+
+    # A device of $jid with pin $pin first came: what a trust message said
+    # of its key before.
+    method AtmNewRow {jid dev} {
+        set by [$self AtmText bykey]
+        if {$by eq "" || [catch {dict size $by}]} return
+        set pin [dict getdef [$self Row $jid $dev] key ""]
+        set k [list $jid $pin]
+        if {$pin eq "" || ![dict exists $by $k]} return
+        set state [dict get $by $k]
+        dict unset by $k
+        $self AtmPut bykey $by
+        set changed {}
+        set key [$self AtmKey $jid $dev]
+        if {$key eq ""} {
+            # Known under 0.3 alone so far: its pin is enough here.
+            set row [$self Row $jid $dev]
+            if {[dict get $row trust] eq "compromised"} return
+            $self PutRow $jid $dev [dict remove [dict replace $row trust $state] blind]
+            $self NoteVerified $jid $dev $state
+            $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
+            dict lappend changed $jid $dev
+        } else {
+            $self AtmKeyDecision $jid $key $state changed
+        }
+        dict for {j devs} $changed {
+            $client emit omemo <TrustSynced> -jid $j -device_ids $devs
+            $self EmitTrustList $j
+        }
+    }
+
+    method AtmPostpone {from dev parsed} {
+        set kept [$self AtmText postponed]
+        if {[catch {llength $kept}]} { set kept {} }
+        set xml [::tacky::core::xml::write [::tacky::tm::element [dict get $parsed usage] \
+            [dict get $parsed encryption] [dict get $parsed owners]]]
+        lappend kept [list $from $dev $xml]
+        if {[llength $kept] > $::xmpp::client::omemo::ATM_MAX_POSTPONED} {
+            set kept [lrange $kept end-[expr {$::xmpp::client::omemo::ATM_MAX_POSTPONED - 1}] end]
+        }
+        $self AtmPut postponed $kept
+        jlog debug "ATM: a trust message from $from/$dev kept until its key is authenticated"
+    }
+
+    # $jid/$dev was authenticated: what it said before is acted on now.
+    method AtmReplay {jid dev} {
+        set kept [$self AtmText postponed]
+        if {$kept eq "" || [catch {llength $kept}]} return
+        set now {}
+        set rest {}
+        foreach e $kept {
+            lassign $e f d xml
+            if {$f eq $jid && $d == $dev} { lappend now $xml } else { lappend rest $e }
+        }
+        if {![llength $now]} return
+        $self AtmPut postponed $rest
+        if {![$self AtmOn]} return
+        foreach xml $now {
+            if {[catch {::tacky::tm::parse [::tacky::core::xml::parse $xml]} parsed]} continue
+            $self AtmApply $jid $dev $parsed
+        }
+    }
+
+    # Auto trust turned on: what waits from devices authenticated meanwhile.
+    method AtmReplayAll {} {
+        set kept [$self AtmText postponed]
+        if {$kept eq "" || [catch {llength $kept}]} return
+        foreach e $kept {
+            lassign $e f d
+            if {[$self AtmAuthenticated $f $d]} { $self AtmReplay $f $d }
+        }
+    }
+
     tackymethod trust_uri {args} {
-        tacky_not_implemented "omemo trust_uri" XEP-0434 1.1.6
+        if {$Keys eq ""} {
+            return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
+        }
+        set jid [dict getdef $args -jid ""]
+        set jid [expr {$jid eq "" ? $accountJid : [jid norm [jid bare $jid]]}]
+        set owner [$self AtmOwner $jid]
+        if {![AtmHasKeys $owner]} {
+            return -code error -errorcode {OMEMO NO_DEVICES} \
+                "no OMEMO 2 key of $jid is authenticated or distrusted here"
+        }
+        return [::tacky::tm::uri $owner [ns v2]]
     }
+
     tackymethod apply_trust_uri {args} {
-        tacky_not_implemented "omemo apply_trust_uri" XEP-0434 1.1.6
+        if {$Keys eq ""} {
+            return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
+        }
+        if {[catch {::tacky::tm::parse_uri [dict get $args -uri]} u]} {
+            return -code error -errorcode {OMEMO BAD_URI} "not a trust message URI: $u"
+        }
+        if {[dict get $u encryption] ne [ns v2]} {
+            return -code error -errorcode {OMEMO BAD_URI} \
+                "the URI's keys are [dict get $u encryption]'s, and only OMEMO 2's are read"
+        }
+        set owner [dict get $u owner]
+        if {[catch {jid norm [jid bare [dict get $owner jid]]} jid]} {
+            return -code error -errorcode {OMEMO BAD_URI} "the URI names no JID"
+        }
+        set out {}
+        foreach {kind state} {trust trusted distrust untrusted} {
+            foreach k [dict get $owner $kind] {
+                if {[string length $k] != 32 || [catch {pinOf v2 $k} pin]} continue
+                set dev ""
+                dict for {d row} [dict getdef $Devs $jid {}] {
+                    if {[dict get $row key] eq $pin} { set dev $d; break }
+                }
+                if {$dev eq ""} {
+                    # A key not seen yet: applied when its device comes.
+                    set by [$self AtmText bykey]
+                    if {[catch {dict size $by}]} { set by {} }
+                    dict set by [list $jid $pin] $state
+                    $self AtmPut bykey $by
+                    continue
+                }
+                if {$jid eq $accountJid && $dev == $Device} continue
+                set row [$self Row $jid $dev]
+                if {[dict get $row trust] eq "compromised"} continue
+                if {$state eq "trusted" && [$self AtmAuthenticated $jid $dev]} continue
+                if {$state eq "untrusted" && [dict get $row trust] eq "untrusted"} continue
+                $self trust -jid $jid -device $dev -state $state
+                lappend out $dev
+            }
+        }
+        return $out
     }
 }
 namespace eval ::tacky_omemo { namespace path ::xmpp::client::omemo }

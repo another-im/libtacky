@@ -448,6 +448,7 @@ snit::type tacky_presence {
         set LastStatus $status
         set priority [dict get $Own priority]
         set caps [$client caps cNode]
+        set caps2 [$client caps c2Node]
         set photoKnown $PhotoKnown
         set photo $PhotoHash
         set idle $IdleSince
@@ -456,6 +457,7 @@ snit::type tacky_presence {
             if {$status ne ""} { j status -body $status }
             j priority -body $priority
             j #as-is $caps
+            if {$caps2 ne ""} { j #as-is $caps2 }
             j x -ns vcard-temp:x:update {
                 if {$photoKnown} { j photo -body $photo }
             }
@@ -617,11 +619,17 @@ snit::type tacky_presence {
             set now [clock microseconds]
             if {$idle > $now} { set idle $now }
 
-            set capsNs http://jabber.org/protocol/caps
+            # The caps the caps module reads: XEP-0390's hash before
+            # XEP-0115's ver (caps peerKey).
+            if {[catch {$client caps peerKey $stanza} key]} {
+                set capsNs http://jabber.org/protocol/caps
+                set key [list [xsearch $stanza c -ns $capsNs -get @node] \
+                    [xsearch $stanza c -ns $capsNs -get @ver]]
+            }
             set info [dict create show $show status $status priority $priority \
                 idle_since $idle \
-                caps_node [xsearch $stanza c -ns $capsNs -get @node] \
-                caps_ver [xsearch $stanza c -ns $capsNs -get @ver]]
+                caps_node [lindex $key 0] \
+                caps_ver [lindex $key 1]]
 
             if {![info exists Presence($bare)]} {
                 if {![$self Vouched $bare]} {

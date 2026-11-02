@@ -1,14 +1,15 @@
-# The connection, discovery and trust skeletons of 1.1.6: XEP-0390 Entity
-# Capabilities 2.0 (tacky/xmpp/caps2.tcl), XEP-0509 Initial Authentication
-# Pipelining (tacky/xmpp/session/iap.tcl), XEP-0495 Happy Eyeballs
-# (tacky/xmpp/session/eyeballs.tcl), XEP-0401 account invitations
-# (tacky/xmpp/invite.tcl, `register invite` and `create_account`) and
-# XEP-0450 automatic trust management over XEP-0434 trust messages
-# (tacky/xmpp/atm.tcl, tm.tcl, `omemo set_auto_trust`, `auto_trust`,
-# `trust_uri`, `apply_trust_uri`). The stubs answer "not implemented" and
-# send nothing; the builders and parsers read the specs' own examples;
-# nothing of it is advertised; the session's two knobs are accepted, off by
-# default, and change nothing.
+# The connection, discovery and trust skeletons of 1.1.6 and what became of
+# them: XEP-0390 Entity Capabilities 2.0 (tacky/xmpp/caps2.tcl, spoken by
+# the caps module since 1.2.0), XEP-0509 Initial Authentication Pipelining
+# (tacky/xmpp/session/iap.tcl; spoken since 1.2.0, test_session_iap.tcl),
+# XEP-0495 Happy Eyeballs (tacky/xmpp/session/eyeballs.tcl; the core races
+# since 1.2.0), XEP-0434 trust messages and XEP-0450 automatic trust
+# management (tacky/xmpp/tm.tcl, atm.tcl; the omemo module speaks them since
+# 1.2.0, test_omemo_atm.tcl) and XEP-0401 account invitations
+# (tacky/xmpp/invite.tcl, `register invite` and `create_account`, live
+# since 1.2.0: test_register_invite.tcl). The builders and
+# parsers read the specs' own examples; the session's two knobs are
+# booleans, off by default.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -21,10 +22,6 @@ set acc user@example.com
 # module method {wire arguments besides acc} reference, the release that
 # reserved it
 set stubs {
-    omemo    set_auto_trust  {enabled 1}                          {XEP-0450 0.9.9-alpha6}
-    omemo    auto_trust      {}                                   {XEP-0450 0.9.9-alpha6}
-    omemo    trust_uri       {jid bob@example.com}                {XEP-0434 1.1.6}
-    omemo    apply_trust_uri {uri xmpp:bob@example.com?trust-message;encryption=urn:xmpp:omemo:2;trust=00} {XEP-0434 1.1.6}
 }
 
 proc reserved_error {module method ref} {
@@ -80,23 +77,23 @@ foreach {module method wargs ref} $stubs {
 }
 
 test conn-stub-nothing-is-advertised \
-    {our caps carry none of the skeletons' namespaces: no caps 2.0, trust messages, ATM, invitations or IAP} \
+    {our caps carry none of the skeletons' namespaces: no caps 2.0 optimisations, trust messages, ATM, invitations or IAP (caps 2.0 itself is spoken since 1.2.0)} \
     {*}$stubs_env -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {^urn:xmpp:(caps|caps:optimize|caps:gratuitous|tm:1|atm:1|invite.*|iap:0)$} $v]} {
+            if {[regexp {^urn:xmpp:(caps:optimize|caps:gratuitous|tm:1|atm:1|invite.*|iap:0)$} $v]} {
                 set v
             } else continue
         }]
-        list [expr {[llength $vars] > 0}] $hits
-    } -result {1 {}}
+        list [expr {[llength $vars] > 0}] $hits [expr {"urn:xmpp:caps" in $vars}]
+    } -result {1 {} 1}
 
-test conn-stub-presence-carries-no-caps2 \
-    {the presence we send carries XEP-0115's <c/> only, never urn:xmpp:caps} \
+test conn-presence-carries-caps2-beside-xep-0115 \
+    {since 1.2.0 the presence we send carries XEP-0115's <c/> and XEP-0390's, sha-256 and sha3-256} \
     {*}$stubs_env -body {
         set c [$::_client caps cNode]
-        list [dict get $c ns] [::tacky::caps2::parse [j presence { j #as-is $c }]]
-    } -result {http://jabber.org/protocol/caps {}}
+        list [dict get $c ns] [dict keys [::tacky::caps2::parse [j presence { j #as-is [$::_client caps c2Node] }]]]
+    } -result {http://jabber.org/protocol/caps {sha-256 sha3-256}}
 
 # -- XEP-0390 ------------------------------------------------------------------
 
@@ -311,13 +308,6 @@ test tm-uri-example-both-ways \
             [catch {::tacky::tm::parse_uri xmpp:bob@example.com?trust-message;encryption=x;trust=0}]
     } -result {urn:xmpp:omemo:2 1 1 1 1 1}
 
-test atm-hooks-are-empty \
-    {the ATM hooks do nothing and keep nothing} \
-    -body {
-        list [::tacky::atm::Authenticated a@b c@d {} 1] [::tacky::atm::Received a@b c@d 1 {}] \
-             [::tacky::atm::Postpone a@b c@d 1 {}] [::tacky::atm::Postponed a@b c@d 1]
-    } -result {{} {} {} {}}
-
 # -- XEP-0401 --------------------------------------------------------------------
 
 test invite-discovery-and-requests \
@@ -403,7 +393,7 @@ test eyeballs-groups-and-interleave \
     } -result {{a.example {c.example b.example}} {2001:db8::1 192.0.2.1 2001:db8::2 192.0.2.2 2001:db8::3} {192.0.2.1 192.0.2.2}}
 
 test session-knobs-are-off-and-change-nothing \
-    {-iap and -happy-eyeballs are booleans, 0 unless set; the hooks say no pipelining and leave the targets as they are} \
+    {-iap and -happy-eyeballs are booleans, 0 unless set; with no config version kept nothing is pipelined} \
     -body {
         set S [::tacky::xmpp::session::open -command list]
         ::tacky::xmpp::session::configure $S -domain example.com
@@ -412,10 +402,25 @@ test session-knobs-are-off-and-change-nothing \
         set cfg [::tacky::xmpp::session::Get $S config]
         set r [list $off [dict get $cfg -iap] [dict get $cfg -happy-eyeballs] \
             [catch {::tacky::xmpp::session::configure $S -domain example.com -iap maybe}] \
-            [::tacky::xmpp::session::iap::Wanted $S] \
-            [::tacky::xmpp::session::eyeballs::Plan $S {a b}]]
+            [::tacky::xmpp::session::iap::Wanted $S]]
         ::tacky::xmpp::session::destroy $S
         set r
-    } -result {0 1 1 1 0 {a b}}
+    } -result {0 1 1 1 0}
+
+test eyeballs-the-knob-reaches-the-core-on-an-srv-dial \
+    {since 1.2.0 -happy-eyeballs 1 puts happy_eyeballs 1 in the core's connect config for an SRV dial; off, or a named host, says nothing of it} \
+    -body {
+        set S [::tacky::xmpp::session::open -command list]
+        ::tacky::xmpp::session::configure $S -domain example.com
+        ::tacky::xmpp::session::Set $S dialled {kind srv}
+        set off [dict exists [::tacky::xmpp::session::stream::ConnectDict $S] happy_eyeballs]
+        ::tacky::xmpp::session::configure $S -domain example.com -happy-eyeballs 1
+        ::tacky::xmpp::session::Set $S dialled {kind srv}
+        set d [::tacky::xmpp::session::stream::ConnectDict $S]
+        ::tacky::xmpp::session::Set $S dialled {kind starttls host h.example port 5222}
+        set manual [dict exists [::tacky::xmpp::session::stream::ConnectDict $S] happy_eyeballs]
+        ::tacky::xmpp::session::destroy $S
+        list $off [dict get $d endpoint] [dict get $d happy_eyeballs] $manual
+    } -result {0 srv 1 0}
 
 cleanupTests

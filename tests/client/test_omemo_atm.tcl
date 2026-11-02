@@ -1,0 +1,292 @@
+# XEP-0450 Automatic Trust Management over XEP-0434 trust messages, in the
+# omemo module since 1.2.0 (omemo.tcl's ATM section): set_auto_trust and
+# auto_trust, the Trust Message URI both ways (trust_uri, apply_trust_uri),
+# the trust messages a decision by hand sends (sealed under OMEMO 2, read
+# back by the peer), and the ones read: applied from an authenticated
+# device, kept from one that is not until it is, a contact speaking for its
+# own keys alone, a key no device holds yet applied when it comes, nothing
+# with auto trust off. Over omemo_harness.tcl, juliet the account, romeo
+# the contact (omemo_test_peer devices, OMEMO 2 bundles).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::omemoharness
+
+namespace eval ::test::atm {
+    variable JULIET  juliet@capulet.lit/balcony
+    variable JBARE   juliet@capulet.lit
+    variable ROMEO   romeo@montague.lit
+    variable NS_V2   urn:xmpp:omemo:2
+    variable NS_TM   urn:xmpp:tm:1
+}
+
+set common [list -setup {
+    omemo_fake_server create srv
+    omemo_test_client create c -jid $::test::atm::JULIET
+    set ::R [omemo_peer $::test::atm::ROMEO 4242]
+    set ::R2 [omemo_peer $::test::atm::ROMEO 5151]
+    set ::J2 [omemo_peer $::test::atm::JBARE 999]
+    set ::test::atm::seq 0
+} -cleanup {
+    foreach v {::R ::R2 ::R3 ::J2} { if {[info exists $v]} { catch {[set $v] destroy} } }
+    catch {c destroy}
+    catch {srv destroy}
+    unset -nocomplain ::R ::R2 ::R3 ::J2
+}]
+
+proc ::test::atm::settle {} {
+    variable JBARE
+    for {set i 0} {$i < 12} {incr i} {
+        update
+        if {[srv answer c $JBARE] == 0} {
+            update
+            if {[srv answer c $JBARE] == 0} return
+        }
+    }
+}
+
+# Juliet up; romeo's two devices and her phone (999) on the server under
+# OMEMO 2, their rows made here from their bundles.
+proc ::test::atm::up {} {
+    variable JBARE; variable ROMEO
+    c ready
+    settle
+    set p v2
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current \
+        [::xmpp::client::omemo::deviceListToNode $p {4242 5151}]
+    foreach {peer dev} [list $::R 4242 $::R2 5151] {
+        srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $dev] $dev \
+            [::xmpp::client::omemo::bundleToNode [$peer bundle $p]]
+        c omemo SetBundle $ROMEO $dev [$peer bundle $p]
+    }
+    set own [c omemo device_id]
+    srv put $JBARE [::xmpp::client::omemo::devicesNode $p] current \
+        [::xmpp::client::omemo::deviceListToNode $p [list $own 999]]
+    srv put $JBARE [::xmpp::client::omemo::bundlesNode $p 999] 999 \
+        [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
+    c omemo SetBundle $JBARE 999 [$::J2 bundle $p]
+    c omemo FetchDevicelist $JBARE $p [list apply {args {}}]
+    c omemo FetchDevicelist $ROMEO $p [list apply {args {}}]
+    settle
+    foreach {peer dev} [list $::R 4242 $::R2 5151 $::J2 999] {
+        set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $own] $own]
+        $peer set_device_list $JBARE $p [list $own]
+        if {$peer ne $::J2} { $peer set_device_list $ROMEO $p [list $dev] }
+        $peer set_bundle $JBARE $own [::xmpp::client::omemo::bundleFromNode $bundle $p]
+    }
+    catch {c omemo encrypt_content $ROMEO [list [j body -ns jabber:client -body warm]]}
+    settle
+    catch {c omemo encrypt_content $JBARE [list [j body -ns jabber:client -body warm]]}
+    settle
+}
+
+proc ::test::atm::hex {peer} { binary encode hex [$peer identity v2] }
+
+# A live message from $peer ($from, a full JID) whose envelope holds the
+# trust message $tm and, when $body is not "", a body.
+proc ::test::atm::sends {peer from tm {body ""}} {
+    variable JULIET; variable JBARE
+    set content [list $tm]
+    if {$body ne ""} { lappend content [j body -ns jabber:client -body $body] }
+    set env [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap $content \
+        -to $JBARE -from [jid bare $from]]]
+    set r [$peer encrypt v2 [list $JBARE] $env]
+    return [j message -from $from -to $JULIET -type chat -id a[incr ::test::atm::seq] {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j store -ns urn:xmpp:hints
+    }]
+}
+
+proc ::test::atm::tm {owners} { ::tacky::atm::message $owners }
+
+proc ::test::atm::row {jid dev} {
+    foreach r [c omemo trust_list -jid $jid] {
+        if {[dict get $r device] == $dev} {
+            return [list [dict get $r trust] [dict getdef $r verified 0]]
+        }
+    }
+    return ""
+}
+
+proc ::test::atm::synced {} {
+    lmap e [c events <TrustSynced>] { list [dict get $e -jid] [dict get $e -device_ids] }
+}
+
+# The trust messages juliet wrote, each {to {owner ..}} as the peer $reader
+# of that JID reads it (each owner {jid trust-hex distrust-hex}).
+proc ::test::atm::sent {readers} {
+    variable JBARE
+    set out {}
+    foreach s [c written] {
+        if {[dict get $s tag] ne "message"} continue
+        set enc [lindex [xsearch $s encrypted -ns urn:xmpp:omemo:2] 0]
+        if {$enc eq ""} continue
+        set to [xsearch $s -get @to]
+        if {![dict exists $readers $to]} continue
+        set d [[dict get $readers $to] decrypt $JBARE [::xmpp::client::omemo::encFromNode $enc]]
+        if {[dict get $d status] ne "ok"} continue
+        set env [::tacky::xmpp::sce::unwrap [dict get $d plaintext] -from $JBARE -to $to]
+        foreach c [dict get $env content] {
+            if {[dict get $c tag] ne "trust-message"} continue
+            set p [::tacky::tm::parse $c]
+            lappend out [list $to [llength [xsearch $s body]] [llength [xsearch $s store -ns urn:xmpp:hints]] \
+                [lmap o [dict get $p owners] {
+                    list [dict get $o jid] [lmap k [dict get $o trust] { binary encode hex $k }] \
+                        [lmap k [dict get $o distrust] { binary encode hex $k }]
+                }]]
+        }
+    }
+    return $out
+}
+
+# -- the switch ----------------------------------------------------------------
+
+test atm-auto-trust-is-off-until-set {auto_trust answers 0 until set_auto_trust turns it on, kept in the account's store, and off again} \
+    {*}$common -body {
+        c ready
+        ::test::atm::settle
+        set a [c omemo auto_trust]
+        c omemo set_auto_trust -enabled 1
+        set b [c omemo auto_trust]
+        set row [[c store] module_get_text [c account_id] omemo_atm enabled]
+        c omemo set_auto_trust -enabled 0
+        list $a $b $row [c omemo auto_trust]
+    } -result {0 1 1 0}
+
+# -- XEP-0434 §8: the URI --------------------------------------------------------
+
+test atm-trust-uri-names-the-authenticated-and-distrusted-keys {trust_uri of romeo names his verified device's OMEMO 2 key as trust and his refused one's as distrust; of juliet herself, this device's key first; a JID with nothing decided is refused} \
+    {*}$common -body {
+        ::test::atm::up
+        set none [catch {c omemo trust_uri -jid $::test::atm::ROMEO} e eo]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state untrusted
+        set u [c omemo trust_uri -jid $::test::atm::ROMEO]
+        set own [c omemo trust_uri]
+        set ownHex [binary encode hex [dict get [c omemo OwnBundle v2] identity_key]]
+        list $none [dict get $eo -errorcode] \
+            [expr {$u eq "xmpp:romeo@montague.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=[::test::atm::hex $::R];distrust=[::test::atm::hex $::R2]"}] \
+            [expr {$own eq "xmpp:juliet@capulet.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=$ownHex"}]
+    } -result {1 {OMEMO NO_DEVICES} 1 1}
+
+test atm-apply-trust-uri-is-the-users-decision {a scanned URI trusts (verified) and distrusts romeo's devices by their keys, answering the devices changed; again it changes nothing; a key no device holds yet is trusted when its device comes; a URI of another encryption or none at all is refused} \
+    {*}$common -body {
+        ::test::atm::up
+        set ::R3 [omemo_peer $::test::atm::ROMEO 6161]
+        set u "xmpp:romeo@montague.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=[::test::atm::hex $::R];trust=[::test::atm::hex $::R3];distrust=[::test::atm::hex $::R2]"
+        set first [c omemo apply_trust_uri -uri $u]
+        set again [c omemo apply_trust_uri -uri $u]
+        set rows [list [::test::atm::row $::test::atm::ROMEO 4242] [::test::atm::row $::test::atm::ROMEO 5151]]
+        c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
+        lappend rows [::test::atm::row $::test::atm::ROMEO 6161]
+        set bad1 [catch {c omemo apply_trust_uri -uri "xmpp:romeo@montague.lit?trust-message;encryption=eu.siacs.conversations.axolotl;trust=00"} m1 o1]
+        set bad2 [catch {c omemo apply_trust_uri -uri "xmpp:romeo@montague.lit?roster"} m2 o2]
+        list [lsort -integer $first] $again $rows [dict get $o1 -errorcode] [dict get $o2 -errorcode]
+    } -result {{4242 5151} {} {{trusted 1} {untrusted 0} {trusted 1}} {OMEMO BAD_URI} {OMEMO BAD_URI}}
+
+# -- sending -----------------------------------------------------------------------
+
+test atm-trusting-a-contact-tells-our-devices-and-the-contact {with auto trust on, verifying romeo's 4242 sends our phone his key and sends romeo our own authenticated keys (this device's, the phone's once verified), each a bodiless stored OMEMO 2 message; a blind trust sends nothing; with auto trust off nothing goes} \
+    {*}$common -body {
+        ::test::atm::up
+        c clear
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        set off [::test::atm::sent [dict create $::test::atm::ROMEO $::R $::test::atm::JBARE $::J2]]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state undecided
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c clear
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted -blind 1
+        set blind [::test::atm::sent [dict create $::test::atm::ROMEO $::R $::test::atm::JBARE $::J2]]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        set on [::test::atm::sent [dict create $::test::atm::ROMEO $::R $::test::atm::JBARE $::J2]]
+        set ownHex [binary encode hex [dict get [c omemo OwnBundle v2] identity_key]]
+        list $off $blind [expr {$on eq [list \
+            [list $::test::atm::JBARE 0 1 [list [list $::test::atm::ROMEO [list [::test::atm::hex $::R]] {}]]] \
+            [list $::test::atm::ROMEO 0 1 [list [list $::test::atm::JBARE [list $ownHex [::test::atm::hex $::J2]] {}]]]]}]
+    } -result {{} {} 1}
+
+test atm-verifying-our-device-tells-it-everything {verifying our phone with auto trust on sends our devices every key decided: our own, romeo's verified and refused ones; refusing a device sends the distrust to our devices alone} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state untrusted
+        c omemo set_auto_trust -enabled 1
+        c clear
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set all [::test::atm::sent [dict create $::test::atm::JBARE $::J2]]
+        c clear
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state untrusted
+        set dis [::test::atm::sent [dict create $::test::atm::JBARE $::J2 $::test::atm::ROMEO $::R]]
+        set ownHex [binary encode hex [dict get [c omemo OwnBundle v2] identity_key]]
+        list [expr {$all eq [list [list $::test::atm::JBARE 0 1 [list \
+                [list $::test::atm::JBARE [list $ownHex [::test::atm::hex $::J2]] {}] \
+                [list $::test::atm::ROMEO [list [::test::atm::hex $::R]] [list [::test::atm::hex $::R2]]]]]]}] \
+             [expr {$dis eq [list [list $::test::atm::JBARE 0 1 [list [list $::test::atm::ROMEO {} [list [::test::atm::hex $::R]]]]]]}]
+    } -result {1 1}
+
+# -- receiving ----------------------------------------------------------------------
+
+test atm-our-verified-device-speaks-for-anyone {a trust message from our verified phone trusting romeo's 5151 and distrusting his 4242 is applied (5151 verified, 4242 refused), told as <TrustSynced>, and nothing reaches the chat} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c clear
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO \
+            trust [list [$::R2 identity v2]] distrust [list [$::R identity v2]]]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
+        list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::row $::test::atm::ROMEO 4242] \
+            [::test::atm::synced] [llength [c delivered]]
+    } -result {{trusted 1} {untrusted 0} {{romeo@montague.lit {5151 4242}}} 0}
+
+test atm-a-contact-speaks-for-its-own-keys-alone {from romeo's verified 4242: his 5151 is trusted, what it says of tybalt or of our phone is not read; a body beside it still reaches the chat} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c clear
+        set tm [::test::atm::tm [list \
+            [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}] \
+            [dict create jid $::test::atm::JBARE trust [list [$::J2 identity v2]] distrust {}] \
+            [dict create jid tybalt@capulet.lit trust [list [string repeat x 32]] distrust {}]]]
+        c feed [::test::atm::sends $::R $::test::atm::ROMEO/garden $tm "and hello"]
+        list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::row $::test::atm::JBARE 999] \
+            [::test::atm::synced] [lmap s [c delivered] { xsearch $s body -get body }]
+    } -result {{trusted 1} {undecided 0} {{romeo@montague.lit 5151}} {{and hello}}}
+
+test atm-a-message-from-an-unverified-device-waits-for-it {a trust message from romeo's 4242 before the user verified it changes nothing; verifying 4242 applies it} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::R $::test::atm::ROMEO/garden $tm]
+        set before [list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]]
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        list $before [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]
+    } -result {{{undecided 0} {}} {trusted 1} {{romeo@montague.lit 5151}}}
+
+test atm-a-key-not-seen-yet-is-trusted-when-it-comes {a trust from our phone for a key of romeo's no device holds yet is applied when that device's bundle first comes} \
+    {*}$common -body {
+        ::test::atm::up
+        set ::R3 [omemo_peer $::test::atm::ROMEO 6161]
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R3 identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
+        set before [::test::atm::row $::test::atm::ROMEO 6161]
+        c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
+        list $before [::test::atm::row $::test::atm::ROMEO 6161] [::test::atm::synced]
+    } -result {{} {trusted 1} {{romeo@montague.lit 6161}}}
+
+test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c clear
+        set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
+        list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced] [llength [c delivered]]
+    } -result {{undecided 0} {} 0}
+
+cleanupTests

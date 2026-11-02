@@ -269,7 +269,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0147.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>1.2</xmpp:version>
         <xmpp:note>XMPP URI Query Components</xmpp:note>
       </xmpp:SupportedXep>
@@ -285,7 +285,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0156.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>1.4.0</xmpp:version>
         <xmpp:note>Alternative Connection Methods</xmpp:note>
       </xmpp:SupportedXep>
@@ -797,7 +797,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0390.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.3.2</xmpp:version>
         <xmpp:note>Entity Capabilities 2.0</xmpp:note>
       </xmpp:SupportedXep>
@@ -981,7 +981,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0434.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.6.0</xmpp:version>
         <xmpp:note>Trust Messages</xmpp:note>
       </xmpp:SupportedXep>
@@ -1061,7 +1061,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0450.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.4.0</xmpp:version>
         <xmpp:note>Automatic Trust Management</xmpp:note>
       </xmpp:SupportedXep>
@@ -1261,7 +1261,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0495.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.1.0</xmpp:version>
         <xmpp:note>Happy Eyeballs</xmpp:note>
       </xmpp:SupportedXep>
@@ -1293,7 +1293,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0509.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Initial Authentication Pipelining</xmpp:note>
       </xmpp:SupportedXep>

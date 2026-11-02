@@ -15,6 +15,9 @@ use tacky_core::stream::error::Error;
 use tacky_core::stream::error::Kind;
 use tacky_core::stream::transport::{Candidate, TlsTrust, Transport};
 
+#[allow(dead_code)]
+mod stream_support;
+
 #[path = "../examples/stream_relay.rs"]
 #[allow(dead_code)]
 mod relay;
@@ -195,4 +198,78 @@ fn a_host_meta_fetch_stopped_before_or_during_the_exchange_is_given_up() {
         assert!(e.to_string().contains("given up"), "{at}: {e}");
         assert_eq!(asked.get(), Some(at), "{e}");
     }
+}
+
+/// XEP-0495 over one SRV priority group: the targets are resolved
+/// together and raced, so a first target that swallows the SYN does not
+/// hold the group for the step before the one that answers; the
+/// winner's index names its target.
+#[test]
+fn happy_eyeballs_races_the_targets_of_a_group() {
+    use std::time::{Duration, Instant};
+    use tacky_core::stream::transport::race_group;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // A first target whose connect hangs (TEST-NET-1 where the kernel
+    // keeps no stalled queue, which a network may refuse at once instead).
+    let stall = stream_support::stalled_port();
+    let first = match &stall {
+        Some((_, _, p)) => Candidate::StartTls { host: "127.0.0.1".into(), port: *p },
+        None => Candidate::StartTls { host: "192.0.2.1".into(), port: 9 },
+    };
+    let group = [first, Candidate::DirectTls { host: "127.0.0.1".into(), port }];
+    let lines = Mutex::new(Vec::new());
+    let trace = |l: String| lines.lock().unwrap().push(l);
+    let t0 = Instant::now();
+    let (tcp, i) = race_group(&group, Duration::from_secs(10), &|| false, &trace).unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    assert_eq!((i, tcp.peer_addr().unwrap().port()), (1, port));
+    let lines = lines.lock().unwrap();
+    assert!(lines.iter().any(|l| l.contains("127.0.0.1:") && l.contains("resolves to")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("connected in") && l.contains("happy eyeballs")), "{lines:?}");
+}
+
+/// The group's failures as the walk reads them: every address refusing is
+/// refused, no target resolving is a resolve failure, a WebSocket is no
+/// TCP candidate, and a stop gives up.
+#[test]
+fn happy_eyeballs_failures_say_the_groups_kind() {
+    use std::time::Duration;
+    use tacky_core::stream::transport::race_group;
+    let refused = |_: ()| {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let step = Duration::from_secs(3);
+    let both = [starttls(refused(())), starttls(refused(()))];
+    let e = race_group(&both, step, &|| false, &|_| ()).unwrap_err();
+    assert!(matches!(&e, Error::Io(Kind::Refused, _)), "{e:?}");
+    let bad = "x".repeat(64) + ".invalid";
+    let none = [Candidate::StartTls { host: bad.clone(), port: 5222 }, Candidate::StartTls { host: bad, port: 5223 }];
+    let e = race_group(&none, step, &|| false, &|_| ()).unwrap_err();
+    assert!(matches!(&e, Error::Io(Kind::Resolve, _)), "{e:?}");
+    let ws = [Candidate::WebSocket { url: "wss://example.test/ws".into() }];
+    assert!(race_group(&ws, step, &|| false, &|_| ()).is_err());
+    let e = race_group(&both, step, &|| true, &|_| ()).unwrap_err();
+    assert!(e.to_string().contains("given up"), "{e}");
+}
+
+/// A group whose IPv6 target is dead (the documentation prefix,
+/// 2001:db8::/32: no route, or a SYN nobody answers) still reaches its
+/// IPv4 target within the attempt delay, whichever is dialled first.
+#[test]
+fn happy_eyeballs_tries_ipv6_first_and_still_reaches_ipv4() {
+    use std::time::{Duration, Instant};
+    use tacky_core::stream::transport::race_group;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let group = [starttls(port), Candidate::StartTls { host: "2001:db8::1".into(), port: 9 }];
+    let lines = Mutex::new(Vec::new());
+    let trace = |l: String| lines.lock().unwrap().push(l);
+    let t0 = Instant::now();
+    let (tcp, i) = race_group(&group, Duration::from_secs(10), &|| false, &trace).unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    assert_eq!((i, tcp.peer_addr().unwrap().port()), (0, port));
+    let lines = lines.lock().unwrap();
+    assert!(lines.iter().any(|l| l.starts_with("tcp 127.0.0.1:") && l.contains("connected")), "{lines:?}");
 }
