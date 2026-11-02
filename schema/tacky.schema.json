@@ -3516,7 +3516,7 @@
             "info": {"type": "ConferenceInfo", "required": true, "doc": "The conference as it now stands."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
           },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Encryption": {
           "doc": "A call's encryption was established.",
@@ -3642,7 +3642,7 @@
             "jid": {"type": "jid", "required": true, "doc": "Who shares: the peer, or the account itself after set_screen_share."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Security": {
           "doc": "A call's security: fingerprints and the SAS words.",
@@ -6002,7 +6002,7 @@
             "id": {"type": "string", "required": true, "doc": "The invitation's message id."},
             "jid": {"type": "jid", "required": true, "doc": "Who answered."}
           },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Invited": {
           "doc": "Someone invited the account to an online meeting.",
@@ -6014,7 +6014,7 @@
             "jid": {"type": "jid", "required": true, "doc": "Who invited (a bare JID, or the room it came through)."},
             "meeting": {"type": "Meeting", "required": true, "doc": "The meeting."}
           },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Retracted": {
           "doc": "An invitation to the account was withdrawn by its sender.",
@@ -6025,7 +6025,7 @@
             "id": {"type": "string", "required": true, "doc": "The invitation's message id."},
             "jid": {"type": "jid", "required": true, "doc": "Who withdrew it."}
           },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -6899,7 +6899,7 @@
             "id": {"type": "string", "required": true, "doc": "The post's item id."},
             "jid": {"type": "jid", "required": true, "doc": "The post's author."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Post": {
           "doc": "A post was published or edited, by a contact or a followed entity (a PEP notification) or by the account (here or on another device).",
@@ -6910,7 +6910,7 @@
             "jid": {"type": "jid", "required": true, "doc": "Whose post it is."},
             "post": {"type": "MicroblogPost", "required": true, "doc": "The post."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Retracted": {
           "doc": "A post was retracted by its author.",
@@ -6921,7 +6921,7 @@
             "id": {"type": "string", "required": true, "doc": "The post's item id."},
             "jid": {"type": "jid", "required": true, "doc": "Whose post it was."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -7144,7 +7144,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
           },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Invited": {
           "doc": "A contact sent the account an invitation to a channel (XEP-0407 <invitation/>).",
@@ -7157,7 +7157,7 @@
             "text": {"type": "string", "doc": "The message's body, '' when none."},
             "token": {"type": "string", "required": true, "doc": "The invitation's token, which a join presents."}
           },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "ParticipantsChanged": {
           "doc": "A channel's participants node changed; mix participants has the new list.",
@@ -7167,7 +7167,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "channel": {"type": "jid", "required": true, "doc": "The channel's bare JID."}
           },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "PresenceChanged": {
           "doc": "A participant's presence in a channel changed (XEP-0403).",
@@ -7184,7 +7184,7 @@
             "show": {"type": "string", "doc": "Its <show/>, '' for plain available."},
             "status": {"type": "string", "doc": "Its <status/> text, '' when none."}
           },
-          "notes": "Reserved in the API at 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -8582,7 +8582,7 @@
             "uri": {"type": "string", "required": true, "doc": "The xmpp:JID?trust-message;... URI."}
           },
           "reply": "list<int>",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: omemo apply_trust_uri (XEP-0434; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Reserved in the API at 1.1.6, implemented since 1.2.0: a key no device of the JID holds yet is kept and applied when that device first comes; each trust is `trust`'s, so with auto_trust on it goes out as a trust message. Errors: {OMEMO NOT_READY}, {OMEMO BAD_URI} for a URI that is not a Trust Message URI, names no JID or carries keys of another encryption than urn:xmpp:omemo:2."
         },
         "auto_trust": {
           "kind": "request",
@@ -8592,7 +8592,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "bool",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: omemo auto_trust (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing; no disco feature is advertised and manual trust is unchanged. Until 2026-10-07 the module `autotrust`'s `enabled`."
+          "notes": "Reserved in the API at 0.9.9-alpha6, implemented since 1.2.0 (0 unless set_auto_trust turned it on). Keys are OMEMO 2's: a device known under OMEMO 0.3 alone takes no part. A trust message from a device the user has not authenticated is kept and acted on once it is; one from a contact's device counts for that contact's own keys alone; one naming a key no device holds yet is applied when that device first comes. Trust messages in the archive are not read. No disco feature is advertised. Until 2026-10-07 the module `autotrust`'s `enabled`."
         },
         "blind_trust": {
           "kind": "request",
@@ -8752,7 +8752,7 @@
             "enabled": {"type": "bool", "required": true, "doc": "On (1) or off (0)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: omemo set_auto_trust (XEP-0450; reserved in the API at 0.9.9-alpha6)\" and sends nothing. Until 2026-10-07 the module `autotrust`'s `set_enabled`."
+          "notes": "Reserved in the API at 0.9.9-alpha6, implemented since 1.2.0; turning it on acts on the trust messages kept from devices authenticated meanwhile. Until 2026-10-07 the module `autotrust`'s `set_enabled`."
         },
         "set_blind_trust": {
           "kind": "request",
@@ -8828,7 +8828,7 @@
             "jid": {"type": "jid", "required": false, "doc": "Whose keys; the account's own when left out."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 1.1.6 and not implemented: every call answers the error \"not implemented: omemo trust_uri (XEP-0434; reserved in the API at 1.1.6)\" and sends nothing."
+          "notes": "Reserved in the API at 1.1.6, implemented since 1.2.0: the keys are the OMEMO 2 identities of the JID's devices the user verified (trust; for the account's own, this device's first) and refused (distrust). Errors: {OMEMO NOT_READY}, {OMEMO NO_DEVICES} when no OMEMO 2 key of the JID is authenticated or distrusted here."
         },
         "wipe_own_device": {
           "kind": "request",
@@ -8984,13 +8984,12 @@
         "TrustSynced": {
           "doc": "Trust messages from an authenticated sender changed the trust of devices of one JID (automatic trust management, see auto_trust); trust_list has the new state.",
           "since": "1.0.0-beta2",
-          "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "device_ids": {"type": "list<int>", "required": true, "doc": "The OMEMO device ids whose trust changed."},
             "jid": {"type": "jid", "required": true, "doc": "Whose devices they are."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now. Until 2026-10-07 the module `autotrust`'s."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -9266,7 +9265,7 @@
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
             "target": {"type": "jid", "required": true, "doc": "The JID the refused stanza went to."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "PaymentPending": {
           "doc": "A paid stanza was answered payment-pending (an error of type wait): the payment is still settling, and the stanza is retried after retry_after.",
@@ -9277,7 +9276,7 @@
             "retry_after": {"type": "int", "doc": "Seconds until the retry, 0 when the service names none."},
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Receipt": {
           "doc": "A service confirmed a payment (<receipt/>); the invoice is no longer held.",
@@ -9289,7 +9288,7 @@
             "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
             "settled": {"type": "timestamp_s", "doc": "When it settled, 0 when the receipt names no time."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -10297,7 +10296,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -10828,7 +10827,7 @@
             "jid": {"type": "jid", "required": true, "doc": "Whose story it is."},
             "story": {"type": "Story", "required": true, "doc": "The story."}
           },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Retracted": {
           "doc": "A story was retracted by its publisher or expired; a host drops it.",
@@ -10839,7 +10838,7 @@
             "id": {"type": "string", "required": true, "doc": "The story's id (Story.id)."},
             "jid": {"type": "jid", "required": true, "doc": "Whose story it was."}
           },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         }
       }
     },
@@ -11306,7 +11305,7 @@
             "from": {"type": "string", "required": true, "doc": "Who sent it: a contact's bare JID, or a room occupant's occupant id (XEP-0421)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID."}
           },
-          "notes": "Reserved since 1.1.6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          "notes": "Reserved in the API at 0.9.9-alpha6, emitted since 1.2.0, after the <TrustChanged> of each device. Until 2026-10-07 the module `autotrust`'s."
         },
         "Update": {
           "doc": "A state update of an app instance arrived (or ours was stored); fetch it with `webxdc updates`.",

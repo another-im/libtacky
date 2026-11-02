@@ -1,12 +1,12 @@
 # tm.tcl - XEP-0434 Trust Messages (version 0.6.0, 2021-10-04, Experimental),
-# as plain procs over node dicts. A skeleton since 1.1.6: the namespace, the
+# as plain procs over node dicts: the namespace, the
 # <trust-message/> element both ways, and the Trust Message URI (the
-# `trust-message` XMPP URI query type) both ways. Nothing calls it: no trust
-# message is sent, none is read (one that arrives is an unknown element, as
-# before) and urn:xmpp:tm:1 is not advertised. XEP-0450 (atm.tcl) is the one
-# protocol of ours that will carry them, sealed in an OMEMO 2 SCE envelope
-# (§5.2.1: <rpad/> and <time/> affixes, <from/> and <to/> too) and signed by
-# that encryption; this file knows nothing of the sealing.
+# `trust-message` XMPP URI query type) both ways. Since 1.2.0 the omemo
+# module reads and writes them: XEP-0450 (atm.tcl) trust messages sealed in
+# an OMEMO 2 SCE envelope (§5.2.1: <rpad/> and <time/> affixes, <from/> and
+# <to/> too), and the URI as `omemo trust_uri` and `apply_trust_uri`; this
+# file knows nothing of the sealing. urn:xmpp:tm:1 and urn:xmpp:atm:1 are
+# not advertised.
 #
 # An owner is a dict {jid J trust {ID ..} distrust {ID ..}}, an ID a key
 # identifier as raw bytes (for OMEMO 2 the identity key's 32 bytes): the

@@ -866,7 +866,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0434.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:note>Trust Messages</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -939,7 +939,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0450.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:note>Automatic Trust Management</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

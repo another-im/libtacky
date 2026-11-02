@@ -1,16 +1,15 @@
-# The connection, discovery and trust skeletons of 1.1.6: XEP-0390 Entity
-# Capabilities 2.0 (tacky/xmpp/caps2.tcl, spoken by the caps module since
-# 1.2.0), XEP-0509 Initial Authentication Pipelining
+# The connection, discovery and trust skeletons of 1.1.6 and what became of
+# them: XEP-0390 Entity Capabilities 2.0 (tacky/xmpp/caps2.tcl, spoken by
+# the caps module since 1.2.0), XEP-0509 Initial Authentication Pipelining
 # (tacky/xmpp/session/iap.tcl; spoken since 1.2.0, test_session_iap.tcl),
 # XEP-0495 Happy Eyeballs (tacky/xmpp/session/eyeballs.tcl; the core races
-# since 1.2.0), XEP-0401 account invitations
-# (tacky/xmpp/invite.tcl, `register invite` and `create_account`) and
-# XEP-0450 automatic trust management over XEP-0434 trust messages
-# (tacky/xmpp/atm.tcl, tm.tcl, `omemo set_auto_trust`, `auto_trust`,
-# `trust_uri`, `apply_trust_uri`). The stubs answer "not implemented" and
-# send nothing; the builders and parsers read the specs' own examples;
-# nothing of it is advertised; the session's two knobs are accepted, off by
-# default, and change nothing.
+# since 1.2.0), XEP-0434 trust messages and XEP-0450 automatic trust
+# management (tacky/xmpp/tm.tcl, atm.tcl; the omemo module speaks them since
+# 1.2.0, test_omemo_atm.tcl) and XEP-0401 account invitations
+# (tacky/xmpp/invite.tcl, `register invite` and `create_account`, still
+# stubs answering "not implemented" and sending nothing). The builders and
+# parsers read the specs' own examples; the session's two knobs are
+# booleans, off by default.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -25,10 +24,6 @@ set acc user@example.com
 set stubs {
     register invite          {}                                   {XEP-0401 0.9.9-alpha6}
     register create_account  {username juliet roster 1}           {XEP-0401 1.1.6}
-    omemo    set_auto_trust  {enabled 1}                          {XEP-0450 0.9.9-alpha6}
-    omemo    auto_trust      {}                                   {XEP-0450 0.9.9-alpha6}
-    omemo    trust_uri       {jid bob@example.com}                {XEP-0434 1.1.6}
-    omemo    apply_trust_uri {uri xmpp:bob@example.com?trust-message;encryption=urn:xmpp:omemo:2;trust=00} {XEP-0434 1.1.6}
 }
 
 proc reserved_error {module method ref} {
@@ -314,13 +309,6 @@ test tm-uri-example-both-ways \
             [catch {::tacky::tm::parse_uri xmpp:bob@example.com?roster}] \
             [catch {::tacky::tm::parse_uri xmpp:bob@example.com?trust-message;encryption=x;trust=0}]
     } -result {urn:xmpp:omemo:2 1 1 1 1 1}
-
-test atm-hooks-are-empty \
-    {the ATM hooks do nothing and keep nothing} \
-    -body {
-        list [::tacky::atm::Authenticated a@b c@d {} 1] [::tacky::atm::Received a@b c@d 1 {}] \
-             [::tacky::atm::Postpone a@b c@d 1 {}] [::tacky::atm::Postponed a@b c@d 1]
-    } -result {{} {} {} {}}
 
 # -- XEP-0401 --------------------------------------------------------------------
 
