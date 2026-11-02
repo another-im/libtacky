@@ -1335,15 +1335,28 @@ snit::type tacky_messagestore {
         dict get [$self unreadTally $chatJid] unread
     }
 
+    # Chat by chat down the primary key (lastMessages' walk), each chat's
+    # unread rows counted from its read mark on in chat_message_unread: a
+    # join of the whole index to the read marks read every peer message of
+    # the account at each `chatlist get` (10.9 ms at 60,000 rows), where
+    # this reads the chats and their unread rows alone. CROSS JOIN keeps
+    # the chats the outer loop.
     method unreadTallies {} {
         set tallies {}
-        Hinted eval $db {SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
+        Hinted eval $db {WITH RECURSIVE chats(jid) AS (
+                    SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                    UNION ALL
+                    SELECT (SELECT MIN(chat_jid) FROM chat_message
+                            WHERE account_id=$account AND chat_jid > chats.jid)
+                        FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT m.chat_jid AS chat_jid, COUNT(*) AS unread,
                     COALESCE(SUM(m.mentions_me=1),0) AS mentions
-            FROM chat_message m INDEXED BY chat_message_unread
-            LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
-            WHERE m.account_id=$account AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
+            FROM chats c CROSS JOIN chat_message m INDEXED BY chat_message_unread
+            WHERE c.jid IS NOT NULL AND m.account_id=$account AND m.chat_jid=c.jid
+              AND m.kind='message' AND m.attached_ts=0 AND m.call='' AND m.own_id='' AND m.retracted=0
               AND m.unreadable='' AND m.notice=''
-              AND m.timestamp > COALESCE(r.read_ts, 0)
+              AND m.timestamp > COALESCE((SELECT read_ts FROM chat_own_read
+                                          WHERE account_id=$account AND chat_jid=c.jid), 0)
             GROUP BY m.chat_jid} r {
             dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions)]
         }

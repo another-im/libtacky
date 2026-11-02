@@ -65,6 +65,34 @@ test messagestore-mention-counts-empty-store {with nothing stored mentionCounts 
         dict size [store mentionCounts]
     } -result 0
 
+# unreadTallies walks the chats and counts each from its read mark on: the
+# same tallies as unreadTally chat by chat, over chats read in part, wholly,
+# never, and with only our own messages, a hole, a notice and an unreadable
+# row besides; a chat with nothing unread is absent, and the chats come in
+# chat_jid order as the GROUP BY over the whole index gave them.
+test messagestore-unread-tallies-match-each-chat {unreadTallies answers as unreadTally does chat by chat, and names only chats with something unread} \
+    {*}$ms_common -body {
+        set chats {room@muc.example.com?join alice@example.com bob@example.com carol@example.com dave@example.com}
+        store store [list [ms_msg timestamp 100 body "juliet, look" mentions_me 1] \
+                          [ms_msg timestamp 200 body "no one"] \
+                          [ms_msg timestamp 300 body "juliet?" mentions_me 1] \
+                          [ms_msg timestamp 400 body "" unreadable crypto] \
+                          [ms_msg timestamp 500 body "a notice" notice {type service text x}]]
+        store markOwnRead room@muc.example.com?join 100
+        store store [list [ms_msg chat_jid alice@example.com from_jid alice@example.com/phone timestamp 100 body a] \
+                          [ms_msg chat_jid alice@example.com from_jid alice@example.com/phone timestamp 200 body b]]
+        store store [list [ms_msg chat_jid bob@example.com from_jid bob@example.com/phone timestamp 100 body c]]
+        store markOwnRead bob@example.com 100
+        store store [list [ms_msg chat_jid carol@example.com from_jid juliet@example.com/res timestamp 100 body mine own_id o1]]
+        set each {}
+        foreach c [lsort $chats] {
+            set t [store unreadTally $c]
+            if {[dict get $t unread] > 0} { lappend each $c $t }
+        }
+        set all [store unreadTallies]
+        list [expr {$all eq $each}] $all
+    } -result {1 {alice@example.com {unread 2 mentions 0} room@muc.example.com?join {unread 2 mentions 1}}}
+
 # The statements that name their index (INDEXED BY) on a store that lacks it
 # (an outside tool rebuilt it; every open makes them): the planner's choice
 # and the same answers, not an error that broke the whole chat list (audit
