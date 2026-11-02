@@ -156,7 +156,7 @@ Polls
   against its poll on receipt), `results` (the `<poll-results/>` IQ);
   Poll gains `allow_multiple`, `hide_results`, `deadline`, `verified` and
   options with counts and voters. Rooms, and 1:1 chats as an extension;
-  1.1.x votes in backups and stores read as reactions. The poll protocol's
+  1.1.x votes are not carried over (see Review). The poll protocol's
   votes and closes no longer carry `urn:tacky:push-hint:0`.
 
 Accounts
