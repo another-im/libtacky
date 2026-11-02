@@ -35,7 +35,9 @@ if 0 {
     Our updates and realtime data cannot be encrypted (OMEMO 0.3 seals a
     <body/> alone): in a chat whose OMEMO is on, send_update and
     send_realtime refuse ({WEBXDC ENCRYPTED}) rather than put the app's
-    state in the clear beside the chat's sealed messages.
+    state in the clear beside the chat's sealed messages, and in an OTR or
+    MTProto secret chat or an encrypted Matrix chat they are refused with
+    that module's error (message RefuseSecret).
 
     Missing (WIP): updates in an OMEMO chat (an envelope for them); no
     disco feature (the XEP defines none); the host renders and sandboxes
@@ -234,10 +236,15 @@ snit::type tacky_webxdc {
         return wx-$id
     }
 
-    # An update or realtime data goes in the clear: never into a chat whose
+    # An update or realtime data goes in the clear: never into a secret
+    # chat (an OTR or MTProto one, an encrypted Matrix chat: message.tcl
+    # RefuseSecret, whose module's own error is raised) nor a chat whose
     # messages OMEMO seals (message.tcl OutgoingEncMode's test), where the
     # user takes everything said for encrypted.
     method RefuseEncrypted {what chat} {
+        if {[$client has message]} {
+            $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
+        }
         if {![$client has omemo]} return
         if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
         return -code error -errorcode {WEBXDC ENCRYPTED} \

@@ -168,6 +168,26 @@ test webxdc-an-encrypted-chat-gets-no-update-in-the-clear \
             [llength [wx_updates juliet@capulet.lit]]
     } -result {1 {WEBXDC ENCRYPTED} 1 {WEBXDC ENCRYPTED} 0 0 0 1}
 
+test webxdc-a-secret-chat-gets-no-update-in-the-clear \
+    {an OTR secret chat (the peer's full JID), an MTProto one and an encrypted Matrix chat refuse send_update and send_realtime with their module's error, and nothing is written (audit 2026-11-02 W3-1)} \
+    {*}$wx_common -body {
+        set otrChat juliet@capulet.lit/phone
+        set mtChat juliet@capulet.lit/e2e-42
+        set mxChat bob%matrix.org@mx.example
+        dict set [$::_client.otr info vars Chats] $otrChat {}
+        dict set [$::_client.mtproto info vars Chats] $mtChat {}
+        dict set [$::_client.matrix info vars Gw] mx.example 1
+        $::_client omemo set_enabled -jid $mxChat -value 0
+        set before [llength [wx_written]]
+        set out {}
+        foreach chat [list $otrChat $mtChat $mxChat] {
+            set c1 [catch {tacky webxdc send_update -acc $acc -jid $chat -app_id $APP -payload {{}}} e1 o1]
+            set c2 [catch {tacky webxdc send_realtime -acc $acc -jid $chat -app_id $APP -data x} e2 o2]
+            lappend out [list $c1 [lrange [dict get $o1 -errorcode] 0 1] $c2 [lrange [dict get $o2 -errorcode] 0 1]]
+        }
+        lappend out [expr {[llength [wx_written]] - $before}]
+    } -result {{1 {OTR REFUSED} 1 {OTR REFUSED}} {1 {MTPROTO REFUSED} 1 {MTPROTO REFUSED}} {1 {MATRIX REFUSED} 1 {MATRIX REFUSED}} 0}
+
 test webxdc-realtime-data-is-told-live-and-never-stored \
     {the XEP's realtime example from a contact is told as <Realtime> with its bytes; the same with a <delay/> (held offline) is not; neither is a row or an update} \
     {*}$wx_common -body {
