@@ -917,3 +917,44 @@ test matrix-a-media-event-in-the-clear-and-a-late-key-make-shares \
             [expr {[::mxg::fetchBytes e [dict get $att url]] eq "late bytes"}]
     } -result {shot.png image 1 matrix_key 0 {} late.txt 1}
 
+
+# ---- the encryption review of 2026-11-02 (F2-W2) ----------------------------------
+
+# An attacker's cross-signing keys for MXID, served by the gateway in place
+# of the real ones, and a device of theirs signed by its self-signing key.
+proc ::mxg::forgeXsign {mxid dev} {
+    set xs [::mxg::M xsign_new]
+    set pub [::mxg::M xsign_public $xs $mxid]
+    dict set ::mxg::Xsign $mxid [dict create master [dict get $pub master] self [dict get $pub self]]
+    set acc [::tacky::olm account new]
+    set dk [::mxg::M sign_device_keys $xs $mxid [::mxg::M device_keys $acc $mxid $dev]]
+    dict set ::mxg::Devices $mxid $dev $dk
+    return $acc
+}
+proc ::mxg::trustOf {cl mxid dev} {
+    foreach d [$cl matrix devices -mxid $mxid] {
+        if {[dict get $d device_id] eq $dev} { return [dict get $d trust] }
+    }
+    return none
+}
+
+test matrix-a-master-key-left-out-does-not-carry-the-verification-to-another \
+    {W2-1: our own user is verified under our master key; the gateway answers once without a master key, then with its own master and a device of ours it signed: the user is not verified and the forged device is no verified device of ours (which would be given every room key it asks for)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ours [dict get $::mxg::Xsign $::mxg::ME]
+        set out [list [dict get [c matrix MemberView $::mxg::ME] verified]]
+        dict unset ::mxg::Xsign $::mxg::ME
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        set acc [::mxg::forgeXsign $::mxg::ME EVILDEVICE]
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        lappend out [dict get [c matrix MemberView $::mxg::ME] verified] [::mxg::trustOf c $::mxg::ME EVILDEVICE]
+        # Our own key back: verified again.
+        dict set ::mxg::Xsign $::mxg::ME $ours
+        c matrix Query [list $::mxg::ME] {apply {ok {}}}
+        ::mxg::pump
+        ::tacky::olm account free $acc
+        lappend out [dict get [c matrix MemberView $::mxg::ME] verified]
+    } -result {1 0 unverified 1}

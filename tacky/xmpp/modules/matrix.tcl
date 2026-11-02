@@ -881,8 +881,12 @@ snit::type tacky_matrix {
             set spub $p
         }
         set oldMaster [dict getdef $user master ""]
-        if {$oldMaster ne "" && $mpub ne "" && $oldMaster ne $mpub} {
-            # A new master key: the user is not verified any more.
+        # The user stays verified only under the master key that was
+        # verified: one that changed, or that the answer left out, ends it
+        # (a master left out and another served next must not inherit the
+        # verification), and only our own record of the verified key
+        # (xsign_verified, below) brings it back.
+        if {$mpub eq "" || $oldMaster ne $mpub} {
             dict set user verified 0
         }
         dict set user master $mpub
