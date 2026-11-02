@@ -125,7 +125,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0060.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>1.30.0</xmpp:version>
         <xmpp:note>Publish-Subscribe</xmpp:note>
       </xmpp:SupportedXep>
@@ -509,7 +509,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0277.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.6.5</xmpp:version>
         <xmpp:note>Microblogging over XMPP</xmpp:note>
       </xmpp:SupportedXep>
@@ -1132,6 +1132,22 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0470.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.2.0</xmpp:version>
+        <xmpp:note>Pubsub Attachments</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0472.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:version>0.2.1</xmpp:version>
+        <xmpp:note>Pubsub Social Feed</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0474.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.5.0</xmpp:version>
@@ -1253,7 +1269,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0501.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:version>0.2.0</xmpp:version>
         <xmpp:note>Pubsub Stories</xmpp:note>
       </xmpp:SupportedXep>

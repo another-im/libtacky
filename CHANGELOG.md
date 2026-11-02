@@ -118,6 +118,19 @@ Apps, payments and meetings
   its RFC 4575 documents, merged by version, are `calls conference_info`
   and `<ConferenceInfo>`; `urn:xmpp:coin:1` is advertised.
 
+Social
+- XEP-0060 MOSTLY: the generic pubsub client, the new module `pubsub` on
+  any service or our own PEP (subscribe, unsubscribe, subscriptions, create,
+  delete, purge, items with XEP-0059 pages, publish with publish-options,
+  retract, configuration and affiliations); subscriptions kept in the store.
+- XEP-0277 microblogging WIP, as XEP-0472's microblog profile: posts as
+  Atom entries edited in place and retracted with their comments node,
+  comments, `<Post>`/`<Retracted>`; XEP-0472 (any feed, the social feed
+  feature advertised) and XEP-0470 attachments (`microblog react`) new as
+  WIP.
+- XEP-0501 stories WIP: `stories publish` uploads and publishes, retracts
+  at expiry (kept across restarts), `delete`, `list`, `mark_viewed`.
+
 Rust
 - The build image's Rust is 1.99.1 from rustup (rustup-init 1.29.2, pinned
   by checksum; it was Debian's 1.85), with the llvm-tools coverage-rust now

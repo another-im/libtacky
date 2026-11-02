@@ -1,9 +1,11 @@
 # The group, account and call level features reserved in the wire API at
 # 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0488 MUC token
-# invites, XEP-0401 account invitations, XEP-0450 automatic trust management, XEP-0501 stories,
-# XEP-0503 spaces (XEP-0012 last activity, once here, is asked since
-# 1.1.5: test_content.tcl; XEP-0507 screen sharing is live since 1.2.0:
-# test_calls_category.tcl). Each
+# invites, XEP-0401 account invitations and XEP-0450 automatic trust
+# management, of which XEP-0450 is still reserved (XEP-0012 last activity,
+# once here, is asked since 1.1.5: test_content.tcl; since 1.2.0 XEP-0488
+# and XEP-0401 are live: test_muc_token.tcl, test_register_invite.tcl;
+# XEP-0501 stories: test_stories.tcl; XEP-0503 spaces: test_spaces.tcl;
+# XEP-0507 screen sharing: test_calls_category.tcl). Each
 # method is on the wire and answers one error through the ordinary error
 # path; none sends a stanza or advertises a disco feature.
 package require tcltest
@@ -17,10 +19,6 @@ set acc user@example.com
 set stubs {
     omemo    set_auto_trust      {enabled 1}                                 XEP-0450
     omemo    auto_trust          {}                                          XEP-0450
-    stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501
-    stories  delete              {id s1}                                     XEP-0501
-    stories  list                {jid bob@example.com}                       XEP-0501
-    stories  mark_viewed         {jid bob@example.com id s1}                 XEP-0501
 }
 
 proc reserved_error {module method ref} {
@@ -97,15 +95,14 @@ test stubs-no-reserved-feature-is-advertised \
             urn:xmpp:muc:token-invite:0 urn:xmpp:invite
             urn:xmpp:bookmarks-pinning:0 urn:xmpp:bookmarks-pinning:0+notify
             urn:xmpp:atm:1 urn:xmpp:tm:1
-            urn:xmpp:stories:0 urn:xmpp:stories:0+notify
-            urn:xmpp:pubsub-social-feed:1 urn:xmpp:pubsub-social-feed:1+notify
+            urn:xmpp:pubsub-social-feed:1+notify
             urn:xmpp:spaces:0 urn:xmpp:spaces:0+notify
             urn:xmpp:jingle:apps:content-category:0 urn:xmpp:jingle:content-category:0
             jabber:iq:last
         }
         set hits [lmap v $vars {
             if {$v in $reserved
-                || [regexp {token-invite|urn:xmpp:invite|pinning|atm|:tm:|stor(y|ies)|social-feed|spaces|category|iq:last} $v]} {
+                || [regexp {token-invite|urn:xmpp:invite|pinning|atm|:tm:|social-feed:1\+notify|spaces|category|iq:last} $v]} {
                 set v
             } else continue
         }]

@@ -264,7 +264,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment_option {}
         receipt     {settled int}
         mam_prefs   {always list never list}
-        microblog_post {published int updated int links list categories list}
+        microblog_post {published int updated int links list categories list enclosures list verified bool}
+        microblog_attachment {noticed bool noticed_at int reactions list verified bool}
+        microblog_feed {owners list social bool}
         conference_info {focus bool version int user_count int users {list conference_user}}
         conference_user {endpoints {list conference_endpoint}}
         conference_endpoint {media {list {dict {}}}}
@@ -405,8 +407,16 @@ snit::type ::tacky::core::wire::jsonify_type {
         signal/fingerprint      signal_safety_number
         payment/invoices        {list invoice}
         payment/get_invoice     invoice
+        pubsub/subscribe        {dict {}}
+        pubsub/subscriptions    {list {dict {}}}
+        pubsub/items            {dict {items {list {dict {}}}}}
+        pubsub/configuration    form
+        pubsub/affiliations     {list {dict {}}}
         microblog/posts         {list microblog_post}
         microblog/comments      {list microblog_post}
+        microblog/attachments   {list microblog_attachment}
+        microblog/feed          microblog_feed
+        microblog/feeds         {list microblog_feed}
         roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
         blocking/list           list
@@ -681,8 +691,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
         payment/<PaymentPending> {dict {retry_after int}}
         payment/<Receipt>       {dict {settled int}}
+        pubsub/<Notification>   {dict {items {list {dict {}}} retracted list}}
         microblog/<Post>        {dict {post microblog_post}}
         microblog/<Comment>     {dict {comment microblog_post}}
+        microblog/<Attachments> {dict {attachment microblog_attachment}}
         stories/<Published>     {dict {story story}}
         chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}

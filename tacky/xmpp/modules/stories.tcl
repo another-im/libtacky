@@ -1,34 +1,37 @@
 if 0 {
     tacky_stories - XEP-0501 Pubsub Stories, over XEP-0472 Pubsub Social
     Feed (XEP-0501 0.2.0, XEP-0472 0.2.1, both Experimental). Reserved in
-    the wire API at 0.9.9-alpha6 (reserved.tcl); a skeleton since 1.1.6:
-    the namespaces, the story entry's builder and parser over microblog's
-    Atom procs, and the stories node's configuration, as pure procs below
-    (namespace stories); no protocol logic.
+    the wire API at 0.9.9-alpha6, the pure procs below since 1.1.6,
+    implemented since 1.2.0.
 
-    What it will do: a story is an item on the account's own PEP stories
-    node (XEP-0501): an Atom entry (XEP-0472) whose enclosure is the media
-    uploaded with XEP-0363, a caption, a publication time and an expiry,
-    after which the item is retracted. Contacts subscribed to the node
-    (+notify) receive the stories as they are published; viewed state is
-    this account's, kept in its store and synced to its other devices.
+    A story is an item on a person's PEP node
+    urn:xmpp:pubsub-social-feed:stories:0: an Atom entry with exactly one
+    enclosure, the media uploaded with XEP-0363, its title the caption.
+    Ours is published with publish-options (access model presence,
+    persist_items, max_items max) and retracted by us when it expires
+    (XEP-0501 §5: a node's item_expire is not every server's), its expiry
+    kept in the store so a restart retracts what expired meanwhile.
+    Contacts' stories come through the node's +notify (advertised, with the
+    node's namespace) or a subscription; they are kept in the store until
+    they expire (a day after their <published/>; at most 512), so `list`
+    without -jid answers every contact's and our own. Viewed state is this
+    device's: the account's other devices are not told.
 
-    Tacky API (every method answers the error
-    "not implemented: stories <method> (XEP-0501; reserved in the API at 0.9.9-alpha6)"
-    through -onerror, or <MethodError> without one):
+    Tacky API (since 1.2.0):
         tacky stories publish -acc $acc -path $file ?-caption $text? ?-expires $seconds?
+                                                   -> the story's id
         tacky stories delete -acc $acc -id $itemId
-        tacky stories list -acc $acc ?-jid $bare?         -> list of Story
+        tacky stories list -acc $acc ?-jid $bare?  -> list of Story, newest first
         tacky stories mark_viewed -acc $acc -jid $bare -id $itemId
 
-    Events (reserved; never emitted yet):
+    Events:
         tacky listen stories <Published>   ;# -acc $acc -jid $bare -story $Story
         tacky listen stories <Retracted>   ;# -acc $acc -jid $bare -id $itemId
-                                           ;# (since 1.1.6: retracted or expired)
+                                           ;# (retracted by its publisher; an
+                                           ;# expired story is not told, its
+                                           ;# Story.expires says when)
 
-    A stub sends nothing and advertises no disco feature (no +notify).
-
-    The skeleton's pure procs (nothing calls them yet):
+    The pure procs:
         stories::entry_node story     -> the Atom <entry/> of a story dict
         stories::parse_entry node     -> a story dict, or "" for an entry
                                          without exactly one enclosure
@@ -91,38 +94,311 @@ proc stories::node_config {{expire ""}} {
 snit::type tacky_stories {
     option -client -readonly yes
 
+    typevariable NS urn:xmpp:pubsub-social-feed:stories:0
+    typevariable NS_ATOM http://www.w3.org/2005/Atom
+    # Stories of others kept, at most (the newest kept when over).
+    typevariable MaxSeen 512
+    # A story we are told longer than this is read as this (XEP-0501 §4:
+    # usually a day; a week at most here).
+    typevariable MaxExpire 604800
+    typevariable MaxCaption 1024
+
+    variable client
+    # id -> expiry (epoch seconds) of our own stories, kept in the store.
+    variable Own {}
+    # "jid id" -> Story of the others' we were told or read.
+    variable Seen {}
+    # "jid id" -> 1 for the stories viewed here.
+    variable Viewed {}
+    variable Loaded 0
+    # id -> the `after` that retracts our own story when it expires.
+    variable Timers {}
+
     constructor args {
         $self configurelist $args
+        set client $options(-client)
+        $client pubsub handler $NS -allowed [mymethod MayPublish] [mymethod OnEvent]
+        $client caps addFeature $NS
+        $client caps addFeature $NS+notify
+        $client bus subscribe $self <Ready> [mymethod OnReady]
     }
 
-    tackymethod publish {args} {
-        tacky_not_implemented "stories publish" XEP-0501
+    destructor {
+        catch {$client pubsub unhandler $NS}
+        catch {$client bus unsubscribe $self}
+        dict for {id t} $Timers { after cancel $t }
     }
 
-    tackymethod delete {args} {
-        tacky_not_implemented "stories delete" XEP-0501
+    # -- state ------------------------------------------------------------------
+
+    method Load {} {
+        if {$Loaded} return
+        set Loaded 1
+        foreach key {own seen viewed} var {Own Seen Viewed} {
+            if {![catch {[$client store] module_get_text [$client account_id] stories $key} text]
+                    && ![catch {dict size $text}]} {
+                set $var $text
+            }
+        }
     }
 
-    tackymethod list {args} {
-        tacky_not_implemented "stories list" XEP-0501
+    method Save {args} {
+        set ops {}
+        foreach key $args {
+            set var [dict get {own Own seen Seen viewed Viewed} $key]
+            lappend ops [::tacky::core::storage::op_module_put_text \
+                [$client account_id] stories $key [set $var]]
+        }
+        catch {[$client store] commit $ops}
     }
 
-    tackymethod mark_viewed {args} {
-        tacky_not_implemented "stories mark_viewed" XEP-0501
+    proc Now {} { clock seconds }
+
+    proc Stamp {secs} { clock format $secs -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
+
+    proc Fail {onerror msg} {
+        if {$onerror ne ""} { {*}$onerror $msg } else { jlog warn "stories: $msg" }
     }
 
-    # --- Hooks of the implementation to come (skeleton since 1.1.6) -------
-    # Nothing calls or registers these: no pubsub handler for the stories
-    # node and no +notify, so a client behaves as one without the module.
+    proc Answer {command value} {
+        if {$command ne ""} { {*}$command $value }
+    }
 
-    # The pubsub handler for urn:xmpp:pubsub-social-feed:stories:0
-    # (-contacts): each item through stories::parse_entry into <Published>,
-    # a retract into <Retracted>.
-    method OnEvent {from stanza} {}
+    method Own {} { jid norm [jid bare [$client cget -jid]] }
 
-    # File a story in the store (no table yet) and forget it at `expires`.
-    method StoreStory {jid id story} {}
+    method MayPublish {bare} {
+        if {![catch {$client roster itemOf $bare} item] && $item ne ""} { return 1 }
+        expr {[$client pubsub subscribed $bare $NS] ne "-"}
+    }
 
-    # Drop a retracted or expired story.
-    method ForgetStory {jid id} {}
+    # A Story of an <item/> on $jid's stories node, "" for one that is no
+    # story (XEP-0501 §4: exactly one enclosure). It expires a day after
+    # it was published, or when we said for our own.
+    method StoryOf {jid item} {
+        set entry [lindex [xsearch $item entry -ns $NS_ATOM] 0]
+        if {$entry eq ""} { return "" }
+        set s [stories::parse_entry $entry]
+        if {$s eq "" || [dict get $s url] eq ""} { return "" }
+        set id [xsearch $item -get @id]
+        if {$id eq ""} { return "" }
+        set published [ParseTimestamp [dict get $s published]]
+        set published [expr {$published eq "" ? [Now] : $published / 1000000}]
+        set expires [expr {$published + $::stories::DefaultExpire}]
+        if {[dict exists $Own $id] && $jid eq [$self Own]} { set expires [dict get $Own $id] }
+        dict create id $id jid $jid url [dict get $s url] mime [dict get $s mime] \
+            caption [string range [dict get $s caption] 0 $MaxCaption-1] \
+            published $published expires $expires \
+            viewed [dict exists $Viewed [list $jid $id]]
+    }
+
+    method Keep {story} {
+        set key [list [dict get $story jid] [dict get $story id]]
+        dict set Seen $key $story
+        $self Prune
+        $self Save seen
+    }
+
+    # The expired go, and past MaxSeen the oldest.
+    method Prune {} {
+        set now [Now]
+        dict for {key s} $Seen {
+            if {[dict get $s expires] <= $now} { dict unset Seen $key }
+        }
+        if {[dict size $Seen] > $MaxSeen} {
+            set order [lsort -integer -index 1 [lmap {k s} $Seen { list $k [dict get $s published] }]]
+            foreach pair [lrange $order 0 end-$MaxSeen] { dict unset Seen [lindex $pair 0] }
+        }
+        dict for {key _} $Viewed {
+            if {![dict exists $Seen $key]} { dict unset Viewed $key }
+        }
+    }
+
+    # -- our own stories -----------------------------------------------------------
+
+    method publish {args} {
+        set path [dict getdef $args -path ""]
+        if {$path eq "" || ![file isfile $path]} { error "stories publish: no file at \"$path\"" }
+        set expires [dict getdef $args -expires $::stories::DefaultExpire]
+        if {![string is entier -strict $expires] || $expires < 60 || $expires > $MaxExpire} {
+            error "stories publish: -expires is seconds from 60 to $MaxExpire, not \"$expires\""
+        }
+        set caption [dict getdef $args -caption ""]
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $client file upload -path $path -command [mymethod OnUploaded $path $caption $expires $command $onerror]
+    }
+
+    method OnUploaded {path caption expires command onerror url} {
+        if {$url eq ""} {
+            Fail $onerror "Could not upload [file tail $path]"
+            return
+        }
+        $self Load
+        set id [binary encode hex [::tacky::crypto::random 12]]
+        set now [Now]
+        set me [$self Own]
+        set entry [stories::entry_node [dict create url $url \
+            mime [attachment_mime [file tail $path]] caption $caption \
+            atom_id "tag:[jid domain $me],[clock format $now -format %Y-%m-%d -gmt 1]:stories-$id" \
+            published [Stamp $now] updated [Stamp $now]]]
+        # The node's type and access by publish-options; its expiry is ours
+        # to enforce (XEP-0501 §5: retracted when it expires), as a node's
+        # item_expire is not every server's.
+        $client pubsub Publish $me $NS $id $entry \
+            [list pubsub#access_model presence pubsub#persist_items true pubsub#max_items max] \
+            [mymethod OnPublished $now $expires $command] $onerror
+    }
+
+    method OnPublished {now expires command id} {
+        dict set Own $id [expr {$now + $expires}]
+        $self Save own
+        $self Schedule $id
+        Answer $command $id
+    }
+
+    # Retract our story $id when it expires, now if it has.
+    method Schedule {id} {
+        if {[dict exists $Timers $id]} { after cancel [dict get $Timers $id] }
+        set left [expr {([dict get $Own $id] - [Now]) * 1000}]
+        if {$left < 0} { set left 0 }
+        # `after` takes at most a 32-bit count of milliseconds.
+        if {$left > 2000000000} { set left 2000000000 }
+        dict set Timers $id [after $left [list catch [mymethod Expire $id]]]
+    }
+
+    method Expire {id} {
+        dict unset Timers $id
+        if {![dict exists $Own $id]} return
+        if {[dict get $Own $id] > [Now]} { $self Schedule $id; return }
+        $self Retract $id "" ""
+    }
+
+    method Retract {id command onerror} {
+        $client pubsub Retract [$self Own] $NS $id true \
+            [mymethod OnRetracted $id $command] \
+            [list apply {{self id command onerror msg} {
+                # Gone already (another device, the server's item_expire).
+                if {[string match "*: item-not-found" $msg]} {
+                    $self OnRetracted $id $command ""
+                } else {
+                    ::tacky_stories::Fail $onerror $msg
+                }
+            }} $self $id $command $onerror]
+    }
+
+    method OnRetracted {id command value} {
+        dict unset Own $id
+        if {[dict exists $Timers $id]} {
+            after cancel [dict get $Timers $id]
+            dict unset Timers $id
+        }
+        $self Save own
+        Answer $command ""
+    }
+
+    method delete {args} {
+        set id [dict getdef $args -id ""]
+        if {$id eq ""} { error "stories delete: -id is required" }
+        $self Load
+        $self Retract $id [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+    }
+
+    # A fresh session: our own stories' timers again, and the ones that
+    # expired while we were away retracted.
+    method OnReady {args} {
+        $self Load
+        dict for {id _} $Own { $self Schedule $id }
+    }
+
+    # -- others' stories -------------------------------------------------------------
+
+    method list {args} {
+        $self Load
+        set who [string trim [dict getdef $args -jid ""]]
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        if {$who eq ""} {
+            $self Prune
+            set out [dict values $Seen]
+            # Our own, as we published them, read from our node.
+            $client pubsub Items [$self Own] $NS {} {} \
+                [mymethod OnListed [$self Own] $out $command] \
+                [list apply {{self out command msg} { $self OnListed "" $out $command {items {}} }} \
+                    $self $out $command]
+            return
+        }
+        if {![jid valid $who] || [jid resource $who] ne ""} {
+            error "stories list: not a bare JID: \"$who\""
+        }
+        set who [jid norm $who]
+        $client pubsub Items $who $NS {} {} [mymethod OnListed $who {} $command] \
+            [list apply {{command onerror msg} {
+                if {[string match "*: item-not-found" $msg]} {
+                    ::tacky_stories::Answer $command {}
+                } else {
+                    ::tacky_stories::Fail $onerror $msg
+                }
+            }} $command $onerror]
+    }
+
+    method OnListed {who out command page} {
+        set now [Now]
+        set changed 0
+        foreach i [dict get $page items] {
+            set item [j item -id [dict get $i id] {
+                if {[dict get $i payload] ne ""} { j #as-is [::tacky::core::xml::parse [dict get $i payload]] }
+            }]
+            set s [$self StoryOf $who $item]
+            if {$s eq "" || [dict get $s expires] <= $now} continue
+            lappend out $s
+            if {$who ne [$self Own]} {
+                dict set Seen [list $who [dict get $s id]] $s
+                set changed 1
+            }
+        }
+        if {$changed} { $self Prune; $self Save seen }
+        set sorted [lsort -integer -decreasing -index 1 [lmap s $out { list $s [dict get $s published] }]]
+        Answer $command [lmap pair $sorted { lindex $pair 0 }]
+    }
+
+    # Viewed here, on this device (the account's other devices are not told).
+    method mark_viewed {args} {
+        $self Load
+        set who [string trim [dict getdef $args -jid ""]]
+        set id [dict getdef $args -id ""]
+        if {![jid valid $who] || $id eq ""} { error "stories mark_viewed: -jid and -id are required" }
+        set key [list [jid norm [jid bare $who]] $id]
+        dict set Viewed $key 1
+        if {[dict exists $Seen $key]} { dict set Seen $key viewed 1 }
+        $self Save viewed seen
+        Answer [dict getdef $args -command ""] ""
+    }
+
+    # A stories notification: <Published> for each story (kept), <Retracted>
+    # for each retract.
+    method OnEvent {stanza} {
+        $self Load
+        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        set items [lindex [xsearch $stanza event items] 0]
+        if {$items eq ""} return
+        set now [Now]
+        foreach i [dict get $items children] {
+            switch -- [dict get $i tag] {
+                item {
+                    set s [$self StoryOf $from $i]
+                    if {$s eq "" || [dict get $s expires] <= $now} continue
+                    if {$from ne [$self Own]} { $self Keep $s }
+                    $client emit stories <Published> -jid $from -story $s
+                }
+                retract {
+                    set id [xsearch $i -get @id]
+                    if {$id eq ""} continue
+                    dict unset Seen [list $from $id]
+                    dict unset Viewed [list $from $id]
+                    $self Save seen viewed
+                    $client emit stories <Retracted> -jid $from -id $id
+                }
+            }
+        }
+    }
 }

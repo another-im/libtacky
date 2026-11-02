@@ -205,6 +205,15 @@ Component "conference.${DOMAIN}" "muc"
     modules_enabled = { "muc_mention_notifications" }
     muc_mmn_notify_unaffiliated_users = true
 
+-- XEP-0060 on pubsub.${DOMAIN} (test_pubsub_generic.tcl, test_microblog.tcl:
+-- a community's feed and the microblog comments nodes), where every user of
+-- the rig may make nodes, as on ejabberd's mod_pubsub (access_createnode:
+-- all); Prosody leaves node creation to its admins by default.
+Component "pubsub.${DOMAIN}" "pubsub"
+    add_permissions = {
+      ["prosody:registered"] = { "pubsub:create-node" };
+    }
+
 -- An external component (no module name: mod_component), for
 -- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
 Component "${COMPONENT_DOMAIN}"

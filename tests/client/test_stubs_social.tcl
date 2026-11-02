@@ -1,5 +1,6 @@
 # The social, media and call protocols skeletoned in 1.1.6 (area E): XEP-0277
-# Microblogging with its comments, XEP-0501 Pubsub Stories (over XEP-0472),
+# Microblogging's Atom procs (its protocol implemented since 1.2.0, in
+# test_microblog), XEP-0501 Pubsub Stories (over XEP-0472),
 # XEP-0491 WebXDC, XEP-0507 Jingle Content Category, XEP-0298 Coin and
 # XEP-0483 HTTP Online Meetings (WebXDC, content category, Coin and meetings
 # are live since 1.2.0: test_webxdc.tcl, test_calls_category.tcl,
@@ -62,7 +63,6 @@ proc ss_wire {node} {
 
 # module method {wire arguments besides acc} reference
 set ssStubs {
-    microblog retract_comment {jid bob@example.com id post1 comment c1} XEP-0277
 }
 
 proc ss_frame {module method acc wargs token} {
@@ -129,10 +129,10 @@ test stubs-social-the-new-events-are-reserved \
     {the events added in 1.1.6 are in the schema marked dead: a host may subscribe, nothing emits them} \
     -body {
         set mods [dict get [ss_schema] modules]
-        lmap {m e} {stories Retracted} {
+        lmap {m e} {} {
             list $m $e [dict get $mods $m events $e dead] [dict get $mods $m events $e since]
         }
-    } -result {{stories Retracted true 1.1.6}}
+    } -result {}
 
 test stubs-social-replies-and-events-are-typed-on-the-wire \
     {conference_info, services and create answer objects or lists, and the new events carry them or bytes, so tacky::core::wire types each rather than sending a Tcl value as text} \
@@ -144,11 +144,11 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of microblog, social feed or stories, WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0): a peer is told nothing we do not do} \
+    {our caps name none of WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0, and microblog, the social feed and stories are implemented since 1.2.0, test_microblog's and test_stories'): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {microblog|social-feed|stor(y|ies)|webxdc|category|online-meetings:initiate} $v]} {
+            if {[regexp {webxdc|category|online-meetings:initiate} $v]} {
                 set v
             } else continue
         }]
@@ -156,12 +156,10 @@ test stubs-social-nothing-of-the-area-is-advertised \
     } -result {1 {}}
 
 test stubs-social-the-modules-and-hooks-are-installed-and-silent \
-    {meetings is a module of every account's client; microblog's, stories' and calls' hooks exist and do nothing when called} \
+    {meetings is a module of every account's client; the calls focus hook exists and does nothing when called} \
     {*}$ssEnv -body {
         set before [llength [$::_client.conn get_written]]
         set node [j message -from bob@example.com]
-        $::_client.microblog OnEvent bob@example.com $node
-        $::_client.stories OnEvent bob@example.com $node
         $::_client.calls OnFocus tk-1 bob@example.com/x $node
         list [expr {[info commands $::_client.meetings] ne ""}] \
             [expr {[llength [$::_client.conn get_written]] - $before}]
