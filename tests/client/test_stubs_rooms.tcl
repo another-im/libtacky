@@ -16,10 +16,6 @@ set acc user@example.com
 
 # module method {wire arguments besides acc} reference
 set stubs {
-    spaces delete         {jid space@example.com}                            XEP-0503
-    spaces add_room       {jid space@example.com room room@muc.example.com name R} XEP-0503
-    spaces remove_room    {jid space@example.com room room@muc.example.com}  XEP-0503
-    spaces create         {name Friends private 1}                           XEP-0503
 }
 
 # The release that reserved it: 1.1.6 for every method new there, and

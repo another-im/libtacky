@@ -1,41 +1,53 @@
 if 0 {
-    tacky_spaces - XEP-0503 Server-side Spaces (version 0.3.0, 2026-05-03).
-    Reserved in the wire API at 0.9.9-alpha6, a skeleton since 1.1.6: the
-    ::tacky::spaces builders and parsers below; no method is implemented.
+    tacky_spaces - XEP-0503 Server-side Spaces (version 0.3.0, 2026-05-03),
+    since 1.2.0 (reserved in the wire API at 0.9.9-alpha6, a skeleton since
+    1.1.6).
 
-    What it will do: a space is a pubsub node (pubsub#type urn:xmpp:spaces:0)
-    on a pubsub service, the account's server's by default, that groups rooms
-    under one name and avatar, as a community does; its items are the rooms
-    (XEP-0402 <conference/>s, item id the room's JID), other pubsub nodes
-    (XEP-0330 <subscription/>s) and its avatar and banner (XEP-0084
-    <metadata/> under the item ids urn:xmpp:spaces:avatar:metadata:0 and
-    urn:xmpp:spaces:banner:metadata:0). Joining one is subscribing to its
-    node; a space is public (access model open) or private (authorize or
-    whitelist). A room names its space in its disco#info, a urn:xmpp:spaces:0
-    form's `parent`, or muc#roomconfig_pubsub, as the node's xmpp: URI
-    (xmpp:service?;node=NODE). The spaces the account belongs to are
-    listed from its server, joined and left there, and each chat-list row
-    of a room inside one carries the space's JID (ChatEntry.space).
+    A space is a pubsub node (pubsub#type urn:xmpp:spaces:0) on a pubsub
+    service, the account's server's (pubsub.<domain>) by default, that
+    groups rooms under one name and avatar, as a community does; its items
+    are the rooms (XEP-0402 <conference/>s, item id the room's JID), other
+    pubsub nodes (XEP-0330 <subscription/>s) and its avatar and banner
+    (XEP-0084 <metadata/> under the item ids urn:xmpp:spaces:avatar:metadata:0
+    and urn:xmpp:spaces:banner:metadata:0). Joining one is subscribing to its
+    node; a space is public (access model open) or private (authorize). A
+    room names its space in its disco#info, a urn:xmpp:spaces:0 form's
+    `parent`, or muc#roomconfig_pubsub, as the node's xmpp: URI
+    (xmpp:service?;node=NODE).
 
-    Tacky API (every method answers the error
-    "not implemented: spaces <method> (XEP-0503; reserved in the API at 0.9.9-alpha6)"
-    through -onerror, or <MethodError> without one):
-        tacky spaces list -acc $acc                 -> list of Space
-        tacky spaces create -acc $acc -name $name   -> the new space's JID
-        tacky spaces join -acc $acc -jid $space
-        tacky spaces leave -acc $acc -jid $space
-        tacky spaces delete -acc $acc -jid $space           (since 1.1.6)
+    A space's JID on the wire is SERVICE/NODE: the pubsub service's JID with
+    the node as its resource (the methods take its xmpp: URI too).
+
+    Tacky API:
+        tacky spaces list -acc $acc        -> list of Space: the spaces the
+            account is subscribed to or affiliated with on its server's
+            service (XEP-0060 subscriptions and affiliations), each node's
+            disco#info read (one whose pubsub#type is not urn:xmpp:spaces:0
+            is no space and left out) and its items (the rooms, in the
+            node's order; the avatar's URL)
+        tacky spaces create -acc $acc -name $name ?-private 0|1?
+            -> the new space's JID: a node created with the configuration
+            of node_config and pubsub#title $name, the account its owner,
+            then subscribed to
+        tacky spaces join -acc $acc -jid $space   -> the subscription's state
+            (subscribed, or pending in a private space)
+        tacky spaces leave -acc $acc -jid $space  -> "" (unsubscribed)
+        tacky spaces delete -acc $acc -jid $space -> "" (the node deleted)
         tacky spaces add_room -acc $acc -jid $space -room $room ?-name $n?
-                                                            (since 1.1.6)
+            -> "" (the room published as a <conference/> item)
         tacky spaces remove_room -acc $acc -jid $space -room $room
-                                                            (since 1.1.6)
+            -> "" (its item retracted)
 
-    Events (reserved; never emitted yet):
-        tacky listen spaces <Changed>   ;# -acc $acc
+    Events:
+        tacky listen spaces <Changed>   ;# -acc $acc, after each change made
+                                        ;# through the methods above
 
-    A stub sends nothing and advertises no disco feature.
+    A refusal is the service's, in words. Nothing is advertised (a client
+    takes part in spaces, it does not host them). Not done yet: the space
+    node's own notifications are not read (spaces list asks again), and no
+    chat-list row carries ChatEntry.space.
 
-    The skeleton (since 1.1.6), pure procs over node dicts, called by nothing:
+    The builders and parsers, pure procs over node dicts:
 
     ::tacky::spaces::node_config EXPOSURE -> {var value ..} of the node
                                    configuration a space needs (§3), EXPOSURE
@@ -63,11 +75,15 @@ if 0 {
     ::tacky::spaces::uri SERVICE NODE -> xmpp:SERVICE?;node=NODE
     ::tacky::spaces::parse_uri URI  -> {service S node N}, "" when URI names no
                                    pubsub node
-
-    State hook, empty until the implementation: the spaces the account is in.
-
-    ::tacky::spaces::remember ACC SERVICE NODE    no-op
-    ::tacky::spaces::forget ACC SERVICE NODE      no-op
+    ::tacky::spaces::ref JID        -> {service S node N} of a space's wire JID
+                                   (SERVICE/NODE) or its xmpp: URI, an error
+                                   for anything else
+    ::tacky::spaces::wire_jid SERVICE NODE -> SERVICE/NODE
+    ::tacky::spaces::parse_mine IQ  -> the nodes an XEP-0060 <subscriptions/>
+                                   or <affiliations/> answer names, with the
+                                   state: {{node N state S} ..}, S a
+                                   subscription (subscribed, pending) or an
+                                   affiliation (owner, publisher, member)
 }
 
 namespace eval ::tacky {}
@@ -241,42 +257,307 @@ proc ::tacky::spaces::parse_uri {uri} {
     dict create service [dict get $u jid] node $node
 }
 
-proc ::tacky::spaces::remember {acc service node} {}
-proc ::tacky::spaces::forget {acc service node} {}
+proc ::tacky::spaces::wire_jid {service node} {
+    return $service/$node
+}
+
+proc ::tacky::spaces::ref {jid} {
+    if {[string match -nocase xmpp:* $jid]} {
+        set p [parse_uri $jid]
+        if {$p eq ""} { error "spaces: \"$jid\" names no space" }
+        return $p
+    }
+    if {![jid valid $jid] || [jid resource $jid] eq ""} {
+        error "spaces: a space's JID is its service and node, SERVICE/NODE"
+    }
+    dict create service [jid norm [jid bare $jid]] node [jid resource $jid]
+}
+
+proc ::tacky::spaces::parse_mine {iq} {
+    variable NS_PUBSUB
+    set out {}
+    set pubsub [lindex [xsearch $iq pubsub] 0]
+    if {$pubsub eq ""} { return {} }
+    foreach holder [concat [xsearch $pubsub subscriptions] [xsearch $pubsub affiliations]] {
+        foreach e [concat [xsearch $holder subscription] [xsearch $holder affiliation]] {
+            set a [dict get $e attrs]
+            set node [dict getdef $a node ""]
+            set state [dict getdef $a subscription [dict getdef $a affiliation ""]]
+            if {$node eq "" || $state ni {subscribed pending owner publisher member}} continue
+            lappend out [dict create node $node state $state]
+        }
+    }
+    return $out
+}
 
 snit::type tacky_spaces {
     option -client -readonly yes
+    variable client
+
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
+    typevariable NS_INFO http://jabber.org/protocol/disco#info
+    # The most spaces `list` reads.
+    typevariable MaxSpaces 200
+
+    # A `list` under way: tag -> {left N spaces {node dict ..} order {..}
+    # service S command C onerror E}.
+    variable Lists -array {}
+    variable ListSeq 0
 
     constructor args {
         $self configurelist $args
+        set client $options(-client)
     }
 
-    tackymethod list {args} {
-        tacky_not_implemented "spaces list" XEP-0503
+    destructor {
+        array unset Lists
     }
 
-    tackymethod create {args} {
-        tacky_not_implemented "spaces create" XEP-0503
+    method Service {} { return pubsub.[jid domain [$client cget -jid]] }
+    method Me {} { jid norm [jid bare [$client cget -jid]] }
+
+    method Pubsub {service iqtype payload command onerror fallback} {
+        $client iq request -type $iqtype -to $service \
+            -payload $payload \
+            -command [mymethod OnAnswer $command $onerror $fallback]
     }
 
-    tackymethod join {args} {
-        tacky_not_implemented "spaces join" XEP-0503
+    # An answer's result handed to $command, a refusal to $onerror in words.
+    method OnAnswer {command onerror fallback stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set err [stanza_error $stanza]
+            set text [dict get $err text]
+            if {$text eq ""} { set text "$fallback ([dict get $err condition])" }
+            $self Refuse $onerror $text
+            return
+        }
+        if {$command ne ""} { {*}$command $stanza }
     }
 
-    tackymethod leave {args} {
-        tacky_not_implemented "spaces leave" XEP-0503
+    method Refuse {onerror text} {
+        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "spaces: $text" }
     }
 
-    # Since 1.1.6, reserved as the four above.
-    tackymethod delete {args} {
-        tacky_not_implemented "spaces delete" XEP-0503 1.1.6
+    method Changed {} { $client emit spaces <Changed> -acc [$self Me] }
+
+    # -- list -------------------------------------------------------------
+
+    method list {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set service [$self Service]
+        set tag [incr ListSeq]
+        set Lists($tag) [dict create left 2 states {} service $service \
+            command $opts(-command) onerror $opts(-onerror) failed 0]
+        $client iq request -type get -to $service \
+            -payload [j pubsub -ns $NS_PUBSUB { j subscriptions }] \
+            -command [mymethod OnMine $tag]
+        $client iq request -type get -to $service \
+            -payload [j pubsub -ns $NS_PUBSUB { j affiliations }] \
+            -command [mymethod OnMine $tag]
     }
 
-    tackymethod add_room {args} {
-        tacky_not_implemented "spaces add_room" XEP-0503 1.1.6
+    method OnMine {tag stanza} {
+        if {![info exists Lists($tag)]} return
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach m [::tacky::spaces::parse_mine $stanza] {
+                set node [dict get $m node]
+                if {![dict exists $Lists($tag) states $node]} {
+                    dict set Lists($tag) states $node [dict get $m state]
+                }
+            }
+        } else {
+            dict incr Lists($tag) failed
+            set err [stanza_error $stanza]
+            dict set Lists($tag) error [expr {[dict get $err text] ne ""
+                ? [dict get $err text] : "The service listed no spaces ([dict get $err condition])"}]
+        }
+        dict incr Lists($tag) left -1
+        if {[dict get $Lists($tag) left] > 0} return
+        if {[dict get $Lists($tag) failed] == 2} {
+            set l $Lists($tag)
+            unset Lists($tag)
+            $self Refuse [dict get $l onerror] [dict get $l error]
+            return
+        }
+        set nodes [lrange [dict keys [dict get $Lists($tag) states]] 0 $MaxSpaces-1]
+        dict set Lists($tag) order $nodes
+        dict set Lists($tag) spaces {}
+        dict set Lists($tag) left [expr {2 * [llength $nodes]}]
+        if {![llength $nodes]} { $self ListDone $tag; return }
+        set service [dict get $Lists($tag) service]
+        foreach node $nodes {
+            $client iq request -type get -to $service \
+                -payload [j query -ns $NS_INFO -node $node] \
+                -command [mymethod OnSpaceInfo $tag $node]
+            $client iq request -type get -to $service \
+                -payload [lindex [dict get [::tacky::spaces::content_request $service $node] children] 0] \
+                -command [mymethod OnSpaceItems $tag $node]
+        }
     }
 
-    tackymethod remove_room {args} {
-        tacky_not_implemented "spaces remove_room" XEP-0503 1.1.6
+    method OnSpaceInfo {tag node stanza} {
+        if {![info exists Lists($tag)]} return
+        set meta [expr {[xsearch $stanza -get @type] eq "result"
+            ? [::tacky::spaces::parse_meta $stanza] : ""}]
+        dict set Lists($tag) spaces $node meta $meta
+        $self ListStep $tag
+    }
+
+    method OnSpaceItems {tag node stanza} {
+        if {![info exists Lists($tag)]} return
+        if {[xsearch $stanza -get @type] eq "result"} {
+            dict set Lists($tag) spaces $node content [::tacky::spaces::parse_content $stanza]
+        }
+        $self ListStep $tag
+    }
+
+    method ListStep {tag} {
+        dict incr Lists($tag) left -1
+        if {[dict get $Lists($tag) left] <= 0} { $self ListDone $tag }
+    }
+
+    method ListDone {tag} {
+        set l $Lists($tag)
+        unset Lists($tag)
+        set service [dict get $l service]
+        set out {}
+        foreach node [dict get $l order] {
+            set sp [dict getdef [dict get $l spaces] $node {}]
+            set meta [dict getdef $sp meta ""]
+            if {$meta eq ""} continue
+            set content [dict getdef $sp content \
+                [dict create rooms {} nodes {} avatar {} banner {}]]
+            set name [dict get $meta title]
+            if {$name eq ""} { set name $node }
+            set avatar ""
+            foreach info [dict get $content avatar] {
+                set url [dict getdef $info url ""]
+                if {[string match -nocase https://* $url]} { set avatar $url; break }
+            }
+            lappend out [dict create jid [::tacky::spaces::wire_jid $service $node] \
+                name $name rooms [lmap r [dict get $content rooms] {dict get $r jid}] \
+                avatar $avatar state [dict get $l states $node]]
+        }
+        if {[dict get $l command] ne ""} { {*}[dict get $l command] $out }
+    }
+
+    # -- create, join, leave, delete ---------------------------------------
+
+    method create {args} {
+        array set opts {-command "" -onerror "" -private 0}
+        array set opts $args
+        set name [string trim $opts(-name)]
+        if {$name eq ""} { error "spaces create: -name is empty" }
+        set exposure [expr {[string is true -strict $opts(-private)] ? "private" : "public"}]
+        set service [$self Service]
+        binary scan [::tacky::crypto::random 6] H* hex
+        set node space-$hex
+        set config [concat [::tacky::spaces::node_config $exposure] [list pubsub#title $name]]
+        $self Pubsub $service set [j pubsub -ns $NS_PUBSUB {
+            j create -node $node
+            j configure {
+                j x -ns jabber:x:data -type submit {
+                    j field -var FORM_TYPE -type hidden {
+                        j value -body http://jabber.org/protocol/pubsub#node_config
+                    }
+                    foreach {var value} $config {
+                        j field -var $var { j value -body $value }
+                    }
+                }
+            }
+        }] [mymethod OnCreated $service $node $opts(-command) $opts(-onerror)] \
+            $opts(-onerror) "The service made no space"
+    }
+
+    method OnCreated {service node command onerror stanza} {
+        # The service may name the node itself (an instant node).
+        set given [xsearch $stanza pubsub create -get @node]
+        if {$given ne ""} { set node $given }
+        $self Subscribe $service $node \
+            [list apply {{self command jid state} {
+                $self Changed
+                if {$command ne ""} { {*}$command $jid }
+            }} $self $command [::tacky::spaces::wire_jid $service $node]] $onerror
+    }
+
+    method Subscribe {service node command onerror} {
+        set me [$self Me]
+        $self Pubsub $service set [j pubsub -ns $NS_PUBSUB {
+            j subscribe -node $node -jid $me
+        }] [mymethod OnSubscribed $command] $onerror "The space did not take us in"
+    }
+
+    method OnSubscribed {command stanza} {
+        set state [xsearch $stanza pubsub subscription -get @subscription]
+        if {$state eq ""} { set state subscribed }
+        if {$command ne ""} { {*}$command $state }
+    }
+
+    method join {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set r [::tacky::spaces::ref $opts(-jid)]
+        $self Subscribe [dict get $r service] [dict get $r node] \
+            [list apply {{self command state} {
+                $self Changed
+                if {$command ne ""} { {*}$command $state }
+            }} $self $opts(-command)] $opts(-onerror)
+    }
+
+    method leave {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set r [::tacky::spaces::ref $opts(-jid)]
+        set me [$self Me]
+        set node [dict get $r node]
+        $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {
+            j unsubscribe -node $node -jid $me
+        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space did not let us go"
+    }
+
+    method delete {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set r [::tacky::spaces::ref $opts(-jid)]
+        set node [dict get $r node]
+        $self Pubsub [dict get $r service] set [j pubsub -ns $NS_OWNER {
+            j delete -node $node
+        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space was not deleted"
+    }
+
+    # A change the service took: <Changed>, and "" for the caller.
+    method Done {command stanza} {
+        $self Changed
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # -- rooms -----------------------------------------------------------
+
+    method add_room {args} {
+        array set opts {-command "" -onerror "" -name ""}
+        array set opts $args
+        set r [::tacky::spaces::ref $opts(-jid)]
+        set room [jid norm $opts(-room)]
+        if {![jid valid $room] || [jid resource $room] ne "" || [jid username $room] eq ""} {
+            error "spaces add_room: -room is a room's bare JID"
+        }
+        set node [dict get $r node]
+        set item [::tacky::spaces::room_item $room $opts(-name)]
+        $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {
+            j publish -node $node { j #as-is $item }
+        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space did not take the room"
+    }
+
+    method remove_room {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set r [::tacky::spaces::ref $opts(-jid)]
+        set room [jid norm $opts(-room)]
+        set node [dict get $r node]
+        $self Pubsub [dict get $r service] set [j pubsub -ns $NS_PUBSUB {
+            j retract -node $node -notify true { j item -id $room }
+        }] [mymethod Done $opts(-command)] $opts(-onerror) "The space kept the room"
     }
 }
