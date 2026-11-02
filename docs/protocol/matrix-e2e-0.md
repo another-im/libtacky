@@ -139,7 +139,9 @@ Gateway to device:
 
 For a room, `type='groupchat'` from `room@G/<user:server>`. The forwarded
 set: `m.room.encrypted`, `m.room.redaction` (`redacts` attribute),
-`m.room.encryption`, `m.room.member` in DMs, `m.room.message` of `msgtype
+`m.room.encryption`, `m.room.member` in DMs (its JSON is the event's
+content with the event's `state_key` put in it, the member it is about,
+which the device reads from there), `m.room.message` of `msgtype
 m.key.verification.request`, `m.key.verification.*`. A plain `m.text`
 keeps the gateway's `<body>` mapping with an empty `<event
 type='m.room.message' id room sender ts/>`, so a redaction or an edit can
