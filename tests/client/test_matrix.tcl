@@ -1077,3 +1077,27 @@ test matrix-a-late-key-does-not-bypass-the-checks-of-an-edit \
         list [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] body] \
             [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] edited_ts]
     } -result {mine 0}
+
+test matrix-sas-verifies-the-key-it-proved-not-the-one-there-by-done \
+    {W2-6: between bob's MAC and his done the gateway replaces his device's key: the done does not mark the new key verified (it stays blocked as a changed key)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set s [c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA]
+        set txn [dict get $s txn]
+        ::mxg::sasBob
+        c matrix sas_match -txn $txn
+        set r [::mxg::M sas mac $::mxg::B [::mxg::bobKeys] [::mxg::cKeys]]
+        set ::mxg::B [dict get $r state]
+        set mac [lindex [dict get $r out] 0]
+        # Bob's MAC first; his done comes when he has checked ours (sasBob).
+        ::mxg::toDevice [::mxg::devOf c] [lindex $mac 0] $::mxg::BOB [lindex $mac 1]
+        ::mxg::pump
+        set acc [::tacky::olm account new]
+        dict set ::mxg::Devices $::mxg::BOB BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]
+        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq [incr ::mxg::Seq] { j user -id $::mxg::BOB -stream_id 3 }]
+        ::mxg::pump
+        ::mxg::sasBob
+        ::tacky::olm account free $acc
+        list [lindex $mac 0] [dict get $::mxg::B stage] [dict get [::mxg::last matrix <Sas>] -stage] \
+            [::mxg::trustOf c $::mxg::BOB BOBPHONEAA]
+    } -result {m.key.verification.mac done done blocked}

@@ -3419,7 +3419,9 @@ snit::type tacky_matrix {
             set id [string range $kid 8 end]
             if {$id eq $dev} {
                 set d [$self Get device/$mxid/$dev]
-                if {$d ne ""} {
+                # The key the MAC proved, not whatever the row holds by now
+                # (a keys-query answer may have replaced it meanwhile).
+                if {$d ne "" && [dict get $d ed25519] eq [dict getdef [dict get $s their_keys] $kid ""]} {
                     dict set d trust verified
                     dict set d verified_by sas
                     dict set d attention 0
