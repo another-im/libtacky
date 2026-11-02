@@ -179,3 +179,12 @@ test stories-replies-and-events-are-typed-on-the-wire \
     -body {
         lmap key {stories/list stories/<Published>} { ::tacky::core::wire::jsonify has_schema $key }
     } -result {1 1}
+
+test stories-a-story-stamped-in-the-future-lives-a-day-from-now \
+    {a story whose <published/> lies in the future (the publisher's clock, or its wish to stay on top) is read as published now: it expires within a day, not a day after the stamp (audit W1-4)} \
+    {*}$common -body {
+        st_notify alice@test.example.com { j #as-is [st_item f1 [expr {-365 * 86400}]] }
+        set s [dict get [lindex [st_events <Published>] 0] -story]
+        list [expr {[dict get $s published] <= [clock seconds]}] \
+            [expr {[dict get $s expires] <= [clock seconds] + 86400}]
+    } -result {1 1}

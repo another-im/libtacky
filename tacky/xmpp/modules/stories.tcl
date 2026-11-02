@@ -182,7 +182,10 @@ snit::type tacky_stories {
         set id [xsearch $item -get @id]
         if {$id eq ""} { return "" }
         set published [ParseTimestamp [dict get $s published]]
-        set published [expr {$published eq "" ? [Now] : $published / 1000000}]
+        # A stamp ahead of our clock is read as now: it would keep the
+        # story past its day (and first in every list) for as long as it
+        # lies ahead.
+        set published [expr {$published eq "" ? [Now] : min($published / 1000000, [Now])}]
         set expires [expr {$published + $::stories::DefaultExpire}]
         if {[dict exists $Own $id] && $jid eq [$self Own]} { set expires [dict get $Own $id] }
         dict create id $id jid $jid url [dict get $s url] mime [dict get $s mime] \
