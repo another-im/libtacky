@@ -555,12 +555,30 @@ snit::type tacky_search {
         return $gw
     }
 
+    # Callers asking one service while its answer is out share the one
+    # request: the host asked telegram.another.im 22 times within 0.7 s
+    # (an Android log of 2026-11-03, 06:25:57.9-58.6).
+    variable RegAsking {}
     method gateway_registration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
         set gw [$self GatewayTarget registration [dict get $args -jid]]
+        set first [expr {![dict exists $RegAsking $gw]}]
+        dict lappend RegAsking $gw [list $opts(-command) $opts(-onerror)]
+        if {!$first} return
         $client iq request -type get -to $gw -payload [j query -ns $NS_REGISTER] \
-            -command [mymethod OnRegistration $opts(-command) $opts(-onerror)]
+            -command [mymethod OnRegistrations $gw]
+    }
+
+    method OnRegistrations {gw stanza} {
+        set waiters [dict getdef $RegAsking $gw {}]
+        dict unset RegAsking $gw
+        foreach w $waiters {
+            lassign $w command onerror
+            if {[catch {$self OnRegistration $command $onerror $stanza} err]} {
+                jlog error "gateway registration $gw: an answer's handler failed: $err"
+            }
+        }
     }
 
     method OnRegistration {command onerror stanza} {
