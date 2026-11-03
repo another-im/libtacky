@@ -3369,6 +3369,55 @@ test omemo-refused-bundle-is-warned-about-once {a device whose bundle is refused
         set ::logged
     } -result {warning debug debug}
 
+# Up to 1.2.0-beta2 a device whose bundle was refused was fetched and refused
+# again at every connect (17 devices of an Android log of 2026-11-03): the
+# refusal is kept with the device, so the next client over the store does
+# not warm it; a send still fetches it, and the refusal goes once the
+# device leaves its list.
+proc ::test::omemo::refusedFetches {client} {
+    set node [::xmpp::client::omemo::bundlesNode v2 $::test::omemo::RDEV]
+    set n 0
+    foreach s [$client written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @to] ne $::test::omemo::ROMEO} continue
+        if {[xsearch $s pubsub items -get @node] eq $node} { incr n }
+    }
+    return $n
+}
+
+test omemo-refused-bundle-is-not-warmed-at-the-next-connect {a refused bundle is kept refused across clients over the store: the device list does not fetch it again, a send does, and leaving the list forgets it} \
+    {*}$common -body {
+        ::test::omemo::up
+        set b [$::R bundle v2]
+        set sig [dict get $b signature]
+        dict set b signature [string replace $sig 0 0 [format %c [expr {([scan [string index $sig 0] %c] + 1) % 256}]]]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2 $::test::omemo::RDEV] \
+            $::test::omemo::RDEV [::xmpp::client::omemo::bundleToNode $b]
+        c omemo ApplyDevicelist $::test::omemo::ROMEO v2 [list $::test::omemo::RDEV]
+        ::test::omemo::settle
+        set first [::test::omemo::refusedFetches c]
+        set store [c store]
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store $store
+        c2 ready
+        ::test::omemo::settle c2
+        c2 omemo ApplyDevicelist $::test::omemo::ROMEO v2 [list $::test::omemo::RDEV]
+        ::test::omemo::settle c2
+        set warmed [::test::omemo::refusedFetches c2]
+        # The lists the send needs, as a session would have read them.
+        c2 omemo ApplyDevicelist $::test::omemo::ROMEO legacy {}
+        foreach p {v2 legacy} {
+            c2 omemo ApplyDevicelist $::test::omemo::JBARE $p [list [c2 omemo device_id]]
+        }
+        catch {c2 omemo encrypt_message $::test::omemo::ROMEO hi}
+        ::test::omemo::settle c2
+        set sent [::test::omemo::refusedFetches c2]
+        set key refused/v2/$::test::omemo::ROMEO/$::test::omemo::RDEV
+        set kept [expr {[$store module_get_text [c2 account_id] omemo $key] ne ""}]
+        c2 omemo ApplyDevicelist $::test::omemo::ROMEO v2 {}
+        set gone [expr {[$store module_get_text [c2 account_id] omemo $key] eq ""}]
+        c2 destroy
+        list $first $warmed [expr {$sent > 0}] $kept $gone
+    } -result {1 0 1 1 1}
+
 # The lines of the log at debug and above whose text matches $pattern, as
 # {level text} pairs, while $script runs.
 proc ::test::omemo::logged {pattern script} {
