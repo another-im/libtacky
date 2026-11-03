@@ -551,6 +551,7 @@ snit::type tacky_type {
 
     destructor {
         catch {$self DropPromotions}
+        catch {$self DropHandovers}
         # Detach native log callbacks before teardown so no queued line
         # dispatches onto a dead thread.
         foreach src {libdatachannel rtcma rtcmv webrtc} {
@@ -713,6 +714,7 @@ snit::type tacky_type {
         # A promotion waiting on a call (PromoteClients) waits on a client
         # that goes now; the next unlock decides afresh.
         $self DropPromotions
+        $self DropHandovers
         # Before CompleteUnlock (the pre-boot gate) no account module exists
         # and no client can have been built, so there is nothing to disconnect.
         if {$account eq ""} return
@@ -845,15 +847,56 @@ snit::type tacky_type {
     }
 
     # $jid's call-tier client destroyed and built full; an enabled account
-    # connects, and the calls its call tier saw go into its history.
+    # connects -- on the call tier's stream, handed over (HandOverClient) --
+    # and the calls its call tier saw go into its history.
     method Promote {jid} {
         dict unset PromotePending $jid
         set client $self.client($jid)
         catch {$client bus unsubscribe $self}
+        catch {$client Durable}
+        $self HandOverClient $jid $client
         catch {$client destroy}
-        if {$jid ni [$self account list]} return
+        if {$jid ni [$self account list]} {
+            $self DropHandovers
+            return
+        }
         set client [$self client $jid]
         if {$jid in [$self account list -enabled 1]} { $client connect }
+        $self DropHandovers
+    }
+
+    # -- the stream across a tier switch ---------------------------------
+    #
+    # A client replaced by one of the other tier (Promote, DemoteClients)
+    # hands its stream to the next (tacky_client HandOver, "the stream
+    # across a tier switch" there): the socket, the XEP-0198 session, the
+    # bound resource, a dial or resume under way. The next client of the
+    # account, built by `client`, adopts it and takes it over at its
+    # `connect` instead of dialling. Until 2026-11-03 each switch closed
+    # the stream and the next client bound afresh.
+
+    # Streams handed over and not adopted yet: jid -> the handover.
+    variable Handovers {}
+
+    method HandOverClient {jid client} {
+        if {[catch {$client HandOver} h]} {
+            jlog warn "the stream was not handed over, the next client dials: $h" -acc $jid
+            return
+        }
+        if {$h ne ""} { dict set Handovers $jid $h }
+    }
+
+    # Every stream handed over that no client took (an account removed or
+    # disabled in between, a switch cut short): closed as the client's
+    # destructor would have closed it.
+    method DropHandovers {} {
+        dict for {jid h} $Handovers {
+            set c [dict get $h conn]
+            unset -nocomplain ::tacky_client::Held($c) ::tacky_client::HeldFresh($c)
+            catch {$c close}
+            catch {$c destroy}
+        }
+        set Handovers {}
     }
 
     # -- closing the main tier again ------------------------------------
@@ -901,6 +944,8 @@ snit::type tacky_type {
             # Where the call tier's archive walk starts: the newest message
             # this client filed (tacky_client CallInboxCursor).
             catch {$client CallInboxCursor}
+            # Its stream goes on in the call tier (HandOverClient).
+            $self HandOverClient $jid $client
             catch {$client destroy}
         }
     }
@@ -919,6 +964,7 @@ snit::type tacky_type {
         foreach jid [$self account list -enabled 1] {
             [$self client $jid] connect
         }
+        $self DropHandovers
     }
 
     method client {jid} {
@@ -970,6 +1016,12 @@ snit::type tacky_type {
             # The row's endpoint comes after connOptions: an account that
             # names its host outranks the process-wide -connect-host.
             lappend extra {*}[$account endpointOptions $row]
+            # The stream the account's previous client handed over.
+            set adopted [dict exists $Handovers $jid]
+            if {$adopted} {
+                lappend extra -adopt [dict get $Handovers $jid]
+                dict unset Handovers $jid
+            }
             tacky_client $client \
                 -username $username \
                 -password $password \
@@ -987,10 +1039,16 @@ snit::type tacky_type {
                 {*}$extra
             # A client built while the app is in the background inherits
             # what `conn set_active` last said; the session says it at ready.
-            if {!$Active} { $client set_active 0 }
-            # And one built while the host has no network is told so, so
-            # its first dial is the network's return, not a failure.
-            if {!$Online} { $client set_online 0 }
+            # An adopted stream's session was told already (and a second
+            # `online 0` would probe it again): only the client hears it.
+            if {$adopted} {
+                if {!$Active} { $client NoteActive 0 }
+            } else {
+                if {!$Active} { $client set_active 0 }
+                # And one built while the host has no network is told so, so
+                # its first dial is the network's return, not a failure.
+                if {!$Online} { $client set_online 0 }
+            }
             # A full client is where the calls the call tier saw are written.
             if {$tier eq "full"} { $self ReplayCallLedger $jid $client }
         }

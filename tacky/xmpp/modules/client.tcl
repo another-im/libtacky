@@ -293,10 +293,243 @@ snit::type tacky_client {
         }
     }
 
-    # A disabled account does not dial.
+    # A disabled account does not dial. A client that adopted its
+    # predecessor's stream (-adopt) takes it over instead, once.
     method connect {} {
         if {!$options(-enabled)} return
+        if {$KeepStream} {
+            set KeepStream 0
+            $self TakeOver
+            return
+        }
         $conn connect
+    }
+
+    # -- the stream across a tier switch ---------------------------------------
+    #
+    # A tier switch (tacky_type DemoteClients at `storage close_main`,
+    # Promote at the unlock) replaces the account's client, and until
+    # 2026-11-03 its stream with it: the old client's destructor closed the
+    # stream, which ends the server's XEP-0198 state too, and the new client
+    # bound afresh -- on a phone two fresh binds per lock and unlock, the
+    # server's whole presence flood and every fresh-session reply each time,
+    # an unlock cancelling a resume already under way (the Android log of
+    # 2026-11-03, 06:25:07 and 06:25:30). Nothing of the stream is the
+    # tier's: the keys and the store are the client's, the socket, the SM
+    # counters and queue, the bound resource and a dial in flight are the
+    # conn's and its session's, and the conn knows its client only through
+    # the callbacks below. So the old client hands its conn over (HandOver)
+    # and the new one adopts it (-adopt, Adopt) and, at its `connect`, takes
+    # the stream as it finds it (TakeOver).
+    #
+    # What a new client's modules lack is the session's start, which the
+    # server does not repeat: they get a <Ready> as on a fresh session (they
+    # are fresh), but the stream is not bound again, carbons are not enabled
+    # again and no initial presence goes out (AdoptedReady). What the server
+    # said only at the initial presence comes from the presence ledger
+    # instead: every contact's last available presence the stream brought,
+    # replayed through the client's own handling, and, from the call tier,
+    # the subscription requests it does not answer (RFC 6121 §3.1.3: the
+    # server hands those over again only at an initial presence). Our caps
+    # (XEP-0115) go out again only when they differ from those on the wire:
+    # a stream that started in the call tier, promoted.
+
+    # The conn callbacks a client sets (the constructor's list).
+    typevariable CONN_CALLBACKS {-emit -onbound -onready -onautherror
+        -onresourceconflict -ondisconnect -oninterrupted -onclosed
+        -onsuspended -onfasttoken -onfasttokenrejected -onfasttokenused
+        -onoauthtokenrejected -oncertificate -onstanza}
+    # At most this many presences in the ledger; the oldest go first.
+    typevariable LEDGER_MAX 5000
+    # The ledger: full JID -> its last available presence, as it came in.
+    variable Ledger {}
+    # The subscription requests the call tier did not answer: bare JID ->
+    # the stanza.
+    variable LedgerSubs {}
+    # Our caps elements on the wire: the <c/>s of the last available
+    # broadcast presence this stream carried (InitialPresence, write).
+    variable WireCaps ""
+    # 1 from an adoption until the first `connect` (TakeOver).
+    variable KeepStream 0
+    # 1 while the adopted stream is not ready yet: its next ready, a
+    # resume, is the modules' first (AdoptedReady).
+    variable ModulesFresh 0
+    # The handover's stanzas the conn delivered between the two clients.
+    variable AdoptHeld {}
+    # Set once this client's conn was handed over (HandOver).
+    variable Handed 0
+    # 1 when the adopted stream bound afresh between the two clients.
+    variable AdoptFresh 0
+
+    # The constructor's half of an adoption: HANDOVER is what HandOver
+    # returned; the conn's callbacks are pointed here.
+    method Adopt {handover callbacks} {
+        set conn [dict get $handover conn]
+        $conn configure {*}$callbacks -onconsole ""
+        set Ledger [dict get $handover ledger]
+        set LedgerSubs [dict get $handover subs]
+        set WireCaps [dict get $handover wirecaps]
+        set held ::tacky_client::Held($conn)
+        if {[info exists $held]} {
+            set AdoptHeld [set $held]
+            unset $held
+        }
+        if {[info exists ::tacky_client::HeldFresh($conn)]} {
+            unset ::tacky_client::HeldFresh($conn)
+            set AdoptFresh 1
+        }
+        set KeepStream 1
+        jlog inform "the stream is kept across the tier switch ([$conn state])" -obj $self
+    }
+
+    # The stream given up for the account's next client: "" when there is
+    # none to give (no connection, a disabled account), else the handover
+    # dict -adopt takes. Called by tacky_type with the burst committed and
+    # acked (Durable); the client is destroyed next, and from here it is
+    # off the network: its conn is no longer its own (the destructor
+    # neither closes nor destroys it) and it writes nothing. A full client
+    # leaves its rooms first, as the closed stream left them until now: the
+    # call tier keeps no rooms, and the account's next full client joins
+    # its autojoin rooms again through its bookmarks.
+    method HandOver {} {
+        if {$Handed || $conn eq "" || !$options(-enabled)} { return "" }
+        if {[$conn state] eq "disconnected"} { return "" }
+        if {[$self has muc]} {
+            foreach {room nick} [$muc Occupancies] {
+                catch {$conn write [j presence -to $room/$nick -type unavailable]}
+            }
+        }
+        # Anything the conn delivers before the next client has it is held
+        # for it (Adopt): the client after this one is built at once, but
+        # nothing here promises the event loop does not run in between.
+        set c $conn
+        set ::tacky_client::Held($c) {}
+        set off {}
+        foreach opt $CONN_CALLBACKS { lappend off $opt "" }
+        $c configure {*}$off -onconsole "" \
+            -onstanza [list ::tacky_client::HoldStanza $c] \
+            -onready [list ::tacky_client::HoldReady $c]
+        set Handed 1
+        set conn ""
+        set options(-enabled) 0
+        $iq configure -refuse "account handed over"
+        return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps]
+    }
+
+    proc HoldStanza {c stanza} {
+        lappend ::tacky_client::Held($c) $stanza
+    }
+
+    # A ready in between: a fresh one is marked, as the next client must
+    # then run a fresh session's start (TakeOver).
+    proc HoldReady {c resumed} {
+        if {!$resumed} { set ::tacky_client::HeldFresh($c) 1 }
+    }
+
+    # The adopted stream as it is found: ready, the modules start on it
+    # now; on its way (a dial, a resume, a wait, held offline, suspended),
+    # it goes on as it was and its ready is theirs; gone, a dial.
+    method TakeOver {} {
+        set held $AdoptHeld
+        set AdoptHeld {}
+        switch -- [$conn state] {
+            connected {
+                if {$AdoptFresh} {
+                    set AdoptFresh 0
+                    $self OnReady 0
+                } else {
+                    $self AdoptedReady
+                }
+            }
+            disconnected {
+                $conn connect
+            }
+            default {
+                set ModulesFresh 1
+            }
+        }
+        foreach stanza $held {
+            if {[catch {$self OnStanza $stanza} err]} {
+                jlog error "a stanza held across the tier switch failed: $err" -obj $self
+            }
+        }
+    }
+
+    # The modules' first ready on an adopted stream (see above).
+    method AdoptedReady {} {
+        set ModulesFresh 0
+        set options(-jid) [$conn cget -bound-jid]
+        set AckHeld 0
+        catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
+        $iq live 1
+        $bus publish <Ready>
+        set replay [concat [dict values $LedgerSubs] [dict values $Ledger]]
+        foreach stanza $replay {
+            if {[catch {$self HandleStanza $stanza} err]} {
+                jlog error "a presence of the kept stream failed: $err" -obj $self
+            }
+        }
+        if {$options(-tier) eq "full" && [catch {
+            set own [$presence ownStanza]
+            if {[CapsOf $own] ne $WireCaps} { $self WritePresence $own }
+        } err]} {
+            jlog warn "our caps were not said on the kept stream: $err" -obj $self
+        }
+        jlog inform "the kept stream is this client's: [llength $replay] presence(s) replayed" -obj $self
+        $self CallInboxReplay
+    }
+
+    # Our own available broadcast presence, written now; its caps are the
+    # wire's from here.
+    method WritePresence {stanza} {
+        $conn writeImmediate $stanza
+        set WireCaps [CapsOf $stanza]
+    }
+
+    # The XEP-0115 / XEP-0390 caps elements of a presence, as the wire has
+    # them.
+    proc CapsOf {stanza} {
+        set out {}
+        foreach child [dict get $stanza children] {
+            if {[dict get $child tag] eq "c"} { lappend out $child }
+        }
+        return $out
+    }
+
+    # The ledger's note of an inbound presence (see above). A room's
+    # occupants are not kept: rooms are joined by each full client.
+    method LedgerNote {stanza} {
+        set from [dict getdef [dict get $stanza attrs] from ""]
+        if {$from eq ""} return
+        set type [dict getdef [dict get $stanza attrs] type ""]
+        if {[xsearch $stanza x -ns http://jabber.org/protocol/muc#user -get node] ne ""} return
+        switch -- $type {
+            "" - available {
+                dict unset Ledger $from
+                dict set Ledger $from $stanza
+                if {[dict size $Ledger] > $LEDGER_MAX} {
+                    dict unset Ledger [lindex [dict keys $Ledger] 0]
+                }
+            }
+            unavailable - error {
+                if {[jid resource $from] eq ""} {
+                    set bare [jid norm $from]
+                    foreach k [dict keys $Ledger] {
+                        if {[jid norm [jid bare $k]] eq $bare} { dict unset Ledger $k }
+                    }
+                } else {
+                    dict unset Ledger $from
+                }
+            }
+            subscribe {
+                if {$options(-tier) eq "call"} {
+                    dict set LedgerSubs [jid norm [jid bare $from]] $stanza
+                }
+            }
+            unsubscribe {
+                dict unset LedgerSubs [jid norm [jid bare $from]]
+            }
+        }
     }
 
     # The account is being disabled (account disable): what it has going
@@ -406,9 +639,14 @@ snit::type tacky_client {
     }
 
     constructor args {
-        # Install conn first so delegated options (-host, -port, etc.) have a target
-        install conn using conn $self.conn \
-            -autoreconnect 1 \
+        # A conn handed over by the account's previous client (HandOver,
+        # tacky_type's tier switch): its stream is kept, not dialled again.
+        set adopt ""
+        if {[dict exists $args -adopt]} {
+            set adopt [dict get $args -adopt]
+            dict unset args -adopt
+        }
+        set callbacks [list \
             -emit [mymethod emit] \
             -onbound [mymethod OnBound] \
             -onready [mymethod OnReady] \
@@ -423,7 +661,13 @@ snit::type tacky_client {
             -onfasttokenused [mymethod OnFastTokenUsed] \
             -onoauthtokenrejected [mymethod OnOAuthTokenRejected] \
             -oncertificate [mymethod OnCertificateUntrusted] \
-            -onstanza [mymethod OnStanza]
+            -onstanza [mymethod OnStanza]]
+        # Install conn first so delegated options (-host, -port, etc.) have a target
+        if {$adopt ne ""} {
+            $self Adopt $adopt $callbacks
+        } else {
+            install conn using conn $self.conn -autoreconnect 1 {*}$callbacks
+        }
 
         $self configurelist $args
         set options(-jid) "[$conn cget -username]@[$conn cget -host]"
@@ -516,6 +760,7 @@ snit::type tacky_client {
     }
 
     method disconnect {} {
+        if {$conn eq ""} return
         $conn close
     }
 
@@ -570,6 +815,9 @@ snit::type tacky_client {
         if {$Active && !$was} { $bus publish <Active> }
     }
     method active {} { return $Active }
+    # The backend's remembered word for a client whose session has it
+    # already (an adopted stream): the client's gate alone.
+    method NoteActive {on} { set Active [expr {!!$on}] }
     method set_online {on} {
         return [$conn set_online $on]
     }
@@ -607,6 +855,12 @@ snit::type tacky_client {
         if {$payment ne ""} { set stanza [$payment Outgoing $stanza] }
         if {$content} { $self Settle write }
         $conn write $stanza
+        # Our available broadcast presence: its caps are the wire's.
+        if {[dict get $stanza tag] eq "presence"
+                && [dict getdef [dict get $stanza attrs] to ""] eq ""
+                && [dict getdef [dict get $stanza attrs] type ""] in {"" available}} {
+            set WireCaps [CapsOf $stanza]
+        }
     }
 
     method ToMtprotoChat {stanza} {
@@ -683,10 +937,24 @@ snit::type tacky_client {
     # 2026-10-26 to 2026-10-27, when a first walk waiting for the bookmarks
     # held the presence for its query (tests/integration/test_calls.tcl).
     method InitialPresence {} {
-        $conn writeImmediate [$presence ownStanza]
+        $self WritePresence [$presence ownStanza]
     }
 
     method OnReady {resumed} {
+        if {$resumed && $ModulesFresh} {
+            # An adopted stream that was on its way: its resume is the
+            # modules' first ready (TakeOver).
+            $self AdoptedReady
+            return
+        }
+        if {!$resumed} {
+            # A fresh session: the server says everything again, the
+            # ledger starts over.
+            set ModulesFresh 0
+            set Ledger {}
+            set LedgerSubs {}
+            set WireCaps ""
+        }
         set options(-jid) [$conn cget -bound-jid]
         set AckHeld 0
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
@@ -1026,6 +1294,7 @@ snit::type tacky_client {
                 }
             }
             presence {
+                $self LedgerNote $stanza
                 $self PublishStanza <Presence> $stanza
                 # The call tier tracks nobody's presence: a call goes to the
                 # bare JID and needs no peer's resource or caps, what the

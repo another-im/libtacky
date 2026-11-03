@@ -959,7 +959,8 @@ test walk-the-call-tier-walks-the-archive-and-the-unlock-files-it \
         set cursor [lindex [walktest_cursor alice@example.com] 0]
         closetest_capture
         t storage unlock -mainKey $K2
-        set full [callstate_ready alice@example.com]
+        # The kept stream (2026-11-03): the full client starts on it at once.
+        set full [t client alice@example.com]
         set filed [lmap r [closetest_rows alice@example.com peer@example.com] {
             set ts [lindex $r 1]
             list [lindex $r 0] [expr {$ts == [ParseTimestamp $s1] ? "s1" : $ts == [ParseTimestamp $s2] ? "s2" : "now"}]
@@ -997,6 +998,9 @@ test walk-nothing-without-a-cursor \
         callstate_ready alice@example.com
         t storage close_main
         closetest_capture
+        # The stream is the full client's, kept (2026-11-03): only what the
+        # call tier writes on it counts.
+        [t client alice@example.com] conn clear
         set c [callstate_ready alice@example.com]
         list [walktest_query $c] [closetest_events message <CatchupStarted>] [walktest_cursor alice@example.com]
     } -result {{} {} {{} {}}}
@@ -1008,6 +1012,7 @@ test walk-nothing-on-a-resumed-stream \
         walktest_full_with_cursor
         t storage close_main
         set c [t client alice@example.com]
+        $c conn clear
         $c conn configure -bound-jid alice@example.com/res
         $c conn fire_ready 1
         walktest_query $c
@@ -1051,3 +1056,211 @@ test walk-close-main-writes-the-cursor-of-the-live-messages-since \
         t storage close_main
         list $before [lindex [walktest_cursor alice@example.com] 0]
     } -result {a0 a9}
+
+# -- The stream across a tier switch (2026-11-03) ------------------------------
+#
+# A tier switch hands the account's stream to its next client (tacky_client
+# HandOver and -adopt): the conn object goes on, so the server sees one bound
+# resource across a lock and an unlock -- no dial, no close, no bind, no
+# initial presence -- and the new client's modules get their <Ready> on it,
+# with the presences the stream brought replayed from the ledger.
+
+# The stanzas of $written as words: a presence as presence/TYPE/TO (TO "" for
+# our broadcast), carbons' enable as carbons, the rest dropped.
+proc keep_words {written} {
+    set out {}
+    foreach st $written {
+        set tag [dict get $st tag]
+        if {$tag eq "presence"} {
+            lappend out presence/[xsearch $st -get @type]/[xsearch $st -get @to]
+        } elseif {$tag eq "iq" && [xsearch $st enable -ns urn:xmpp:carbons:2] ne ""} {
+            lappend out carbons
+        }
+    }
+    return $out
+}
+
+proc keep_roster_push {c jid} {
+    $c conn feed [j iq -type set -id push-$jid {
+        j query -ns jabber:iq:roster {
+            j item -jid $jid -subscription both
+        }
+    }]
+}
+
+proc keep_presence {c from {show ""}} {
+    $c conn feed [j presence -from $from -to [$c cget -jid] {
+        if {$show ne ""} { j show -body $show }
+    }]
+}
+
+# Whether $c wrote a roster get (a module's <Ready> work) in $written.
+proc keep_asked_roster {written} {
+    foreach st $written {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @type] eq "get"
+                && [xsearch $st query -ns jabber:iq:roster] ne ""} { return 1 }
+    }
+    return 0
+}
+
+# The caps <c/> of our broadcasts in $written, in order.
+proc keep_caps {written} {
+    set out {}
+    foreach st $written {
+        if {[dict get $st tag] ne "presence" || [xsearch $st -get @to] ne ""
+                || [xsearch $st -get @type] ne ""} continue
+        lappend out [xsearch $st c -ns http://jabber.org/protocol/caps -get @ver]
+    }
+    return $out
+}
+
+test keep-close-main-hands-the-stream-to-the-call-tier \
+    {close_main hands the account's stream to its call-tier client: the same conn, no dial and no close, no initial presence or carbons enable on it, and a room the full client was in is left} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set conn [$a conn cget -onready]
+        $a muc join -jid room@muc.example.com -nick Ann
+        $a conn feed [j presence -from room@muc.example.com/Ann -to alice@example.com/res {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation member -role participant
+                j status -code 110
+            }
+        }]
+        set connects [$a conn get_connects]
+        $a conn clear
+        t storage close_main
+        set c [t client alice@example.com]
+        list [$c tier] [expr {[$c conn get_connects] - $connects}] [$c conn get_closed] \
+            [keep_words [$c conn get_written]] [$c conn state] \
+            [expr {[$c conn cget -onready] ne $conn}]
+    } -result {call 0 0 presence/unavailable/room@muc.example.com/Ann connected 1}
+
+test keep-unlock-adopts-the-stream-and-replays-presences \
+    {the unlock's full client takes the call tier's stream: no dial, no bind, no initial presence (the caps on the wire are its own); the roster fetch and the rest of <Ready> run; the presences the stream brought before and during the call tier are its, and a subscription request the call tier heard is asked} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a peer@example.com
+        keep_presence $a peer@example.com/phone away
+        set connects [$a conn get_connects]
+        t storage close_main
+        set c [t client alice@example.com]
+        keep_presence $c peer@example.com/laptop
+        $c conn feed [j presence -from carol@example.com -to alice@example.com/res -type subscribe]
+        $c conn clear
+        closetest_capture
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        set w [$f conn get_written]
+        list [$f tier] [expr {[$f conn get_connects] - $connects}] [$f conn get_closed] \
+            [keep_words $w] [keep_asked_roster $w] \
+            [$f presence is_online -jid peer@example.com] \
+            [lsort [dict keys [$f presence resources -jid peer@example.com]]] \
+            [lmap e [closetest_events roster <Subscribe>] { dict get $e -jid }]
+    } -result {full 0 0 {} 1 1 {laptop phone} carol@example.com}
+
+test keep-a-stream-born-in-the-call-tier-says-its-caps-once \
+    {a stream bound by a call-tier client gets one presence of the full client at the unlock, with the full caps, and no bind} \
+    {*}$tiers_env -body {
+        t storage unlock -key $K1
+        set c [callstate_ready alice@example.com]
+        set callCaps [keep_caps [$c conn get_written]]
+        $c conn clear
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        set w [$f conn get_written]
+        set fullCaps [keep_caps $w]
+        list [llength $callCaps] [keep_words $w] [llength $fullCaps] \
+            [expr {$fullCaps ne $callCaps}] [$f conn get_connects]
+    } -result {1 presence// 1 1 1}
+
+test keep-an-unlock-during-a-resume-waits-for-it \
+    {an unlock while the call tier's stream is on its way (a resume dial) neither dials again nor closes: the modules' <Ready> comes with the resume, and what the call tier sealed is filed then} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone m1 "while locked"]
+        $c conn fire_state connecting
+        set connects [$c conn get_connects]
+        $c conn clear
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        set before [list [keep_asked_roster [$f conn get_written]] \
+            [llength [closetest_rows alice@example.com peer@example.com]]]
+        $f conn fire_ready 1
+        set w [$f conn get_written]
+        list $before [expr {[$f conn get_connects] - $connects}] [$f conn get_closed] \
+            [keep_asked_roster $w] [keep_words $w] \
+            [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }]
+    } -result {{0 0} 0 0 1 {} {{while locked}}}
+
+test keep-a-fresh-bind-on-the-kept-stream-is-a-fresh-session \
+    {when the kept stream's resume fails and the session binds afresh, the client runs a fresh session: carbons, the initial presence, and the ledger starts over} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a peer@example.com
+        keep_presence $a peer@example.com/phone
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn fire_state connecting
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f conn clear
+        $f conn fire_ready 0
+        list [keep_words [$f conn get_written]] [$f presence is_online -jid peer@example.com]
+    } -result {{carbons presence//} 0}
+
+test keep-a-message-sent-after-the-unlock-goes-out-at-once \
+    {right after the unlock the kept stream is ready: a message sent then is written to it at once, not held for a connect} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f omemo set_enabled -jid peer@example.com -value 0
+        $f conn clear
+        $f message send -chat peer@example.com -body "right away"
+        update
+        set bodies {}
+        foreach st [$f conn get_written] {
+            if {[dict get $st tag] eq "message"} { lappend bodies [xsearch $st body -get body] }
+        }
+        list [$f conn state] $bodies
+    } -result {connected {{right away}}}
+
+test keep-lock-and-unlock-again-and-again-keeps-one-stream \
+    {three lock and unlock cycles: one conn throughout, never dialled again, never closed, and no initial presence after the first} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        # A mark on this conn, which only this conn's status carries.
+        $a conn set_link {mark kept}
+        set connects [$a conn get_connects]
+        $a conn clear
+        for {set i 0} {$i < 3} {incr i} {
+            t storage close_main
+            t storage unlock -mainKey $K2
+        }
+        set f [t client alice@example.com]
+        list [$f tier] [dict get [$f conn status] link mark] \
+            [expr {[$f conn get_connects] - $connects}] [$f conn get_closed] \
+            [keep_words [$f conn get_written]]
+    } -result {full kept 0 0 {}}
+
+test keep-an-account-removed-between-closes-the-handed-stream \
+    {a stream handed over that no client takes (the account gone meanwhile) is closed, not leaked} \
+    {*}$callstate_env -body {
+        callstate_account alice@example.com
+        set c [t client alice@example.com]
+        set cn $c.conn
+        t HandOverClient alice@example.com $c
+        $c destroy
+        set kept [list [info commands $cn] [$cn get_closed]]
+        t DropHandovers
+        list [expr {[lindex $kept 0] ne ""}] [lindex $kept 1] [info commands $cn]
+    } -result {1 0 {}}

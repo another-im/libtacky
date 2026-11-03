@@ -1880,6 +1880,16 @@ snit::type tacky_muc {
         return [dict get $Rooms($jid) joined]
     }
 
+    # Every room this client is in or joining, as {room nick ...}: what a
+    # client handing its stream over leaves (tacky_client HandOver).
+    method Occupancies {} {
+        set out {}
+        foreach jid [array names Rooms] {
+            lappend out $jid [dict get $Rooms($jid) nick]
+        }
+        return $out
+    }
+
     # Whether $jid is a room this client is in, joining or leaving: the
     # message module files an occupant's stanzas it gets under room/nick.
     method IsKnown {jid} {
