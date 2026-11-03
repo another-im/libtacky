@@ -51,6 +51,7 @@ namespace eval ::test::caps2_int {
 
 test caps2-integration-each-resolves-the-other-by-caps2 \
     {on the server each account resolves the other's device by its caps 2.0 sha-256 hash, verified, and the features say urn:xmpp:caps} \
+    -constraints withServer \
     -setup { ::test::caps2_int::setup } -cleanup { ::test::caps2_int::cleanup } -body {
         list [::test::caps2_int::seen $::test::caps2_int::ROMEO $::test::caps2_int::JULIET] \
              [::test::caps2_int::seen $::test::caps2_int::JULIET $::test::caps2_int::ROMEO]
@@ -58,6 +59,7 @@ test caps2-integration-each-resolves-the-other-by-caps2 \
 
 test caps2-integration-our-hash-node-is-answered-through-the-server \
     {a disco#info to romeo's urn:xmpp:caps#sha-256 node, from juliet through the server, is romeo's own answer and hashes to it} \
+    -constraints withServer \
     -setup { ::test::caps2_int::setup } -cleanup { ::test::caps2_int::cleanup } -body {
         set r [tacky client $::test::caps2_int::ROMEO]
         set j [tacky client $::test::caps2_int::JULIET]
