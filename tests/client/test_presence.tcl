@@ -245,8 +245,19 @@ proc own_presences_written {} {
     }
 }
 
+# The last presence of our own written on $conn (none to anyone in
+# particular), "" for none: a fresh bind writes the modules' deferred
+# requests after it (client.tcl OnReady), so it is not the last stanza.
+proc last_own_presence {{conn c.conn}} {
+    set out ""
+    foreach st [$conn get_written] {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} { set out $st }
+    }
+    return $out
+}
+
 proc own_presence_shape {} {
-    set st [lindex [c.conn get_written] end]
+    set st [last_own_presence]
     if {$st eq "" || [dict get $st tag] ne "presence"} { return "no presence written" }
     list [xsearch $st -get @type] [xsearch $st show -get body] \
         [xsearch $st status -get body] [xsearch $st priority -get body] \
@@ -345,7 +356,7 @@ test presence-own-garbage-settings-fall-back {a stored show outside the five or 
         c2.conn configure -bound-jid user@test.example.com/res
         c2.conn clear
         c2.conn fire_ready 0
-        set st [lindex [c2.conn get_written] end]
+        set st [last_own_presence c2.conn]
         list [c2 presence own] [xsearch $st show -get node] [xsearch $st priority -get body]
     } -result {{show available status kept priority 0 idle_since 0 follow_mood 0 explicit_status kept} {} 0}
 
@@ -363,7 +374,7 @@ test presence-bound-default-is-bare {with nothing set the bind presence is the b
         c.conn configure -bound-jid user@test.example.com/res
         c.conn clear
         c.conn fire_ready 0
-        set st [lindex [c.conn get_written] end]
+        set st [last_own_presence]
         list [own_presence_shape] [xsearch $st show -get node] [xsearch $st status -get node]
     } -result {{{} {} {} 0 1} {} {}}
 

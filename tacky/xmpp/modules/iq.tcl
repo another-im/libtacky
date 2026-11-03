@@ -87,6 +87,12 @@ snit::type iq {
     variable Live 0
     variable HeldSince ""
 
+    # Requests held back while a fresh session's first stanzas go out
+    # (`defer`): "" when none are, else the namespaces that are not held;
+    # the held ones as {key stanza} in the order they were made.
+    variable DeferExcept ""
+    variable Deferred {}
+
     # {from id answered} of the request whose handler is running, so that a
     # handler that answered before it threw is not answered again (respond
     # sets answered when it answers that request).
@@ -342,6 +348,28 @@ snit::type iq {
         }]
     }
 
+    # Use: $client iq defer NSLIST ... $client iq release
+    # Between the two, a request whose payload is in none of NSLIST is
+    # kept back, its clock running, and written by `release` in the order
+    # it was made: the client's fresh <Ready> has every module ask what it
+    # needs, and only the session's must-haves (the roster, carbons, the
+    # archive's catch-up) are to precede the initial presence (client.tcl
+    # OnReady). A refusal to write is answered as `request` answers one.
+    method defer {nsList} {
+        set DeferExcept [linsert $nsList 0 -]
+    }
+
+    method release {} {
+        set DeferExcept ""
+        set held $Deferred
+        set Deferred {}
+        foreach item $held {
+            lassign $item key stanza command
+            if {![info exists Pending($key)]} continue
+            $self Write $key $stanza $command
+        }
+    }
+
     # Use: iq request get|set -payload $payload -command $command -to $jid
     # Sends request of $type (=get|set) to $jid with $payload. If $command is specified, it will be called when we get a response
     # -timeout overrides -default-timeout for this request; 0 waits forever.
@@ -384,6 +412,16 @@ snit::type iq {
                                 -id $opts(-id) {
                                     j #as-is $opts(-payload)
                                 }]
+        if {$DeferExcept ne ""
+                && [dict getdef $opts(-payload) ns ""] ni [lrange $DeferExcept 1 end]} {
+            lappend Deferred [list $key $_iq $opts(-command)]
+            return
+        }
+        $self Write $key $_iq $opts(-command)
+    }
+
+    # Write a request made under $key, or answer it as refused.
+    method Write {key _iq command} {
         if {[catch {{*}$options(-send-command) $_iq} err opts_]} {
             # A request the stream refuses to write (ARG: over the
             # server's XEP-0478 limit, or past the writer's own bounds) is
@@ -396,14 +434,15 @@ snit::type iq {
             if {[lindex [dict get $opts_ -errorcode] end] ne "ARG"} {
                 return -options $opts_ $err
             }
-            set optionalFrom [expr {$opts(-to) eq "" ? {} : [list -from $opts(-to)]}]
-            set answer [j iq {*}$optionalFrom -type error -id $opts(-id) {
+            set to [dict getdef [dict get $_iq attrs] to ""]
+            set optionalFrom [expr {$to eq "" ? {} : [list -from $to]}]
+            set answer [j iq {*}$optionalFrom -type error -id [dict get $_iq attrs id] {
                 j error -type modify {
                     j policy-violation -ns urn:ietf:params:xml:ns:xmpp-stanzas
                     j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
                 }
             }]
-            after idle [list {*}$opts(-command) $answer]
+            after idle [list {*}$command $answer]
             return
         }
     }
