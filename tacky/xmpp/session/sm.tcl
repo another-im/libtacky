@@ -56,7 +56,8 @@
 #   across connections: id, durable_h, handled_h, base_h, delivered_h,
 #     unacked {{seq node op} ..}, sent_h (every stanza sent on this
 #     session, on every stream of it, resends included: the bound on any h
-#     the server reports)
+#     the server reports), window (the resumption time the <enabled/> of
+#     the id held offered, in ms, "" when it named none)
 #   per connection: enabled, received, outbound, newid, max, r_pending,
 #     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
 #     dial offers), resume_sent, resume_refused, failed_h, pinging (the
@@ -87,7 +88,7 @@ proc ::tacky::xmpp::session::sm::Init {S} {
     variable MAX_UNACKED
     variable WINDOW_BYTES
     Set $S sm [dict create id "" durable_h 0 handled_h 0 base_h 0 delivered_h 0 \
-        unacked {} unacked_bytes 0 sent_h 0 max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
+        unacked {} unacked_bytes 0 sent_h 0 window "" max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
         pinging 0 pings {} ping_seq 0 answered {}]
@@ -138,6 +139,9 @@ proc ::tacky::xmpp::session::sm::Enabled {S} { return [G $S enabled] }
 proc ::tacky::xmpp::session::sm::Unacked {S} { return [llength [G $S unacked]] }
 proc ::tacky::xmpp::session::sm::ResumeSent {S} { return [G $S resume_sent] }
 proc ::tacky::xmpp::session::sm::ResumeRefused {S} { return [G $S resume_refused] }
+# How long the server holds the session of the id held for a resume, in
+# ms (its <enabled max/>), or "" when it did not say.
+proc ::tacky::xmpp::session::sm::Window {S} { return [G $S window] }
 
 # Whether the host lets the session ask for stream management (-sm).
 proc ::tacky::xmpp::session::sm::Wanted {S} {
@@ -490,6 +494,8 @@ proc ::tacky::xmpp::session::sm::Setup {S node} {
             set resumable [expr {[Attr $node resume] in {true 1}}]
             P $S newid [expr {$resumable ? [Attr $node id] : ""}]
             P $S max [expr {$resumable ? [Attr $node max] : ""}]
+            set max [U32 [G $S max]]
+            P $S window [expr {$max ne "" && $max > 0 ? $max * 1000 : ""}]
             return enabled
         }
         resumed {

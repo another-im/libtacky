@@ -23,7 +23,8 @@
 # The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
 # redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
 # last_wall, last_mono, heard_wall, slept, ping_id, pings, online, timer,
-# timer_at.
+# timer_at, hold_until (when the server's resumption window of an offline
+# hold ends), hold_n (the hedges of the hold so far).
 #
 # heard_wall is the wall clock (milliseconds) of the last read that proved
 # the server alive at that moment, and slept whether the process has slept
@@ -58,6 +59,16 @@ namespace eval ::tacky::xmpp::session::liveness {
     # the network notwithstanding; and the same while the user is away.
     variable OFFLINE_RETRY 60000
     variable OFFLINE_RETRY_AWAY 600000
+    # ... but while a resume id is held and the server still holds the
+    # session (HOLD_WINDOW, or the max its <enabled/> said), the hedges of
+    # one hold come sooner, one after another, active or away: the host's
+    # word can be late by tens of seconds (an Android phone's "no network"
+    # while the socket lived, its "network back" 17-21 s after the network
+    # was), and a resume missed by a ten-minute hedge is a fresh bind and
+    # its whole catch-up later (2026-11-03). Past the window the hedge is
+    # the one above. A dial with no network under it fails at once.
+    variable OFFLINE_HOLD {5000 10000 20000 60000}
+    variable HOLD_WINDOW 300000
     # A dial that ends within FAST_FAILURE of starting failed instantly (no
     # route, no resolver, a refused port) and waits at most
     # FAST_FAILURE_WAIT; while the user is away only the first
@@ -83,7 +94,7 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
         last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
-        timer "" timer_at ""]
+        timer "" timer_at "" hold_until "" hold_n 0]
 }
 
 # The deadlines of one connection, gone with it.
@@ -136,11 +147,25 @@ proc ::tacky::xmpp::session::liveness::JumpedSinceTick {S now} {
 
 proc ::tacky::xmpp::session::liveness::Ready {S} {
     Set $S attempt 0
+    HoldOver $S
+}
+
+# The offline hold is over (Ready, the host's close or suspend, its
+# "network back"): the next one counts its hedges from the first again.
+proc ::tacky::xmpp::session::liveness::HoldOver {S} {
+    P $S hold_until ""
+    P $S hold_n 0
 }
 
 # Something arrived: a live server, whatever it carries. A probe sent while
 # an archive page was streaming in must not read the page's length as
-# silence; the acks our own stanzas wait for keep their own clock.
+# silence; the acks our own stanzas wait for keep their own clock. But only
+# bytes read off the socket since the probe went out answer it: an element
+# the core read before (a backlog still being parsed, the core's
+# last_read_ms older than the probe) says nothing of the link now. On
+# 2026-11-03 a phone's dead socket had its probe "answered" by the four
+# seconds of presences read before the network went, and a link frozen
+# under a probe stayed connected for as long as such a backlog lasted.
 proc ::tacky::xmpp::session::liveness::Inbound {S} {
     set now [Now]
     P $S last_read $now
@@ -153,8 +178,14 @@ proc ::tacky::xmpp::session::liveness::Inbound {S} {
     }
     set t0 [G $S probe]
     if {$t0 ne ""} {
-        NoteRtt $S [expr {$now - $t0}]
-        P $S probe ""
+        set read [CoreRead $S]
+        if {$read eq ""} {
+            NoteRtt $S [expr {$now - $t0}]
+            P $S probe ""
+        } elseif {$read >= $t0} {
+            NoteRtt $S [expr {$read - $t0}]
+            P $S probe ""
+        }
     }
 }
 
@@ -278,6 +309,29 @@ proc ::tacky::xmpp::session::liveness::OfflineRetry {S} {
     return [expr {[csi::IsActive $S] ? $OFFLINE_RETRY : $OFFLINE_RETRY_AWAY}]
 }
 
+# The next hedge dial of an offline hold, from now: OFFLINE_HOLD's next
+# entry while a resume id is held and the hold is inside the server's
+# resumption window (from the hold's start, whatever dials failed since),
+# else OfflineRetry. Never later than OfflineRetry.
+proc ::tacky::xmpp::session::liveness::Hedge {S now} {
+    variable OFFLINE_HOLD
+    variable HOLD_WINDOW
+    set long [OfflineRetry $S]
+    if {![sm::Resumable $S]} { return $long }
+    set until [G $S hold_until]
+    if {$until eq ""} {
+        set window [sm::Window $S]
+        if {$window eq ""} { set window $HOLD_WINDOW }
+        set until [expr {$now + $window}]
+        P $S hold_until $until
+    }
+    if {$now >= $until} { return $long }
+    set n [G $S hold_n]
+    P $S hold_n [expr {$n + 1}]
+    set d [lindex $OFFLINE_HOLD [expr {min($n, [llength $OFFLINE_HOLD] - 1)}]]
+    return [expr {min($d, $long)}]
+}
+
 # A connection ended (session::End): what comes next. `auth` for an
 # authentication failure (never retried), `offline HEDGE` with no network,
 # `redial DELAY ATONCE ATTEMPT` under -autoreconnect, `stop` otherwise.
@@ -300,7 +354,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind} {
         # The host said there is no network: not a failure to count or to
         # announce, a wait for its next word, with a hedge in case it was
         # wrong.
-        set hedge [OfflineRetry $S]
+        set hedge [Hedge $S $now]
         P $S next_attempt [expr {$now + $hedge}]
         P $S started ""
         return [list offline $hedge]
@@ -327,6 +381,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind} {
 
 # The host closed or suspended: no retry pending, none counted.
 proc ::tacky::xmpp::session::liveness::Stop {S} {
+    HoldOver $S
     Set $S attempt 0
     P $S next_attempt ""
     P $S redial_now 0
@@ -383,6 +438,7 @@ proc ::tacky::xmpp::session::liveness::Online {S on} {
         }
         Set $S attempt 0
         P $S next_attempt ""
+        HoldOver $S
         session::Log $S debug "network back: redialling now"
         session::Dial $S
         return 1
@@ -402,8 +458,9 @@ proc ::tacky::xmpp::session::liveness::Online {S on} {
     P $S redial_now 0
     P $S started ""
     ClearConn $S
-    set hedge [OfflineRetry $S]
-    P $S next_attempt [expr {[Now] + $hedge}]
+    set now [Now]
+    set hedge [Hedge $S $now]
+    P $S next_attempt [expr {$now + $hedge}]
     session::SetState $S offline
     session::Log $S info "no network, says the host: holding the session, a dial of our own in ${hedge}ms"
     return 1

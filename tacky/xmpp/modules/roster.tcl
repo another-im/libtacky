@@ -593,32 +593,31 @@ snit::type tacky_roster {
 
     # Whether $domain is a gateway (XEP-0100: a disco identity of category
     # gateway), asked of it once a session and remembered: {*}$yes or
-    # {*}$no. No answer, or an error, is no.
+    # {*}$no. No answer, or an error, is no. The question is the disco
+    # module's shared one (disco ask), so the chats, rooms and modules
+    # asking about one domain at a connect ask it once between them.
     variable Gateway -array {}
     method IfGateway {domain yes no} {
         if {[info exists Gateway($domain)]} {
             {*}[expr {$Gateway($domain) ? $yes : $no}]
             return
         }
-        if {[catch {$client disco describe -jid $domain \
-                -command [mymethod OnGatewayInfo $domain $yes $no] \
-                -onerror [mymethod OnGatewayError $domain $no]}]} {
+        if {[catch {::tacky::disco::ask $client $domain \
+                [mymethod OnGatewayInfo $domain $yes $no]}]} {
             {*}$no
         }
     }
 
-    method OnGatewayInfo {domain yes no info} {
+    method OnGatewayInfo {domain yes no stanza} {
         set gw 0
-        foreach id [dict getdef $info identities {}] {
-            if {[dict getdef $id category ""] eq "gateway"} { set gw 1; break }
+        if {[xsearch $stanza -get @type] eq "result"} {
+            foreach c [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
+                    identity -gather @category] {
+                if {$c eq "gateway"} { set gw 1; break }
+            }
         }
         set Gateway($domain) $gw
         {*}[expr {$gw ? $yes : $no}]
-    }
-
-    method OnGatewayError {domain no args} {
-        set Gateway($domain) 0
-        {*}$no
     }
 
     # The rest of a subscription's handling once it is decided: a question

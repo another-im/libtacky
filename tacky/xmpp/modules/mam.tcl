@@ -401,9 +401,7 @@ snit::type tacky_mam {
             return
         }
         set to [expr {$cacheKey eq "" ? [jid bare [$client cget -jid]] : $cacheKey}]
-        $client iq request -type get -to $to \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnFulltextDisco $cacheKey $then]
+        ::tacky::disco::ask $client $to [mymethod OnFulltextDisco $cacheKey $then]
     }
 
     # An error reply (offline, the account disabled, the server refusing)

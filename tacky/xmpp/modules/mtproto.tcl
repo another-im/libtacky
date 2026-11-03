@@ -2282,10 +2282,10 @@ snit::type tacky_mtproto {
         return $out
     }
 
+    # With a $cmd (the user starting a chat) the gateway is asked again,
+    # not answered from what it said to another module this session.
     method DiscoDomain {gw cmd} {
-        $client iq request -type get -to $gw \
-            -payload [j query -ns $::tacky::xmpp::client::mtproto::NS_DISCO_INFO] \
-            -command [mymethod OnDomainInfo $gw $cmd]
+        ::tacky::disco::ask $client $gw [mymethod OnDomainInfo $gw $cmd] -fresh [expr {$cmd ne ""}]
     }
 
     method OnDomainInfo {gw cmd stanza} {

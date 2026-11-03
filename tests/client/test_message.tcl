@@ -1269,7 +1269,7 @@ test message-live-stanza-id-kept-when-the-disco-answer-says-nothing \
     } -result {srv1}
 
 test message-own-features-asked-once-when-first-needed \
-    {our account's disco#info is asked by this module when a stanza-id first needs it, once} \
+    {our account's disco#info is asked once a session, the answer the modules asking at <Ready> got serving this module when a stanza-id first needs it} \
     {*}$msg_common \
     -body {
         msg_ready
@@ -1288,10 +1288,29 @@ test message-own-features-asked-once-when-first-needed \
                 j stanza-id -ns urn:xmpp:sid:0 -id s$id -by user@test.example.com
             }]
         }
-        # Other modules ask it at <Ready> for their own reasons (avatar.tcl);
-        # this module adds one question, when the first id needs it.
-        expr {[{*}$own] - $atReady}
-    } -result {1}
+        # Other modules ask it at <Ready> for their own reasons (pubsub.tcl,
+        # push.tcl), one question between them (disco ask), whose answer
+        # this module takes when the first id needs it rather than asking
+        # again (up to 1.2.0-beta2 it added one).
+        foreach st [$::_client conn get_written] {
+            if {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                    && [xsearch $st -get @to] eq "user@test.example.com"} {
+                $::_client conn feed [j iq -type result -id [xsearch $st -get @id] \
+                    -from user@test.example.com -to user@test.example.com/res {
+                    j query -ns http://jabber.org/protocol/disco#info {
+                        j feature -var urn:xmpp:sid:0
+                    }
+                }]
+            }
+        }
+        foreach id {m3 m4} {
+            $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+                j body -body "hi $id"
+                j stanza-id -ns urn:xmpp:sid:0 -id s$id -by user@test.example.com
+            }]
+        }
+        list $atReady [expr {[{*}$own] - $atReady}]
+    } -result {1 0}
 
 test message-live-room-stanza-id-needs-the-rooms-sid \
     {a room's stanza-id is kept when its disco#info advertises urn:xmpp:sid:0, and dropped (and taken back) when it does not} \

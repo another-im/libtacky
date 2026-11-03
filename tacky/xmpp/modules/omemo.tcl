@@ -89,6 +89,12 @@
 #                            it proved to speak; key_v2 its key as OMEMO 2
 #                            gave it (labels are checked under it); blind 1
 #                            when trusted blind
+#   refused/<p>/<jid>/<dev>  {reason R at SECS}: the device's bundle under
+#                            p was refused (it does not verify, a :2 bundle
+#                            with a 0.3 key, an empty one), so a connect
+#                            does not fetch it again (WarmBundles); dropped
+#                            when a bundle of it is taken, when it leaves
+#                            its list, and REFUSED_RECHECK_S after
 #   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
@@ -267,6 +273,11 @@ namespace eval ::xmpp::client::omemo {
     # that lists itself first may not have published its bundle yet.
     variable PEER_BUNDLE_RECHECK_MS 2000
     variable PEER_BUNDLE_RECHECKS 3
+    # A device whose bundle was refused (RefusedKept) is not warmed again
+    # for this long (seconds): a bundle published wrong is published wrong
+    # at the next connect too, and a device that fixes itself is fetched by
+    # the first send to it, or after this.
+    variable REFUSED_RECHECK_S [expr {7 * 86400}]
     # Another device of ours neither heard from nor newly seen for this many
     # days leaves our lists (PruneIdleOwn): a reinstalled app's old device
     # keeps its bundle on the server, and nothing else catches it.
@@ -1027,6 +1038,9 @@ snit::type tacky_omemo {
     # ids it was last read without: warned about once a run (WarnOnce), not at
     # every fetch.
     variable RefusedBundles {}
+    # {jid device profile} -> {reason R at SECS}: the refusals kept in the
+    # store (refused/ rows), read with the device rows.
+    variable RefusedKept {}
     variable SkippedPrekeys {}
     # {jid device profile} -> 1 once a key went to the device since the last
     # key exchange read from it, which that exchange waits for (Unwrap's
@@ -1479,6 +1493,13 @@ snit::type tacky_omemo {
             set row [encoding convertfrom utf-8 $value]
             if {[catch {dict get $row trust}]} continue
             dict set Devs $jid $dev $row
+        }
+        set RefusedKept {}
+        foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE refused/] {
+            if {![regexp {^refused/(v2|legacy)/(.+)/([0-9]+)$} $key -> p jid dev]} continue
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {dict get $v at}]} continue
+            dict set RefusedKept [list $jid $dev $p] $v
         }
         set PendingTrust {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pending/] {
@@ -2026,6 +2047,7 @@ snit::type tacky_omemo {
         dict set Lists $key $devices
         $self SettleProvisional $jid $p $devices
         $self PromptListed $jid $devices
+        if {$changed} { $self DropUnlistedRefusals $jid $p $devices }
 
         if {$jid eq $accountJid} {
             if {$Device ni $devices && !$Retired} {
@@ -2121,7 +2143,44 @@ snit::type tacky_omemo {
                     && $dev in [dict getdef $Lists [list $jid v2] {}]} continue
             if {[$self trustOf $jid $dev] in {untrusted compromised}} continue
             if {$jid ne $accountJid && [$self Known $jid $dev $p]} continue
+            if {[$self RefusedRecently $jid $dev $p]} continue
             $self FetchBundle $jid $dev $p
+        }
+    }
+
+    # A bundle refused (TakeBundle), kept so the next connects do not fetch
+    # it again: up to 1.2.0-beta2 the same ~17 devices' bundles were fetched and
+    # refused at every connect of a phone (an Android log of 2026-11-03).
+    # A send to the device still fetches it (Plan, RefetchForSend).
+    method KeepRefusal {jid dev p reason} {
+        set k [list $jid $dev $p]
+        if {[dict exists $RefusedKept $k]
+                && [dict get $RefusedKept $k reason] eq $reason} return
+        set v [dict create reason $reason at [clock seconds]]
+        dict set RefusedKept $k $v
+        $self PutText $::xmpp::client::omemo::MODULE refused/$p/$jid/$dev $v
+    }
+
+    method DropRefusal {jid dev p} {
+        set k [list $jid $dev $p]
+        if {![dict exists $RefusedKept $k]} return
+        dict unset RefusedKept $k
+        $self DeleteRows $::xmpp::client::omemo::MODULE [list refused/$p/$jid/$dev]
+    }
+
+    method RefusedRecently {jid dev p} {
+        set k [list $jid $dev $p]
+        if {![dict exists $RefusedKept $k]} { return 0 }
+        expr {[clock seconds] - [dict get $RefusedKept $k at]
+            < $::xmpp::client::omemo::REFUSED_RECHECK_S}
+    }
+
+    # The refusals kept for devices no longer on $jid's $p list go: a device
+    # that comes back is fetched as a new one.
+    method DropUnlistedRefusals {jid p devices} {
+        dict for {k v} $RefusedKept {
+            lassign $k kj kd kp
+            if {$kj eq $jid && $kp eq $p && $kd ni $devices} { $self DropRefusal $kj $kd $kp }
         }
     }
 
@@ -2531,14 +2590,17 @@ snit::type tacky_omemo {
                 # A bundle its device never filled in: nothing to fix here.
                 jlog inform "OMEMO bundle fetch $jid/$dev ($p): $err;\
                     skipping the device"
+                $self KeepRefusal $jid $dev $p $err
             } else {
                 $self WarnOnce RefusedBundles $k $err "OMEMO bundle fetch $jid/$dev ($p): $err"
                 # Public key material, and what a refusal is diagnosed by.
                 jlog debug "OMEMO bundle fetch $jid/$dev ($p): refused $bnode"
+                $self KeepRefusal $jid $dev $p $err
             }
             return 0
         }
         dict unset RefusedBundles $k
+        $self DropRefusal $jid $dev $p
         # A device seen for the first time got a trust row.
         if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid }
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"

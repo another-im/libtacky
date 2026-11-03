@@ -45,6 +45,9 @@
 #   the stanza condition in parentheses.
 #   `$E disco collect JID NODE CMD ONERROR ?ANNOUNCE?` is the same walk for a
 #   module (search's domain walk), with no <Empty> when ANNOUNCE is 0.
+#   `$E disco ask JID ?-node N? ?-fresh 1? -command CMD` is a module's
+#   disco#info: one request per entity on the wire, its answer shared and
+#   kept for the session (the method's comment).
 #
 # == Answering (what this entity says of itself) ==
 #
@@ -133,6 +136,24 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
     source [file join [file dirname [info script]] rsm.tcl]
 }
 
+# A module's disco#info of $jid through its entity's `disco ask` (shared
+# and kept for the session), or as a plain request on an entity built
+# without the disco module (a test's): {*}$cmd STANZA either way.
+namespace eval ::tacky::disco {}
+proc ::tacky::disco::ask {client jid cmd args} {
+    if {![catch {$client has disco} has] && $has} {
+        $client disco ask $jid -command $cmd {*}$args
+        return
+    }
+    set nodeAttr {}
+    if {[dict exists $args -node] && [dict get $args -node] ne ""} {
+        set nodeAttr [list -node [dict get $args -node]]
+    }
+    $client iq request -type get -to $jid \
+        -payload [j query -ns http://jabber.org/protocol/disco#info {*}$nodeAttr] \
+        -command $cmd
+}
+
 snit::type tacky_disco {
     variable client
 
@@ -170,12 +191,17 @@ snit::type tacky_disco {
         set client $options(-client)
         $client iq handler get $NS_INFO [mymethod OnInfo]
         $client iq handler get $NS_ITEMS [mymethod OnItems]
+        # The shared answers (ask) are this session's: a stream that ends
+        # takes them with it.
+        $client bus subscribe $self <Disconnect> [mymethod ForgetAnswers]
+        $client bus subscribe $self <Interrupted> [mymethod ForgetAnswers]
         # The module itself rides along: the entity's `disco` is not
         # installed until this constructor returns.
         $client bus publish <DiscoReady> $self
     }
 
     destructor {
+        catch {$client bus unsubscribe $self}
         catch {$client iq unhandler get $NS_INFO}
         catch {$client iq unhandler get $NS_ITEMS}
         foreach what [dict keys $Served] {
@@ -220,6 +246,79 @@ snit::type tacky_disco {
         if {$command ne ""} {
             {*}$command [dict create identities $identities features $features forms $forms]
         }
+    }
+
+    # $E disco ask JID ?-node N? ?-fresh 1? -command CMD
+    #   The disco#info a module needs of an entity (a server's features, a
+    #   gateway's identity, our own account's PEP), asked once a session
+    #   for every module that needs it: {*}CMD STANZA with the answer, a
+    #   result or an error, exactly as an iq request's -command gets it.
+    #   One request is on the wire per JID and node at a time, its answer
+    #   handed to every module that asked meanwhile, and a result (or a
+    #   refusal of type cancel, which the entity will repeat) kept until the
+    #   stream ends, so the next module that asks is answered at once. A
+    #   timeout or a wait error is handed on and not kept. -fresh 1 asks
+    #   the entity again even when an answer is kept (a refresh the user
+    #   asked for), sharing one already in flight. Up to 1.2.0-beta2 each module
+    #   asked its own: a fresh bind of a phone with a Telegram gateway and
+    #   a few rooms sent 44 disco#info, the gateway alone asked seven times
+    #   and the conference service once per room (an Android log of
+    #   2026-11-03). `describe`, the host's question, still asks every time.
+    variable Answers {}
+    method ask {jid args} {
+        array set opts {-node "" -fresh 0 -command ""}
+        array set opts $args
+        set key [list [AnswerKey $jid] $opts(-node)]
+        if {[dict exists $Answers $key]} {
+            set entry [dict get $Answers $key]
+            if {[dict get $entry state] eq "asking"} {
+                dict lappend entry waiters $opts(-command)
+                dict set Answers $key $entry
+                return
+            }
+            if {!$opts(-fresh)} {
+                if {$opts(-command) ne ""} { {*}$opts(-command) [dict get $entry stanza] }
+                return
+            }
+        }
+        dict set Answers $key [dict create state asking waiters [list $opts(-command)]]
+        set nodeAttr {}
+        if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
+        $client iq request -type get -to $jid \
+            -payload [j query -ns $NS_INFO {*}$nodeAttr] \
+            -command [mymethod OnAsked $key]
+    }
+
+    method OnAsked {key stanza} {
+        if {![dict exists $Answers $key]} return
+        set waiters [dict get $Answers $key waiters]
+        set keep [expr {[xsearch $stanza -get @type] eq "result"
+            || [xsearch $stanza error -get @type] eq "cancel"}]
+        if {$keep} {
+            dict set Answers $key [dict create state done stanza $stanza]
+        } else {
+            dict unset Answers $key
+        }
+        foreach cmd $waiters {
+            if {$cmd eq ""} continue
+            if {[catch {{*}$cmd $stanza} err]} {
+                $self Log error "disco ask [lindex $key 0]: an answer's handler failed: $err"
+            }
+        }
+    }
+
+    # The stream ended: what the entities said is to be asked again on the
+    # next one. Requests still out keep their waiters (the iq layer answers
+    # them, from a resume or with its timeout).
+    method ForgetAnswers {args} {
+        dict for {key entry} $Answers {
+            if {[dict get $entry state] eq "done"} { dict unset Answers $key }
+        }
+    }
+
+    proc AnswerKey {jid} {
+        if {$jid ne "" && ![catch {jid compared $jid} c]} { return $c }
+        return $jid
     }
 
     # A node's xml:lang: the wire spells it in the XML namespace, a node

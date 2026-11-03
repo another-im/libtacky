@@ -451,6 +451,36 @@ test sm-r14-resume-replays-what-the-server-did-not-count {the socket dies with a
         [string match *id='m2'* $w] [string match *id='m1'* $w] [rig::st unacked]
 } -result {conn_error 100 waiting 100 {} connecting 1 me@example.test/desk 1 1 0 1}
 
+# 2026-11-03, an Android phone: "write refused: the connection has ended"
+# ten times while presences still arrived. The core had ended the
+# connection (its writer failed: Android took the network down) and queued
+# the end behind what it had read; the refusals were the session's own
+# nonzas (the <a/>s owed). A stanza of the host's written then is kept for
+# the replay, and what the backlog delivered and the host made durable is
+# the h the resume offers, so the server resends none of it.
+test sm-r14-a-write-the-ended-core-refuses-is-replayed {the core ended under a backlog still read: the host's send is kept, the owed <a/> refused, the backlog counted; the resume offers its h and replays the send} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    set h [rig::h]
+    dict set mockstream::H($h) closed 1
+    tacky::xmpp::session::send $S [rig::msg m1]
+    in b1
+    in b2
+    tacky::xmpp::session::handled $S 2
+    tacky::xmpp::session::durable $S
+    rig::el "<r xmlns='urn:xmpp:sm:3'/>"
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    set out [list [rig::wire] [rig::st unacked] [llength [lsearch -all -glob $logs "write refused*"]]]
+    mockstream::Deliver $h closed [dict create reason io text "Software caused connection abort (os error 103)"]
+    rig::drain
+    rig::advance 100
+    set ::rig::Server(resume_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    lappend out [regexp {<resume xmlns='urn:xmpp:sm:3' h='2' previd='sid-1'/>} $w] \
+        [rig::count $w {id='m1'}] [dict get [lsearch -inline -index 1 [rig::notable] ready] resumed]
+} -result {{} 1 1 1 1 1}
+
 test sm-r14-ready-jid-bound-resumed-and-bound-again {the JID each ready carries (conn's bound_jid): the server's choice of resource at the bind, the same after a resume (whatever the server would bind now), and the new one after a refused resume binds afresh} -body {
     set S [rig::new -autoreconnect 1 -backoff {100}]
     set ::rig::Server(jid) me@example.test/srv-1

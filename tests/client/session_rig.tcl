@@ -25,7 +25,7 @@
 #   rig::h                         the live stream handle
 #
 # The server's answers come from rig::Serve, a mockstream onsend hook; its
-# behaviour is in ::rig::Server (sid, resume answer, jid).
+# behaviour is in ::rig::Server (sid, resume answer, jid, the <enabled/> max).
 package provide tacky::sessionrig 0.1
 package require tacky::xmpp::client
 package require tacky::mockstream
@@ -48,7 +48,7 @@ proc rig::new {args} {
     mockstream::orphans
     array unset Server
     array set Server {sid sid-1 resume resumed resume_h "" failed_h "" jid me@example.test/desk
-                      enabled 1 auto 1}
+                      enabled 1 auto 1 max ""}
     set Events {}
     set S [tacky::xmpp::session::open -command ::rig::OnEvent]
     tacky::xmpp::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
@@ -154,7 +154,8 @@ proc rig::Serve {h node} {
         }
         enable {
             if {$Server(enabled)} {
-                after 0 [list ::rig::Reply $h "<enabled xmlns='urn:xmpp:sm:3' id='$Server(sid)' resume='true'/>"]
+                set m [expr {$Server(max) eq "" ? "" : " max='$Server(max)'"}]
+                after 0 [list ::rig::Reply $h "<enabled xmlns='urn:xmpp:sm:3' id='$Server(sid)' resume='true'$m/>"]
             } else {
                 after 0 [list ::rig::Reply $h "<failed xmlns='urn:xmpp:sm:3'/>"]
             }

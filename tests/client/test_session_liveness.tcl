@@ -258,6 +258,27 @@ test live-r18-network-changed-pings-a-stream-without-sm {a connected stream with
     lappend out [rig::states] [rig::st state]
 } -result {connected 0 1 {<message xmlns='jabber:client' id='m1' to='you@example.test'/><iq xmlns='jabber:client' id='tacky-confirm-1' type='get'><ping xmlns='urn:xmpp:ping'/></iq>} {} 1 1 {} connected 1 1 {<iq xmlns='jabber:client' id='tacky-confirm-2' type='get'><ping xmlns='urn:xmpp:ping'/></iq>} offline offline}
 
+# 2026-11-03: a phone's shell said "network changed" twice within half a
+# second over a live stream.
+test live-r18-two-network-words-one-probe-and-a-resume {two network changes 500 ms apart on a live stream: one <r/>; unanswered within the grace, the redial is at once and resumes} -body {
+    set S [ready -autoreconnect 1 -backoff {20000} -probe-grace 1000]
+    tacky::xmpp::session::network_changed $S
+    rig::advance 500
+    tacky::xmpp::session::network_changed $S
+    set out [list [rig::count [rig::wire] {<r xmlns}]]
+    rig::advance 500
+    lappend out [rig::st state]
+    rig::events
+    set h [rig::h]
+    mockstream::onsend $h ::rig::Serve
+    mockstream::opened $h {}
+    mockstream::header $h {}
+    rig::drain
+    rig::login
+    set w [rig::wire]
+    lappend out [string match *<resume* $w] [dict get [first ready] resumed]
+} -result {1 connecting 1 1}
+
 test live-r18-one-probe-at-a-time {nothing to do while disconnected; online already; one probe out at a time; nothing while suspended or twice suspended} -body {
     set S [rig::new]
     set out [list [tacky::xmpp::session::network_changed $S] [tacky::xmpp::session::online $S 1]]
@@ -278,19 +299,47 @@ test live-r18-any-byte-answers-a-probe {a probe answered by any inbound element,
     rig::st state
 } -result connected
 
-test live-r18-offline-holds-without-error {online 0 turns a waiting session into offline, no conn_error, no attempt, the hedge dial a minute on; its failure stays offline; online 1 dials at once} -body {
+# 2026-11-03: a dead socket's probe "answered" by the backlog the core had
+# read before the network went; the rig's frozen link (deadlink-001) stayed
+# connected under it.
+test live-r18-a-backlog-read-before-the-probe-answers-nothing {an element the core read before the probe went out does not answer it; one read after does} -body {
+    set S [ready -autoreconnect 1 -backoff {20000} -probe-grace 1000]
+    mockstream::bytes [rig::h]
+    rig::advance 10
+    tacky::xmpp::session::network_changed $S
+    rig::el "<presence from='you@example.test/p'/>"
+    rig::advance 1000
+    set out [list [rig::st state]]
+    rig::events
+    set h [rig::h]
+    mockstream::onsend $h ::rig::Serve
+    mockstream::opened $h {}
+    mockstream::header $h {}
+    rig::drain
+    rig::login
+    rig::events
+    rig::advance 10
+    tacky::xmpp::session::network_changed $S
+    rig::advance 10
+    mockstream::bytes [rig::h]
+    rig::el "<presence from='you@example.test/p'/>"
+    rig::advance 1000
+    lappend out [rig::st state]
+} -result {connecting connected}
+
+test live-r18-offline-holds-without-error {online 0 turns a waiting session into offline, no conn_error, no attempt, the hedge dial 5 s on (a resume id is held); its failure stays offline; online 1 dials at once} -body {
     set S [ready -autoreconnect 1 -backoff {30000}]
     drop
     set out [list [rig::st state] [rig::st attempt]]
     rig::events
     lappend out [tacky::xmpp::session::online $S 0] [rig::types] [rig::st state] [rig::st attempt] \
         [rig::st retry_in_ms] [rig::st resumable] [sleep $S]
-    rig::advance 60000
+    rig::advance 5000
     lappend out [rig::states]
     drop "no route"
     lappend out [rig::states] [rig::st attempt]
     lappend out [tacky::xmpp::session::online $S 1] [rig::states]
-} -result {waiting 1 1 state offline 0 {} 1 60000 connecting offline 0 1 connecting}
+} -result {waiting 1 1 state offline 0 {} 1 5000 connecting offline 0 1 connecting}
 
 test live-r18-offline-on-a-live-link-probes {online 0 on a connected stream probes it; silent, it ends into offline} -body {
     set S [ready -autoreconnect 1 -probe-grace 200]
@@ -301,8 +350,8 @@ test live-r18-offline-on-a-live-link-probes {online 0 on a connected stream prob
     lappend out [rig::states]
 } -result {1 {<r xmlns='urn:xmpp:sm:3'/>} offline}
 
-test live-r18-away-the-hedge-is-long {away, the offline hedge is ten minutes; back in front it comes down to one} -body {
-    set S [ready -autoreconnect 1]
+test live-r18-away-the-hedge-is-long {away with no resume id, the offline hedge is ten minutes; back in front it comes down to one} -body {
+    set S [ready -autoreconnect 1 -sm 0]
     tacky::xmpp::session::active $S 0
     drop
     rig::events
@@ -311,6 +360,89 @@ test live-r18-away-the-hedge-is-long {away, the offline hedge is ten minutes; ba
     tacky::xmpp::session::active $S 1
     lappend out [sleep $S]
 } -result {offline 600000 60000}
+
+# 2026-11-03, an Android phone: "no network" while its socket lived and
+# "network back" 17-21 s late, and the hold's own dial ten minutes on,
+# away: a resume the server held for five minutes was a fresh bind and the
+# whole catch-up whenever the host's word came too late.
+proc hedges {S n} {
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        set d [sleep $S]
+        lappend out $d
+        rig::advance $d
+        if {[rig::st state] ne "connecting"} { lappend out [rig::st state]; break }
+        drop "no route"
+    }
+    return $out
+}
+
+test live-hold-hedges-come-sooner-with-a-resume-id {away, an offline hold with a resume id hedges at 5, 10, 20 and then every 60 s, each dial one that would resume} -body {
+    set S [ready -autoreconnect 1]
+    tacky::xmpp::session::active $S 0
+    drop
+    tacky::xmpp::session::online $S 0
+    rig::events
+    set out [hedges $S 5]
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    lappend out [llength [lsearch -all -glob $logs "dialling*a resume id is held"]] [rig::st state]
+} -result {5000 10000 20000 60000 60000 5 offline}
+
+test live-hold-a-hedge-that-reaches-the-server-resumes {a hedge dial that finds the network the host said was gone resumes the session, and the next hold starts its schedule over} -body {
+    set S [ready -autoreconnect 1]
+    tacky::xmpp::session::online $S 0
+    rig::advance 1000
+    rig::events
+    set out [list [rig::st state] [sleep $S]]
+    rig::advance 5000
+    set h [rig::h]
+    mockstream::onsend $h ::rig::Serve
+    mockstream::opened $h {}
+    mockstream::header $h {}
+    rig::drain
+    rig::login
+    set ready [first ready]
+    lappend out [rig::st state] [dict get $ready resumed]
+    rig::advance 1000
+    drop
+    rig::events
+    lappend out [rig::st state] [sleep $S]
+} -result {offline 5000 connected 1 offline 5000}
+
+test live-hold-past-the-servers-window-the-long-hedge {the hold's short hedges stop at the resumption time the server's <enabled max/> named; the long hedge follows} -body {
+    set S [rig::new -autoreconnect 1]
+    set ::rig::Server(max) 30
+    rig::connect
+    rig::events
+    tacky::xmpp::session::active $S 0
+    drop
+    tacky::xmpp::session::online $S 0
+    rig::events
+    hedges $S 4
+} -result {5000 10000 20000 600000}
+
+test live-hold-without-a-resume-id-the-long-hedge {no resume id (the server enabled stream management without resumption): the offline hedge is the minute it was} -body {
+    set S [rig::new -autoreconnect 1]
+    set ::rig::Server(enabled) 0
+    rig::connect
+    rig::events
+    drop
+    tacky::xmpp::session::online $S 0
+    rig::events
+    list [rig::st resumable] [sleep $S]
+} -result {0 60000}
+
+test live-hold-network-back-starts-over {the host's "network back" ends the hold: the redial is at once, and a later hold hedges from 5 s again} -body {
+    set S [ready -autoreconnect 1]
+    drop
+    tacky::xmpp::session::online $S 0
+    rig::events
+    set out [hedges $S 2]
+    lappend out [tacky::xmpp::session::online $S 1] [rig::st state]
+    drop "no route"
+    tacky::xmpp::session::online $S 0
+    lappend out [sleep $S]
+} -result {5000 10000 1 connecting 5000}
 
 test live-r18-a-clock-jump-is-a-network-change {the wall clock an hour ahead of the monotonic one on a tick: the process slept, and the socket is probed} -body {
     set S [ready]
