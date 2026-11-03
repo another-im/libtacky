@@ -154,7 +154,8 @@ proc rig::Serve {h node} {
         }
         enable {
             if {$Server(enabled)} {
-                set m [expr {$Server(max) eq "" ? "" : " max='$Server(max)'"}]
+                # A suite that sets the array itself may leave max out.
+                set m [expr {[info exists Server(max)] && $Server(max) ne "" ? " max='$Server(max)'" : ""}]
                 after 0 [list ::rig::Reply $h "<enabled xmlns='urn:xmpp:sm:3' id='$Server(sid)' resume='true'$m/>"]
             } else {
                 after 0 [list ::rig::Reply $h "<failed xmlns='urn:xmpp:sm:3'/>"]
