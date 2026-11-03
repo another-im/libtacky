@@ -158,6 +158,12 @@ snit::type tacky_push {
     variable MutedAt
     variable Sent
     variable Pending
+    # Target key -> the target as the server took its enable this session
+    # (a resume keeps it): a set_target that declares it again, unchanged,
+    # sends nothing. A host declares its target at every start of its page,
+    # and a fresh bind sent the same enable twice (an Android log of
+    # 2026-11-03: at the <Ready> flush and 2.6 s later).
+    variable Acked {}
     variable MuteTimer ""
     variable UntilTimer ""
 
@@ -225,6 +231,7 @@ snit::type tacky_push {
     method OnDisconnect {args} {
         set Support unknown
         set Ready 0
+        set Acked {}
     }
 
     # Re-probed on every fresh session (the server or its push support could
@@ -234,6 +241,7 @@ snit::type tacky_push {
     method OnReady {args} {
         set Support unknown
         set Ready 1
+        set Acked {}
         $self Probe
         $self FlushAllTargets
     }
@@ -572,9 +580,15 @@ snit::type tacky_push {
         if {$err ne ""} { error "push set_target: $err" }
 
         set key [$self TargetKey $opts(-serviceJid) $opts(-node)]
-        dict set Targets $key [dict create \
+        set target [dict create \
             serviceJid $opts(-serviceJid) node $opts(-node) options $opts(-options) \
             muteLists [expr {$opts(-muteLists) ? 1 : 0}]]
+        if {$Ready && [dict exists $Targets $key] && [dict get $Targets $key] eq $target
+                && [dict getdef $Acked $key ""] eq $target && ![dict exists $Removed $key]
+                && (![WantsLists $target] || [dict getdef $Sent $key ""] eq [$self MuteLists])} {
+            return
+        }
+        dict set Targets $key $target
         dict unset Removed $key
         $self PersistTargets
         if {$Ready && $Support ne "unsupported"} {
@@ -821,12 +835,14 @@ snit::type tacky_push {
         }
         if {[xsearch $stanza -get @type] ne "result"} {
             dict unset Sent $key
+            dict unset Acked $key
             jlog warn "push: target flush rejected" -key $key \
                 -reason [$self ErrorText $stanza "unknown error"]
             return
         }
         set Support supported
         if {$lists ne "" && [dict exists $Targets $key]} { dict set Sent $key $lists }
+        if {[dict exists $Targets $key]} { dict set Acked $key [dict get $Targets $key] }
     }
 
     # Any answer settles a pending disable: a result, or an error (the
