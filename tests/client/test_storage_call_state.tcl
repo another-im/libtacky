@@ -1214,6 +1214,22 @@ test keep-a-fresh-bind-on-the-kept-stream-is-a-fresh-session \
         list [keep_words [$f conn get_written]] [$f presence is_online -jid peer@example.com]
     } -result {{carbons presence//} 0}
 
+test keep-our-presence-the-stream-has-is-not-said-again \
+    {the unlock's full client learning our vCard photo's hash, which the presence on the kept stream carries already, sends nothing; a new hash goes out} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a presence ownPhoto 0123abcd
+        t storage close_main
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f conn clear
+        $f presence ownPhoto 0123abcd
+        set same [keep_words [$f conn get_written]]
+        $f presence ownPhoto 4567ef
+        list $same [keep_words [$f conn get_written]]
+    } -result {{} presence//}
+
 test keep-a-message-sent-after-the-unlock-goes-out-at-once \
     {right after the unlock the kept stream is ready: a message sent then is written to it at once, not held for a connect} \
     {*}$tiers_env -body {

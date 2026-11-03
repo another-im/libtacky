@@ -347,8 +347,10 @@ snit::type tacky_client {
     # the stanza.
     variable LedgerSubs {}
     # Our caps elements on the wire: the <c/>s of the last available
-    # broadcast presence this stream carried (InitialPresence, write).
+    # broadcast presence this stream carried (InitialPresence, write), and
+    # that presence as it was written.
     variable WireCaps ""
+    variable WirePresence ""
     # 1 from an adoption until the first `connect` (TakeOver).
     variable KeepStream 0
     # 1 while the adopted stream is not ready yet: its next ready, a
@@ -369,6 +371,7 @@ snit::type tacky_client {
         set Ledger [dict get $handover ledger]
         set LedgerSubs [dict get $handover subs]
         set WireCaps [dict get $handover wirecaps]
+        set WirePresence [dict get $handover wirepresence]
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -413,7 +416,8 @@ snit::type tacky_client {
         set conn ""
         set options(-enabled) 0
         $iq configure -refuse "account handed over"
-        return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps]
+        return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
+            wirepresence $WirePresence]
     }
 
     proc HoldStanza {c stanza} {
@@ -483,6 +487,7 @@ snit::type tacky_client {
     # wire's from here.
     method WritePresence {stanza} {
         $conn writeImmediate $stanza
+        set WirePresence [::tacky::core::xml::write $stanza]
         set WireCaps [CapsOf $stanza]
     }
 
@@ -853,12 +858,25 @@ snit::type tacky_client {
         # XEP-0518 (payment.tcl): what a refusal will name is kept, and a
         # payment the user made rides on the stanza it is for.
         if {$payment ne ""} { set stanza [$payment Outgoing $stanza] }
+        # Our available broadcast presence: one the stream carries already
+        # (the server keeps it and its contacts have it) is not said again
+        # -- a client that adopted its stream learning our vCard photo's
+        # hash, which its predecessor had said -- and what goes is the
+        # wire's from here.
+        set own [expr {[dict get $stanza tag] eq "presence"
+                && [dict getdef [dict get $stanza attrs] to ""] eq ""
+                && [dict getdef [dict get $stanza attrs] type ""] in {"" available}}]
+        if {$own} {
+            set xml [::tacky::core::xml::write $stanza]
+            if {$xml eq $WirePresence} {
+                jlog debug "our presence as the stream has it already, not sent again" -obj $self
+                return
+            }
+        }
         if {$content} { $self Settle write }
         $conn write $stanza
-        # Our available broadcast presence: its caps are the wire's.
-        if {[dict get $stanza tag] eq "presence"
-                && [dict getdef [dict get $stanza attrs] to ""] eq ""
-                && [dict getdef [dict get $stanza attrs] type ""] in {"" available}} {
+        if {$own} {
+            set WirePresence $xml
             set WireCaps [CapsOf $stanza]
         }
     }
@@ -954,6 +972,7 @@ snit::type tacky_client {
             set Ledger {}
             set LedgerSubs {}
             set WireCaps ""
+            set WirePresence ""
         }
         set options(-jid) [$conn cget -bound-jid]
         set AckHeld 0
