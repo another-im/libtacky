@@ -1,5 +1,44 @@
 # Changes
 
+## 1.2.0-beta3 — 2026-11-03
+
+Built on 1.2.0-beta2 (2f42a2f2), with the same toolchain.
+
+Connection
+- A phone's lock and unlock keep the account's XMPP stream: the call tier
+  and the full client hand it over, so there is no fresh bind, no presence
+  flood and no presence of ours the contacts see; the contacts' presences
+  are replayed, and they show online the moment the unlock is done.
+- A fresh bind sends its initial presence after the roster, carbons and the
+  archive catch-up only (3 requests before it, about 35 until now); the
+  other modules' requests follow it.
+- Each entity's disco#info is asked once a session and its answer shared
+  between modules (`disco ask`).
+- Fewer requests at every connect: an OMEMO device whose bundle was refused
+  is not fetched again for 7 days (a send still fetches it), a room without
+  an avatar is not asked for one at each join, an unchanged push target is
+  not enabled twice, a gateway's registration asked by several callers is
+  one request, and our vCard photo's hash outlives a client rebuild, so the
+  bind presence is not sent twice. A quieter log.
+- A liveness probe is answered only by what was read after it, so a dead
+  socket's backlog no longer keeps the session "connected"; an offline hold
+  with a resume id redials at 5, 10 and 20 s and then each minute, inside
+  the server's resumption window.
+
+Call tier
+- The call tier asks for XEP-0490 events, so a room read on another device
+  withdraws the locked phone's notice of that room (notify <SealedRead>).
+
+Rooms
+- muc keeps a room's member list and privacy (OMEMO reads them from it),
+  and a member list reply from an earlier join is no longer taken.
+
+Wire
+- XEP-0372 mention URIs are RFC 5122 on the wire (the localpart and
+  resource percent-encoded) and read as such; hosts still see and pass
+  `xmpp:` and the plain JID. A client on an older libtacky stops matching an
+  encoded mention of a nick with a space or another escaped character.
+
 ## 1.2.0-beta2 — 2026-11-02
 
 Built on 1.2.0-beta1 (a0e177f2), with the same toolchain.
