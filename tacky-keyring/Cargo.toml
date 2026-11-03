@@ -38,6 +38,12 @@ zeroize = "1"
 ## test targets enables it. What is written under either is read under both, since
 ## every slot records its parameters.
 fast-kdf = []
+## The Tcl suites' key derivation: new slots take their Argon2id parameters
+## from TACKY_TEST_ARGON2 (`M_KIB,T,P`) when it is set, ARGON2 when it is
+## not. deps.mk turns it on for the debug build of tacky-core that the
+## suites load (_build/ext/core), and tests/run.tcl sets the variable to
+## 8,1,1. Refused in a release or optimised build exactly as fast-kdf is.
+test-kdf = []
 
 [lints.rust]
 missing_debug_implementations = "warn"

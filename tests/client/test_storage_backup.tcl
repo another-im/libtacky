@@ -4,6 +4,14 @@ package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::mockconn
 
+# The sealed backup's Argon2id at the least argon2 derives with (8 KiB, one
+# pass) rather than the shipped 64 MiB and three (134 ms a derivation in
+# the debug build the suites load, against about 1 ms): what is tested here is the
+# format and its refusals, not the cost of a guess. The keyring's slots get
+# the same from tests/run.tcl (TACKY_TEST_ARGON2). A file records its
+# parameters and import derives with those, so nothing else changes.
+set ::tacky_backup::Argon2 {m 8 t 1 p 1}
+
 # The encrypted backup: `storage export` on one install, `storage import` on
 # a fresh one, and what each refuses. The file format and its checks are
 # backup.tcl's (tested in test_backup_format.tcl); what this suite covers is

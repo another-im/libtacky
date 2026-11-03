@@ -731,7 +731,9 @@ pub unsafe extern "C" fn tacky_keyring_params(out: *mut tacky_keyring_params_t) 
         if out.is_null() {
             return Err(arg_err("out: NULL"));
         }
-        let a = tacky_keyring::ARGON2;
+        // What a slot written now gets: ARGON2, or in a test-kdf build what
+        // TACKY_TEST_ARGON2 names, so a suite can see its setting took.
+        let a = tacky_keyring::argon2_params()?;
         // SAFETY: per contract, checked.
         unsafe { *out = tacky_keyring_params_t { m_kib: a.m_kib, t: a.t, p: a.p } };
         Ok(())

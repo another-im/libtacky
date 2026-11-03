@@ -269,6 +269,55 @@ pub const ARGON2: Argon2Params = Argon2Params {
 };
 #[cfg(all(feature = "fast-kdf", not(debug_assertions)))]
 compile_error!("fast-kdf weakens the key derivation and exists for the short test suite alone; a release build must not enable it");
+#[cfg(all(feature = "test-kdf", not(debug_assertions)))]
+compile_error!("test-kdf lets the environment weaken the key derivation and exists for the Tcl suites alone; a release build must not enable it");
+
+/// The environment variable a `test-kdf` build takes the parameters of new
+/// slots from, as `M_KIB,T,P` (`8,1,1` is the least argon2 derives with).
+/// Unset or empty, a slot gets [`ARGON2`]; a build without the feature never
+/// reads it.
+pub const TEST_ARGON2_ENV: &str = "TACKY_TEST_ARGON2";
+
+/// The parameters a slot written now gets: [`ARGON2`], or in a `test-kdf`
+/// build whatever [`TEST_ARGON2_ENV`] names when it is set.
+///
+/// `test-kdf` exists for the Tcl suites (tests/run.tcl sets the variable for
+/// every suite), which go through the C ABI of a debug build and derive
+/// hundreds of keys: some 680 in the five storage and backup suites, which
+/// took 201 s at [`ARGON2_FULL`] and 105 s at `8,1,1` (2026-11-03). A cargo feature beside `fast-kdf` rather than `fast-kdf`
+/// itself because the setting is the environment's, not the build's: the
+/// same library runs at the full cost when the variable is unset, so a
+/// suite can still derive as a shipped build does. Refused in a release or
+/// optimised build like `fast-kdf` (build.rs, and the `compile_error!`
+/// above).
+///
+/// # Errors
+///
+/// [`KeyringError::Arg`] when the variable is set but not three numbers
+/// [`Argon2Params::checked`] accepts.
+pub fn argon2_params() -> Result<Argon2Params> {
+    #[cfg(feature = "test-kdf")]
+    if let Some(v) = std::env::var_os(TEST_ARGON2_ENV).filter(|v| !v.is_empty()) {
+        return parse_test_argon2(&v.to_string_lossy());
+    }
+    Ok(ARGON2)
+}
+
+/// [`TEST_ARGON2_ENV`]'s value, `M_KIB,T,P`, as parameters
+/// [`Argon2Params::checked`] accepts.
+#[cfg(any(feature = "test-kdf", test))]
+fn parse_test_argon2(v: &str) -> Result<Argon2Params> {
+    let bad = |why: String| KeyringError::Arg(format!("{TEST_ARGON2_ENV}={v:?}: {why}"));
+    let n: Vec<u32> = v
+        .split(',')
+        .map(|x| x.trim().parse::<u32>())
+        .collect::<core::result::Result<_, _>>()
+        .map_err(|e| bad(format!("not M_KIB,T,P ({e})")))?;
+    let [m_kib, t, p] = n[..] else {
+        return Err(bad(format!("{} numbers, not M_KIB,T,P", n.len())));
+    };
+    Argon2Params { m_kib, t, p }.checked().map_err(bad)
+}
 
 /// The data-encryption key: what actually keys the database.
 ///
@@ -1267,10 +1316,12 @@ fn pin_and_device(pin: &[u8], device: &[u8; 32]) -> Zeroizing<Vec<u8>> {
 impl Slot {
     /// Whether the slot should be wrapped again the next time it is opened:
     /// bound as format 1, or derived at less memory or fewer passes than
-    /// this build's [`ARGON2`].
+    /// this build's [`ARGON2`] ([`argon2_params`]: in a `test-kdf` build
+    /// the environment's, so a slot the suite wrote cheap is not dated).
     fn is_dated(&self) -> bool {
+        let now = argon2_params().unwrap_or(ARGON2);
         self.aad != AAD_2
-            || matches!(&self.kdf, Kdf::Argon2id { params, .. } if params.m_kib < ARGON2.m_kib || params.t < ARGON2.t)
+            || matches!(&self.kdf, Kdf::Argon2id { params, .. } if params.m_kib < now.m_kib || params.t < now.t)
     }
 }
 
@@ -1295,24 +1346,26 @@ fn derive_new(secret: &Secret) -> Result<(Kdf, Zeroizing<[u8; 32]>)> {
     Ok(match secret {
         Secret::Key(k) => (Kdf::None, k.clone()),
         Secret::Passphrase(s) | Secret::Pin(s) => {
+            let params = argon2_params()?;
             let salt = fresh_salt();
-            let kek = argon2id(s, &salt, ARGON2)?;
+            let kek = argon2id(s, &salt, params)?;
             (
                 Kdf::Argon2id {
                     salt,
-                    params: ARGON2,
+                    params,
                     hw: false,
                 },
                 kek,
             )
         }
         Secret::PinWithDevice(pin, device) => {
+            let params = argon2_params()?;
             let salt = fresh_salt();
-            let kek = argon2id(&pin_and_device(pin, device), &salt, ARGON2)?;
+            let kek = argon2id(&pin_and_device(pin, device), &salt, params)?;
             (
                 Kdf::Argon2id {
                     salt,
-                    params: ARGON2,
+                    params,
                     hw: true,
                 },
                 kek,
@@ -1478,6 +1531,36 @@ mod tests {
         assert!(Argon2Params { t: 33, ..ARGON2_FULL }.checked().is_err());
         assert!(Argon2Params { p: 17, ..ARGON2_FULL }.checked().is_err());
         let _ = fs::remove_file(&path);
+    }
+
+    /// `TACKY_TEST_ARGON2` (a `test-kdf` build's) is three numbers argon2
+    /// accepts, or an argument error naming the variable; the parse alone,
+    /// since a test that set the variable would race every other test that
+    /// derives.
+    #[test]
+    fn the_test_argon2_variable_is_three_numbers_argon2_accepts() {
+        assert_eq!(parse_test_argon2("8,1,1"), Ok(Argon2Params { m_kib: 8, t: 1, p: 1 }));
+        assert_eq!(parse_test_argon2(" 65536, 3 ,1"), Ok(ARGON2_FULL));
+        for (v, why) in [
+            ("8,1", "2 numbers"),
+            ("8,1,1,1", "4 numbers"),
+            ("8,x,1", "not M_KIB,T,P"),
+            ("-8,1,1", "not M_KIB,T,P"),
+            ("4,1,1", "below what argon2 derives"),
+            ("8,0,1", "below what argon2 derives"),
+            ("1048576,1,1", "beyond what this build derives"),
+        ] {
+            let err = parse_test_argon2(v).unwrap_err();
+            assert!(matches!(&err, KeyringError::Arg(m) if m.contains(TEST_ARGON2_ENV) && m.contains(why)), "{v}: {err:?}");
+        }
+    }
+
+    /// Without `test-kdf` the variable is never read: a slot gets ARGON2
+    /// whatever the environment says.
+    #[cfg(not(feature = "test-kdf"))]
+    #[test]
+    fn without_test_kdf_new_slots_get_the_build_s_parameters() {
+        assert_eq!(argon2_params(), Ok(ARGON2));
     }
 
     /// Audit of 2026-10-08, N2: a backup someone sent could ask for 1 GiB

@@ -3,6 +3,15 @@ namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::xmpp::client
 
+# The sealed backup's Argon2id at the least argon2 derives with (8 KiB, one
+# pass) rather than the shipped 64 MiB and three (134 ms a derivation in
+# the debug build the suites load, against about 1 ms): what is tested here is the
+# format and its refusals, not the cost of a guess. The keyring's slots get
+# the same from tests/run.tcl (TACKY_TEST_ARGON2). A file records its
+# parameters and import derives with those, so nothing else changes.
+set bf_shipped_argon2 $::tacky_backup::Argon2
+set ::tacky_backup::Argon2 {m 8 t 1 p 1}
+
 # The portable backup's format (tacky/xmpp/modules/backup.tcl), from the
 # outside: what a plain export is, what a sealed one is and refuses, the
 # documents this build does not read and why, a document another program
@@ -496,6 +505,26 @@ test backup-format-restores-as-a-new-device \
         {reaction=❤️ 👍} read=4000000 muted=1 again=1]
 
 # -- the sealed file --------------------------------------------------------
+
+test backup-format-sealed-at-the-shipped-argon2-records-it-and-opens \
+    {with backup.tcl's own Argon2 parameters (the suite lowers them; this test puts them back) a sealed export records m=65536 t=3 p=1 in its header, and imports with them} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_installation $cfg $data]
+        set out [file join $root shipped.aimbak]
+        set bf_cheap_argon2 $::tacky_backup::Argon2
+        set ::tacky_backup::Argon2 $bf_shipped_argon2
+    } -cleanup {
+        set ::tacky_backup::Argon2 $bf_cheap_argon2
+        file delete -force $root
+    } -body {
+        tacky_backup export $out "correct horse" $files
+        set header [lindex [split [bf_read $out] \n] 1]
+        set t [bf_fresh $root shipped]
+        set summary [tacky_backup import $out "correct horse" {*}$t]
+        list [lindex [regexp -inline {"m":[0-9]+,"t":[0-9]+,"p":[0-9]+} $header] 0] \
+            [llength [dict get $summary accounts]] [bf_is_fresh $t]
+    } -result {{"m":65536,"t":3,"p":1} 2 0}
 
 test backup-format-sealed-needs-its-passphrase-and-notices-every-change \
     {a sealed document is refused without a passphrase, holds nothing readable, is smaller than the plain one, and refuses a wrong passphrase, a cut, a flipped byte and trailing junk with the target untouched; a target that is not fresh is refused; junk and a wrong root are not backups; an archive past two chunks restores whole} \

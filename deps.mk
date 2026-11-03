@@ -269,6 +269,15 @@ override CARGO_TARGET_DIR := $(abspath $(CARGO_TARGET_DIR))
 export CARGO_TARGET_DIR
 RUST_TARGET   := $(CARGO_TARGET_DIR)/$(CARGO_PROFILE)
 CARGO_FLAGS   := $(if $(filter release,$(CARGO_PROFILE)),--release,)
+# A debug tacky-core takes the keyring's `test-kdf`: new slots derive with the
+# Argon2id parameters TACKY_TEST_ARGON2 names when it is set (tests/run.tcl
+# sets 8,1,1 for every suite), and with the full ones when it is not. The
+# storage and backup suites derive some 680 times between them; at the full
+# cost (134 ms a derivation in this build) they took 201 s, at 8,1,1 105 s
+# (2026-11-03, -j 4). Every debug build of the crate gets the same features, so the
+# library, the archive and the examples never stand at two feature sets in
+# one target tree; a release build never gets it (tacky-keyring refuses).
+TACKY_CORE_FEATURES := $(if $(filter release,$(CARGO_PROFILE)),,--features tacky-keyring/test-kdf)
 
 # tacky-crypto's static library and what a link of it needs beside libc (its
 # `--print native-static-libs`, less what every link has).
@@ -282,7 +291,7 @@ RUST_FFI_SRCS := $(wildcard $(TACKY_CORE_DIR)/src/*.rs $(TACKY_CORE_DIR)/src/*/*
                  $(TACKY_CORE_DIR)/Cargo.lock
 
 $(RUST_TARGET)/libtacky_core.a $(RUST_FFI_SO) &: $(RUST_FFI_SRCS)
-	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS)
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES)
 
 # tacky-omemo is a workspace root of its own (tacky-omemo/
 # Cargo.toml), with tacky-crypto beside it by path, which cargo builds along
@@ -320,7 +329,7 @@ $(TACKY_OLM_A): $(TACKY_OLM_SRCS)
 ##   Cargo workspace member.
 rust:
 	$(CARGO) build $(TACKY_KEYRING_CARGO)
-	$(CARGO) build $(TACKY_CORE_CARGO)
+	$(CARGO) build $(TACKY_CORE_CARGO) $(TACKY_CORE_FEATURES)
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
 ##   What the tacky::crypto package and SQLCipher's provider link. The OMEMO
@@ -338,7 +347,7 @@ $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs $(TACKY_CRYPTO_DIR)/s
 ##   `port N`, and exits when its stdin ends.
 TLS_TEST_SERVER := $(RUST_TARGET)/examples/tls-test-server
 tls-test-server:
-	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) --example tls-test-server
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES) --example tls-test-server
 
 ## stream-relay: the stream core's TLS and WebSocket relay
 ##   (tacky-core/examples/stream_relay.rs) -> $(STREAM_RELAY): the
@@ -348,7 +357,7 @@ tls-test-server:
 ##   it prints `port N` and exits when its stdin ends.
 STREAM_RELAY := $(RUST_TARGET)/examples/stream-relay
 stream-relay:
-	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) --example stream-relay
+	$(CARGO) build $(TACKY_CORE_CARGO) $(CARGO_FLAGS) $(TACKY_CORE_FEATURES) --example stream-relay
 
 ## test-rust: the short suite -- all five crates, each by its own manifest
 ##   (none is a Cargo workspace member), with the keyring crate's key

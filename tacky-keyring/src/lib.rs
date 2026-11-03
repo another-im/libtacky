@@ -20,6 +20,9 @@
 //!
 //! - `fast-kdf`: the short test suite's Argon2id parameters (8 MiB, one
 //!   pass). Refused by a release build; see [`keyring::ARGON2`].
+//! - `test-kdf`: the Tcl suites' -- new slots take their parameters from
+//!   `TACKY_TEST_ARGON2` when it is set. Refused by a release build; see
+//!   [`keyring::argon2_params`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -34,7 +37,7 @@ pub use error::{KeyringError, Result};
 pub use zeroize;
 pub use keyring::{
     ARGON2, ARGON2_FULL, Argon2Params, DEFAULT_AUTOLOCK_WITH_PIN, Dek, Keyring, SLOT_DEVICE,
-    SLOT_PASSPHRASE, SLOT_PIN, Secret,
+    SLOT_PASSPHRASE, SLOT_PIN, Secret, TEST_ARGON2_ENV, argon2_params,
 };
 
 /// `Vec<u8>` as a base64 string, for serde.

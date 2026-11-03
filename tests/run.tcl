@@ -307,6 +307,15 @@ set env(TACKY_VERBOSE) $verbose
 set env(TACKY_SKIPS) $skips
 set env(TACKY_SERVER) $server
 set env(TACKY_TEST_TIMES) [expr {$slowest > 0}]
+# The keyring's Argon2id at the least argon2 derives with (8 KiB, one pass)
+# for every new slot: the debug build the suites load has tacky-keyring's
+# `test-kdf` (deps.mk TACKY_CORE_FEATURES), which reads this. At the full
+# 64 MiB and three passes a derivation is 134 ms there, and the storage and
+# backup suites derive some 680 times: 201 s for the five at the full cost,
+# 105 s at this (2026-11-03, -j 4). The runner's own value wins: TACKY_TEST_ARGON2= (empty) runs at the full cost.
+# The sealed backup's parameters are its own (backup.tcl `Argon2`); the
+# backup suites lower those themselves.
+if {![info exists env(TACKY_TEST_ARGON2)]} { set env(TACKY_TEST_ARGON2) 8,1,1 }
 # TACKY_COVER=DIR in the environment: every suite's child records which of
 # tacky/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; deps.mk
 # `coverage-tcl` reads them).

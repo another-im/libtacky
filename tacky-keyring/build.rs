@@ -1,6 +1,7 @@
 //! Refuses a build of this crate that is optimised or in the release
-//! profile with the `fast-kdf` feature on (review of tacky-crypto and
-//! tacky-keyring, 2026-10-07, S4).
+//! profile with the `fast-kdf` or the `test-kdf` feature on (review of
+//! tacky-crypto and tacky-keyring, 2026-10-07, S4; `test-kdf`, which takes
+//! the parameters from the environment, since 2026-11-03).
 //!
 //! `fast-kdf` cuts Argon2id to 8 MiB and one pass for the short test suite,
 //! and every slot a build writes records the parameters it used, so a
@@ -14,14 +15,18 @@
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    if std::env::var_os("CARGO_FEATURE_FAST_KDF").is_none() {
+    let feature = if std::env::var_os("CARGO_FEATURE_FAST_KDF").is_some() {
+        "fast-kdf"
+    } else if std::env::var_os("CARGO_FEATURE_TEST_KDF").is_some() {
+        "test-kdf"
+    } else {
         return;
-    }
+    };
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let opt_level = std::env::var("OPT_LEVEL").unwrap_or_default();
     if profile == "release" || opt_level != "0" {
         eprintln!(
-            "tacky-keyring: the fast-kdf feature weakens the key derivation and exists for the short test suite alone; \
+            "tacky-keyring: the {feature} feature weakens the key derivation and exists for the test suites alone; \
              it is refused in a release or optimised build (profile {profile}, opt-level {opt_level})"
         );
         std::process::exit(1);
