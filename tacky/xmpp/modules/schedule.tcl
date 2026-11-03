@@ -164,7 +164,9 @@ snit::type tacky_schedule {
 
     # disco#info of an entity, once at a time; {*}$cmd when it is known.
     # The account's server's is caps' answer (OnServerFeatures).
-    method Ask {entity cmd} {
+    # $fresh: asked of the entity again, not answered from what another
+    # module had it say this session (disco ask).
+    method Ask {entity cmd {fresh 0}} {
         if {[dict exists $Info $entity]} { {*}$cmd; return }
         set first [expr {![dict exists $Asking $entity]}]
         dict lappend Asking $entity $cmd
@@ -174,8 +176,7 @@ snit::type tacky_schedule {
             return
         }
         if {!$first} return
-        $client iq request -type get -to $entity -payload [j query -ns $NS_INFO] \
-            -command [mymethod OnInfo $entity]
+        ::tacky::disco::ask $client $entity [mymethod OnInfo $entity] -fresh $fresh
     }
 
     method OnInfo {entity stanza} {
@@ -582,7 +583,7 @@ snit::type tacky_schedule {
                           WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid}
                 # Asked afresh: what the server names is the authority now.
                 dict unset Info $target
-                $self Ask $target [mymethod Redirected $chatJid $oid $target]
+                $self Ask $target [mymethod Redirected $chatJid $oid $target] 1
                 return
             }
         }

@@ -1258,9 +1258,7 @@ snit::type tacky_muc {
             return
         }
         set items [lassign $items first]
-        $client iq request -type get -to $first \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnServiceInfo $first $items]
+        ::tacky::disco::ask $client $first [mymethod OnServiceInfo $first $items]
     }
 
     method OnServiceInfo {probed rest stanza} {

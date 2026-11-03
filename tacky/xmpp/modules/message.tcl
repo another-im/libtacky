@@ -6373,9 +6373,7 @@ snit::type tacky_message {
         if {$OwnFeaturesKnown || $OwnFeaturesAsked} return
         if {[catch {$client cget -jid} me] || $me eq ""} return
         set OwnFeaturesAsked 1
-        $client iq request -type get -to [jid bare $me] \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnOwnFeatures]
+        ::tacky::disco::ask $client [jid bare $me] [mymethod OnOwnFeatures]
     }
 
     method OnOwnFeatures {stanza} {

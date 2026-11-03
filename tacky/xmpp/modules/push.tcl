@@ -248,10 +248,7 @@ snit::type tacky_push {
     }
 
     method Probe {} {
-        $client iq request -type get \
-            -to [jid bare [$client cget -jid]] \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnDiscoResult]
+        ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnDiscoResult]
     }
 
     method OnDiscoResult {stanza} {

@@ -408,9 +408,7 @@ snit::type tacky_blocking {
         set first [expr {![dict exists $GwWaiting $dom]}]
         dict lappend GwWaiting $dom $then
         if {!$first} return
-        $client iq request -type get -to $dom \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnGatewayInfo $dom]
+        ::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom]
     }
 
     method OnGatewayInfo {dom stanza} {

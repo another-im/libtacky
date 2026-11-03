@@ -135,14 +135,18 @@ snit::type tacky_search {
 
     tackymethod services {args} {
         if {[dict exists $args -refresh] && [dict get $args -refresh]} {
-            $self Discover
+            $self Discover 1
         }
         return $Services
     }
 
-    method Discover {} {
+    # $fresh: the services asked again (a refresh), not answered from what
+    # another module had them say this session (disco ask).
+    variable Fresh 0
+    method Discover {{fresh 0}} {
         if {$Discovering} return
         set Discovering 1
+        set Fresh $fresh
         set Found {}
         set Pending {}
         set InFlight 0
@@ -177,9 +181,7 @@ snit::type tacky_search {
             set Pending [lassign $Pending next]
             lassign $next idx ij name
             incr InFlight
-            $client iq request -type get -to $ij \
-                -payload [j query -ns $NS_INFO] \
-                -command [mymethod OnInfo $Gen $idx $ij $name]
+            ::tacky::disco::ask $client $ij [mymethod OnInfo $Gen $idx $ij $name] -fresh $Fresh
         }
         if {[llength $Pending] || $InFlight > 0} return
         set Services {}

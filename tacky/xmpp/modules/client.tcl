@@ -704,6 +704,9 @@ snit::type tacky_client {
                 $iq request -type set \
                     -payload [j enable -ns urn:xmpp:carbons:2]
             }
+            # A new session: what entities said to the last one is asked
+            # again (disco ask), before any module asks.
+            if {[$self has disco]} { $disco ForgetAnswers }
             $bus publish <Ready>
             $self InitialPresence
         } else {

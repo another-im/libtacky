@@ -229,3 +229,81 @@ test disco-items-a-repeating-responder-stops {a page whose <last/> is the one as
         disco_items_page {a@c} a@c ""
         list [llength [c.conn get_written]] [lmap i $::got { dict get $i jid }]
     } -result {2 {a@c a@c}}
+
+# -- disco ask: a module's disco#info, one request per entity a session ---------
+
+# The disco#info gets written to $to.
+proc disco_asks_to {to} {
+    set out {}
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $to} continue
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        lappend out $st
+    }
+    return $out
+}
+
+proc disco_answer {iq type} {
+    set to [xsearch $iq -get @to]
+    if {$type eq "result"} {
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from $to {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type telegram
+            }
+        }]
+    } else {
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $to {
+            j error -type $type {
+                j [expr {$type eq "cancel" ? "item-not-found" : "resource-constraint"}] \
+                    -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+    }
+}
+
+test disco-ask-shares-one-request-and-keeps-the-answer \
+    {modules asking one entity while a request is out share it, and one asking after the answer is answered at once, without a request} \
+    {*}$disco_common \
+    -body {
+        set ::got {}
+        foreach who {a b c} {
+            c disco ask tg.example -command [list apply {{who st} {
+                lappend ::got [list $who [xsearch $st -get @type]]
+            }} $who]
+        }
+        set out [llength [disco_asks_to tg.example]]
+        disco_answer [lindex [disco_asks_to tg.example] 0] result
+        c disco ask TG.example -command [list apply {{st} { lappend ::got [list d [xsearch $st -get @type]] }}]
+        list $out [llength [disco_asks_to tg.example]] $::got
+    } -result {1 1 {{a result} {b result} {c result} {d result}}}
+
+test disco-ask-keeps-a-refusal-but-not-a-wait \
+    {an entity's cancel error is kept as its answer for the session; a wait error is handed on and asked again next time} \
+    {*}$disco_common \
+    -body {
+        c disco ask gone.example -command {apply {{st} {}}}
+        disco_answer [lindex [disco_asks_to gone.example] 0] cancel
+        c disco ask gone.example -command {apply {{st} {}}}
+        c disco ask busy.example -command {apply {{st} {}}}
+        disco_answer [lindex [disco_asks_to busy.example] 0] wait
+        c disco ask busy.example -command {apply {{st} {}}}
+        list [llength [disco_asks_to gone.example]] [llength [disco_asks_to busy.example]]
+    } -result {1 2}
+
+test disco-ask-fresh-and-a-new-session-ask-again \
+    {-fresh asks the entity again; so does the next session, and a dropped stream forgets the answers} \
+    {*}$disco_common \
+    -body {
+        c disco ask tg.example -command {apply {{st} {}}}
+        disco_answer [lindex [disco_asks_to tg.example] end] result
+        c disco ask tg.example -fresh 1 -command {apply {{st} {}}}
+        set fresh [llength [disco_asks_to tg.example]]
+        disco_answer [lindex [disco_asks_to tg.example] end] result
+        c.conn fire_ready 0
+        c disco ask tg.example -command {apply {{st} {}}}
+        set ready [llength [disco_asks_to tg.example]]
+        disco_answer [lindex [disco_asks_to tg.example] end] result
+        c.conn fire_disconnect gone
+        c disco ask tg.example -command {apply {{st} {}}}
+        list $fresh $ready [llength [disco_asks_to tg.example]]
+    } -result {2 3 4}
