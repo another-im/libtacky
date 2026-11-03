@@ -215,4 +215,123 @@ test tierkeep-lock-and-unlock-keep-one-stream \
             $onlineAtOnce [expr {"while locked" in $filed}] [expr {$latency < 2000}]
     } -result {{call 1 1} full 1 1 0 0 0 0 1 1 1}
 
+# A read on another device reaches the locked phone (the user, 2026-11-03:
+# a room's notice on a locked phone kept growing after the desktop read the
+# room, while a 1:1 chat's went away). The desktop here is a twin of A's
+# account (a second full libtacky client under another resource, presence
+# sent); B writes in a room both are in and to A. A room read reaches the
+# call tier only as the XEP-0490 PEP event, which ejabberd's PEP sends from
+# the publisher's session to each own resource whose caps (as that session
+# learnt them from the resource's presence and the server's disco#info of
+# it) carry urn:xmpp:mds:displayed:0+notify; a 1:1 read also as the carbon
+# of the <displayed/> marker. Both on the stream the lock handed over (the
+# full client's caps still on the server) and on a call tier bound afresh
+# (the account disabled and enabled while locked: the call tier's own
+# presence and caps).
+namespace eval ::test::tierkeep {
+    variable ROOM tierkeepmds@conference.example.local
+    variable T ""
+    variable sealedRead {}
+
+    proc onSealedRead {ev} {
+        variable sealedRead
+        lappend sealedRead [dict get $ev -chat]
+    }
+
+    # The row of client $c in $chat whose body is $body, or "".
+    proc row {c chat body} {
+        foreach m [dict get [$c message messagestore get latest $chat] messages] {
+            if {[::test::helpers::msgText $m] eq $body} { return $m }
+        }
+        return ""
+    }
+
+    # The twin reads $chat up to the row $body, as the app does for a chat
+    # on screen: its read point, the marker and the XEP-0490 publish.
+    proc twinReads {chat body} {
+        variable T
+        until {[set r [row $T $chat $body]] ne "" && [dict get $r server_id] ne ""} 20000
+        set r [row $T $chat $body]
+        $T message mark_own_read -chat $chat -timestamp [dict get $r timestamp]
+        $T message mark_displayed -chat $chat -timestamp [dict get $r timestamp]
+    }
+
+    proc setupMds {} {
+        variable HOST
+        variable A
+        variable ROOM
+        variable T
+        variable sealedRead
+        setup
+        set T [tacky_client [namespace current]::twin -username tierkeepa \
+            -password tierkeepapass -host $HOST -resource desk -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $T connect
+        until {[jid resource [$T cget -jid]] ne "" && [$T conn isReady]} 20000
+        settle 1500
+        # The room: the twin makes it, A and B join.
+        set v [namespace current]::_joined
+        set $v 0
+        $T muc join -jid $ROOM -nick desk
+        until {[$T muc is_joined -jid $ROOM]} 20000
+        set $v 0
+        $T muc create_instant -jid $ROOM -command [list apply {{v args} { set $v 1 }} $v]
+        wait_value $v 1 20000
+        [tacky client $A] muc join -jid $ROOM -nick phone
+        until {[[tacky client $A] muc is_joined -jid $ROOM]} 20000
+        ::tk_b write [j presence -to $ROOM/bee { j x -ns http://jabber.org/protocol/muc }]
+        settle 1500
+        set sealedRead {}
+        tacky listen notify <SealedRead> -acc $A ::test::tierkeep::onSealedRead
+    }
+
+    proc cleanupMds {} {
+        variable T
+        if {$T ne ""} { catch {$T destroy} }
+        set T ""
+        cleanup
+    }
+}
+
+test tierkeep-a-read-on-another-device-reaches-the-locked-phone \
+    {locked (the call tier, on the handed-over stream and again bound afresh): the twin's read of the room is told as notify <SealedRead> -chat <room> within seconds, and its read of the 1:1 chat as <SealedRead> -chat <peer>} \
+    -constraints {withServer notProsody notMongoose} \
+    -setup ::test::tierkeep::setupMds -cleanup ::test::tierkeep::cleanupMds -body {
+        namespace upvar ::test::tierkeep A A B B ROOM ROOM sealedRead sealedRead
+        ::test::tierkeep::backend storage close_main
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        ::test::tierkeep::settle 2000
+        set tier [[tacky client $A] tier]
+
+        # The handed-over stream.
+        set tag [clock milliseconds]
+        ::tk_b write [j message -to $ROOM -type groupchat -id r1$tag { j body -body "room one $tag" }]
+        ::test::tierkeep::twinReads $ROOM?join "room one $tag"
+        set roomKept [::test::tierkeep::until {$ROOM in $sealedRead} 10000]
+
+        set sealedRead {}
+        ::tk_b write [j message -to $A -type chat -id c1$tag {
+            j body -body "chat one $tag"
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        ::test::tierkeep::twinReads $B "chat one $tag"
+        set chatKept [::test::tierkeep::until {$B in $sealedRead} 10000]
+
+        # A call tier bound afresh.
+        ::test::tierkeep::start
+        tacky account disable -acc $A
+        ::test::tierkeep::settle 1000
+        tacky account enable -acc $A
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        ::test::tierkeep::settle 3000
+        set fresh [list [[tacky client $A] tier] [[tacky client $A] conn state] \
+            [dict get [::test::tierkeep::stop] readies]]
+        set sealedRead {}
+        ::tk_b write [j message -to $ROOM -type groupchat -id r2$tag { j body -body "room two $tag" }]
+        ::test::tierkeep::twinReads $ROOM?join "room two $tag"
+        set roomFresh [::test::tierkeep::until {$ROOM in $sealedRead} 10000]
+
+        list $tier $roomKept $chatKept $fresh $roomFresh
+    } -result {call 1 1 {call connected 1} 1}
+
 cleanupTests
