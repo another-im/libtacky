@@ -271,8 +271,10 @@
 # `offline` is `waiting` for a host that said there is no network (set_online
 # 0): nothing is counted down and nothing is counted, so it carries no
 # -retry_in and no -attempt; the session dials when the host says the network
-# is back, on `network_changed`, or on its own every minute. It is an
-# interruption like `waiting` for -oninterrupted's purposes.
+# is back, on `network_changed`, or on its own: every minute (ten while
+# away), and sooner -- 5, 10, 20 s, then each minute -- while a resume id is
+# held and the server still holds the session (liveness.tcl OFFLINE_HOLD).
+# It is an interruption like `waiting` for -oninterrupted's purposes.
 #
 # conn emits, besides <State>: conn <ConnError> -message (a failure being
 # retried), conn <Disconnected> -message (a final one), conn <AuthError>
