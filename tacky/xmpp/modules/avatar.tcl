@@ -211,11 +211,33 @@ snit::type tacky_avatar {
         [$client store] module_get [$client account_id] avatar_data $hash
     }
 
-    # Fetch vCard avatar for a JID if not already cached.
+    # Fetch vCard avatar for a JID if not already cached, nor known to have
+    # none: a room joined at every connect whose vCard has no PHOTO (or that
+    # has no vCard) was asked for it at every join up to 1.2.0-beta2, one vCard
+    # per room per connect. What it has is kept in the avatar_none rows
+    # (module avatar_none, key the JID); a room that gets an avatar says so
+    # (its disco#info's muc#roominfo_avatarhash, a status 104, a presence's
+    # vcard-temp:x:update), and those fetch whatever this kept.
+    variable EnsureAsked {}
     method ensureVCard {jid} {
         set jid [jid norm $jid]
-        if {[$self Meta $jid] eq ""} {
-            $self FetchVCard $jid
+        if {[$self Meta $jid] ne ""} return
+        if {[[$client store] module_get_text [$client account_id] avatar_none $jid] ne ""} return
+        dict set EnsureAsked $jid 1
+        $self FetchVCard $jid
+    }
+
+    # What an ensureVCard fetch found: $none 1, no avatar there (kept), 0 one.
+    method EnsureAnswered {jid none} {
+        if {![dict exists $EnsureAsked $jid]} return
+        dict unset EnsureAsked $jid
+        set acc [$client account_id]
+        if {$none} {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                $acc avatar_none $jid [clock seconds]]]
+        } else {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete \
+                $acc avatar_none $jid]]
         }
     }
 
@@ -764,9 +786,18 @@ snit::type tacky_avatar {
 
     method OnVCardResult {jid stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
+            # A refusal the room will repeat (no vCard, none served there)
+            # is no avatar; a wait or a timeout says nothing.
+            if {[xsearch $stanza error -get @type] eq "cancel"
+                    && [lindex [xsearch $stanza error * -gather tag] 0] ni $VCardPassing} {
+                $self EnsureAnswered $jid 1
+            } else {
+                dict unset EnsureAsked $jid
+            }
             $self VCardFailed $jid $stanza
             return
         }
+        $self EnsureAnswered $jid [expr {[xsearch $stanza vCard PHOTO BINVAL -get body] eq ""}]
         if {[dict exists $VCardRetry $jid]} {
             catch {after cancel [dict get $VCardRetry $jid token]}
             dict unset VCardRetry $jid
