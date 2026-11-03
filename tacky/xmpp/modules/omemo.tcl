@@ -368,8 +368,6 @@ namespace eval ::xmpp::client::omemo {
         not-allowed not-authorized registration-required subscription-required
         not-acceptable bad-request
     }
-    # The affiliations that read a members-only room.
-    variable MEMBER_AFFILIATIONS {owner admin member}
 
     # Whether there is a real ratchet behind `tacky::omemo`. Advertising the
     # OMEMO feature and trying to encrypt both turn on it, and must agree. A
@@ -393,14 +391,6 @@ namespace eval ::xmpp::client::omemo {
         variable LIST_FINAL_ERRORS
         if {[xsearch $stanza error -get @type] eq "wait"} { return 0 }
         return [expr {[errorCondition $stanza] in $LIST_FINAL_ERRORS}]
-    }
-
-    # Why a MucRoomInfo is no room for OMEMO.
-    proc roomReasons {info} {
-        set out {}
-        if {![dict getdef $info members_only 0]} { lappend out not_members_only }
-        if {![dict getdef $info non_anonymous 0]} { lappend out anonymous }
-        return $out
     }
 
     # A room chat's room JID (room@service?join or the bare JID), normalised;
@@ -1201,15 +1191,11 @@ snit::type tacky_omemo {
     # resume).
     variable LegacyPending {}
     variable LegacyTold {}
-    # Rooms we are in or joining, by room JID, as this connection knows them:
-    #   members      bare JID -> affiliation, everyone who reads the room
-    #   list         the member list: none, pending, complete, partial (some of
-    #                the three lists refused) or presence (all refused: the
-    #                members seen in the room)
+    # Rooms we are in or joining, by room JID, as this connection knows them
+    # (who reads them is muc's: MemberList):
     #   profile      the profile the last message went out under
     #   unreachable  {jid reason ...}: whom the last send left out, or who
     #                stopped it when it reached no one else
-    #   serial       tells one member-list request from the next
     #   shown        the OmemoRoomStatus last emitted
     variable Rooms {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
@@ -1270,13 +1256,11 @@ snit::type tacky_omemo {
         $client bus subscribe $self muc:<Joined>    [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Left>      [mymethod OnMucLeft]
         $client bus subscribe $self muc:<Presence>  [mymethod OnMucPresence]
-        $client bus subscribe $self muc:<Unavailable> [mymethod OnMucUnavailable]
-        $client bus subscribe $self muc:<AffiliationChanged> [mymethod OnMucAffiliation]
         $client bus subscribe $self muc:<RoomInfo>  [mymethod OnMucRoomInfo]
-        # A room's absent members are this module's (muc people), each with
-        # keys.
+        $client bus subscribe $self muc:<PrivacyChanged> [mymethod OnMucPrivacy]
+        $client bus subscribe $self muc:<MembersChanged> [mymethod OnMucMembers]
+        # Each of a room's people (muc people) with their keys.
         catch {
-            $client muc SetMemberSource [mymethod PeopleMembers]
             $client muc AddPersonField keys [mymethod PersonKeys]
         }
         # The chats' choices and the trust decisions, synced with our other
@@ -1586,6 +1570,7 @@ snit::type tacky_omemo {
         set Retired 0
         set accountJid [jid bare [$client cget -jid]]
         $self NoteWatching
+        $self HandOverRoomMemory
         if {![$self LoadAccount]} {
             # A fresh identity: its id is drawn against both of our lists, so
             # they are read first.
@@ -1600,6 +1585,34 @@ snit::type tacky_omemo {
             $self PublishBundle $p 1
             $self FetchDevicelist $accountJid $p
         }
+    }
+
+    # What rooms said they are was this module's to keep before it was
+    # muc's (omemo_muc eligible/<room>: "ok", or the reasons it could not use
+    # OMEMO): handed to muc once, for a room muc has not seen itself, and
+    # dropped, so a private room is still known before its next join.
+    method HandOverRoomMemory {} {
+        if {[catch {$store module_prefix $accountId \
+                $::xmpp::client::omemo::MUC_MODULE eligible/} rows]} return
+        set gone {}
+        foreach {key raw} $rows {
+            lappend gone $key
+            set room [string range $key [string length eligible/] end]
+            if {[catch {jid norm $room} room]} continue
+            # A client with no muc (a test's) keeps them.
+            if {[catch {$client muc PrivacyOf $room 1} kept]} return
+            if {[dict get $kept known]} continue
+            set value [encoding convertfrom utf-8 $raw]
+            set features {}
+            if {$value eq "ok" || "not_members_only" ni $value} {
+                lappend features muc_membersonly
+            }
+            if {$value eq "ok" || "anonymous" ni $value} {
+                lappend features muc_nonanonymous
+            }
+            catch {$client muc KeepFeatures $room $features}
+        }
+        $self DeleteRows $::xmpp::client::omemo::MUC_MODULE $gone
     }
 
     # Read our lists for a device that does not exist yet. Until both answer,
@@ -3899,8 +3912,8 @@ snit::type tacky_omemo {
         $client emit omemo <TrustList> -jid $jid -trustList [$self trust_list -jid $jid]
         # A trust decision or a list moves the versions a send would use.
         $self RefreshChatState $jid
-        dict for {room st} $Rooms {
-            if {[dict exists $st members $jid]} {
+        foreach room [$self RoomsOf $jid] {
+            if {[dict exists $Rooms $room]} {
                 $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
                 $self EmitRoomStatus $room
             }
@@ -5138,26 +5151,24 @@ snit::type tacky_omemo {
     # Group chats
     # =====================================================================
     #
-    # The member list is the room's affiliation lists, asked at each join and
-    # kept current by what the room says later (an occupant's presence with
-    # its real JID and affiliation, status 321 taking it away, an affiliation
-    # change for someone absent), so a member removed is not encrypted to from
-    # the next message on, and only someone the room gives an owner, admin or
-    # member affiliation is added. Each message's key is wrapped for the
-    # members of that moment.
+    # Who reads a room is the muc module's (MemberList, "Who reads the
+    # room"): the room's affiliation lists, asked at each join and kept
+    # current by what the room says later, so a member removed is not
+    # encrypted to from the next message on, and only someone the room gives
+    # an owner, admin or member affiliation is added. This module only reads
+    # it: each message's key is wrapped for the members of that moment.
 
     # The room entry, created on first use.
     method RoomEntry {room} {
         if {![dict exists $Rooms $room]} {
-            dict set Rooms $room [dict create members {} list none \
-                profile "" unreachable {} serial 0 shown ""]
+            dict set Rooms $room [dict create profile "" unreachable {} shown ""]
         }
         return [dict get $Rooms $room]
     }
 
     # Whether $jid names a room: a room chat (?join), a room this connection
-    # is in or joining, a bookmarked one, or one whose eligibility we
-    # remember. A test's client may have no muc or bookmarks.
+    # is in or joining, a bookmarked one, or one muc remembers having said
+    # what it is (PrivacyOf). A test's client may have no muc or bookmarks.
     method RoomMemo {on} {
         set RoomMemoOf [expr {$on ? [dict create {} 0] : ""}]
     }
@@ -5179,7 +5190,7 @@ snit::type tacky_omemo {
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
         if {![catch {$client bookmarks Row $room} bm] && $bm ne ""} { return 1 }
-        return [expr {[$self RoomMemory eligible/$room] ne ""}]
+        expr {![catch {$client muc PrivacyOf $room} p] && [dict get $p known]}
     }
 
     # A row of the group-chat memory (module omemo_muc), "" for none.
@@ -5206,24 +5217,19 @@ snit::type tacky_omemo {
     #                     the text to its network and could not read it
     #                     encrypted, so OMEMO is impossible there, as in a
     #                     1:1 chat with a gateway's user
-    # From its disco#info this connection, else from what it last said, so a
-    # message written to a private room before the join is encrypted and waits
-    # for the join.
+    # The room's privacy is the muc module's (RoomReasons: from its
+    # disco#info this connection, else from what it last said, so a message
+    # written to a private room before the join is encrypted and waits for
+    # the join); this module reads it and adds whether a gateway serves it.
     method RoomReasons {room} {
-        if {![catch {$client muc room_info -jid $room} info] && [dict getdef $info fetched 0]} {
-            set out [roomReasons $info]
-        } else {
-            set kept [$self RoomMemory eligible/$room]
-            if {$kept eq "ok"} {
-                set out {}
-            } elseif {$kept ne ""} {
-                set out $kept
-            } else {
-                set out {unknown}
-            }
-        }
-        if {[$self RoomMemory gateway/$room] eq "1"} { lappend out gateway }
-        return $out
+        if {[catch {$client muc RoomReasons $room} reasons]} { set reasons {unknown} }
+        if {[$self IsGatewayRoom $room]} { lappend reasons gateway }
+        return $reasons
+    }
+
+    # Whether a gateway serves $room, as last known (RoomGateway).
+    method IsGatewayRoom {room} {
+        expr {[$self RoomMemory gateway/$room] eq "1"}
     }
 
     # Whether OMEMO is on for a room: eligible, and not switched off. On by
@@ -5264,7 +5270,6 @@ snit::type tacky_omemo {
         if {$before eq $gateway} return
         set was [$self IsRoomEnabled $room]
         $self SetRoomMemory gateway/$room $gateway
-        if {$gateway && [dict exists $Rooms $room]} { dict set Rooms $room members {} }
         if {[$self IsRoomEnabled $room] != $was} {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
         }
@@ -5274,42 +5279,44 @@ snit::type tacky_omemo {
         $self EmitRoomStatus $room
     }
 
-    # Whether $jid is a member of a room we know (one a message to it is
-    # encrypted to).
-    method RoomPeer {jid} {
-        dict for {room st} $Rooms {
-            if {[dict exists $st members $jid]} { return 1 }
+    # The rooms $jid is a member of (those a message to it is encrypted to):
+    # none a gateway serves.
+    method RoomsOf {jid} {
+        if {[catch {$client muc RoomsOfMember $jid} rooms]} { return {} }
+        set out {}
+        foreach room $rooms {
+            if {![$self IsGatewayRoom $room]} { lappend out $room }
         }
-        return 0
+        return $out
     }
 
-    # The members a message to $room is encrypted to, less our own account.
+    # Whether $jid is a member of a room we know.
+    method RoomPeer {jid} {
+        expr {[llength [$self RoomsOf $jid]] > 0}
+    }
+
+    # The room's member list as muc keeps it: {list L members {jid affil ...}}.
+    method MemberList {room} {
+        if {[catch {$client muc MemberList $room} m]} {
+            return [dict create list none members {}]
+        }
+        return $m
+    }
+
+    # none, pending, complete, partial or presence (MemberList).
+    method RoomMemberList {room} {
+        dict get [$self MemberList $room] list
+    }
+
+    # The members a message to $room is encrypted to, less our own account:
+    # none in a room a gateway serves.
     method RoomMembers {room} {
-        if {![dict exists $Rooms $room]} { return {} }
         set out {}
-        dict for {m affil} [dict get $Rooms $room members] {
+        if {[$self IsGatewayRoom $room]} { return $out }
+        dict for {m affil} [dict get [$self MemberList $room] members] {
             if {$m ne $accountJid && $m ne $room} { lappend out $m }
         }
         return [lsort $out]
-    }
-
-    # Add or drop a member on the room's word, fetching a new one's lists; 1
-    # when something changed.
-    method SetMember {room jid affil} {
-        $self RoomEntry $room
-        set members [dict get $Rooms $room members]
-        if {$affil in $::xmpp::client::omemo::MEMBER_AFFILIATIONS} {
-            if {[dict getdef $members $jid ""] eq $affil} { return 0 }
-            set new [expr {![dict exists $members $jid]}]
-            dict set Rooms $room members $jid $affil
-            if {$new && $Keys ne "" && $jid ne $accountJid} { $self WarmMember $jid }
-            return 1
-        }
-        if {![dict exists $members $jid]} { return 0 }
-        dict unset members $jid
-        dict set Rooms $room members $members
-        jlog debug "OMEMO $room: $jid is no longer a member ($affil); not encrypted to from now"
-        return 1
     }
 
     # A member's lists (and through them its bundles), unless known.
@@ -5328,13 +5335,32 @@ snit::type tacky_omemo {
         $self RoomEntry $room
     }
 
-    # Joined: the member list, when the room can use OMEMO.
+    # Joined: muc asks the member list of a room that can use OMEMO.
     method OnMucJoined {args} {
         set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         $self RoomEntry $room
-        if {![llength [$self RoomReasons $room]]} { $self FetchMembers $room }
         $self EmitRoomStatus $room
+    }
+
+    # The room's members changed (muc MemberList): a new member's lists are
+    # fetched, so a send finds them warm; the room's trust_list is its
+    # members' and is told, since a member whose device list is known
+    # already (a contact read for a 1:1, a room joined earlier) has no list
+    # fetch to tell it, and a host that asked before the join holds the
+    # empty list of a room with no members yet; a settled list wakes the
+    # room's parked sends.
+    method OnMucMembers {args} {
+        set room [roomOf [dict get $args -jid]]
+        if {$room eq ""} return
+        $self RoomEntry $room
+        set m [$self MemberList $room]
+        if {$Keys ne "" && ![llength [$self RoomReasons $room]]} {
+            foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
+        }
+        $self EmitRoomStatus $room
+        $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+        if {[dict get $m list] ni {none pending}} { $self WakeRoom $room }
     }
 
     method OnMucLeft {args} {
@@ -5360,95 +5386,44 @@ snit::type tacky_omemo {
         dict unset OccupantCount $room
     }
 
-    # The room's disco#info: whether it is eligible, kept for the next
-    # connection; one just become eligible has its members asked.
+    # The room's disco#info: its status says what it is.
     method OnMucRoomInfo {args} {
         set room [roomOf [dict get $args -jid]]
-        set info [dict get $args -info]
-        if {$room eq "" || ![dict getdef $info fetched 0]} return
-        set reasons [roomReasons $info]
-        set before [$self RoomMemory eligible/$room]
-        $self SetRoomMemory eligible/$room [expr {[llength $reasons] ? $reasons : "ok"}]
-        # A gateway's room, as last known, is no room for OMEMO whatever it
-        # says of itself; asked again (once a session) in case that changed.
-        if {[$self RoomMemory gateway/$room] eq "1"} { lappend reasons gateway }
-        if {![llength $reasons] && [dict exists $Rooms $room]
-                && [dict get $Rooms $room list] eq "none"
-                && ![catch {$client muc is_joined -jid $room} joined] && $joined} {
-            $self FetchMembers $room
-        }
-        if {![llength $reasons] && $before ne "ok"} {
-            # The occupants OnMucPresence skipped while it was not known to
-            # be.
+        if {$room eq "" || ![dict getdef [dict get $args -info] fetched 0]} return
+        $self EmitRoomStatus $room
+        $self RoomGateway $room
+    }
+
+    # Whether the room's readers are known changed (muc RoomReasons, against
+    # what it said the time before): a room that can use OMEMO now has the
+    # occupants OnMucPresence skipped taken, and one that became eligible or
+    # stopped being says so (<Enabled>); sends parked on a room no longer
+    # eligible fail now. A gateway's room, as last known, is no room for
+    # OMEMO whatever it says of itself.
+    method OnMucPrivacy {args} {
+        set room [roomOf [dict get $args -jid]]
+        if {$room eq ""} return
+        set gateway [$self IsGatewayRoom $room]
+        set was [expr {!$gateway && ![llength [dict get $args -was]]}]
+        set now [expr {!$gateway && ![llength [dict get $args -reasons]]}]
+        if {$now && !$was} {
             if {![catch {$client muc occupants -jid $room} occs]} {
                 foreach occ $occs {
                     catch {$self TakeOccupant $room [$client muc Shown $room $occ]}
                 }
             }
-        } elseif {[llength $reasons] && [dict exists $Rooms $room]} {
-            dict set Rooms $room members {}
         }
-        if {($before eq "ok") != ![llength $reasons]} {
+        if {$now != $was} {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
-            # Sends parked on a room no longer eligible fail now.
             $self WakeRoom $room
         }
         $self EmitRoomStatus $room
-        $self RoomGateway $room
     }
 
-    # The owner, admin and member lists (muc members).
-    method FetchMembers {room} {
-        $self RoomEntry $room
-        if {[dict get $Rooms $room list] eq "pending"} return
-        dict set Rooms $room list pending
-        set serial [expr {[dict get $Rooms $room serial] + 1}]
-        dict set Rooms $room serial $serial
-        if {[catch {
-            $client muc members -jid $room -withrefused 1 \
-                -command [mymethod OnMembers $room $serial] \
-                -onerror [mymethod OnMembersRefused $room $serial]
-        } err]} {
-            jlog warn "OMEMO $room: the member list could not be asked: $err"
-            dict set Rooms $room list presence
-        }
-    }
-
-    method OnMembers {room serial items {refused 0}} {
-        if {![dict exists $Rooms $room] || [dict get $Rooms $room serial] != $serial} return
-        foreach it $items {
-            set m [jid norm [jid bare [dict get $it jid]]]
-            $self SetMember $room $m [dict get $it affiliation]
-        }
-        dict set Rooms $room list [expr {$refused ? "partial" : "complete"}]
-        jlog debug "OMEMO $room: [llength [$self RoomMembers $room]] member(s),\
-            list [dict get $Rooms $room list]"
-        $self EmitRoomStatus $room
-        # The room's trust_list is its members' now: told, since a member
-        # whose device list is known already (a contact read for a 1:1, a
-        # room joined earlier) has no list fetch to tell it, and a host that
-        # asked before the join holds the empty list of a room with no
-        # members yet.
-        $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
-        $self WakeRoom $room
-    }
-
-    # All three lists refused (a member may not see them in every room): the
-    # members are those seen in the room, as in Conversations.
-    method OnMembersRefused {room serial text} {
-        if {![dict exists $Rooms $room] || [dict get $Rooms $room serial] != $serial} return
-        jlog inform "OMEMO $room: the member list was refused ($text); encrypting to\
-            the members seen in the room"
-        dict set Rooms $room list presence
-        $self EmitRoomStatus $room
-        $self WakeRoom $room
-    }
-
-    # An occupant as the room describes it: its real JID when the room gives
-    # it, its affiliation, which makes and unmakes members, and the
-    # occupant-id where the room vouches for one. Only in a room that can use
-    # OMEMO: any other (a big public one, or one cycling fresh JIDs) would
-    # have us fetch lists and bundles of whoever it names and keep their
+    # An occupant as the room describes it: the occupant-id where the room
+    # vouches for one, with the real JID its presence carried (who is a
+    # member is muc's). Only in a room that can use OMEMO: any other (a big
+    # public one, or one cycling fresh JIDs) would have us keep their
     # occupant-ids for good. A room not known yet is caught up when its
     # disco#info says it is eligible.
     method OnMucPresence {args} {
@@ -5465,37 +5440,6 @@ snit::type tacky_omemo {
         }
         set occId [dict getdef $occ occupant_id ""]
         if {$occId ne ""} { $self LearnOccupant $room $occId $real }
-        if {$real eq $accountJid} return
-        if {[$self SetMember $room $real [dict getdef $occ affiliation none]]} {
-            $self EmitRoomStatus $room
-            $self EmitTrustList $real
-        }
-    }
-
-    method OnMucUnavailable {args} {
-        set room [roomOf [dict get $args -jid]]
-        if {$room eq "" || ![dict exists $Rooms $room]} return
-        set occ [dict get $args -occupant]
-        # Gone is not removed: a member out of the room still reads its
-        # archive. Only an affiliation taken away (321, a ban) removes.
-        set affil [dict getdef $occ affiliation ""]
-        if {$affil in {none outcast} && [dict getdef $occ jid ""] ne ""
-                && ![catch {jid norm [jid bare [dict get $occ jid]]} real]
-                && [$self SetMember $room $real $affil]} {
-            $self EmitRoomStatus $room
-        }
-    }
-
-    # An affiliation changed for someone not in the room.
-    method OnMucAffiliation {args} {
-        set room [roomOf [dict get $args -jid]]
-        if {$room eq "" || ![dict exists $Rooms $room]} return
-        set target [dict getdef $args -target ""]
-        if {$target eq "" || [catch {jid norm [jid bare $target]} real]} return
-        if {$real eq $accountJid} return
-        if {[$self SetMember $room $real [dict getdef $args -affiliation none]]} {
-            $self EmitRoomStatus $room
-        }
     }
 
     # An occupant-id the room vouched for and the real JID its presence
@@ -5639,9 +5583,9 @@ snit::type tacky_omemo {
 
     # A member's (or our own) keys moved: wake each settled room it reads.
     method WakeRoomsOf {jid} {
-        dict for {room st} $Rooms {
-            if {$jid ne $accountJid && ![dict exists $st members $jid]} continue
-            if {[dict get $st list] in {none pending}} continue
+        set rooms [expr {$jid eq $accountJid ? [dict keys $Rooms] : [$self RoomsOf $jid]}]
+        foreach room $rooms {
+            if {[$self RoomMemberList $room] in {none pending}} continue
             if {![$self RoomSettled $room]} continue
             $self WakeRoom $room
         }
@@ -5683,10 +5627,11 @@ snit::type tacky_omemo {
                 "whether a gateway serves $room is not known yet"
         }
         $self RoomEntry $room
-        if {[dict get $Rooms $room list] in {none pending}} {
-            if {[dict get $Rooms $room list] eq "none"
+        set list [$self RoomMemberList $room]
+        if {$list in {none pending}} {
+            if {$list eq "none"
                     && ![catch {$client muc is_joined -jid $room} joined] && $joined} {
-                $self FetchMembers $room
+                catch {$client muc FetchMembers $room}
             }
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "the member list of $room is not in yet"
@@ -5811,7 +5756,7 @@ snit::type tacky_omemo {
             reasons     $reasons \
             enabled     $enabled \
             offered     [expr {$enabled || ![llength $reasons]}] \
-            member_list [dict getdef $st list none] \
+            member_list [$self RoomMemberList $room] \
             members     $members \
             attention   $attention \
             profile     [dict getdef $st profile ""] \
@@ -5851,23 +5796,12 @@ snit::type tacky_omemo {
         return $k
     }
 
-    # muc's member source (SetMemberSource): {list L members {bareJid
-    # affiliation ...}}.
-    method PeopleMembers {room} {
-        set room [jid norm $room]
-        if {![dict exists $Rooms $room]} {
-            return [dict create list none members {}]
-        }
-        dict create list [dict get $Rooms $room list] \
-            members [dict get $Rooms $room members]
-    }
-
     # A muc person's `keys`: a member's MemberKeys where the room can use
     # OMEMO, {} otherwise and for us.
     method PersonKeys {room real} {
         set room [jid norm $room]
         if {$real eq "" || $real eq $accountJid || $Keys eq ""} { return {} }
-        if {![dict exists $Rooms $room members $real]} { return {} }
+        if {![dict exists [dict get [$self MemberList $room] members] $real]} { return {} }
         if {[llength [$self RoomReasons $room]]} { return {} }
         return [$self MemberKeys $room $real]
     }

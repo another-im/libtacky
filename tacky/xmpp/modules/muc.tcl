@@ -106,10 +106,19 @@
 #     ;# archive) never counts, whoever holds the nick now may not have
 #     ;# sent it; 0 for anyone not here
 #   $client muc IsHidden $room
-#   $client muc SetMemberSource $cmd
-#     ;# who `people` lists as absent: {*}$cmd $room answers {list L
-#     ;# members {bareJid affiliation ...}}, L as OmemoRoomStatus.member_list
-#     ;# (tacky_omemo keeps a private room's member list); none set, no one
+#   $client muc MemberList $room
+#     ;# {list L members {bareJid affiliation ...}}: who reads a private
+#     ;# room (see "Who reads the room"), L as OmemoRoomStatus.member_list;
+#     ;# muc:<MembersChanged> -jid $room on the bus says when it changed
+#   $client muc RoomsOfMember $realBareJid  ;# the rooms they are a member of
+#   $client muc FetchMembers $room          ;# ask a private room's lists again
+#   $client muc RoomReasons $room
+#     ;# why its readers aren't known ({unknown}, not_members_only,
+#     ;# anonymous), {} when they are: by its disco#info this connection,
+#     ;# else by what it said before (kept); muc:<PrivacyChanged> -jid $room
+#     ;# -was $reasons -reasons $reasons on the bus says when that changed
+#   $client muc PrivacyOf $room
+#     ;# {known live members_only non_anonymous occupant_id}, the same way
 #   $client muc AddPersonField $name $cmd
 #     ;# $name on every person `people` lists: {*}$cmd $room $realBareJid,
 #     ;# the JID "" where the room shows none (tacky_omemo's `keys`)
@@ -191,6 +200,10 @@ snit::type tacky_muc {
     # state until the events that report it gone are out, so they are
     # routed hidden too (ForgetHidden); a plain join of the room clears it.
     variable Hidden -array {}
+    # Counts every member list asked, for all rooms and joins: a reply is
+    # taken only by the ask it answers (Rooms memberSerial), not by a later
+    # join's whose entry starts afresh.
+    variable MemberSerial 0
     # roomJid -> the JoinHidden caller's command, answered with a dict.
     variable JoinResults -array {}
     # Set while JoinHidden runs join.
@@ -206,15 +219,13 @@ snit::type tacky_muc {
     variable ServiceProbeError 0
 
     # People (`people`): name -> the command of a field added to every
-    # person (AddPersonField); the command that says who the members are
-    # (SetMemberSource); roomJid -> the `after` of a <PeopleChanged> still
-    # to go out.
+    # person (AddPersonField); roomJid -> the `after` of a <PeopleChanged>
+    # still to go out.
     # XEP-0503: room -> the space its disco#info names, as read (SpaceOf).
     variable SpaceOfRoom -array {}
     # XEP-0452 notifications told already (room|id|body), the latest 256.
     variable MentionsTold {}
     variable PersonFields {}
-    variable MemberSource ""
     variable PeopleDue -array {}
     # roomJid -> {occupantId realBareJid ...}: the real JID the room vouched
     # an occupant-id for (LearnOccupant), what the store's muc_occupant
@@ -262,6 +273,7 @@ snit::type tacky_muc {
         # asked again.
         foreach room [array names SubRooms] {
             dict set SubRooms($room) occupants {}
+            dict set SubRooms($room) members {}
             dict set SubRooms($room) asked 0
             dict set SubRooms($room) info [dict create fetched 0 features {} name "" form {}]
         }
@@ -482,6 +494,7 @@ snit::type tacky_muc {
                     -occupant [$self WithCaps $roomJid $occ]
             }
         }
+        $self NoteRoomFeatures $roomJid
     }
 
     # A disco#info answer as the info dict Rooms and SubRooms keep, or ""
@@ -607,6 +620,291 @@ snit::type tacky_muc {
         set info [$self InfoOf $roomJid]
         if {![dict get $info fetched]} { return 1 }
         expr {$feature in [dict get $info features]}
+    }
+
+    # =====================================================================
+    # Who reads the room
+    # =====================================================================
+    #
+    # A room's disco#info features say whether its readers are known: a
+    # members-only room admits only those with an affiliation, and a
+    # non-anonymous one tells every occupant everyone's real JID. Both
+    # together are what OMEMO needs (XEP-0384 §5.7), and what `people` needs
+    # to list the members who are not in the room.
+    #
+    # Membership: everyone the room gives an owner, admin or member
+    # affiliation, by real bare JID. The three affiliation lists are asked
+    # together once the room is known to be private (or was, the last time
+    # it said) and we are in it; until all three have answered the list is
+    # `pending`. A room may refuse a member the lists; then the members are
+    # those its presences show (`presence`). From then on what the room says
+    # keeps it current: an occupant's presence with its real JID and
+    # affiliation, an unavailable one taking the affiliation away (321, a
+    # ban), and the room's own affiliation notices for someone not in it.
+    # Leaving the room is not losing the affiliation.
+    #
+    # Kept with the room (Rooms, or SubRooms for a MUC/Sub room we are not
+    # in, whose members are those its events show), so it goes with the room
+    # on leave and on a disconnect: the member list is asked again at every
+    # join, and nothing reads a stale one. A hidden room's are no one's.
+    # Each change is told on the bus as muc:<MembersChanged> -jid $room.
+
+    # The room's entry that holds its members: Rooms or SubRooms, "" for
+    # none (or a hidden room).
+    method MembersHome {roomJid} {
+        if {[info exists Hidden($roomJid)]} { return "" }
+        if {[info exists Rooms($roomJid)]} { return Rooms }
+        if {[info exists SubRooms($roomJid)]} { return SubRooms }
+        return ""
+    }
+
+    # What the room said it is is also kept per account (module state
+    # muc_features, by room JID), so a room is known for what it is before
+    # this connection's disco#info answers: a message written to a private
+    # room before the join is encrypted and waits for it. Only the features
+    # below are kept; "-" is a room seen with none of them, unlike a room
+    # never seen.
+    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0}
+    # room -> its kept features, as read or written once (each presence
+    # asks).
+    variable KeptFeaturesOf -array {}
+
+    # The kept features of a room as stored: "" for a room never seen, "-"
+    # for one seen with none of them.
+    method KeptFeatures {roomJid} {
+        if {[info exists KeptFeaturesOf($roomJid)]} { return $KeptFeaturesOf($roomJid) }
+        set kept ""
+        if {[catch {set kept [[$client store] module_get_text [$client account_id] \
+                muc_features $roomJid]}]} {
+            return ""
+        }
+        set KeptFeaturesOf($roomJid) $kept
+        return $kept
+    }
+
+    method KeepFeatures {roomJid features} {
+        set kept {}
+        foreach f $RememberedFeatures {
+            if {$f in $features} { lappend kept $f }
+        }
+        set value [expr {[llength $kept] ? $kept : "-"}]
+        if {[$self KeptFeatures $roomJid] eq $value} return
+        if {![catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] muc_features $roomJid $value]]}]} {
+            set KeptFeaturesOf($roomJid) $value
+        }
+    }
+
+    # {known 0|1 live 0|1 members_only 0|1 non_anonymous 0|1
+    #  occupant_id 0|1}: `live` when the room answered this connection,
+    # `known` when it did or a past one did; with $kept 1, what a past one
+    # said alone.
+    method PrivacyOf {roomJid {kept 0}} {
+        set roomJid [jid norm $roomJid]
+        set info [$self InfoOf $roomJid]
+        set live 0
+        if {!$kept && [dict get $info fetched]} {
+            set feats [dict get $info features]
+            set live 1
+            set known 1
+        } else {
+            set feats [$self KeptFeatures $roomJid]
+            set known [expr {$feats ne ""}]
+        }
+        return [dict create \
+            known $known live $live \
+            members_only [expr {"muc_membersonly" in $feats}] \
+            non_anonymous [expr {"muc_nonanonymous" in $feats}] \
+            occupant_id [expr {"urn:xmpp:occupant-id:0" in $feats}]]
+    }
+
+    # Why the room's readers are not known, as a list of words ({} when
+    # they are): unknown (the room has never said what it is),
+    # not_members_only, anonymous. With $kept 1, by what it said before
+    # this connection.
+    method RoomReasons {roomJid {kept 0}} {
+        set info [$self PrivacyOf $roomJid $kept]
+        if {![dict get $info known]} { return {unknown} }
+        set out {}
+        if {![dict get $info members_only]} { lappend out not_members_only }
+        if {![dict get $info non_anonymous]} { lappend out anonymous }
+        return $out
+    }
+
+    # The room said what it is (or, at the join, what it said before): that
+    # is kept, and a change in whether its readers are known is told on the
+    # bus as muc:<PrivacyChanged> -jid $room -was $reasons -reasons $reasons
+    # (RoomReasons). A private room we are in has its members asked, and
+    # the occupants seen before it said so are taken; a room that is not
+    # private has none.
+    method NoteRoomFeatures {roomJid} {
+        if {[info exists Hidden($roomJid)]} return
+        set info [$self InfoOf $roomJid]
+        if {[dict get $info fetched]} {
+            set was [$self RoomReasons $roomJid 1]
+            $self KeepFeatures $roomJid [dict get $info features]
+            set reasons [$self RoomReasons $roomJid]
+            if {$reasons ne $was} {
+                $client bus publish muc:<PrivacyChanged> -jid $roomJid \
+                    -was $was -reasons $reasons
+            }
+        }
+        set home [$self MembersHome $roomJid]
+        if {$home eq ""} return
+        upvar 0 ${home}($roomJid) room
+        if {[llength [$self RoomReasons $roomJid]]} {
+            # A list asked on what the room said before is not taken.
+            set changed [expr {[dict size [dict get $room members]] > 0}]
+            dict set room members {}
+            if {$home eq "Rooms" && [dict get $room memberList] ne "none"} {
+                dict set room memberList none
+                dict set room memberSerial [incr MemberSerial]
+                set changed 1
+            }
+            if {$changed} { $self EmitMembers $roomJid }
+            return
+        }
+        if {$home eq "Rooms" && [dict get $room joined]
+                && [dict get $room memberList] eq "none"} {
+            $self FetchMembers $roomJid
+        }
+        set changed 0
+        dict for {nick occ} [dict get $room occupants] {
+            if {[$self NoteOccupant $roomJid $occ 0]} { set changed 1 }
+        }
+        if {$changed} { $self EmitMembers $roomJid }
+    }
+
+    # The owner, admin and member lists, asked together (`members`).
+    method FetchMembers {roomJid} {
+        if {[$self MembersHome $roomJid] ne "Rooms"} return
+        if {[dict get $Rooms($roomJid) memberList] eq "pending"} return
+        set serial [incr MemberSerial]
+        dict set Rooms($roomJid) memberList pending
+        dict set Rooms($roomJid) memberSerial $serial
+        if {[catch {
+            $self members -jid $roomJid -withrefused 1 \
+                -command [mymethod OnMembers $roomJid $serial] \
+                -onerror [mymethod OnMembersRefused $roomJid $serial]
+        } err]} {
+            jlog warn "$roomJid: the member list could not be asked: $err"
+            dict set Rooms($roomJid) memberList presence
+        }
+        $self EmitMembers $roomJid
+    }
+
+    method OnMembers {roomJid serial items {refused 0}} {
+        # A reply to a join we have since left or redone.
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) memberSerial] != $serial} return
+        foreach it $items {
+            $self SetMember $roomJid [dict get $it jid] [dict get $it affiliation]
+        }
+        dict set Rooms($roomJid) memberList [expr {$refused ? "partial" : "complete"}]
+        if {$refused} {
+            jlog inform "$roomJid: $refused of the 3 affiliation lists refused;\
+                members are also those its presences show"
+        }
+        $self EmitMembers $roomJid
+    }
+
+    # All three lists refused (a member may not see them in every room): the
+    # members are those seen in the room, as in Conversations.
+    method OnMembersRefused {roomJid serial text} {
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) memberSerial] != $serial} return
+        jlog inform "$roomJid: the member list was refused ($text);\
+            members are those its presences show"
+        dict set Rooms($roomJid) memberList presence
+        $self EmitMembers $roomJid
+    }
+
+    # Add or drop one member on the room's word. 1 when that changed it.
+    method SetMember {roomJid real affil} {
+        set home [$self MembersHome $roomJid]
+        if {$home eq ""} { return 0 }
+        upvar 0 ${home}($roomJid) room
+        set members [dict get $room members]
+        if {$affil in {owner admin member}} {
+            if {[dict exists $members $real] && [dict get $members $real] eq $affil} {
+                return 0
+            }
+            dict set room members $real $affil
+            return 1
+        }
+        if {![dict exists $members $real]} { return 0 }
+        dict unset members $real
+        dict set room members $members
+        jlog debug "$roomJid: $real is no longer a member ($affil)"
+        return 1
+    }
+
+    # An occupant as the room describes it: its real JID when the room
+    # says, with its affiliation, which makes and unmakes members. Only in a
+    # room whose readers are known: any other (a big public one, or one
+    # cycling fresh JIDs) has no members to speak of. 1 when that changed
+    # them; told unless $tell is 0.
+    method NoteOccupant {roomJid occ {tell 1}} {
+        if {[$self MembersHome $roomJid] eq ""} { return 0 }
+        if {[llength [$self RoomReasons $roomJid]]} { return 0 }
+        set real [$self OccupantRealJid $occ]
+        if {$real eq ""} { return 0 }
+        set affil [dict get $occ affiliation]
+        if {$affil eq ""} { return 0 }
+        if {![$self SetMember $roomJid $real $affil]} { return 0 }
+        if {$tell} { $self EmitMembers $roomJid }
+        return 1
+    }
+
+    # An occupant gone: gone is not removed, since a member out of the room
+    # still reads its archive. Only an affiliation taken away (321, a ban)
+    # removes.
+    method NoteUnavailable {roomJid occ} {
+        if {[dict get $occ affiliation] in {none outcast}} {
+            $self NoteOccupant $roomJid $occ
+        }
+    }
+
+    # The room's notice that someone's affiliation changed (XEP-0045
+    # 9.3-9.8, status 101 when they are not in the room).
+    method NoteAffiliation {roomJid target affil} {
+        if {[$self MembersHome $roomJid] eq ""} return
+        if {$target eq "" || ![jid valid $target]} return
+        if {[$self SetMember $roomJid [jid norm [jid bare $target]] $affil]} {
+            $self EmitMembers $roomJid
+        }
+    }
+
+    method EmitMembers {roomJid} {
+        $client bus publish muc:<MembersChanged> -jid $roomJid
+        $self PeopleChanged $roomJid
+    }
+
+    # MemberList $room -> {list none|pending|complete|partial|presence
+    #                      members {jid affiliation ...}}
+    method MemberList {roomJid} {
+        set roomJid [jid norm $roomJid]
+        set home [$self MembersHome $roomJid]
+        if {$home eq ""} {
+            return [dict create list none members {}]
+        }
+        upvar 0 ${home}($roomJid) room
+        return [dict create list [dict getdef $room memberList none] \
+            members [dict get $room members]]
+    }
+
+    # The rooms $realJid is a member of.
+    method RoomsOfMember {realJid} {
+        set out {}
+        foreach home {Rooms SubRooms} {
+            foreach roomJid [array names $home] {
+                if {[$self MembersHome $roomJid] ne $home} continue
+                if {[dict exists [set ${home}($roomJid)] members $realJid]} {
+                    lappend out $roomJid
+                }
+            }
+        }
+        return [lsort -unique $out]
     }
 
     # members -jid $room: everyone with an affiliation, as
@@ -823,7 +1121,8 @@ snit::type tacky_muc {
             serial [incr JoinSerial] pinging 0 nextPing 0 \
             info [dict create fetched 0 features {} name "" form {}] \
             infoPending 0 created 0 show "" status "" ext {} \
-            mav [$self MavStart $opts(-jid)]]
+            mav [$self MavStart $opts(-jid)] \
+            members {} memberList none memberSerial 0]
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
             lappend JoinCallbacks($opts(-jid)) \
@@ -1912,19 +2211,14 @@ snit::type tacky_muc {
     # An occupant is matched to a member by the real bare JID its presence
     # carries; one the room shows no JID for (an anonymous room) or with no
     # affiliation (an open room) is listed for being there. The members are
-    # the member source's (SetMemberSource: tacky_omemo, which asks a
-    # private room's affiliation lists); where it knows none, or the room
-    # refused the lists, only those present are listed.
+    # a private room's (MemberList, "Who reads the room"); where none are
+    # known, or the room refused the lists, only those present are listed.
     #
     # Ordered for showing, by group: moderator, participant, visitor, other
     # (no role yet), then absent; by nick within a group, by JID among the
     # absent.
 
     typevariable GroupRank {moderator 0 participant 1 visitor 2 other 3 absent 4}
-
-    method SetMemberSource {cmd} {
-        set MemberSource $cmd
-    }
 
     method AddPersonField {name cmd} {
         dict set PersonFields $name $cmd
@@ -1942,18 +2236,6 @@ snit::type tacky_muc {
     method EmitPeopleChanged {roomJid} {
         unset -nocomplain PeopleDue($roomJid)
         $client emit muc <PeopleChanged> -jid $roomJid
-    }
-
-    # {list L members {bareJid affiliation ...}} of the member source, list
-    # none and no one without one (or when it fails).
-    method MembersOf {roomJid} {
-        set none [dict create list none members {}]
-        if {$MemberSource eq ""} { return $none }
-        if {[catch {{*}$MemberSource $roomJid} m]} {
-            jlog warn "muc people: the members of $roomJid: $m"
-            return $none
-        }
-        return $m
     }
 
     # What we may do about the room itself, as OccupantCaps is about one
@@ -1986,7 +2268,7 @@ snit::type tacky_muc {
             lappend present [$self PresentPerson $roomJid $nick $occ $key]
         }
         set people [lsort -command [mymethod ComparePeople] $present]
-        set m [$self MembersOf $roomJid]
+        set m [$self MemberList $roomJid]
         set members [dict get $m members]
         foreach real [lsort [dict keys $members]] {
             if {[dict exists $seen $real] || $real eq $roomJid} continue
@@ -2016,9 +2298,9 @@ snit::type tacky_muc {
 
     # Someone not in $roomJid: a member by real JID $real ("" if unknown),
     # or whoever last wrote as $nick ("" for a member `people` lists). The
-    # affiliation is the member source's where it lists them, none else.
+    # affiliation is the member list's where it has them, none else.
     method AbsentPerson {roomJid real nick} {
-        set members [dict get [$self MembersOf $roomJid] members]
+        set members [dict get [$self MemberList $roomJid] members]
         set affil [expr {$real ne "" && [dict exists $members $real]
             ? [dict get $members $real] : "none"}]
         return [$self WithPersonFields $roomJid $real [dict create \
@@ -2225,6 +2507,7 @@ snit::type tacky_muc {
         dict set Rooms($roomJid) nick $nick
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
+        $self NoteOccupant $roomJid $occupant
 
         # Our own occupant-id is stable across nick changes, so capture it
         # once; a stray self-presence without one must not clobber it.
@@ -2248,6 +2531,9 @@ snit::type tacky_muc {
             $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
 
             $self emit muc <Joined> -jid $roomJid -nick $nick
+            if {![info exists Rooms($roomJid)]} return
+            # A private room has its members asked now we are in.
+            $self NoteRoomFeatures $roomJid
 
             # A room this join created had nothing to describe before.
             if {![dict get $Rooms($roomJid) info fetched]} {
@@ -2302,6 +2588,7 @@ snit::type tacky_muc {
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
         $self MavStanza $roomJid $stanza
+        $self NoteOccupant $roomJid $occupant
         if {![info exists Hidden($roomJid)]} {
             $client avatar OnVCardPresence [xsearch $stanza -get @from] $stanza
         }
@@ -2390,6 +2677,7 @@ snit::type tacky_muc {
             return
         }
 
+        $self NoteUnavailable $roomJid $occupant
         $self emit muc <Unavailable> \
             -jid $roomJid -nick $nick -reason $reason -codes $codes \
             -occupant [$self Shown $roomJid $occupant]
@@ -2654,6 +2942,7 @@ snit::type tacky_muc {
                         && [$self Stranger $from $stanza]} { return 1 }
                 set itemAffil [xsearch $mucX item -get @affiliation]
                 set itemJid [xsearch $mucX item -get @jid]
+                $self NoteAffiliation $roomJid $itemJid $itemAffil
                 $self emit muc <AffiliationChanged> \
                     -jid $roomJid -target $itemJid -affiliation $itemAffil
                 # Outcast while out of the room: banned from it.
@@ -2788,6 +3077,7 @@ snit::type tacky_muc {
         set affil [xsearch $item -get @affiliation]
         if {$target eq "" || ![jid valid $target]
                 || $affil ni {owner admin member none outcast}} { return 0 }
+        $self NoteAffiliation $roomJid $target $affil
         $self emit muc <AffiliationChanged> \
             -jid $roomJid -target [jid norm [jid bare $target]] -affiliation $affil
         return 1
@@ -3086,7 +3376,7 @@ snit::type tacky_muc {
     method SubRoom {room} {
         if {![info exists SubRooms($room)]} {
             set SubRooms($room) [dict create subject "" occupants {} \
-                myOccupantId "" affiliation "" asked 0 \
+                myOccupantId "" affiliation "" asked 0 members {} \
                 info [dict create fetched 0 features {} name "" form {}]]
         }
         if {[dict get $SubRooms($room) asked]} return
@@ -3104,6 +3394,7 @@ snit::type tacky_muc {
         # A joined room's own answer has been told already.
         if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
         $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
+        $self NoteRoomFeatures $room
     }
 
     # Our occupant id in a subscribed room, off the echo of a send of ours
@@ -3213,12 +3504,14 @@ snit::type tacky_muc {
             if {301 in $codes} {
                 $self emit muc <Banned> -jid $room -nick $nick -actor $actor -reason $reason
             }
+            $self NoteUnavailable $room $occupant
             $self emit muc <Unavailable> -jid $room -nick $nick -reason $reason \
                 -codes $codes -occupant [$self Shown $room $occupant]
             return
         }
         if {![dict exists $occs $nick] && [dict size $occs] >= $MaxOccupants} return
         dict set SubRooms($room) occupants $nick $occupant
+        $self NoteOccupant $room $occupant
         $self emit muc <Presence> -jid $room -nick $nick \
             -occupant [$self WithCaps $room $occupant]
     }

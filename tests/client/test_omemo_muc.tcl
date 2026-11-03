@@ -29,6 +29,8 @@ namespace eval ::t {
     variable refuse 0
     # The room's service's identities (answerService), or silent.
     variable SERVICE {conference text}
+    # 1 leaves every list unanswered (answerAdmin).
+    variable hold 0
     variable answered
     array set answered {}
     # jid,dev -> omemo_test_peer of that device
@@ -58,7 +60,8 @@ proc ::t::up {} {
 
 # The room answering its owner, admin and member lists from MEMBERS.
 proc ::t::answerAdmin {} {
-    variable answered; variable MEMBERS; variable refuse; variable ROOM
+    variable answered; variable MEMBERS; variable refuse; variable ROOM; variable hold
+    if {$hold} { return 0 }
     set n 0
     foreach s [c conn get_written] {
         if {[dict get $s tag] ne "iq"} continue
@@ -297,6 +300,7 @@ set ::t::common [tacky_env \
         set ::t::MEMBERS {}
         set ::t::refuse 0
         set ::t::SERVICE {conference text}
+        set ::t::hold 0
         array unset ::t::answered *
     } -extra-cleanup {
         foreach k [array names ::t::H] { catch {$::t::H($k) destroy} }
@@ -331,6 +335,14 @@ proc ::t::say {text} {
     lindex [sent] end
 }
 
+# Leaving and joining again, as the room says each time.
+proc ::t::leave {} {
+    variable ROOM; variable JFULL
+    c muc leave -jid $ROOM
+    c conn feed [presence juliet $JFULL owner occ-juliet 1 unavailable]
+    settle
+}
+
 # -- Eligibility --------------------------------------------------------------
 
 test omemo-muc-private-room-is-eligible-and-on {a members-only, non-anonymous room can use OMEMO and does by default} \
@@ -352,6 +364,55 @@ test omemo-muc-public-room-is-refused {a room anyone may join, or that hides rea
         list [dict get $st eligible] [dict get $st reasons] [c omemo is_enabled -jid $::t::ROOM] \
             $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body] [dict get $st offered]
     } -result {0 {not_members_only anonymous} 0 1 {OMEMO needs a members-only, non-anonymous room; lab@chat.capulet.lit is not (not_members_only, anonymous)} 0 {hello all} 0}
+
+test omemo-muc-anonymous-room-refused {a room that hides real JIDs cannot be switched on} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join {http://jabber.org/protocol/muc muc_membersonly muc_semianonymous} {}
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [catch {c omemo set_enabled -jid $::t::ROOM -value 1}]
+    } -result {anonymous 1}
+
+test omemo-muc-unknown-room-refused {a room that has never said what it is cannot be switched on} \
+    {*}$::t::common -body {
+        ::t::up
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [catch {c omemo set_enabled -jid $::t::ROOM?join -value 1}]
+    } -result {unknown 1}
+
+test omemo-muc-remembers-an-open-room {a room seen open is still known as one after leaving it} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_semianonymous} {}
+        ::t::leave
+        dict get [c omemo room_status -jid $::t::ROOM] reasons
+    } -result {not_members_only anonymous}
+
+test omemo-muc-room-turning-public-is-told {a room that stops being private, or becomes so, says <Enabled> once, against what it said the time before} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join $::t::PRIVATE {}
+        ::t::leave
+        ::t::join $::t::PRIVATE {}
+        ::t::leave
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_nonanonymous} {}
+        lmap e [::t::events <Enabled>] {
+            if {[dict get $e -jid] ne $::t::ROOM} continue
+            dict get $e -value
+        }
+    } -result {1 0}
+
+test omemo-muc-room-memory-handed-to-muc {what this module kept of a room's eligibility before muc kept it is muc's at the next connection, and gone from here} \
+    {*}$::t::common -body {
+        set other open@chat.capulet.lit
+        [c store] commit [list \
+            [::tacky::core::storage::op_module_put_text [c account_id] omemo_muc eligible/$::t::ROOM ok] \
+            [::tacky::core::storage::op_module_put_text [c account_id] omemo_muc eligible/$other not_members_only]]
+        ::t::up
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [dict get [c omemo room_status -jid $other] reasons] [c omemo is_enabled -jid $::t::ROOM] \
+            [[c store] module_prefix [c account_id] omemo_muc eligible/]
+    } -result {{} not_members_only 1 {}}
 
 # Audit S13: a room that cannot use OMEMO drives no key fetches and keeps
 # no occupant-ids, whoever it names; an eligible room's are forgotten when we
@@ -621,6 +682,35 @@ test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a mem
         ::t::learnJuliet $::t::H($::t::MERC,21) $::t::P
         list [lindex [::t::readAs $::t::H($::t::MERC,21) $s] 0] [::t::events <MembersUnreachable>]
     } -result {{late keys} {}}
+
+# The member list queries written since the last clear.
+proc ::t::adminQueries {} {
+    set out {}
+    foreach s [c conn get_written] {
+        if {[xsearch $s query -ns http://jabber.org/protocol/muc#admin] ne ""} { lappend out $s }
+    }
+    return $out
+}
+
+test omemo-muc-members-stale-reply-ignored {a list answered for an earlier join does not land in the next} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::hold 1
+        c conn clear
+        ::t::join $::t::PRIVATE {}
+        set old [::t::adminQueries]
+        ::t::leave
+        ::t::join $::t::PRIVATE {}
+        foreach q $old {
+            c conn feed [j iq -type result -id [xsearch $q -get @id] -from $::t::ROOM {
+                j query -ns http://jabber.org/protocol/muc#admin {
+                    j item -affiliation member -jid $::t::MAL
+                }
+            }]
+        }
+        ::t::settle
+        list [llength $old] [dict get [c omemo room_status -jid $::t::ROOM] member_list] [::t::memberJids]
+    } -result {3 pending {}}
 
 test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show its affiliation lists is encrypted to the members it shows in it} \
     {*}$::t::common -body {

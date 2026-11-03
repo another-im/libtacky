@@ -4194,6 +4194,247 @@ test muc-search-a-room-without-search-is-an-error \
         lappend ::got [catch {c muc search -jid room@muc.example.com -text "  "} e] $e
     } -result {{The directory did not answer (service-unavailable)} {The room offers no search by name} 1 {search: -text is empty}}
 
+# -- Who reads the room: the members `people` shows ---------------------------
+#
+# The cases of tacky's "Membership (muc)" tests, read through `people`: its
+# `list` is the member list's state, and an absent person with an
+# affiliation is a member muc keeps.
+
+set muc_private [list {*}$::muc_features muc_membersonly muc_nonanonymous]
+
+# The admin queries written since the last clear.
+proc muc_admin_asked {} {
+    set out {}
+    foreach st [c.conn get_written] {
+        set a [xsearch $st query -ns http://jabber.org/protocol/muc#admin item -get @affiliation]
+        if {$a ne ""} { lappend out $a }
+    }
+    return $out
+}
+
+# The last query for the $affil list.
+proc muc_admin_request {affil} {
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/muc#admin item -get @affiliation] eq $affil} {
+            set q $st
+        }
+    }
+    return $q
+}
+
+proc muc_admin_reply {q script} {
+    c.conn feed [uplevel 1 [list j iq -type result -from room@muc.example.com \
+        -id [xsearch $q -get @id] [list j query -ns http://jabber.org/protocol/muc#admin $script]]]
+}
+
+proc muc_admin_refuse {affil} {
+    c.conn feed [j iq -type error -from room@muc.example.com \
+        -id [xsearch [muc_admin_request $affil] -get @id] {
+        j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+# {list {jid affiliation ...}}: the member list's state as `people` says it,
+# and every person with a real JID and a member's affiliation, by JID.
+proc muc_members {} {
+    set p [c muc people -jid room@muc.example.com]
+    set m {}
+    foreach x [dict get $p people] {
+        if {[dict get $x jid] ne "" && [dict get $x affiliation] in {owner admin member}} {
+            lappend m [dict get $x jid] [dict get $x affiliation]
+        }
+    }
+    list [dict get $p list] [lsort -stride 2 $m]
+}
+
+# Someone in the room, and someone leaving it.
+proc muc_occupant_in {nick real affil} {
+    c.conn feed [muc_presence from room@muc.example.com/$nick self 0 \
+        affiliation $affil jid $real]
+}
+proc muc_occupant_out {nick real affil {codes {}}} {
+    c.conn feed [muc_presence from room@muc.example.com/$nick self 0 type unavailable \
+        role none affiliation $affil jid $real codes $codes]
+}
+
+# A private room, its three lists answered from {jid affiliation ...}.
+proc muc_private_room {members} {
+    muc_join room@muc.example.com me -features $::muc_private
+    foreach affil {owner admin member} {
+        set items {}
+        foreach {jid a} $members {
+            if {$a eq $affil} { append items [list j item -jid $jid -affiliation $a] \n }
+        }
+        muc_admin_reply [muc_admin_request $affil] $items
+    }
+}
+
+test muc-members-from-the-lists {the owner, admin and member lists together are the members} \
+    {*}$muc_common -body {
+        c.conn clear
+        muc_join room@muc.example.com me -features $::muc_private
+        set asked [muc_admin_asked]
+        muc_admin_reply [muc_admin_request owner] { j item -jid boss@example.com -affiliation owner }
+        muc_admin_reply [muc_admin_request admin] { j item -jid tybalt@capulet.lit -affiliation admin }
+        muc_admin_reply [muc_admin_request member] { j item -jid Alice@Example.com/pc -affiliation member }
+        list $asked [muc_members]
+    } -result {{owner admin member} {complete {alice@example.com member boss@example.com owner tybalt@capulet.lit admin}}}
+
+test muc-members-pending-until-all-three {the member list is pending until the last list answers} \
+    {*}$muc_common -body {
+        muc_join room@muc.example.com me -features $::muc_private
+        set before [muc_members]
+        muc_admin_reply [muc_admin_request owner] { j item -jid romeo@montague.lit -affiliation owner }
+        muc_admin_reply [muc_admin_request admin] {}
+        set mid [lindex [muc_members] 0]
+        muc_admin_reply [muc_admin_request member] {}
+        list $before $mid [muc_members]
+    } -result {{pending {}} pending {complete {romeo@montague.lit owner}}}
+
+test muc-members-partial-when-one-refused {a list the room refuses leaves the others standing} \
+    {*}$muc_common -body {
+        muc_join room@muc.example.com me -features $::muc_private
+        muc_admin_refuse owner
+        muc_admin_reply [muc_admin_request admin] {}
+        muc_admin_reply [muc_admin_request member] { j item -jid romeo@montague.lit -affiliation member }
+        muc_members
+    } -result {partial {romeo@montague.lit member}}
+
+test muc-members-refused-uses-presence {all three refused: the members are those the room shows} \
+    {*}$muc_common -body {
+        muc_join room@muc.example.com me -features $::muc_private
+        foreach affil {owner admin member} { muc_admin_refuse $affil }
+        muc_occupant_in romeo romeo@montague.lit/garden member
+        muc_occupant_out romeo romeo@montague.lit/garden member
+        muc_members
+    } -result {presence {romeo@montague.lit member}}
+
+test muc-members-public-room-not-asked {a room that is not private is not asked its lists, and keeps no members} \
+    {*}$muc_common -body {
+        c.conn clear
+        muc_join room@muc.example.com me
+        muc_occupant_in romeo romeo@montague.lit/garden member
+        muc_occupant_out romeo romeo@montague.lit/garden member
+        list [muc_admin_asked] [muc_members]
+    } -result {{} {none {}}}
+
+test muc-members-presence-adds {an occupant the room makes a member is a member} \
+    {*}$muc_common -body {
+        muc_private_room {}
+        muc_occupant_in mercutio mercutio@verona.lit/x member
+        muc_occupant_out mercutio mercutio@verona.lit/x member
+        muc_members
+    } -result {complete {mercutio@verona.lit member}}
+
+test muc-members-leaving-keeps {a member leaving the room is still a member} \
+    {*}$muc_common -body {
+        muc_private_room {romeo@montague.lit member}
+        muc_occupant_in romeo romeo@montague.lit/garden member
+        muc_occupant_out romeo romeo@montague.lit/garden member
+        muc_members
+    } -result {complete {romeo@montague.lit member}}
+
+test muc-members-321-removes {an occupant whose affiliation is taken away is no member} \
+    {*}$muc_common -body {
+        muc_private_room {romeo@montague.lit member tybalt@capulet.lit admin}
+        muc_occupant_in romeo romeo@montague.lit/garden member
+        muc_occupant_out romeo romeo@montague.lit/garden none 321
+        muc_occupant_in tybalt tybalt@capulet.lit/x admin
+        muc_occupant_out tybalt tybalt@capulet.lit/x outcast 301
+        muc_members
+    } -result {complete {}}
+
+test muc-members-notice-removes-absent {the room's notice that an absent member lost the affiliation drops them} \
+    {*}$muc_common -body {
+        muc_private_room {romeo@montague.lit member mercutio@verona.lit member}
+        # With 101 (a normal message), and without it (groupchat).
+        c.conn feed [j message -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid romeo@montague.lit -affiliation none
+                j status -code 101
+            }
+        }]
+        c.conn feed [j message -from room@muc.example.com -type groupchat {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid mercutio@verona.lit -affiliation outcast
+            }
+        }]
+        muc_members
+    } -result {complete {}}
+
+test muc-members-notice-adds-absent {the room's notice that someone not in it became a member adds them} \
+    {*}$muc_common -body {
+        muc_private_room {}
+        c.conn feed [j message -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid benvolio@montague.lit -affiliation member
+                j status -code 101
+            }
+        }]
+        muc_members
+    } -result {complete {benvolio@montague.lit member}}
+
+test muc-members-notice-from-occupant-ignored {an occupant cannot announce affiliations} \
+    {*}$muc_common -body {
+        muc_private_room {romeo@montague.lit member}
+        c.conn feed [j message -from room@muc.example.com/mallory -type groupchat {
+            j body -body hi
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid romeo@montague.lit -affiliation none
+            }
+        }]
+        muc_members
+    } -result {complete {romeo@montague.lit member}}
+
+test muc-members-stale-reply-ignored {a list answered for an earlier join does not land in the next} \
+    {*}$muc_common -body {
+        muc_join room@muc.example.com me -features $::muc_private
+        set old [lmap a {owner admin member} { muc_admin_request $a }]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 type unavailable]
+        c.conn clear
+        muc_join room@muc.example.com me -features $::muc_private
+        lassign $old owner admin member
+        muc_admin_reply $owner {}
+        muc_admin_reply $admin {}
+        muc_admin_reply $member { j item -jid mallory@evil.lit -affiliation member }
+        muc_members
+    } -result {pending {}}
+
+test muc-members-go-with-the-room {leaving the room drops its members; the next join asks again} \
+    {*}$muc_common -body {
+        muc_private_room {alice@example.com member}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 type unavailable]
+        set gone [muc_members]
+        c.conn clear
+        muc_join room@muc.example.com me -features $::muc_private
+        list $gone [muc_admin_asked]
+    } -result {{none {}} {owner admin member}}
+
+test muc-members-asked-when-the-room-says-it-is-private {a room whose disco#info comes in after the join has its lists asked then, and the members already seen taken} \
+    {*}$muc_common -body {
+        c muc join -jid room@muc.example.com -nick me
+        muc_occupant_in romeo romeo@montague.lit/garden member
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        set before [list [lindex [muc_members] 0] [muc_admin_asked]]
+        muc_info_answer room@muc.example.com $::muc_private
+        muc_occupant_out romeo romeo@montague.lit/garden member
+        list $before [muc_admin_asked] [muc_members]
+    } -result {{none {}} {owner admin member} {pending {romeo@montague.lit member}}}
+
+test muc-members-asked-at-the-join-of-a-room-seen-private {a room private the last time it said has its lists asked at the join, before its disco#info; saying it is open now drops them and their late answer} \
+    {*}$muc_common -body {
+        muc_private_room {}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 type unavailable]
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        set asked [muc_admin_asked]
+        muc_info_answer room@muc.example.com $::muc_features
+        muc_admin_reply [muc_admin_request member] { j item -jid alice@example.com -affiliation member }
+        list $asked [muc_members]
+    } -result {{owner admin member} {none {}}}
+
 # -- XEP-0425 moderation: who and why, the legacy form, the room's feature -----
 
 # A message from room/other with stanza-id srv1, as the room stamps it.
@@ -4844,14 +5085,20 @@ test muc-people-carry-the-occupant-and-its-caps {a present person is the occupan
         }
     } -result {{me 1 moderator 0 0} {bob 0 participant 1 1}}
 
+# A private room's (members-only, non-anonymous) features: its members are
+# asked once we are in (muc_members_answer answers them).
+set muc_private_features [list {*}$::muc_features muc_membersonly muc_nonanonymous]
+
 test muc-people-absent-members-come-last {the members the room lists who are not in it follow those who are, by JID} \
     {*}$muc_people_env -body {
-        muc_join room@muc.example.com me
+        muc_join room@muc.example.com me -features $::muc_private_features
         muc_people_occupant romeo participant romeo@montague.lit/garden
-        c muc SetMemberSource [list apply {{room} {
-            dict create list complete members {
-                tybalt@capulet.lit admin romeo@montague.lit member benvolio@montague.lit member}
-        }}]
+        muc_members_answer owner {}
+        muc_members_answer admin { j item -jid tybalt@capulet.lit -affiliation admin }
+        muc_members_answer member {
+            j item -jid romeo@montague.lit -affiliation member
+            j item -jid benvolio@montague.lit -affiliation member
+        }
         set p [c muc people -jid room@muc.example.com]
         set absent [lindex [dict get $p people] end]
         list [muc_people_rows] [dict get $p list] [dict get $p groups] \
@@ -4861,12 +5108,12 @@ test muc-people-absent-members-come-last {the members the room lists who are not
 
 test muc-people-field-hook {a module adds a field to every person through AddPersonField; one that fails gives ""} \
     {*}$muc_people_env -body {
-        muc_join room@muc.example.com me
+        muc_join room@muc.example.com me -features $::muc_private_features
         muc_people_occupant romeo participant romeo@montague.lit/garden
         muc_people_occupant anon participant
-        c muc SetMemberSource [list apply {{room} {
-            dict create list complete members {tybalt@capulet.lit member}
-        }}]
+        muc_members_answer owner {}
+        muc_members_answer admin {}
+        muc_members_answer member { j item -jid tybalt@capulet.lit -affiliation member }
         c muc AddPersonField badge [list apply {{room real} {
             if {$real eq "tybalt@capulet.lit"} { error boom }
             return "$room:$real"
@@ -4950,15 +5197,15 @@ test muc-person-present {a sender still in the room is their person there, occup
             [dict get $p group] [dict get $p caps kick] [dict get $p self] [dict get $p occupant_id]
     } -result {{romeo@montague.lit romeo romeo@montague.lit 1 none} {romeo@montague.lit romeo romeo@montague.lit 1 none} room@muc.example.com/romeo participant 1 0 occ-r}
 
-test muc-person-left {a sender who left is known by the occupant id the room vouched for, their affiliation the member source's; without the id they are a nick} \
+test muc-person-left {a sender who left is known by the occupant id the room vouched for, their affiliation the member list's; without the id they are a nick} \
     {*}$muc_people_env -body {
-        muc_join room@muc.example.com me
+        muc_join room@muc.example.com me -features $::muc_private_features
         muc_person_occupant romeo romeo@montague.lit/garden occ-r
         muc_person_occupant romeo romeo@montague.lit/garden occ-r unavailable
         set out [list [muc_person romeo occ-r] [muc_person romeo]]
-        c muc SetMemberSource [list apply {{room} {
-            dict create list complete members {romeo@montague.lit member}
-        }}]
+        muc_members_answer owner {}
+        muc_members_answer admin {}
+        muc_members_answer member { j item -jid romeo@montague.lit -affiliation member }
         lappend out [muc_person romeo occ-r]
     } -result {{romeo@montague.lit romeo romeo@montague.lit 0 none} {nick:romeo romeo {} 0 none} {romeo@montague.lit romeo romeo@montague.lit 0 member}}
 
