@@ -492,6 +492,37 @@ test presence-own-photo-unchanged-sends-nothing-more \
         own_photo
     } -result {no presence}
 
+test presence-own-photo-hash-kept-for-the-next-client \
+    {a client built anew over the store binds with the photo hash the last one read, and the same vCard read again sends no second presence} \
+    {*}[tacky_env -mock conn \
+        -extra-setup {tacky_store create pstore} \
+        -extra-cleanup {catch {c2 destroy}; catch {c1 destroy}; pstore destroy}] \
+    -body {
+        set photo [list [j PHOTO { j TYPE -body image/png; j BINVAL -body [binary encode base64 "pixels"] }]]
+        set out {}
+        foreach c_ {c1 c2} {
+            tacky_client create $c_ -store pstore \
+                -host test.example.com -port 5222 \
+                -username user -password pass -resource res
+            $c_.conn configure -bound-jid user@test.example.com/res
+            $c_.conn fire_state connected
+            $c_.conn fire_ready 0
+            set bind [last_own_presence $c_.conn]
+            foreach iq [$c_.conn get_written] {
+                if {[xsearch $iq vCard -ns vcard-temp] ne "" && [xsearch $iq -get @type] eq "get"} { set req $iq }
+            }
+            $c_.conn clear
+            $c_.conn feed [j iq -type result -id [xsearch $req -get @id] {
+                j vCard -ns vcard-temp { foreach p_ $photo { j #as-is $p_ } }
+            }]
+            update idletasks
+            lappend out [xsearch $bind x -ns vcard-temp:x:update photo -get body] \
+                [expr {[last_own_presence $c_.conn] ne ""}]
+            $c_ destroy
+        }
+        expr {$out eq [list "" 1 [::sha1::sha1 -hex pixels] 0]}
+    } -result 1
+
 test presence-contact-photo-hash-asks-for-the-vcard \
     {a contact's presence with a vcard-temp:x:update photo hash makes a shown contact's vCard be fetched} \
     {*}$presence_common -body {
