@@ -704,8 +704,23 @@ snit::type tacky_client {
                 $iq request -type set \
                     -payload [j enable -ns urn:xmpp:carbons:2]
             }
-            $bus publish <Ready>
-            $self InitialPresence
+            # A new session: what entities said to the last one is asked
+            # again (disco ask), before any module asks.
+            if {[$self has disco]} { $disco ForgetAnswers }
+            # What the <Ready> subscribers ask goes out after the initial
+            # presence, but for the must-haves the presence is to follow
+            # (the roster, carbons, the blocklist and the archive's
+            # catch-up, see InitialPresence): a fresh bind had ~35 IQs on
+            # the wire ahead of it, whose answers (bookmarks, PEP lists,
+            # bundles, an archive page) the server then sent before the
+            # contacts' presences (an Android log of 2026-11-03).
+            $iq defer {jabber:iq:roster urn:xmpp:carbons:2 urn:xmpp:mam:2 urn:xmpp:blocking}
+            try {
+                $bus publish <Ready>
+                $self InitialPresence
+            } finally {
+                $iq release
+            }
         } else {
             # XEP-0410: a resumed stream may have dropped MUC membership
             # server-side while we were away. Modules that care (muc.tcl)

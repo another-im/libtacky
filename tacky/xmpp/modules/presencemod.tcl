@@ -135,6 +135,7 @@ snit::type tacky_presence {
         $self configurelist $args
         set client $options(-client)
         set Own [$self LoadOwn]
+        $self LoadPhoto
         $client caps addFeature urn:xmpp:idle:1
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <CapsResolved> [mymethod OnCapsResolved]
@@ -152,9 +153,21 @@ snit::type tacky_presence {
 
     # XEP-0153: our vCard photo's hash, once the vCard module knows it
     # ("" for no photo); PhotoKnown 0 until then. Kept across sessions, so
-    # a reconnect's bind says what the last vCard said.
+    # a reconnect's bind says what the last vCard said, and in the store
+    # (module presence, key photo: {hash H}), so a client built anew (a
+    # restart, the tiers' rebuild at a lock or an unlock) says it too: it
+    # bound with an empty <x/> and sent its presence again when its own
+    # vCard came back a second later, at every connect (an Android log of
+    # 2026-11-03, 06:25:31.018 and 31.953).
     variable PhotoKnown 0
     variable PhotoHash ""
+
+    method LoadPhoto {} {
+        if {[catch {[$client store] module_get_text [$client account_id] presence photo} v]
+                || [catch {dict get $v hash} hash]} return
+        set PhotoKnown 1
+        set PhotoHash $hash
+    }
 
     # XEP-0319: when we went idle, in microseconds; 0 when we are not.
     variable IdleSince 0
@@ -436,6 +449,8 @@ snit::type tacky_presence {
         if {$PhotoKnown && $hash eq $PhotoHash} return
         set PhotoKnown 1
         set PhotoHash $hash
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] presence photo [dict create hash $hash]]]}
         $self SendOwn
     }
 

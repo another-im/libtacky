@@ -465,9 +465,7 @@ snit::type tacky_matrix {
     method Disco {domain} {
         if {[dict getdef $Gw $domain ""] eq "asked"} return
         dict set Gw $domain asked
-        $client iq request -type get -to $domain \
-            -payload [j query -ns $::tacky::xmpp::client::matrix::NS_DISCO_INFO] \
-            -command [mymethod OnDisco $domain]
+        ::tacky::disco::ask $client $domain [mymethod OnDisco $domain]
     }
 
     method OnDisco {domain stanza} {

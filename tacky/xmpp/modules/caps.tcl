@@ -302,10 +302,7 @@ snit::type tacky_caps {
     variable ServerQuery ""
 
     method OnReady {args} {
-        $client iq request -type get \
-            -to [jid domain [$client cget -jid]] \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnServerDisco]
+        ::tacky::disco::ask $client [jid domain [$client cget -jid]] [mymethod OnServerDisco]
     }
 
     method OnDisconnect {args} {

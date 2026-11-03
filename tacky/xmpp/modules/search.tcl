@@ -135,14 +135,18 @@ snit::type tacky_search {
 
     tackymethod services {args} {
         if {[dict exists $args -refresh] && [dict get $args -refresh]} {
-            $self Discover
+            $self Discover 1
         }
         return $Services
     }
 
-    method Discover {} {
+    # $fresh: the services asked again (a refresh), not answered from what
+    # another module had them say this session (disco ask).
+    variable Fresh 0
+    method Discover {{fresh 0}} {
         if {$Discovering} return
         set Discovering 1
+        set Fresh $fresh
         set Found {}
         set Pending {}
         set InFlight 0
@@ -177,9 +181,7 @@ snit::type tacky_search {
             set Pending [lassign $Pending next]
             lassign $next idx ij name
             incr InFlight
-            $client iq request -type get -to $ij \
-                -payload [j query -ns $NS_INFO] \
-                -command [mymethod OnInfo $Gen $idx $ij $name]
+            ::tacky::disco::ask $client $ij [mymethod OnInfo $Gen $idx $ij $name] -fresh $Fresh
         }
         if {[llength $Pending] || $InFlight > 0} return
         set Services {}
@@ -553,12 +555,30 @@ snit::type tacky_search {
         return $gw
     }
 
+    # Callers asking one service while its answer is out share the one
+    # request: the host asked telegram.another.im 22 times within 0.7 s
+    # (an Android log of 2026-11-03, 06:25:57.9-58.6).
+    variable RegAsking {}
     method gateway_registration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
         set gw [$self GatewayTarget registration [dict get $args -jid]]
+        set first [expr {![dict exists $RegAsking $gw]}]
+        dict lappend RegAsking $gw [list $opts(-command) $opts(-onerror)]
+        if {!$first} return
         $client iq request -type get -to $gw -payload [j query -ns $NS_REGISTER] \
-            -command [mymethod OnRegistration $opts(-command) $opts(-onerror)]
+            -command [mymethod OnRegistrations $gw]
+    }
+
+    method OnRegistrations {gw stanza} {
+        set waiters [dict getdef $RegAsking $gw {}]
+        dict unset RegAsking $gw
+        foreach w $waiters {
+            lassign $w command onerror
+            if {[catch {$self OnRegistration $command $onerror $stanza} err]} {
+                jlog error "gateway registration $gw: an answer's handler failed: $err"
+            }
+        }
     }
 
     method OnRegistration {command onerror stanza} {

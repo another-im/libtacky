@@ -1,0 +1,297 @@
+# A fresh bind's traffic, counted (lane C of 2026-11-03, after an Android log
+# where a phone's fresh bind sent 35 IQs before its initial presence, 44
+# disco#info -- a Telegram gateway asked seven times, the conference service
+# once per room -- a vCard per room at every join and the same refused OMEMO
+# bundles at every connect). The client is a full one over mock_conn and the
+# server is ::storm::serve below, which answers everything the client writes
+# the way a plain ejabberd would: an account with M contacts on three
+# domains, a gateway (identity gateway, its own rooms), N rooms on the
+# conference service, rooms with no avatar.
+#
+# The numbers each test prints (`storm:` lines) are what the report of the
+# change quotes; the assertions hold the shape: the initial presence follows
+# the must-haves only, each entity is asked its disco#info once, and a
+# reconnect asks no room for a vCard it found empty.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set ACC user@example.test
+
+namespace eval ::storm {
+    variable ACC user@example.test
+    variable ME user@example.test/res
+    variable DOMAIN example.test
+    variable CONF conference.example.test
+    variable GW tg.example
+    variable N 6
+    variable M 12
+    # How many written stanzas serve has answered.
+    variable Seen 0
+}
+
+proc ::storm::conn {args} { $::_client conn {*}$args }
+
+proc ::storm::rooms {} {
+    variable N; variable CONF; variable GW
+    set out {}
+    for {set i 1} {$i <= $N} {incr i} { lappend out room$i@$CONF }
+    lappend out -100$N@$GW
+    return $out
+}
+
+proc ::storm::contacts {} {
+    variable M
+    set out {}
+    for {set i 1} {$i <= $M} {incr i} { lappend out c$i@d[expr {$i % 3}].example }
+    return $out
+}
+
+proc ::storm::info {to} {
+    variable DOMAIN; variable ACC; variable CONF; variable GW
+    j query -ns http://jabber.org/protocol/disco#info {
+        if {$to eq "" || $to eq $DOMAIN} {
+            j identity -category server -type im
+            foreach f {urn:xmpp:carbons:2 urn:xmpp:blocking urn:xmpp:mam:2} { j feature -var $f }
+        } elseif {$to eq $ACC} {
+            j identity -category account -type registered
+            j identity -category pubsub -type pep
+            foreach f {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2
+                    urn:xmpp:push:0 urn:xmpp:sid:0} { j feature -var $f }
+        } elseif {$to eq $CONF} {
+            j identity -category conference -type text
+            j feature -var http://jabber.org/protocol/muc
+        } elseif {$to eq $GW} {
+            j identity -category gateway -type telegram
+            j identity -category conference -type text
+            j feature -var jabber:iq:register
+        } elseif {[string match *@* $to]} {
+            j identity -category conference -type text
+            foreach f {http://jabber.org/protocol/muc muc_public muc_open muc_semianonymous
+                    urn:xmpp:mam:2 urn:xmpp:sid:0 vcard-temp} { j feature -var $f }
+        } else {
+            j identity -category server -type im
+        }
+    }
+}
+
+# Answer what the client wrote since the last call; how many stanzas that was.
+proc ::storm::answer {} {
+    variable Seen; variable ME; variable DOMAIN; variable CONF; variable GW
+    set written [::storm::conn get_written]
+    set fresh [lrange $written $Seen end]
+    set Seen [llength $written]
+    foreach st $fresh {
+        set tag [dict get $st tag]
+        set to [xsearch $st -get @to]
+        if {$tag eq "presence" && $to ne "" && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+            set room [jid bare $to]
+            ::storm::conn feed [j presence -from $to -to $ME {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role participant -affiliation member
+                    j status -code 110
+                }
+            }]
+            continue
+        }
+        if {$tag ne "iq" || [xsearch $st -get @type] ni {get set}} continue
+        set id [xsearch $st -get @id]
+        set child [lindex [dict get $st children] 0]
+        set ns [dict get $child ns]
+        set from [expr {$to eq "" ? $DOMAIN : $to}]
+        switch -- $ns {
+            http://jabber.org/protocol/disco#info {
+                set payload [::storm::info $to]
+                ::storm::conn feed [j iq -type result -id $id -from $from -to $ME { j #as-is $payload }]
+            }
+            http://jabber.org/protocol/disco#items {
+                ::storm::conn feed [j iq -type result -id $id -from $from -to $ME {
+                    j query -ns http://jabber.org/protocol/disco#items {
+                        if {$from eq $DOMAIN} {
+                            j item -jid $CONF
+                            j item -jid $GW
+                        }
+                    }
+                }]
+            }
+            jabber:iq:roster {
+                ::storm::conn feed [j iq -type result -id $id -to $ME {
+                    j query -ns jabber:iq:roster {
+                        j item -jid $GW -subscription both
+                        foreach c [::storm::contacts] { j item -jid $c -subscription both }
+                    }
+                }]
+            }
+            http://jabber.org/protocol/pubsub {
+                set node [xsearch $child items -get @node]
+                if {$node eq "urn:xmpp:bookmarks:1"} {
+                    ::storm::conn feed [j iq -type result -id $id -to $ME {
+                        j pubsub -ns http://jabber.org/protocol/pubsub {
+                            j items -node urn:xmpp:bookmarks:1 {
+                                foreach r [::storm::rooms] {
+                                    j item -id $r {
+                                        j conference -ns urn:xmpp:bookmarks:1 -autojoin true {
+                                            j nick -body me
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }]
+                } else {
+                    ::storm::conn feed [j iq -type error -id $id -from $from -to $ME {
+                        j error -type cancel {
+                            j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                        }
+                    }]
+                }
+            }
+            urn:xmpp:mam:2 {
+                ::storm::conn feed [j iq -type result -id $id -from $from -to $ME {
+                    j fin -ns urn:xmpp:mam:2 -complete true {
+                        j set -ns http://jabber.org/protocol/rsm { j count -body 0 }
+                    }
+                }]
+            }
+            vcard-temp {
+                ::storm::conn feed [j iq -type error -id $id -from $from -to $ME {
+                    j vCard -ns vcard-temp
+                    j error -type cancel {
+                        j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    }
+                }]
+            }
+            default {
+                ::storm::conn feed [j iq -type result -id $id -from $from -to $ME]
+            }
+        }
+    }
+    return [llength $fresh]
+}
+
+proc ::storm::serve {} {
+    for {set i 0} {$i < 50} {incr i} {
+        update
+        if {[::storm::answer] == 0} {
+            after 20 {set ::storm::tick 1}
+            vwait ::storm::tick
+            if {[::storm::answer] == 0} return
+        }
+    }
+}
+
+# A fresh bind, served to the end: the stanzas it wrote, from $from on.
+proc ::storm::connect {} {
+    set from [llength [::storm::conn get_written]]
+    set ::storm::Seen $from
+    ::storm::conn configure -bound-jid $::storm::ME
+    ::storm::conn fire_ready 0
+    ::storm::serve
+    lrange [::storm::conn get_written] $from end
+}
+
+proc ::storm::iqs {stanzas} {
+    lmap st $stanzas { expr {[dict get $st tag] eq "iq" ? $st : [continue]} }
+}
+
+# The IQs written before the first presence of our own (none to anyone).
+proc ::storm::before_presence {stanzas} {
+    set n 0
+    foreach st $stanzas {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} { return $n }
+        if {[dict get $st tag] eq "iq"} { incr n }
+    }
+    return -1
+}
+
+# The namespaces of those IQs, in order.
+proc ::storm::before_presence_ns {stanzas} {
+    set out {}
+    foreach st $stanzas {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} break
+        if {[dict get $st tag] eq "iq"} {
+            lappend out [dict get [lindex [dict get $st children] 0] ns]
+        }
+    }
+    return $out
+}
+
+proc ::storm::disco_info_by_jid {stanzas} {
+    set out [dict create]
+    foreach st [::storm::iqs $stanzas] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        dict incr out [xsearch $st -get @to]
+    }
+    return $out
+}
+
+proc ::storm::room_vcards {stanzas} {
+    set n 0
+    foreach st [::storm::iqs $stanzas] {
+        if {[xsearch $st vCard -ns vcard-temp] ne "" && [xsearch $st -get @to] in [::storm::rooms]} {
+            incr n
+        }
+    }
+    return $n
+}
+
+proc ::storm::report {label stanzas} {
+    set info [::storm::disco_info_by_jid $stanzas]
+    set total 0
+    set dup 0
+    dict for {jid n} $info { incr total $n; if {$n > 1} { incr dup [expr {$n - 1}] } }
+    puts "storm: $label: [llength [::storm::iqs $stanzas]] IQs,\
+        [::storm::before_presence $stanzas] before the initial presence,\
+        $total disco#info ($dup repeated), [::storm::room_vcards $stanzas] room vCards"
+}
+
+set storm_env [tacky_env -mock conn -account $ACC -extra-setup {
+    set ::storm::Seen 0
+} -extra-cleanup {
+    set ::storm::Seen 0
+}]
+
+test storm-presence-follows-the-must-haves-only \
+    {a fresh bind writes the roster, carbons, the blocklist and the archive's catch-up before its initial presence, and everything else the modules ask after it} \
+    {*}$storm_env -body {
+        set out [::storm::connect]
+        ::storm::report "fresh bind, N=$::storm::N rooms, M=$::storm::M contacts" $out
+        set ns [::storm::before_presence_ns $out]
+        list [expr {[::storm::before_presence $out] >= 0}] \
+            [lsort -unique [lmap n $ns { expr {$n in {jabber:iq:roster urn:xmpp:carbons:2
+                urn:xmpp:mam:2 urn:xmpp:blocking} ? "must" : $n} }]]
+    } -result {1 must}
+
+test storm-each-entity-is-asked-its-disco-info-once \
+    {the server, our account, the conference service and the gateway are each asked once however many modules and rooms need them} \
+    {*}$storm_env -body {
+        set out [::storm::connect]
+        set info [::storm::disco_info_by_jid $out]
+        set repeated [dict filter $info value {[2-9]*}]
+        list $repeated [dict getdef $info $::storm::GW 0] [dict getdef $info $::storm::CONF 0] \
+            [dict getdef $info $::storm::ACC 0] [dict getdef $info $::storm::DOMAIN 0]
+    } -result {{} 1 1 1 1}
+
+test storm-a-room-without-an-avatar-is-not-asked-again \
+    {a room whose vCard has no avatar is asked once; the next connect's joins ask it nothing} \
+    {*}$storm_env -body {
+        set first [::storm::connect]
+        ::storm::conn fire_disconnect "gone"
+        set second [::storm::connect]
+        ::storm::report "reconnect" $second
+        list [::storm::room_vcards $first] [::storm::room_vcards $second]
+    } -result [list [expr {$::storm::N + 1}] 0]
+
+test storm-the-same-push-target-is-not-enabled-twice \
+    {a host declaring its push target again, unchanged, after the <Ready> flush sent it, sends nothing} \
+    {*}$storm_env -body {
+        tacky push set_target -acc $ACC -serviceJid push.example.test -node tok1
+        ::storm::connect
+        set n0 [llength [::storm::conn get_written]]
+        tacky push set_target -acc $ACC -serviceJid push.example.test -node tok1
+        set same [expr {[llength [::storm::conn get_written]] - $n0}]
+        tacky push set_target -acc $ACC -serviceJid push.example.test -node tok2
+        list $same [expr {[llength [::storm::conn get_written]] - $n0}]
+    } -result {0 1}
+
+cleanupTests

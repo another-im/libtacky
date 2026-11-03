@@ -357,10 +357,7 @@ snit::type tacky_pubsub {
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
-        $client iq request -type get \
-            -to [jid bare [$client cget -jid]] \
-            -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnOwnInfo]
+        ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
     }
 
     method OnDisconnect {args} {

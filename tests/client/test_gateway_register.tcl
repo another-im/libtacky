@@ -95,6 +95,25 @@ test gateway-registration-reads-a-data-form {registration asks jabber:iq:registe
             [binary decode base64 [dict get $::got media qr data]]
     } -result {get tg.example.com 0 {Link your Telegram account.} {FORM_TYPE step qr phone} 0 qr {not really a png}}
 
+test gateway-registration-asked-together-is-one-request {callers asking one service while its answer is out share one jabber:iq:register get, and each is answered} \
+    {*}$gwreg_common \
+    -body {
+        set ::got {}
+        foreach who {a b c} {
+            $_client gateway registration -jid $::GW \
+                -command [list apply {{who r} { lappend ::got [list $who [dict get $r registered]] }} $who]
+        }
+        set asked [llength [lmap st [$::_client.conn get_written] {
+            expr {[xsearch $st query -ns jabber:iq:register -get tag] ne "" ? $st : [continue]}
+        }]]
+        gwreg_answer {j query -ns jabber:iq:register { j registered; j username -body u }}
+        $_client gateway registration -jid $::GW -command {apply {{r} {}}}
+        set again [llength [lmap st [$::_client.conn get_written] {
+            expr {[xsearch $st query -ns jabber:iq:register -get tag] ne "" ? $st : [continue]}
+        }]]
+        list $asked $::got $again
+    } -result {1 {{a 1} {b 1} {c 1}} 2}
+
 test gateway-registration-says-registered {a <registered/> in the answer is registered 1, with the fields it still carries} \
     {*}$gwreg_common \
     -body {
