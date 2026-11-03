@@ -490,3 +490,110 @@ namespace eval ::test::CsiResume {
         away_and_resume
     } -result {1 0 {}}
 }
+
+# A link that goes silent instead of breaking, as a phone's does when its
+# network is taken down under it (2026-11-03): the server hears no end and
+# keeps the old stream open, writing into it. The host says "no network";
+# the session's probe gets no answer and the connection ends into the hold;
+# "network back" dials, and the resume must find the session the server
+# still holds through the stream it never saw end. The times of the fresh
+# connect and of the resume go to stderr (`deadlink:`); timing is not
+# asserted (ROBOTS.md).
+namespace eval ::test::DeadLink {
+
+    variable HOST "example.local"
+    variable PORT $::test::server::PORT
+    variable USER "test"
+    variable PASS "testpass"
+
+    variable readies {}
+
+    proc onReady {resumed} { variable readies; lappend readies $resumed }
+
+    proc poll {script {ms 6000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 $script]} {
+            if {[clock milliseconds] > $end} { return 0 }
+            after 20 {set ::test::DeadLink::tick 1}
+            vwait ::test::DeadLink::tick
+        }
+        return 1
+    }
+
+    set common {
+        -constraints withServer
+        -setup {
+            variable HOST; variable PORT; variable USER; variable PASS
+            variable readies {}
+            set proxy [TcpProxy proxy [server_address] $PORT]
+            conn c {*}[server_args] -host $HOST -port [proxy port] \
+                -username $USER -password $PASS -autoreconnect 1 \
+                -onready [namespace code onReady]
+        }
+        -cleanup {
+            catch {c close}
+            catch {c destroy}
+            catch {proxy drain}
+            catch {proxy destroy}
+        }
+    }
+
+    test deadlink-001 {a link gone silent under the host's "no network": the probe ends it into the hold, and "network back" resumes the session the server kept} \
+        {*}$common -body {
+        set t0 [clock milliseconds]
+        c connect
+        poll {expr {[llength $readies] > 0}}
+        set fresh [expr {[clock milliseconds] - $t0}]
+        c set_active 0
+        # What is on its way when the link goes silent lands first.
+        poll {expr 0} 500
+        proxy freeze
+        poll {expr 0} 200
+        c set_online 0
+        set held [poll {expr {[c state] eq "offline"}} 15000]
+        set t1 [clock milliseconds]
+        c set_online 1
+        poll {expr {[llength $readies] > 1}} 20000
+        set resume [expr {[clock milliseconds] - $t1}]
+        puts stderr "deadlink: fresh connect ${fresh}ms, resume after a dead link ${resume}ms"
+        list $held [c state] [lindex $readies 1]
+    } -result {1 connected 1}
+
+    # The same with the server writing to the silent link all the while:
+    # romeo sends 400 messages of 2 KB to the frozen session, which the
+    # old stream holds (unacknowledged, its socket's buffers full) when the
+    # resume comes for it.
+    test deadlink-002 {a link gone silent while the server writes to it: the resume finds the session} \
+        {*}$common -body {
+        variable HOST
+        variable PORT
+        c connect
+        poll {expr {[llength $readies] > 0}}
+        set rr 0
+        conn r {*}[server_args] -host $HOST -port $PORT -username romeo -password romeopass \
+            -onready [list apply {{v args} { set $v 1 }} [namespace current]::rr]
+        r connect
+        poll {set rr}
+        c set_active 0
+        poll {expr 0} 500
+        proxy freeze
+        poll {expr 0} 200
+        c set_online 0
+        set held [poll {expr {[c state] eq "offline"}} 15000]
+        set pad [string repeat x 2000]
+        for {set i 0} {$i < 400} {incr i} {
+            r write [dict create tag message ns jabber:client \
+                attrs [dict create type chat to test@example.local id dl$i] body {} tail {} \
+                children [list [dict create tag body ns jabber:client attrs {} body $pad tail {} children {}]]]
+        }
+        poll {expr 0} 2000
+        set t1 [clock milliseconds]
+        c set_online 1
+        poll {expr {[llength $readies] > 1}} 30000
+        set resume [expr {[clock milliseconds] - $t1}]
+        puts stderr "deadlink: resume after a dead link the server wrote 800 KB into: ${resume}ms"
+        catch {r close}
+        catch {r destroy}
+        list $held [c state] [lindex $readies 1]
+    } -result {1 connected 1}
+}

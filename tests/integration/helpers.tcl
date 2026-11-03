@@ -280,7 +280,8 @@ proc ::test::helpers::msgText {msg} {
 # Sits between client and server, forwarding raw bytes. TLS handshakes
 # pass through end-to-end (the proxy never terminates TLS). Calling
 # "kill" abruptly severs both sides, causing the client's reader to
-# see EOF -- same as a real network drop from the server.
+# see EOF -- same as a real network drop from the server; "freeze" leaves
+# them open and silent, as a network taken down under a phone does.
 snit::type TcpProxy {
     variable listenSock ""
     variable clientSock ""
@@ -288,6 +289,8 @@ snit::type TcpProxy {
     variable serverHost
     variable serverPort
     variable localPort 0
+    # Connections `freeze` left open and silent.
+    variable frozen {}
 
     constructor {shost sport} {
         set serverHost $shost
@@ -339,7 +342,24 @@ snit::type TcpProxy {
         }
     }
 
+    # The connection goes silent both ways and stays open, as a phone's
+    # does when its network is taken down under it: nothing is forwarded,
+    # nothing is read from the server (whose writes pile up in the kernel's
+    # buffers), and neither side hears an end. The next connection through
+    # the proxy is forwarded as usual; kill closes the frozen ones too.
+    method freeze {} {
+        foreach sock {clientSock serverSock} {
+            if {[set $sock] ne ""} {
+                catch {fileevent [set $sock] readable {}}
+                lappend frozen [set $sock]
+                set $sock ""
+            }
+        }
+    }
+
     method kill {} {
+        foreach s $frozen { catch {close $s} }
+        set frozen {}
         foreach sock {clientSock serverSock} {
             if {[set $sock] ne ""} {
                 catch {fileevent [set $sock] readable {}}

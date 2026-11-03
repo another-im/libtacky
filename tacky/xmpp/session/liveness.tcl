@@ -159,7 +159,13 @@ proc ::tacky::xmpp::session::liveness::HoldOver {S} {
 
 # Something arrived: a live server, whatever it carries. A probe sent while
 # an archive page was streaming in must not read the page's length as
-# silence; the acks our own stanzas wait for keep their own clock.
+# silence; the acks our own stanzas wait for keep their own clock. But only
+# bytes read off the socket since the probe went out answer it: an element
+# the core read before (a backlog still being parsed, the core's
+# last_read_ms older than the probe) says nothing of the link now. On
+# 2026-11-03 a phone's dead socket had its probe "answered" by the four
+# seconds of presences read before the network went, and a link frozen
+# under a probe stayed connected for as long as such a backlog lasted.
 proc ::tacky::xmpp::session::liveness::Inbound {S} {
     set now [Now]
     P $S last_read $now
@@ -172,8 +178,14 @@ proc ::tacky::xmpp::session::liveness::Inbound {S} {
     }
     set t0 [G $S probe]
     if {$t0 ne ""} {
-        NoteRtt $S [expr {$now - $t0}]
-        P $S probe ""
+        set read [CoreRead $S]
+        if {$read eq ""} {
+            NoteRtt $S [expr {$now - $t0}]
+            P $S probe ""
+        } elseif {$read >= $t0} {
+            NoteRtt $S [expr {$read - $t0}]
+            P $S probe ""
+        }
     }
 }
 

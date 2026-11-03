@@ -299,6 +299,34 @@ test live-r18-any-byte-answers-a-probe {a probe answered by any inbound element,
     rig::st state
 } -result connected
 
+# 2026-11-03: a dead socket's probe "answered" by the backlog the core had
+# read before the network went; the rig's frozen link (deadlink-001) stayed
+# connected under it.
+test live-r18-a-backlog-read-before-the-probe-answers-nothing {an element the core read before the probe went out does not answer it; one read after does} -body {
+    set S [ready -autoreconnect 1 -backoff {20000} -probe-grace 1000]
+    mockstream::bytes [rig::h]
+    rig::advance 10
+    tacky::xmpp::session::network_changed $S
+    rig::el "<presence from='you@example.test/p'/>"
+    rig::advance 1000
+    set out [list [rig::st state]]
+    rig::events
+    set h [rig::h]
+    mockstream::onsend $h ::rig::Serve
+    mockstream::opened $h {}
+    mockstream::header $h {}
+    rig::drain
+    rig::login
+    rig::events
+    rig::advance 10
+    tacky::xmpp::session::network_changed $S
+    rig::advance 10
+    mockstream::bytes [rig::h]
+    rig::el "<presence from='you@example.test/p'/>"
+    rig::advance 1000
+    lappend out [rig::st state]
+} -result {connecting connected}
+
 test live-r18-offline-holds-without-error {online 0 turns a waiting session into offline, no conn_error, no attempt, the hedge dial 5 s on (a resume id is held); its failure stays offline; online 1 dials at once} -body {
     set S [ready -autoreconnect 1 -backoff {30000}]
     drop
