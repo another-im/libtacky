@@ -729,6 +729,18 @@ snit::type tacky_client {
         foreach mod $_modules {
             install $mod using tacky_$mod $self.$mod -client $self
         }
+        # The call tier asks for XEP-0490 events as the full tier's message
+        # module does (message.tcl): a read position our other device
+        # publishes is a PEP event the server sends only to a resource whose
+        # caps carry the +notify, and it is the one word of a room read
+        # there (a 1:1 read also comes as the <displayed/> marker's carbon;
+        # a room's echo says nothing). Without it a locked phone kept a
+        # room's notice growing ("237 new messages") while the desktop had
+        # read the room; CallInboxKeep turns the event into notify
+        # <SealedRead> (callinbox.tcl read_by_us).
+        if {$options(-tier) eq "call"} {
+            $self caps addFeature urn:xmpp:mds:displayed:0+notify
+        }
     }
 
     # Which module keeps the chat JID as a private chat of its own -- `otr`

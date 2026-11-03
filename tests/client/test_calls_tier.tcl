@@ -186,7 +186,7 @@ test calltier-initial-presence-carries-the-caps {the call tier's bind sends an a
             [expr {$ver eq [c caps HashDiscoQuery [c disco query]]}]
     } -result {presence {} {} 0 1 1}
 
-test calltier-disco-info-names-the-call-features {disco#info on our caps node answers with Jingle and no OMEMO-verified DTLS, and hashes to the ver the presence carries} \
+test calltier-disco-info-names-the-call-features {disco#info on our caps node answers with Jingle, the XEP-0490 +notify (a room read on another device reaches the call tier as a PEP event, for notify <SealedRead>) and no OMEMO-verified DTLS, and hashes to the ver the presence carries} \
     {*}$tier_env -body {
         c.conn fire_ready 0
         set p [lindex [c.conn get_written] end]
@@ -200,9 +200,10 @@ test calltier-disco-info-names-the-call-features {disco#info on our caps node an
         set features [xsearch $r query feature -gather @var]
         set query [xsearch $r query -ns http://jabber.org/protocol/disco#info -get node]
         list [xsearch $r -get @type] [expr {"urn:xmpp:jingle:1" in $features}] \
+            [expr {"urn:xmpp:mds:displayed:0+notify" in $features}] \
             [expr {$::NS_OMEMO_DTLS in $features}] \
             [expr {[c caps HashDiscoQuery [dict replace $query attrs {}]] eq $ver}]
-    } -result {result 1 0 1}
+    } -result {result 1 1 0 1}
 
 # -- A call, end to end --
 
