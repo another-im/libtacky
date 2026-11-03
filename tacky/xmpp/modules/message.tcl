@@ -5601,7 +5601,12 @@ snit::type tacky_message {
         array set opts $args
         set peerJid $opts(-jid)
         set pending [$self PendingSends peer-omemo $peerJid]
-        jlog debug "omemo:<SessionReady> $peerJid: [llength $pending] pending omemo send(s) to retry"
+        # Said only when there is something to retry: a connect hears this
+        # for every contact's device lists, two or three times each, and
+        # logged ~100 "0 pending" lines (an Android log of 2026-11-03).
+        if {[llength $pending]} {
+            jlog debug "omemo:<SessionReady> $peerJid: [llength $pending] pending omemo send(s) to retry"
+        }
         foreach msg $pending {
             $self RetrySend $msg
         }
@@ -5613,7 +5618,9 @@ snit::type tacky_message {
     # wire, since they were all blocked on the same account prerequisite.
     method OnOmemoSelfReady {args} {
         set pending [$self PendingSends parked-omemo]
-        jlog debug "omemo:<SelfReady>: [llength $pending] pending omemo send(s) to retry"
+        if {[llength $pending]} {
+            jlog debug "omemo:<SelfReady>: [llength $pending] pending omemo send(s) to retry"
+        }
         foreach msg $pending {
             $self RetrySend $msg
         }
