@@ -150,6 +150,15 @@ package require tacky::xmpp
 # without it) until the client side
 # stopped handling XML at all; the peer is not the client (xmlpeer.tcl).
 package require tacky::xmlpeer
+# The peer answers a client's footer from this interpreter's event loop
+# (OnFooter), and the core's `finish`, which a session's destroy runs within
+# CLOSE_WAIT_MS, blocks without turning it: the answer could never come in
+# time, and every session these suites destroyed waited out the whole second
+# (86 of them, 64 s, 2026-11-04). The client's own footer is written at once
+# all the same, so `footers` counts it. The suites of the wait itself
+# (test_session_stream, test_quit_close) load no peer.
+package require tacky::xmpp::session
+set ::tacky::xmpp::session::CLOSE_WAIT_MS 50
 # xsearch is xmpp's now (tacky/xmpp/xsearch.tcl), so a test that drives the
 # core without backend (tests/tcl/test_session.tcl) gets it from the
 # `package require tacky::xmpp` above, with no backend involved.
