@@ -3715,11 +3715,16 @@ snit::type tacky_omemo {
         set key [pinOf $p $remote]
         if {$peek && $row ne "" && [dict get $row key] ne $key} {
             # Another identity than the pin, out of order: not decided here
-            # (above); what the exchange moved goes back.
-            lassign $kept storeBytes sessBytes
-            tacky::omemo::ratchet store free $Keys
-            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            # (above); what the exchange moved goes back, or the chain a
+            # plain message moved.
+            if {$kex} {
+                lassign $kept storeBytes sessBytes
+                tacky::omemo::ratchet store free $Keys
+                set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+                $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            } else {
+                $self SetSession $jid $dev [tacky::omemo::ratchet session from_bytes $sessBefore] $p
+            }
             return [dict replace $d status sealed refused identity]
         }
         if {!$relayed && $row ne "" && [dict get $row key] ne $key
