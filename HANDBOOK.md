@@ -2064,7 +2064,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     calls set_hold {acc: jid, on: bool, sid: string}            -> string
     calls set_mute {acc: jid, on: bool, sid: string, media?: string} -> string
     calls set_screen_share {acc: jid, enabled: bool, sid: string} -> string
-    calls set_video {acc: jid, on: bool, sid: string}           -> string
+    calls set_video {acc: jid, on: bool, sid: string, source?: string} -> string
     calls start {acc: jid, to: jid, video?: bool}               -> string
     calls status {acc: jid}                                     -> CallsStatus
 
@@ -2080,7 +2080,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
                omemo_trust?: string, peer?: string, sas?: [int], sas_emoji?: [string],
                sas_names?: [string], sid?: string, state?: string, ...}
     ContentCategory = "camera" | "screen"
-    CallsStatus = {backends: {string: string}, media: MediaStatus}
+    CallsStatus = {backends: {string: string}, media: MediaStatus, screen?: bool}
     MediaStatus = {backend: string, fallback: bool, reason: string, requested: string}
     IceServer = {credential: string, urls: string, username: string, ...}
 
@@ -2101,7 +2101,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `set_devices`: Move a live call to another microphone or speaker.
 - `set_hold`: Put a call on hold or take it off (XEP-0167 session-info \<hold/\>, \<unhold/\>): held, we neither send nor listen, and the peer is told. Needs the Jingle session to exist (after the session-initiate); an error before that or for a call that is not live. The host and remote backends leave muting their own tracks to the host.
 - `set_mute`: Stop or resume sending audio, video or both on a call (XEP-0167 session-info \<mute/\>, \<unmute/\>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera stops where the backend owns them. Needs the Jingle session to exist; an error before that, for a call that is not live, or for a medium the call does not carry.
-- `set_screen_share`: Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; \<ScreenShare\> reports it. The pixels are the host's to switch: Tacky's media backends capture no screen, so the host feeds its screen capture into the call's video (a host or remote backend's own track). An error on a call with no video or no session yet.
+- `set_screen_share`: Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; \<ScreenShare\> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). An error on a call with no video or no session yet.
 - `set_video`: Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told \<mute/\> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0-beta4), on adds a video content: the camera is added and offered in a Jingle content-add, and \<Renegotiated\> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description).
 - `start`: Call a contact and answer the new call's session id.
 - `status`: What calls run on: the media status and every media backend in the build.
@@ -2120,7 +2120,7 @@ Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`
 
 `ContentCategory`: What a call's video shows (XEP-0507 Jingle Content Category): `camera` or `screen`. Since 1.2.0 (reserved at 0.9.9-alpha6).
 
-`CallsStatus`: What calls run on (calls status). `backends`: media backends: name -\> open, available or loadable.
+`CallsStatus`: What calls run on (calls status). `backends`: media backends: name -\> open, available or loadable. `screen`: Since 1.2.0-beta4: calls share a screen here (set_video source screen): the in-process webrtc backend on desktop Linux, through xdg-desktop-portal and PipeWire. 0 on the page's backend (it shares its own), Android, Windows and macOS.
 
 `MediaStatus`: Which media backend runs (media status). `backend`: The backend open, "" when none opened: the one asked for would not open at startup, the client started all the same, and calls are unavailable (`reason` says why; calls start and accept, groupcall start and join answer an error). `fallback`: Always 0: one native backend per build, and a backend that will not open leaves media unavailable, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it. `reason`: Why the backend would not initialise, "" when it did. `requested`: The backend -media-backend named: webrtc, datachannel, host, remote or auto (whichever of webrtc and datachannel this build carries; `backend` says which opened). The old names (its first name, another-rtc and rtc) are reported as datachannel, which they are read as.
 
@@ -2215,6 +2215,17 @@ a content-reject or a content-remove, the camera is released, and
 `<VideoEnded>` arrives once the call has no video left. On a backend
 that cannot renegotiate, `set_video` on an audio call answers with
 `<Renegotiated> -rejected 1` and the call continues.
+
+On `webrtc` on desktop Linux, Tacky can also send a screen instead of the
+camera: `set_video -on 1 -source screen` asks the desktop portal, where the
+user picks a screen or a window, and sends it on the same video content
+(an audio call gets one, as for the camera). `-source camera` goes back.
+`calls status` says `screen 1` where this works. Mark the content with
+`set_screen_share` as for any shared screen. If the user cancels the
+picker or stops sharing from the system, our video is muted and the host
+gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
+the camera on again opens the camera. Android, Windows and macOS have no
+screen source yet, and the `remote` backend's host shares its own.
 
 ## groupcall
 
@@ -5106,14 +5117,26 @@ Capabilities (`tacky::media capabilities` -\> flag -\> 0\|1) let callers skip wh
                 -type offer -ice-restart 1 sets an offer under new ICE
                 credentials (the host app's restartIce(), opened with
                 -ice-restart 1); without it a call only follows the peer's
-  renegotiate   the host renegotiates a pc that is up on its own (since
-                1.2.0-beta4): it may report a new local offer mid-call (a
-                video content added or stopped), takes a remote offer that
-                adds or rejects an m-section and answers it, and takes a
-                remote answer with an m-section rejected (port 0); what a
-                call's content-add, content-accept, content-reject and
-                content-remove need (calls.tcl, "Renegotiation"). Without
-                it a peer's content-add is rejected
+  renegotiate   a pc that is up renegotiates (since 1.2.0-beta4): it may
+                report a new local offer mid-call (a video content added
+                or stopped: the page's own, or a video track added and
+                setLocalDescription -type offer asked on webrtc), takes a
+                remote offer that adds or rejects an m-section and answers
+                it, and takes a remote answer with an m-section rejected
+                (port 0), letting that m-section's camera and stream go;
+                what a call's content-add, content-accept, content-reject
+                and content-remove need (calls.tcl, "Renegotiation").
+                remote and webrtc declare it. Without it a peer's
+                content-add is rejected
+  screenCapture the video device id `screen` is a screen the user picks
+                (since 1.2.0-beta4): attachVideoSender -device-id screen
+                and setVideoDevice -id screen share it on the same sender,
+                a camera's id goes back; its end by itself (the picker
+                cancelled, the share stopped from the system) is
+                deviceLost kind camera id screen. webrtc on desktop Linux
+                declares it (xdg-desktop-portal and PipeWire, loaded when
+                first asked for: a system without them answers an error
+                event then)
   dataBackpressure  incoming data-channel messages wait in the backend
                 and the peer is held back by flow control, so nothing is
                 lost however slowly the caller takes them (datachannel);

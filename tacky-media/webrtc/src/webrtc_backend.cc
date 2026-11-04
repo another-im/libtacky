@@ -2,6 +2,7 @@
 // an Item on the backend's queue (src/common.c), delivered by
 // tacky_media_poll or the event thread, and every call runs under g_ops.
 #include "backend.h"
+#include "screen.h"
 #include "recv_budget.h"
 #include "test_hooks.h"
 
@@ -181,6 +182,25 @@ void EmitFallback(uint64_t tag, tacky_media_device_kind kind, const std::string&
     it->ev.u.device_fallback.kind = kind;
     it->ev.u.device_fallback.id = it->Keep(id);
     it->ev.u.device_fallback.reason = it->Keep(reason);
+    Emit(tag, std::move(it));
+}
+
+void EmitScreenLost(uint64_t tag, const std::string& reason) {
+    uint32_t abi = 0;
+    {
+        std::lock_guard<std::mutex> guard(g_reg_mu);
+        auto found = g_reg.find(tag);
+        if (found == g_reg.end()) return;
+        abi = found->second->b->cfg.abi;
+    }
+    if ((abi & 0xffffu) < 4) {
+        EmitError(tag, "attachVideoSender", reason, false);
+        return;
+    }
+    auto it = NewItem(TACKY_MEDIA_EV_DEVICE_LOST);
+    it->ev.u.device_lost.kind = TACKY_MEDIA_DEVICE_CAMERA;
+    it->ev.u.device_lost.id = it->Keep(TACKY_MEDIA_SCREEN_DEVICE);
+    it->ev.u.device_lost.reason = it->Keep(reason);
     Emit(tag, std::move(it));
 }
 
@@ -851,7 +871,9 @@ uint32_t Capabilities() {
            TACKY_MEDIA_CAP_VIDEO_DEVICE | TACKY_MEDIA_CAP_VIDEO_CHANNEL |
            TACKY_MEDIA_CAP_SHARED_CAPTURE | TACKY_MEDIA_CAP_PREVIEW | TACKY_MEDIA_CAP_TRICKLE_ICE |
            TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_ICE_RESTART |
-           TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_RENEGOTIATE;
+           TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_RENEGOTIATE |
+           (ScreenCompiled() || getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN") != nullptr
+                ? TACKY_MEDIA_CAP_SCREEN_CAPTURE : 0u);
 }
 
 struct DeviceIn {
@@ -1339,7 +1361,7 @@ int tacky_media_set_video_enabled(tacky_media_pc* pc, int on) {
 
 int tacky_media_set_video_device(tacky_media_pc* pc, const char* id) {
     return OnPc(pc, [&](Peer* peer) {
-        VideoSetDevice(peer, id != nullptr ? id : "");
+        VideoSetDevice(peer, id != nullptr ? id : "", pc->b->frame_dir);
         return TACKY_MEDIA_OK;
     });
 }

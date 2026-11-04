@@ -96,6 +96,15 @@
 #                 and content-remove need (calls.tcl, "Renegotiation").
 #                 remote and webrtc declare it. Without it a peer's
 #                 content-add is rejected
+#   screenCapture the video device id `screen` is a screen the user picks
+#                 (since 1.2.0-beta4): attachVideoSender -device-id screen
+#                 and setVideoDevice -id screen share it on the same sender,
+#                 a camera's id goes back; its end by itself (the picker
+#                 cancelled, the share stopped from the system) is
+#                 deviceLost kind camera id screen. webrtc on desktop Linux
+#                 declares it (xdg-desktop-portal and PipeWire, loaded when
+#                 first asked for: a system without them answers an error
+#                 event then)
 #   dataBackpressure  incoming data-channel messages wait in the backend
 #                 and the peer is held back by flow control, so nothing is
 #                 lost however slowly the caller takes them (datachannel);
@@ -221,7 +230,7 @@ namespace eval ::tacky::media {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
-        renegotiate
+        renegotiate screenCapture
     }
 
     # The data channel's pacing constants, shared by every sender over it.

@@ -23,7 +23,13 @@ Both keep the header; where the header leaves room, this one does:
   added to a pc that is up and a new offer, or a remote offer adding or
   rejecting a video m-section, renegotiate, and a rejected or removed one
   lets its camera and incoming stream go; offers that cross roll back, as
-  `enable_implicit_rollback`); no `autoAnswer` (the callee calls
+  `enable_implicit_rollback`); and on desktop Linux `screenCapture`
+  (`src/screen_portal.cc`: xdg-desktop-portal's ScreenCast over libdbus-1
+  and the PipeWire node it opens, both loaded with dlopen when a screen is
+  first asked for, so the library needs neither to link or load; the pod
+  and portal formats are written out in `src/screen_pod.h`, its own ctest;
+  `TACKY_MEDIA_WEBRTC_FAKE_SCREEN=1`, or `end:<ms>`, stands a synthetic
+  screen in for the suites); no `autoAnswer` (the callee calls
   `tacky_media_set_local_description` for its answer) and no `sdpSanitize`
   (`TACKY_MEDIA_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
   `dataBackpressure` (below). `tacky_media_status.name` is `webrtc`.

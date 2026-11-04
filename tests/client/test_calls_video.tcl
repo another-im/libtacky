@@ -764,6 +764,105 @@ test video-native-peer-offer-fails-later {the backend reports after the fact tha
             [dict get [calls_state] $sid reneg] [dict exists [calls_state] $sid contents v1]
     } -result {{{content-reject v1}} active {} {} 0}
 
+# -- The screen as the video source (since 1.2.0-beta4) --------------------
+#
+# set_video -source screen on a native backend that declares screenCapture
+# (webrtc on desktop Linux): the sender opens the device `screen` instead of
+# the camera, on the same content; the screen ending by itself mutes our
+# video and says <ScreenShare> for us.
+
+# vn_call with our camera added and accepted: a video content we send on.
+proc vn_video_call {} {
+    set sid [vn_call]
+    c.calls set_video -sid $sid -on 1
+    mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+    c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+    c.conn clear
+    set ::_emitted {}
+    vn_mark
+    return $sid
+}
+
+proc vn_screen_caps {} {
+    mockrtc::caps {screenCapture 1}
+    tacky_media_reopen
+}
+
+test video-native-screen-added-to-audio-call {set_video -source screen on an audio call: the sender opens the screen and the content-add goes as for the camera} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        set asked [vn_calls {add-track attach-video-sender set-local-description}]
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+        list $asked [v_sent] [dict get [calls_state] $sid vsource] [dict get [c.calls status] screen]
+    } -result {{{add-track video-1 -kind video -direction sendrecv} {attach-video-sender video-1 -device-id screen} {set-local-description -sdp {} -type offer}} {{content-add 1}} screen 1}
+
+test video-native-screen-switch {on a video content the source switches with no renegotiation, and back to the preferred camera} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        set a [vn_calls set-video-device]
+        set again [llength [vn_calls set-video-device]]
+        c.calls set_video -sid $sid -on 1 -source screen
+        lappend again [llength [vn_calls set-video-device]]
+        vn_mark
+        c.calls set_video -sid $sid -on 1 -source camera
+        list $a $again [vn_calls set-video-device] [v_sent] [vn_calls add-track]
+    } -result {{{set-video-device -id screen}} {1 1} {{set-video-device -id {}}} {} {}}
+
+test video-native-screen-keeps-preferred-camera-out {a new preferred camera does not take a call off the screen} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        vn_mark
+        c.calls apply_preferred_camera -id cam2
+        vn_calls set-video-device
+    } -result {}
+
+test video-native-screen-ends {the screen ends by itself: our video is muted, the category goes back, <ScreenShare> and a <Warning> say so; the next camera on is the camera} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.conn clear
+        set ::_emitted {}
+        mockrtc::fire [vn_pc $sid] deviceLost kind camera id screen reason "the screen share was cancelled"
+        set lost [list [v_events $sid] [vn_infos] [v_sent] \
+            [dict get [lindex [c.calls list] 0] video_muted] [dict get [calls_state] $sid vsource]]
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 1
+        list $lost [vn_calls set-video-device] [vn_infos] [dict get [calls_state] $sid vsource]
+    } -result {{{{<Warning> -sid SID -reason {screen sharing ended: the screen share was cancelled}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} {{mute 1}} {{session-info {}} {description-info 1}} 1 lost} {{set-video-device -id {}}} {{unmute 1}} camera}
+
+test video-native-screen-would-not-start {a screen the system cannot give (no portal, no PipeWire) is a screen that ended} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        set ::_emitted {}
+        mockrtc::fire [vn_pc $sid] error op setVideoDevice reason "screen capture is not available: libpipewire-0.3.so.0 is not installed" fatal 0
+        list [v_events $sid] [dict get [calls_state] $sid state]
+    } -result {{{<Warning> -sid SID -reason {screen sharing ended: screen capture is not available: libpipewire-0.3.so.0 is not installed}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} active}
+
+test video-native-screen-not-captured {a backend that captures no screen: set_video -source screen is an error, calls status says screen 0} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        list [catch {c.calls set_video -sid $sid -on 1 -source screen} err] $err \
+            [dict get [c.calls status] screen] [vn_calls] \
+            [catch {c.calls set_video -sid $sid -on 1 -source window} err] $err
+    } -result {1 {set_video: this media backend captures no screen} 0 {} 1 {set_video: -source must be camera or screen}}
+
+test video-remote-screen-source-refused {the page's backend: -source screen is an error, the page shares its own} \
+    {*}$video_env -body {
+        set sid [v_call]
+        list [catch {c.calls set_video -sid $sid -on 1 -source screen} err] $err [dict get [c.calls status] screen]
+    } -result {1 {set_video: -source screen is for an in-process media backend; the host shares its own screen} 0}
+
 # -- The SDP helpers -------------------------------------------------------
 
 test video-sdp-align-order {the answer follows the offer's order, a missing mid rejected, BUNDLE live} \

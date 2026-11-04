@@ -237,7 +237,8 @@
       "kind": "object",
       "fields": {
         "backends": {"type": "map<string>", "required": true, "doc": "media backends: name -> open, available or loadable."},
-        "media": {"type": "MediaStatus", "required": true}
+        "media": {"type": "MediaStatus", "required": true},
+        "screen": {"type": "bool", "doc": "Since 1.2.0-beta4: calls share a screen here (set_video source screen): the in-process webrtc backend on desktop Linux, through xdg-desktop-portal and PipeWire. 0 on the page's backend (it shares its own), Android, Windows and macOS."}
       }
     },
     "CameraDevice": {
@@ -3712,7 +3713,7 @@
         },
         "set_screen_share": {
           "kind": "request",
-          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; <ScreenShare> reports it. The pixels are the host's to switch: Tacky's media backends capture no screen, so the host feeds its screen capture into the call's video (a host or remote backend's own track). An error on a call with no video or no session yet.",
+          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; <ScreenShare> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). An error on a call with no video or no session yet.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -3728,7 +3729,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "on": {"type": "bool", "required": true, "doc": "Camera on (1) or off (0)."},
-            "sid": {"type": "string", "required": true, "doc": "The call."}
+            "sid": {"type": "string", "required": true, "doc": "The call."},
+            "source": {"type": "string", "doc": "Since 1.2.0-beta4, with on: `screen` sends a screen the user picks (the desktop portal) instead of the camera, on the same video content (added on an audio call); `camera` goes back; left out, the source stays. An error where the backend captures no screen (`calls status` screen 0) or is the page's. A screen that ends by itself mutes our video and says <ScreenShare> for us with enabled 0 and a <Warning>. Mark the content with set_screen_share."}
           },
           "reply": "string"
         },

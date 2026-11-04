@@ -38,3 +38,14 @@ a content-reject or a content-remove, the camera is released, and
 `<VideoEnded>` arrives once the call has no video left. On a backend
 that cannot renegotiate, `set_video` on an audio call answers with
 `<Renegotiated> -rejected 1` and the call continues.
+
+On `webrtc` on desktop Linux, Tacky can also send a screen instead of the
+camera: `set_video -on 1 -source screen` asks the desktop portal, where the
+user picks a screen or a window, and sends it on the same video content
+(an audio call gets one, as for the camera). `-source camera` goes back.
+`calls status` says `screen 1` where this works. Mark the content with
+`set_screen_share` as for any shared screen. If the user cancels the
+picker or stops sharing from the system, our video is muted and the host
+gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
+the camera on again opens the camera. Android, Windows and macOS have no
+screen source yet, and the `remote` backend's host shares its own.

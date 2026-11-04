@@ -2,6 +2,7 @@
 // (framestream/).
 #include "backend.h"
 #include "fanout.h"
+#include "screen.h"
 
 #include <atomic>
 #include <chrono>
@@ -358,11 +359,141 @@ void ReleaseCamera(uint64_t user) {
     c.open = false;
 }
 
+// The shared screen (TACKY_MEDIA_SCREEN_DEVICE): a source the producer
+// (screen.h) feeds, fanned out to every sender on it as the camera is, with
+// a preview stream of its own.
+class ScreenSource : public VideoTrackSource, public ScreenSink {
+ public:
+    ScreenSource() : VideoTrackSource(/*remote=*/false) {}
+
+    VideoSourceInterface<VideoFrame>* source() override { return &fanout_; }
+    // The encoder favours detail over motion.
+    bool is_screencast() const override { return true; }
+
+    void OnScreenFrame(const VideoFrame& frame) override {
+        fanout_.Broadcast(frame);
+        std::lock_guard<std::mutex> guard(preview_mu_);
+        if (preview_ != nullptr) preview_->Publish(frame);
+    }
+
+    void OnScreenEnded(const std::string& why) override;
+
+    void EnablePreview(Stream* stream) {
+        std::lock_guard<std::mutex> guard(preview_mu_);
+        preview_ = stream;
+    }
+
+    std::atomic<bool> ended{false};
+
+ private:
+    Fanout fanout_;
+    std::mutex preview_mu_;
+    Stream* preview_ = nullptr;
+};
+
+// One for the process, under g_ops but for `notify`, which the producer's
+// thread reads when the capture ends by itself.
+struct SharedScreen {
+    scoped_refptr<ScreenSource> source;
+    std::unique_ptr<ScreenProducer> producer;
+    std::set<uint64_t> users;
+    std::mutex notify_mu;
+    std::set<uint64_t> notify;           // users, for OnScreenEnded
+    std::unique_ptr<Stream> preview;
+    bool open = false;
+};
+
+SharedScreen& Scr() {
+    static SharedScreen* s = new SharedScreen;
+    return *s;
+}
+
+void ScreenSource::OnScreenEnded(const std::string& why) {
+    ended = true;
+    RTC_LOG(LS_INFO) << "tacky: screen ended: " << why;
+    std::set<uint64_t> users;
+    {
+        std::lock_guard<std::mutex> guard(Scr().notify_mu);
+        users = Scr().notify;
+    }
+    for (uint64_t tag : users) EmitScreenLost(tag, why);
+}
+
+void StopScreen() {
+    SharedScreen& s = Scr();
+    if (!s.open) return;
+    if (s.producer != nullptr) s.producer->Stop();
+    s.producer.reset();
+    s.source->EnablePreview(nullptr);
+    s.preview.reset();
+    s.open = false;
+}
+
+// TACKY_MEDIA_WEBRTC_FAKE_SCREEN: 1 for the suites' synthetic screen,
+// end:<ms> for one that ends by itself after ms.
+std::unique_ptr<ScreenProducer> NewScreenProducer(std::string* why) {
+    const char* fake = getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+    if (fake != nullptr && *fake != '\0') {
+        // Digits by hand: atoi is strtol, which glibc 2.38's headers turn
+        // into __isoc23_strtol and the library's glibc floor with it.
+        int end = 0;
+        if (strncmp(fake, "end:", 4) == 0) {
+            for (const char* c = fake + 4; *c >= '0' && *c <= '9' && end < 1000000; c++) {
+                end = end * 10 + (*c - '0');
+            }
+        }
+        return CreateFakeScreen(end);
+    }
+    return CreatePortalScreen(why);
+}
+
+// Holds the screen for `user`, starting the capture (the user's pick) if
+// nobody holds it yet or the last one ended.
+bool AcquireScreen(uint64_t user, const std::string& dir, std::string* why) {
+    SharedScreen& s = Scr();
+    if (s.source == nullptr) s.source = make_ref_counted<ScreenSource>();
+    if (s.open && s.source->ended) StopScreen();
+    if (!s.open) {
+        s.producer = NewScreenProducer(why);
+        if (s.producer == nullptr) return false;
+        s.source->ended = false;
+        s.preview = std::make_unique<Stream>();
+        if (!s.preview->Create("screen", dir)) s.preview.reset();
+        s.source->EnablePreview(s.preview.get());
+        if (!s.producer->Start(s.source.get(), why)) {
+            s.producer.reset();
+            s.source->EnablePreview(nullptr);
+            s.preview.reset();
+            return false;
+        }
+        s.open = true;
+    }
+    s.users.insert(user);
+    std::lock_guard<std::mutex> guard(s.notify_mu);
+    s.notify.insert(user);
+    return true;
+}
+
+void ReleaseScreen(uint64_t user) {
+    SharedScreen& s = Scr();
+    {
+        std::lock_guard<std::mutex> guard(s.notify_mu);
+        s.notify.erase(user);
+    }
+    if (s.users.erase(user) == 0 || !s.users.empty()) return;
+    StopScreen();
+}
+
 }  // namespace
 
 struct PeerVideo {
     scoped_refptr<CameraSource> camera;
+    // What the sender sends now: the camera's track, or the screen's.
     scoped_refptr<VideoTrackInterface> local_track;
+    scoped_refptr<VideoTrackInterface> camera_track;
+    scoped_refptr<VideoTrackInterface> screen_track;
+    bool on_screen = false;
+    bool holds_screen = false;
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
     bool holds_camera = false;
@@ -406,10 +537,88 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
         v->sender = sender.value();
     }
     v->local_track = video_track;
+    v->camera_track = video_track;
+    v->on_screen = false;
     v->local_handle = track;
     peer->local_tracks[track] = video_track;
     return true;
 }
+
+namespace {
+
+// The sender's track becomes `track` (RtpSender::SetTrack: no
+// renegotiation), as on or off as the one it replaces.
+bool SwapTrack(Peer* peer, scoped_refptr<VideoTrackInterface> track) {
+    PeerVideo* v = peer->video;
+    if (v->local_track != nullptr) track->set_enabled(v->local_track->enabled());
+    if (!v->sender->SetTrack(track.get())) return false;
+    v->local_track = track;
+    peer->local_tracks[v->local_handle] = track;
+    return true;
+}
+
+// The sender on the shared screen: held, its track sent, its preview shown,
+// the camera let go. Errors go to `op`.
+void UseScreen(Peer* peer, const std::string& dir, const char* op) {
+    PeerVideo* v = peer->video;
+    if (v->on_screen && v->holds_screen && !Scr().source->ended) return;
+    std::string why;
+    if (v->holds_screen && Scr().source->ended) {
+        ReleaseScreen(peer->tag());
+        v->holds_screen = false;
+    }
+    if (!v->holds_screen) {
+        if (!AcquireScreen(peer->tag(), dir, &why)) {
+            EmitError(peer->tag(), op, "screen capture is not available: " + why, false);
+            return;
+        }
+        v->holds_screen = true;
+    }
+    if (v->screen_track == nullptr) {
+        v->screen_track = E()->factory->CreateVideoTrack(Scr().source, "tacky-screen");
+    }
+    if (v->screen_track == nullptr || !SwapTrack(peer, v->screen_track)) {
+        EmitError(peer->tag(), op, "the screen could not be sent", false);
+        return;
+    }
+    v->on_screen = true;
+    if (v->holds_camera) {
+        ReleaseCamera(peer->tag());
+        v->holds_camera = false;
+    }
+    if (Scr().preview != nullptr) {
+        EmitVideoChannel(peer->tag(), v->local_handle, TACKY_MEDIA_VIDEO_PREVIEW, "video",
+                         Scr().preview->name());
+    }
+}
+
+// Back from the screen to the camera `device`.
+void UseCamera(Peer* peer, const std::string& device, const std::string& dir, const char* op) {
+    PeerVideo* v = peer->video;
+    std::string why;
+    if (!v->holds_camera) {
+        if (!AcquireCamera(peer->tag(), device, dir, &why)) {
+            EmitError(peer->tag(), op, why, false);
+            return;
+        }
+        v->holds_camera = true;
+    }
+    if (!SwapTrack(peer, v->camera_track)) {
+        EmitError(peer->tag(), op, "the camera could not be sent", false);
+        return;
+    }
+    v->on_screen = false;
+    if (v->holds_screen) {
+        ReleaseScreen(peer->tag());
+        v->holds_screen = false;
+    }
+    if (Cam().preview != nullptr) {
+        EmitVideoChannel(peer->tag(), v->local_handle, TACKY_MEDIA_VIDEO_PREVIEW, "video",
+                         Cam().preview->name());
+    }
+}
+
+}  // namespace
 
 void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
                        const std::string& dir) {
@@ -418,7 +627,11 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
         EmitError(peer->tag(), "attachVideoSender", "no such track: " + track, false);
         return;
     }
-    if (v->holds_camera) return;
+    if (v->holds_camera || v->holds_screen) return;
+    if (device == TACKY_MEDIA_SCREEN_DEVICE) {
+        UseScreen(peer, dir, "attachVideoSender");
+        return;
+    }
     std::string why;
     if (!AcquireCamera(peer->tag(), device, dir, &why)) {
         EmitError(peer->tag(), "attachVideoSender", why, false);
@@ -498,8 +711,19 @@ void VideoSetEnabled(Peer* peer, bool on) {
     if (peer->video->local_track != nullptr) peer->video->local_track->set_enabled(on);
 }
 
-void VideoSetDevice(Peer* peer, const std::string& id) {
+void VideoSetDevice(Peer* peer, const std::string& id, const std::string& dir) {
     if (peer->video == nullptr || peer->video->camera == nullptr) return;
+    PeerVideo* v = peer->video;
+    // No sender attached yet: attachVideoSender names the device.
+    if (!v->holds_camera && !v->holds_screen && !v->on_screen) return;
+    if (id == TACKY_MEDIA_SCREEN_DEVICE) {
+        UseScreen(peer, dir, "setVideoDevice");
+        return;
+    }
+    if (v->on_screen) {
+        UseCamera(peer, id, dir, "setVideoDevice");
+        return;
+    }
     // The shared camera: every sender and preview moves with it.
     if (!peer->video->holds_camera || !Cam().open) return;
     std::string previous = peer->video->camera->device_id();
@@ -545,7 +769,7 @@ std::vector<CameraInfo> VideoEnumerate() {
 }
 
 void VideoState(Peer* peer, bool* sending, bool* receiving) {
-    *sending = peer->video != nullptr && peer->video->holds_camera;
+    *sending = peer->video != nullptr && (peer->video->holds_camera || peer->video->holds_screen);
     *receiving = peer->video != nullptr && peer->video->incoming != nullptr;
 }
 
@@ -553,7 +777,11 @@ void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
     *preview = 0;
     *incoming = 0;
     if (peer->video == nullptr) return;
-    if (peer->video->holds_camera && Cam().preview != nullptr) {
+    if (peer->video->on_screen) {
+        if (peer->video->holds_screen && Scr().preview != nullptr) {
+            *preview = Scr().preview->published();
+        }
+    } else if (peer->video->holds_camera && Cam().preview != nullptr) {
         *preview = Cam().preview->published();
     }
     if (peer->video->incoming != nullptr) *incoming = peer->video->incoming->published();
@@ -590,8 +818,13 @@ void VideoReap(Peer* peer) {
                          << " ended by a renegotiation";
         if (v->holds_camera) ReleaseCamera(peer->tag());
         v->holds_camera = false;
+        if (v->holds_screen) ReleaseScreen(peer->tag());
+        v->holds_screen = false;
+        v->on_screen = false;
         peer->local_tracks.erase(v->local_handle);
         v->local_track = nullptr;
+        v->camera_track = nullptr;
+        v->screen_track = nullptr;
         v->sender = nullptr;
         v->local_handle.clear();
     }
@@ -611,11 +844,18 @@ void VideoClosePeer(Peer* peer) {
         v->remote_track->RemoveSink(v->sink.get());
     }
     if (v->holds_camera) ReleaseCamera(peer->tag());
+    if (v->holds_screen) ReleaseScreen(peer->tag());
     delete v;
     peer->video = nullptr;
 }
 
 void VideoCloseAll() {
+    {
+        std::lock_guard<std::mutex> guard(Scr().notify_mu);
+        Scr().notify.clear();
+    }
+    Scr().users.clear();
+    StopScreen();
     SharedCamera& c = Cam();
     c.users.clear();
     if (c.open) {

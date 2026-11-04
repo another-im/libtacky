@@ -227,6 +227,12 @@ if(NOT WEBRTC_ANDROID_NDK)
     target_compile_features(recv_budget_test PRIVATE cxx_std_17)
     target_link_libraries(recv_budget_test PRIVATE Threads::Threads)
     add_test(NAME recv_budget COMMAND recv_budget_test)
+    # The screen producer's PipeWire and portal formats (src/screen_pod.h),
+    # written out so the library needs neither's headers; header-only.
+    add_executable(screen_pod_test ${CMAKE_CURRENT_LIST_DIR}/tests/screen_pod_test.cc)
+    target_include_directories(screen_pod_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    target_compile_features(screen_pod_test PRIVATE cxx_std_17)
+    add_test(NAME screen_pod COMMAND screen_pod_test)
 endif()
 
 # C++ (and, on macOS, Objective-C++); x11_stubs.c, the frame stream writer and
@@ -259,7 +265,9 @@ target_include_directories(tacky_media_webrtc SYSTEM PRIVATE
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${CMAKE_CURRENT_LIST_DIR}/third_party/libcxx/include>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${CMAKE_CURRENT_LIST_DIR}/third_party/libcxxabi/include>
     $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include>
-    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include/third_party/abseil-cpp>)
+    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include/third_party/abseil-cpp>
+    # libyuv's own headers include each other from here (the screen's RGB to I420).
+    $<$<COMPILE_LANGUAGE:${WEBRTC_CXX_LANGS}>:${WEBRTC_PREBUILT_DIR}/include/third_party/libyuv/include>)
 
 # libwebrtc.a carries its own libc++, and on Android its unwinder too.
 if(WEBRTC_MACOS)

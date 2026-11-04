@@ -562,7 +562,7 @@ snit::type tacky_calls {
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
             screen 0 peer_category "" focus 0 conference "" \
             video_local $wantVideo video_remote 0 had_video $wantVideo \
-            vtrack -1 vsend 0 vrecv 0 \
+            vtrack -1 vsend 0 vrecv 0 vsource camera \
             answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" sas {} \
@@ -835,9 +835,11 @@ snit::type tacky_calls {
     # not initialise (`media status`), and every backend in the build
     # (`media backends`). A frontend that shows "calls on the fallback"
     # reads it here.
+    # screen: set_video -source screen works here (since 1.2.0-beta4).
     tackymethod status {args} {
         return [dict create media [::tacky::media status] \
-            backends [::tacky::media backends]]
+            backends [::tacky::media backends] \
+            screen [expr {[$self NativeBackend] && [::tacky::media capability screenCapture]}]]
     }
 
     # Every call in flight, one dict each, unordered. The only way to
@@ -948,15 +950,57 @@ snit::type tacky_calls {
     # (since 1.2.0-beta4): a video track on the live pc and a new offer,
     # which "Renegotiation" below turns into a content-add; <Renegotiated>
     # tells how it ended. Off stays the mute, as Conversations does it.
+    #
+    # -source screen|camera (since 1.2.0-beta4, an in-process backend
+    # declaring screenCapture): what the camera on sends, the screen the
+    # user picks (the desktop portal) or the camera, on the same video
+    # content; no -source keeps the one it has. The content's category is
+    # set_screen_share's to say. A screen that ends by itself (the picker
+    # cancelled, the share stopped from the system) mutes our video, says
+    # <ScreenShare> for us with -enabled 0 and a <Warning>; the next camera
+    # on is the camera.
     tackymethod set_video {args} {
-        array set opts {-sid "" -on 1}
+        array set opts {-sid "" -on 1 -source ""}
         array set opts $args
         set sid $opts(-sid)
+        set source $opts(-source)
+        if {$source ni {"" camera screen}} { error "set_video: -source must be camera or screen" }
+        if {$source eq "screen"} {
+            if {![$self NativeBackend]} {
+                error "set_video: -source screen is for an in-process media backend; the host shares its own screen"
+            }
+            if {![::tacky::media capability screenCapture]} {
+                error "set_video: this media backend captures no screen"
+            }
+        }
         if {![dict exists $Calls $sid]} return
         if {[dict get $Calls $sid pc] eq -1} return
-        if {$opts(-on) && [$self NativeVideoOn $sid]} return
+        if {$opts(-on) && [$self NativeVideoOn $sid $source]} return
+        if {$opts(-on) && [$self NativeBackend]} {
+            # The screen lost: the camera comes back unless the screen is asked for.
+            if {$source eq "" && [dict get $Calls $sid vsource] eq "lost"} { set source camera }
+            if {$source ne ""} { $self SwitchSource $sid $source }
+        }
         $self SetMuted $sid video [expr {$opts(-on) ? 0 : 1}]
+        if {$opts(-on) && [dict exists $Calls $sid]} { $self NativeCameraUp $sid }
         return
+    }
+
+    # The sender's source becomes $source; with no sender yet it is what
+    # the one attached later sends (AttachVideoSender).
+    method SwitchSource {sid source} {
+        if {[dict get $Calls $sid vsource] eq $source} return
+        dict set Calls $sid vsource $source
+        if {![dict get $Calls $sid vsend]} return
+        ::tacky::media setVideoDevice [dict get $Calls $sid pc] -id [$self VideoDeviceId $sid]
+    }
+
+    # The device the call's sender opens: the screen, or the preferred camera.
+    method VideoDeviceId {sid} {
+        if {[dict get $Calls $sid vsource] eq "screen"} { return screen }
+        set camId ""
+        catch {set camId [[$client cget -owner] video get_preferred_camera]}
+        return $camId
     }
 
     # The backends whose pcs live in this process: set_video drives their
@@ -968,7 +1012,7 @@ snit::type tacky_calls {
     # set_video -on 1 on a native backend's call with no video content: one
     # is added (1), or the call cannot take one and <Renegotiated> says so
     # (1); 0 for a call that has video already, or another backend.
-    method NativeVideoOn {sid} {
+    method NativeVideoOn {sid {source ""}} {
         if {![$self NativeBackend] || ![dict get $Calls $sid jingle]} { return 0 }
         if {[llength [$self ContentsOf $sid video]]} { return 0 }
         # Our offer is on its way already (its localDescription to come).
@@ -982,6 +1026,7 @@ snit::type tacky_calls {
         set pc [dict get $Calls $sid pc]
         set track $VIDEO_MID-[incr VideoSeq]
         dict set Calls $sid video_muted 0
+        dict set Calls $sid vsource [expr {$source eq "" ? "camera" : $source}]
         ::tacky::media addTrack $pc $track -kind video -direction sendrecv
         if {![dict exists $Calls $sid]} { return 1 }
         $self AttachVideoSender $sid $track
@@ -1122,6 +1167,8 @@ snit::type tacky_calls {
         if {![::tacky::media capability videoDevice]} return
         foreach sid [dict keys $Calls] {
             if {![dict get $Calls $sid vsend]} continue
+            # A call sharing its screen keeps it.
+            if {[dict get $Calls $sid vsource] ne "camera"} continue
             ::tacky::media setVideoDevice [dict get $Calls $sid pc] -id $opts(-id)
         }
         return
@@ -1302,9 +1349,8 @@ snit::type tacky_calls {
     # preview videoChannel, which OnVideoChannel turns into <VideoPreview>.
     method AttachVideoSender {sid track} {
         if {[dict get $Calls $sid vsend]} return
-        set backend [$client cget -owner]
-        set camId ""
-        catch {set camId [$backend video get_preferred_camera]}
+        if {[dict get $Calls $sid vsource] eq "lost"} { dict set Calls $sid vsource camera }
+        set camId [$self VideoDeviceId $sid]
         dict set Calls $sid vsend 1
         ::tacky::media attachVideoSender [dict get $Calls $sid pc] $track \
             -device-id $camId
@@ -2081,8 +2127,34 @@ snit::type tacky_calls {
     # the side sends or plays nothing until a device is picked again
     # (set_devices), so the user is told, as for a side that never opened.
     method OnDeviceLost {sid ev} {
+        if {[dict get $ev kind] eq "camera" && [dict get $ev id] eq "screen"} {
+            $self ScreenLost $sid [dict get $ev reason]
+            return
+        }
         $client emit calls <Warning> -sid $sid \
             -reason "[$self AudioSide $ev] device lost: [dict get $ev reason]"
+    }
+
+    # The shared screen ended by itself (set_video -source screen): the
+    # sender sends nothing now, so our video is muted (the peer told), the
+    # category goes back to the camera's, and the host hears it as
+    # <ScreenShare> for us, -enabled 0. The next camera on opens the camera.
+    method ScreenLost {sid reason} {
+        if {[dict get $Calls $sid vsource] ne "screen"} return
+        dict set Calls $sid vsource lost
+        jlog inform "call $sid: screen share ended: $reason"
+        $client emit calls <Warning> -sid $sid -reason "screen sharing ended: $reason"
+        if {[llength [$self ContentsOf $sid video]] && [dict get $Calls $sid jingle]} {
+            $self SetMuted $sid video 1
+        } else {
+            dict set Calls $sid video_muted 1
+        }
+        if {![dict exists $Calls $sid]} return
+        if {[dict get $Calls $sid screen]} {
+            $self set_screen_share -sid $sid -enabled 0
+        } else {
+            $client emit calls <ScreenShare> -sid $sid -jid [jid bare [$client cget -jid]] -enabled 0
+        }
     }
 
     # Backend errors. Each op the module drives has its own report, since
@@ -2157,9 +2229,21 @@ snit::type tacky_calls {
             }
             attachVideoSender {
                 dict set Calls $sid vsend 0
+                # A screen that would not start (no portal, no PipeWire):
+                # as one that ended.
+                if {[dict get $Calls $sid vsource] eq "screen"} {
+                    $self ScreenLost $sid $reason
+                    return
+                }
                 $client emit calls <Warning> -sid $sid \
                     -reason "video sender: $reason"
                 return
+            }
+            setVideoDevice {
+                if {[dict get $Calls $sid vsource] eq "screen"} {
+                    $self ScreenLost $sid $reason
+                    return
+                }
             }
             attachVideoReceiver {
                 dict set Calls $sid vrecv 0

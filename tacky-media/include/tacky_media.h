@@ -112,7 +112,11 @@
  *     stays attached and sends nothing until tacky_media_set_video_device
  *     opens one. A caller whose config.abi names 1.2 or older gets, instead,
  *     `error op attachVideoSender fatal 0` with the same reason.
- *     libtackymedia says it; libtackymedia_webrtc does not yet.
+ *     libtackymedia says it; libtackymedia_webrtc does not yet for a camera.
+ *     Id TACKY_MEDIA_SCREEN_DEVICE (ABI 1.4): the shared screen ended (the
+ *     user cancelled the picker or stopped sharing, the compositor went);
+ *     every sender on it stays attached, sending nothing, until
+ *     tacky_media_set_video_device names a camera or the screen again.
  *
  * -- Devices --------------------------------------------------------------
  * Device ids are opaque strings from the tacky_media_enumerate_* functions, and a
@@ -141,7 +145,9 @@
  *   1.2  TACKY_MEDIA_CAP_DATA_BACKPRESSURE (see dataMessage)
  *   1.3  deviceLost of kind camera
  *   1.4  TACKY_MEDIA_CAP_RENEGOTIATE (a pc that is up adds or loses a video
- *        m-section by a new offer and answer)
+ *        m-section by a new offer and answer); TACKY_MEDIA_CAP_SCREEN_CAPTURE
+ *        and the video device TACKY_MEDIA_SCREEN_DEVICE (a shared screen as
+ *        the sender's source)
  */
 
 #ifndef TACKY_MEDIA_H
@@ -279,9 +285,16 @@ typedef enum {
                                             m-section (port 0); a remote offer that adds
                                             or rejects one is applied and answered. A
                                             rejected or removed video m-section lets
-                                            its camera and its incoming stream go */
+                                            its camera and its incoming stream go */,
+    TACKY_MEDIA_CAP_SCREEN_CAPTURE = 1u << 16  /* ABI 1.4: the video device
+                                            TACKY_MEDIA_SCREEN_DEVICE is a screen the
+                                            user picks (the desktop portal on Linux):
+                                            attach_video_sender and set_video_device
+                                            take it. Whether the system can serve it
+                                            is known only then: no portal or no
+                                            PipeWire is `error op <that op> fatal 0` */
 } tacky_media_cap;
-#define TACKY_MEDIA_CAP_COUNT 16
+#define TACKY_MEDIA_CAP_COUNT 17
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 TACKY_MEDIA_API const char *tacky_media_capability_name(tacky_media_cap flag);
@@ -626,6 +639,18 @@ TACKY_MEDIA_API int tacky_media_set_audio_volume(tacky_media_pc *pc, tacky_media
  * No such track, or one without VP8, is `error op attachVideoSender
  * fatal 0`. TACKY_MEDIA_E_STATE on a disable_video pc. */
 TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const char *device_id);
+
+/* The video device that is no camera but a screen (ABI 1.4, with
+ * TACKY_MEDIA_CAP_SCREEN_CAPTURE): attach_video_sender or set_video_device
+ * with it shares a screen instead of the camera, on the same sender (no
+ * renegotiation), and the preview stream shows the screen
+ * (videoChannel direction preview, a stream of its own). The user picks the
+ * screen or window (Linux: xdg-desktop-portal ScreenCast, frames over
+ * PipeWire; libdbus-1 and libpipewire-0.3 are loaded when first asked for,
+ * so a system without them links and answers `error op <op> fatal 0`).
+ * set_video_device with a camera id goes back to the camera. One screen for
+ * the process, shared by every sender on it, as the camera is. */
+#define TACKY_MEDIA_SCREEN_DEVICE "screen"
 
 /* RTP -> VP8 -> I420 into a frame stream (attachVideoReceiver):
  * videoChannel direction incoming. One per pc; errors as the sender's. */

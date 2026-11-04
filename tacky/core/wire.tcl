@@ -490,7 +490,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         media/status            {dict {backend string requested string fallback bool reason string}}
         calls/start             string
         calls/list              {list call_row}
-        calls/status            {dict {media {dict {backend string requested string fallback bool reason string}} backends {map string}}}
+        calls/status            {dict {media {dict {backend string requested string fallback bool reason string}} backends {map string} screen bool}}
         calls/history           {list message}
         groupcall/status        {dict {active bool joined bool count int}}
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}

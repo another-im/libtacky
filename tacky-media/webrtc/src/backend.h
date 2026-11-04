@@ -197,6 +197,10 @@ void EmitFallback(uint64_t tag, tacky_media_device_kind kind, const std::string&
 void EmitVideoChannel(uint64_t tag, const std::string& track, tacky_media_video_direction dir,
                       const std::string& mid, const char* stream);
 void EmitDataLow(uint64_t tag);
+// The shared screen ended by itself: deviceLost kind camera, id
+// TACKY_MEDIA_SCREEN_DEVICE (ABI 1.4; an older caller's advisory error).
+// Any thread.
+void EmitScreenLost(uint64_t tag, const std::string& reason);
 
 // audio.cc
 struct AudioDevice {
@@ -296,7 +300,9 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
                        const std::string& dir);
 void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir);
 void VideoSetEnabled(Peer* peer, bool on);
-void VideoSetDevice(Peer* peer, const std::string& id);
+// `id` TACKY_MEDIA_SCREEN_DEVICE: the shared screen; a camera id from the
+// screen: back to the camera. `dir` for a preview stream it makes.
+void VideoSetDevice(Peer* peer, const std::string& id, const std::string& dir);
 std::vector<CameraInfo> VideoEnumerate();
 // The preview `tag` names holds the camera; false when it said why not.
 bool VideoOpenPreview(uint64_t tag, const std::string& device, const std::string& dir);
