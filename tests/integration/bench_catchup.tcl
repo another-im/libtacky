@@ -132,6 +132,7 @@ namespace eval ::bench::obs {
     variable t0 0
     variable states {}
     variable tails {}
+    variable cdone {}
     variable pages
     variable results {}
     variable out {}
@@ -169,6 +170,9 @@ namespace eval ::bench::obs {
                         set x {}
                         foreach k {-jid -count -reason} { if {[dict exists $ev $k]} { lappend x $k [dict get $ev $k] } }
                         ::bench::obs::say "event $e at [expr {[::bench::obs::now] - $::bench::obs::t0}] ms: $x"
+                        if {$e eq "<CatchupDone>"} {
+                            lappend ::bench::obs::cdone [list [::bench::obs::now] [dict get $ev -jid] [dict get $ev -count]]
+                        }
                     }
                 } err] == 1} { ::bench::obs::err $e $err }
             }} $e]
@@ -187,6 +191,7 @@ namespace eval ::bench::obs {
         set ::bench::obs::t0 [now]
         set ::bench::obs::states {}
         set ::bench::obs::tails {}
+        set ::bench::obs::cdone {}
         set ::bench::obs::results {}
         set ::bench::obs::out {}
         array unset pages
@@ -285,8 +290,21 @@ namespace eval ::bench::obs {
             lappend per "$chat=$at"
             if {$at eq ""} { set newestAt "" } elseif {$newestAt ne "" && $at > $newestAt} { set newestAt $at }
         }
-        say "draw: ready (conn connected) $ready ms after enable; first backlog row drawn $first ms ($firstChat); newest row of every 1:1 chat drawn $newestAt ms ($per); account <CatchupDone> $done ms; rooms $rdone ms; [llength $::bench::obs::tails] <Tail> events"
-        say "draw-row: ready=$ready first=$first newest=$newestAt done=$done rooms=$rdone"
+        # An open chat draws archived rows at its own <CatchupDone> (the
+        # host's rule): when every 1:1 chat has had its first one.
+        set openAt 0
+        set operChat {}
+        foreach chat $chats {
+            set at ""
+            foreach c $::bench::obs::cdone {
+                lassign $c ms jid n
+                if {$jid eq $chat} { set at [expr {$ms - $t0}]; break }
+            }
+            lappend operChat "$chat=$at"
+            if {$at eq ""} { set openAt "" } elseif {$openAt ne "" && $at > $openAt} { set openAt $at }
+        }
+        say "draw: ready (conn connected) $ready ms after enable; first backlog row drawn $first ms ($firstChat); newest row of every 1:1 chat drawn $newestAt ms ($per); every 1:1 chat's first <CatchupDone> (an open chat draws) $openAt ms ($operChat); account <CatchupDone> $done ms; rooms $rdone ms; [llength $::bench::obs::tails] <Tail> events"
+        say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone"
     }
 
     proc pageReport {} {
