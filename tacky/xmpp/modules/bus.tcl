@@ -25,20 +25,32 @@ package require snit
 
 snit::type tacky_client_bus {
     variable Subs       ;# dict: event -> list of {tag command}
+    # dict: tag -> {event 1 ..}, the events TAG has subscriptions on: an
+    # unsubscribe filters those lists alone, not every event's. A client's
+    # modules make some 245 subscriptions and 49 of them unsubscribe as it
+    # goes, which over every list was some 12,000 entries looked at.
+    variable Tags
 
     option -onerror ""
 
     constructor args {
         set Subs [dict create]
+        set Tags [dict create]
         $self configurelist $args
     }
 
     method subscribe {tag event cmd} {
         dict lappend Subs $event [list $tag $cmd]
+        dict set Tags $tag $event 1
     }
 
     method unsubscribe {tag} {
-        dict for {event entries} $Subs {
+        if {![dict exists $Tags $tag]} return
+        set events [dict keys [dict get $Tags $tag]]
+        dict unset Tags $tag
+        foreach event $events {
+            if {![dict exists $Subs $event]} continue
+            set entries [dict get $Subs $event]
             set filtered {}
             foreach entry $entries {
                 if {[lindex $entry 0] ne $tag} {
