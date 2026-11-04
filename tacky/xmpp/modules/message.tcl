@@ -8305,6 +8305,21 @@ snit::type tacky_message {
                 return [dict create verdict drop timestamp $ts]
             }
         }
+        # A copy of a row stored already -- the rows the catch-up's newest
+        # page stored, which the walk comes to again, or a page walked a
+        # second time -- is a duplicate by its archive id alone, told
+        # before anything of the payload is read (Classify's verdict for
+        # it would be the same: reconcile finds the row by that id). Not a
+        # sealed placeholder's copy, which is read to open it in order; and
+        # not a subscribed room's copy, keyed by the room's id inside it.
+        if {!$roomCopy && $serverId ne ""} {
+            set known [$messagestore knownArchiveId $chatJid $serverId]
+            if {$known ne "" && ![dict get $known sealed]} {
+                return [dict create verdict duplicate timestamp $ts \
+                    stored_ts [dict get $known timestamp] clock $tsClock \
+                    sid_filled 0 sealed 0]
+            }
+        }
         if {$roomCopy} {
             set inner [$self MucsubArchived $msgNode]
             if {$inner ne ""} { set msgNode $inner }

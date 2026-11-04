@@ -1838,6 +1838,26 @@ snit::type tacky_messagestore {
               AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
     }
 
+    # The row an archive copy names by its stanza-id $serverId alone, read
+    # before anything else of the copy is (message.tcl ParseResultNode): a
+    # page walked a second time, and the walk coming to the rows the
+    # catch-up's newest page stored, are duplicates that need nothing of
+    # the payload. {timestamp T sealed S}, S 1 for a placeholder still to
+    # be opened (sealedOpened), which its copy must be read for; "" when
+    # no row of the chat has the id (then the copy goes the whole way,
+    # reconcile's lookups by its other ids included).
+    method knownArchiveId {chatJid serverId} {
+        if {$serverId eq ""} { return "" }
+        set out ""
+        $db eval {SELECT timestamp, unreadable FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id != '' AND server_id=$serverId
+            ORDER BY +timestamp LIMIT 1} r {
+            set out [list timestamp $r(timestamp) sealed [expr {$r(unreadable) eq "sealed"}]]
+        }
+        return $out
+    }
+
     # --- Corrections (XEP-0308) / retractions (XEP-0424/0425) ------
 
     # Apply a correction unless the target is retracted or a newer one was

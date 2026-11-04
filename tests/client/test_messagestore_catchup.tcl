@@ -36,6 +36,12 @@ proc mc_run {from to} {
 
 proc mc_ts {result} { lmap m [dict get $result messages] { dict get $m timestamp } }
 
+# A sealed placeholder at $ts, id $sid, as the newest page stores one.
+proc mc_sealed {ts sid {jid alice@example.com}} {
+    mc_msg timestamp $ts chat_jid $jid server_id $sid body "" encryption omemo \
+        unreadable sealed raw_xml "<message id='$sid'><encrypted/></message>"
+}
+
 # =============================================================================
 # Holes under the newest page
 # =============================================================================
@@ -135,5 +141,34 @@ test messagestore-catchup-short-walk-keeps-the-hole \
             [lindex [mc_ts [store get before alice@example.com 500000]] end] \
             [dict get [store get before alice@example.com 500000] bounded]
     } -result {200001 {500000 501000 502000 503000 504000} {} 1}
+
+# =============================================================================
+# The duplicate's fast path: a row by its archive id
+# =============================================================================
+
+test messagestore-catchup-known-archive-id \
+    {knownArchiveId finds a stored row by its stanza-id in its own chat alone} \
+    {*}$mc_common \
+    -body {
+        store store [mc_run 1 2]
+        store store [list [mc_sealed 9000 s9]]
+        store store [list [mc_msg chat_jid bob@example.com from_jid bob@example.com/x \
+            timestamp 5000 server_id b5]]
+        list [store knownArchiveId alice@example.com s2] \
+            [store knownArchiveId alice@example.com s9] \
+            [store knownArchiveId alice@example.com b5] \
+            [store knownArchiveId alice@example.com nope] \
+            [store knownArchiveId alice@example.com ""]
+    } -result {{timestamp 2000 sealed 0} {timestamp 9000 sealed 1} {} {} {}}
+
+# A hole or a pending send has no archive id; neither is found.
+test messagestore-catchup-known-archive-id-citizens-only \
+    {knownArchiveId never answers a hole or a pending send} \
+    {*}$mc_common \
+    -body {
+        store store [list [mc_msg timestamp 1000 own_id o1 server_status pending]]
+        store hole add alice@example.com older 5000
+        list [store knownArchiveId alice@example.com o1] [store hole list alice@example.com]
+    } -result {{} 4999}
 
 cleanupTests
