@@ -2201,16 +2201,17 @@ snit::type tacky_messagestore {
             set dupTs ""
             set status ""
             set rowSid ""
-            foreach {ts st sid} [concat \
-                    [$db eval {SELECT timestamp, server_status, server_id FROM chat_message
+            set unr ""
+            foreach {ts st sid u} [concat \
+                    [$db eval {SELECT timestamp, server_status, server_id, unreadable FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                           AND server_id != '' AND server_id=$serverId
                         ORDER BY +timestamp LIMIT 1}] \
-                    [$db eval {SELECT timestamp, server_status, server_id FROM chat_message
+                    [$db eval {SELECT timestamp, server_status, server_id, unreadable FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                           AND own_id != '' AND own_id=$ownId
                         ORDER BY +timestamp LIMIT 1}]] {
-                if {$dupTs eq "" || $ts < $dupTs} { lassign [list $ts $st $sid] dupTs status rowSid }
+                if {$dupTs eq "" || $ts < $dupTs} { lassign [list $ts $st $sid $u] dupTs status rowSid unr }
             }
             if {$dupTs eq ""} { return [dict create verdict new] }
             if {$status ne "pending"} {
@@ -2231,7 +2232,10 @@ snit::type tacky_messagestore {
                           AND own_id=$ownId AND server_id=''}
                     set filled [$db changes]
                 }
-                return [dict create verdict duplicate stored_ts $dupTs sid_filled $filled]
+                # `sealed`: the row is a placeholder the catch-up's peek
+                # stored for the walk to open in order (message.tcl Open).
+                return [dict create verdict duplicate stored_ts $dupTs sid_filled $filled \
+                    sealed [expr {$unr eq "sealed"}]]
             }
             set newTs [ConfirmPending $db $account $jid $dupTs $timestamp $serverId $occupantId]
             set out [dict create verdict confirmed chat_jid $jid timestamp $dupTs newtimestamp $newTs]
@@ -2523,6 +2527,67 @@ snit::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable='matrix_key' AND attached_ts=0}
         expr {[$db changes] ? $ts : ""}
+    }
+
+    # --- OMEMO rows the catch-up's peek stored sealed ----------------------
+    #
+    # A row with unreadable `sealed` is a placeholder for an archived OMEMO
+    # message read ahead of its turn that the ratchet may not open yet
+    # (message.tcl Open): raw_xml holds the stanza as it came, the ids and
+    # the stamp are the message's. It is never a chat's preview, unread or
+    # alerted on (unreadable != ''), and never counted in a run. The walk's
+    # copy of the message, in order, opens it in place.
+
+    # The sealed row at $ts opened: every content column of $m (a message
+    # dict as `store` takes one) replaces the placeholder's, in place; the
+    # stamp, ids, sender and place stay. Answers $ts, "" when the row is no
+    # sealed placeholder (opened already: idempotent).
+    method sealedOpened {chatJid ts m} {
+        set ts [Int $ts]
+        set m [MessageRow $m]
+        dict with m {
+            $db eval {UPDATE chat_message SET body=$body, reply_id=$reply_id, reply_to=$reply_to,
+                    raw_xml=$raw_xml, encryption=$encryption, sender_fp=$sender_fp,
+                    fail_reason=$fail_reason, mentions_me=$mentions_me, attachments=$attachments,
+                    call=$call, forward=$forward, thread=$thread, thread_parent=$thread_parent,
+                    media=$media, mentions=$mentions, invite=$invite, invite_room=$invite_room,
+                    invite_id=$invite_id, invite_state=$invite_state, omemo_profiles=$omemo_profiles,
+                    omemo_left_out=$omemo_left_out, notice=$notice, location=$location,
+                    sticker=$sticker, sticker_pack=$sticker_pack, sticker_pack_uri=$sticker_pack_uri,
+                    fail_text=$fail_text, silent=$silent, attach_to=$attach_to, attach=$attach,
+                    poll=$poll, contact=$contact, spans=$spans, link_metadata=$link_metadata,
+                    quick=$quick, eph_ttl=$eph_ttl, unreadable=''
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+                  AND kind='message' AND unreadable='sealed'}
+        }
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # The sealed row at $ts taken off the chat, as matrixHide does: its
+    # stanza was no message (a patch, nothing to show, one counted in a
+    # run). Answers $ts the first time, "" otherwise; the caller emits
+    # <Removed> once.
+    method sealedHide {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='sealed' AND attached_ts=0}
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # The rows still sealed, of $chatJid or of every chat, oldest first:
+    # {chat_jid C timestamp T raw_xml X server_id S own_id O origin_id I}
+    # each.
+    method sealedRows {{chatJid ""}} {
+        set out {}
+        $db eval {SELECT chat_jid, timestamp, raw_xml, server_id, own_id, origin_id FROM chat_message
+            WHERE account_id=$account AND kind='message' AND unreadable='sealed'
+              AND ($chatJid='' OR chat_jid=$chatJid)
+            ORDER BY timestamp} r {
+            lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) raw_xml $r(raw_xml) \
+                server_id $r(server_id) own_id $r(own_id) origin_id $r(origin_id)]
+        }
+        return $out
     }
 
     # The id of the message a correction's id $id stands for

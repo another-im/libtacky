@@ -91,6 +91,13 @@ snit::type tacky_message {
     # apart, and they stop there rather than walk on beside the new run.
     variable CatchupInFlight
     variable CatchupSeq 0
+    # 1 while the account run's peek page (the archive's newest, read
+    # before the walk brings what came before it) is filed: its OMEMO rows
+    # are read ahead of their turn (DecryptPhase).
+    variable PeekLive 0
+    # 1 while a page paged back into (IngestMamBatch) is filed: ahead of
+    # its turn too while the account's run is in flight.
+    variable HistoryBack 0
     # The account run in flight: chat -> the rows its pages stored so far.
     # A run that ends normally tells each chat its <CatchupDone>
     # (SettleCatchup); one a drop or a resume settles short tells them
@@ -2451,6 +2458,7 @@ snit::type tacky_message {
                 if {[dict get $verdict seen]} return
                 $self OnUnreadable $chatJid $verdict
             }
+            opened { $self SealedOpened $chatJid $verdict }
             confirmed {
                 $self HandleConfirmation $chatJid \
                     [list [dict get $verdict reconciled]]
@@ -8225,23 +8233,99 @@ snit::type tacky_message {
     method IngestMamBatch {chatJid mamResult {gateway 0}} {
         set parsed {}
         set toStore {}
-        foreach resultNode [dict get $mamResult messages] {
-            set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
-            lappend parsed $r
-            if {[$self ApplyPatchVerdict $chatJid $r]} continue
-            switch [dict get $r verdict] {
-                confirmed {
-                    $self HandleConfirmation $chatJid \
-                        [list [dict get $r reconciled]]
-                }
-                new { lappend toStore [dict get $r msg] }
-                unreadable {
-                    if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+        set HistoryBack 1
+        try {
+            foreach resultNode [dict get $mamResult messages] {
+                set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
+                lappend parsed $r
+                if {[$self ApplyPatchVerdict $chatJid $r]} continue
+                switch [dict get $r verdict] {
+                    confirmed {
+                        $self HandleConfirmation $chatJid \
+                            [list [dict get $r reconciled]]
+                    }
+                    new { lappend toStore [dict get $r msg] }
+                    unreadable {
+                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                    }
+                    opened { $self SealedOpened $chatJid $r }
                 }
             }
+        } finally {
+            set HistoryBack 0
         }
         $self FlushRuns
         return [list $parsed $toStore]
+    }
+
+    # Whether an archived message is read in its turn (`walk`: the walk's
+    # pages, every page of a settled archive) or ahead of the messages
+    # before it (`peek`): the account run's peek page (PeekLive), or a page
+    # paged back into while the run is in flight (HistoryBack), which the
+    # walk reaches in order later. omemo.tcl reads what it may open now
+    # from it (decryptForwarded's mode `peek`); what it may not stays a
+    # sealed row (Open) until the walk's copy opens it (SealedOpened).
+    method DecryptPhase {} {
+        expr {$PeekLive || ($HistoryBack && [$self CatchupRun ""] ne "") ? "peek" : "walk"}
+    }
+
+    # A row the peek stored sealed (unreadable `sealed`), opened by a later
+    # copy of its stanza: the walk's, in order; a page paged back into; the
+    # settle's own reading (SealedSettle). $verdict is Classify's `opened`,
+    # {timestamp T stored_ts S inner V}, V what the opened stanza
+    # classified to. A message replaces the row's content in place (the
+    # row keeps its stamp, ids and place; the host hears <Edited>); what
+    # is no row -- a patch (applied to its message), one this device cannot
+    # read (counted in its day's run as any archived one), nothing to show
+    # -- takes the placeholder off the chat (<Removed>). A row still sealed
+    # (a later peek that could not open it either) is left as it is.
+    method SealedOpened {chatJid verdict} {
+        set ts [dict get $verdict stored_ts]
+        set inner [dict get $verdict inner]
+        set hide 1
+        switch [dict get $inner verdict] {
+            new {
+                if {[dict getdef $inner sealed 0]} return
+                set msg [dict get $inner msg]
+                if {[$messagestore sealedOpened $chatJid $ts $msg] ne ""} {
+                    $self EmitMessagePatch $chatJid $ts
+                }
+                set hide 0
+            }
+            unreadable {
+                if {![dict get $inner seen]} { $self AbsorbRun $chatJid $inner }
+            }
+            drop - duplicate - confirmed {}
+            default { $self ApplyPatchVerdict $chatJid $inner 1 }
+        }
+        if {$hide && [$messagestore sealedHide $chatJid $ts] ne ""} {
+            $client emit message <Removed> -jid $chatJid -timestamp $ts
+        }
+    }
+
+    # The account run settled ($complete 1: the archive read through to
+    # now). Rows still sealed were not met by the walk (a chat with no
+    # citizen below the anchor, a page the server never gave): read now in
+    # their order, each as the walk would (its own ids find its row, a
+    # sealed duplicate: Classify), and what still does not open is what
+    # this device cannot read, classified as any archived row is, the
+    # session repair it asks for held to the run's end as a page's is. A
+    # run that stopped short leaves them sealed: the next connect's walk
+    # passes them in order.
+    method SealedSettle {complete} {
+        if {!$complete} return
+        foreach row [$messagestore sealedRows] {
+            set chatJid [dict get $row chat_jid]
+            # The stanza as it came (RowStanzaId reads raw_xml the same way).
+            if {[catch {::tacky::core::xml::parse \
+                    "<w xmlns='jabber:client'>[dict get $row raw_xml]</w>"} wrap]} continue
+            set node [lindex [dict get $wrap children] 0]
+            if {$node eq ""} continue
+            set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
+            set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
+            if {[dict get $r verdict] eq "opened"} { $self SealedOpened $chatJid $r }
+        }
+        $self FlushRuns
     }
 
     # MAM preamble: pull the envelope (archive id, server stamp, ids) off one
@@ -8420,6 +8504,11 @@ snit::type tacky_message {
     #                      already (then no R or M), else R its reason and
     #                      M its placeholder row (OnUnreadable, AbsorbRun)
     #   {verdict reaction  timestamp T ...}           XEP-0444 reaction
+    #   {verdict opened    timestamp T stored_ts S inner V}
+    #                      the copy of a row stored sealed (the peek's,
+    #                      Open) read now: V its verdict (SealedOpened)
+    # A `new` verdict marked `sealed 1` stores a placeholder (unreadable
+    # `sealed`) the walk opens in order, not an arrival.
     # $clock is the clock $ts is on, `server` or `local` (ingestLive,
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
     # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
@@ -8539,6 +8628,16 @@ snit::type tacky_message {
                     timestamp $ts reconciled $v]
             }
             duplicate {
+                if {$sealed && [dict getdef $v sealed 0]} {
+                    # The peek's placeholder (Open) met again: opened in its
+                    # turn by the walk's copy, or tried once more ahead of
+                    # it by a later page; one still sealed is a duplicate.
+                    set inner [$self Open $chatJid $msgNode $ts $ids $clock $silent $eph $sealed]
+                    if {[dict get $inner verdict] ne "new" || ![dict getdef $inner sealed 0]} {
+                        return [dict create verdict opened timestamp $ts \
+                            stored_ts [dict get $v stored_ts] clock $clock inner $inner]
+                    }
+                }
                 return [dict create verdict duplicate timestamp $ts \
                     stored_ts [dict get $v stored_ts] clock $clock \
                     sid_filled [dict getdef $v sid_filled 0]]
@@ -8555,6 +8654,17 @@ snit::type tacky_message {
             }
         }
 
+        return [$self Open $chatJid $msgNode $ts $ids $clock $silent $eph $sealed]
+    }
+
+    # Classify past the ids: a message no row holds yet, opened and parsed
+    # into its verdict ($silent, $eph and $sealed as Classify read them off
+    # the stanza). Also the reading of a row the peek stored sealed
+    # (Classify's `opened`): the archive's copy of it brought again, in
+    # order by the walk or ahead of it by another peek, which is then
+    # sealed once more (a `new` verdict marked `sealed`) or opened.
+    method Open {chatJid msgNode ts ids clock silent eph sealed} {
+        lassign $ids serverId ownId originId
         # A sealed message a run counts already is not opened again: the
         # archive's page walked a second time, its side effects (a heal, a
         # key exchange answered) had on the first.
@@ -8584,7 +8694,8 @@ snit::type tacky_message {
                 return [dict create verdict new timestamp $ts msg $msg]
             }
         }
-        set msgNode [$client omemo decryptForwarded $msgNode $ts $FirstWalkLive]
+        set msgNode [$client omemo decryptForwarded $msgNode $ts \
+            [expr {[$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
         }
@@ -8605,6 +8716,24 @@ snit::type tacky_message {
         if {[$client has webxdc]
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed]} {
             return [dict create verdict drop timestamp $ts]
+        }
+        # Read ahead of its turn and not opened (omemo_sealed, the peek):
+        # its row is a placeholder with the stanza as it came, never a
+        # verdict on what this device can read; the walk's copy, in order,
+        # opens it in place (SealedOpened). Marked `sealed` for the page not
+        # to count it as an arrival.
+        if {[dict exists $msgNode omemo_sealed]} {
+            set msg [$self ParseMessage $msgNode \
+                -chat_jid $chatJid -timestamp $ts \
+                -server_id $serverId -own_id $ownId -origin_id $originId]
+            if {$msg eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            dict set msg unreadable sealed
+            dict set msg raw_xml [::tacky::core::xml::write $wireNode]
+            if {$silent} { dict set msg silent 1 }
+            dict set msg eph_ttl 0
+            return [dict create verdict new timestamp $ts msg $msg sealed 1]
         }
         set why [dict getdef $msgNode omemo_unreadable ""]
         if {$why ne ""} {
