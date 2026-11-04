@@ -91,9 +91,10 @@ snit::type tacky_message {
     # apart, and they stop there rather than walk on beside the new run.
     variable CatchupInFlight
     variable CatchupSeq 0
-    # 1 while the account run's peek page (the archive's newest, read
-    # before the walk brings what came before it) is filed: its rows are
-    # the newest and come before the older ones the walk brings, so an
+    # 1 while a peek page (the account archive's newest, or a joined
+    # room's, read before the walk brings what came before it) is filed:
+    # its rows are the newest and come before the older ones the walk
+    # brings, so an
     # OMEMO row may be opened out of order within the ratchet's skip, or
     # kept sealed (unreadable `sealed`) for the walk to open in order
     # (DecryptPhase, omemo.tcl).
@@ -1459,7 +1460,16 @@ snit::type tacky_message {
             $self PumpRoomWalks
             return
         }
-        lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins
+        # Read ahead of its turn, as the account's peek is: an OMEMO row
+        # the ratchet may not open out of order stays sealed for the
+        # room's walk (DecryptPhase).
+        set PeekLive 1
+        try {
+            lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins
+        } finally {
+            set PeekLive 0
+        }
+        set n [dict getdef $perChatCount $roomChatJid 0]
         set gap [expr {![dict get $mamResult complete] && $floor ne ""
             && $floor > [dict get $start sweepFloor]}]
         if {$gap} {
@@ -1468,8 +1478,14 @@ snit::type tacky_message {
             # In line before the bracket closes: what RetryPending marked
             # for the room waits for the walk (FlushRoomRetry).
             dict set RoomWalkQueue $roomChatJid $start
+        } elseif {[$self CatchupRun ""] eq ""} {
+            # No walk follows, and the account's archive -- where the
+            # same devices' earlier messages are -- is read: what the page
+            # kept sealed is read in its turn now. With the account's run
+            # in flight its settle reads them (SettleSealed).
+            incr n [dict getdef [$self SettleSealed 1 $roomChatJid] $roomChatJid 0]
         }
-        $self CatchupSettled $roomChatJid [dict getdef $perChatCount $roomChatJid 0]
+        $self CatchupSettled $roomChatJid $n
         if {$gap} { $self PumpRoomWalks }
     }
 
@@ -1623,6 +1639,9 @@ snit::type tacky_message {
             $self CatchupSettled $roomChatJid $count $stop
             return
         }
+        # The room's archive read through: what its peek kept sealed and
+        # the walk did not meet is read in its turn now.
+        incr count [dict getdef [$self SettleSealed 1 $roomChatJid] $roomChatJid 0]
         $self CatchupSettled $roomChatJid $count
     }
 
@@ -8739,9 +8758,9 @@ snit::type tacky_message {
 
     # Whether an archived message is read in its turn (`walk`: the walk's
     # pages, every page of a settled archive) or ahead of the messages
-    # before it (`peek`): the account run's peek page (PeekLive), or a page
-    # paged back into while the run is in flight (HistoryBack), which the
-    # walk reaches in order later. omemo.tcl reads what it may open now
+    # before it (`peek`): the account run's peek page or a room's at its
+    # join (PeekLive), or a page paged back into while the run is in
+    # flight (HistoryBack), which the walk reaches in order later. omemo.tcl reads what it may open now
     # from it (decryptForwarded's mode `peek`); what it may not stays a
     # sealed row (Open) until the walk's copy opens it (ApplyOpened).
     method DecryptPhase {} {
@@ -8789,21 +8808,26 @@ snit::type tacky_message {
         return $opened
     }
 
-    # The account run settled ($complete 1: the archive read through to
-    # now). Rows still sealed were not met by the walk (a chat with no
-    # citizen below the anchor, a page the server never gave): read now in
-    # their order, each as the walk would (its own ids find its row, a
-    # sealed duplicate: Classify), and what still does not open is what
-    # this device cannot read, classified as any archived row is, the
-    # session repair it asks for held to the run's end as a page's is. A
-    # run that stopped short leaves them sealed: the next connect's walk
-    # passes them in order. Answers chat -> the rows that now read as
-    # messages, for the settle's <CatchupDone> to count.
-    method SettleSealed {complete} {
+    # A run settled ($complete 1: the archive read through to now): the
+    # account's, every chat's rows, or a room's own ($chatJid), its rows.
+    # Rows still sealed were not met by the walk (a chat with no citizen
+    # below the anchor, a page the server never gave): read now in their
+    # order, each as the walk would (its own ids find its row, a sealed
+    # duplicate: Classify), and what still does not open is what this
+    # device cannot read, classified as any archived row is, the session
+    # repair it asks for held to the run's end as a page's is. A run that
+    # stopped short leaves them sealed: the next connect's walk passes
+    # them in order. The account's settle leaves a room's rows to the
+    # room's own walk while that is in line or running (RoomSyncing):
+    # the walk reaches them in order, this reading would not. Answers
+    # chat -> the rows that now read as messages, for the settle's
+    # <CatchupDone> to count.
+    method SettleSealed {complete {chatJid ""}} {
         set opened [dict create]
         if {!$complete} { return $opened }
-        foreach row [$messagestore sealedRows] {
+        foreach row [$messagestore sealedRows $chatJid] {
             set chatJid [dict get $row chat_jid]
+            if {[string match {*\?join} $chatJid] && [$self RoomSyncing $chatJid]} continue
             # The stanza as it came (RowStanzaId reads raw_xml the same way).
             if {[catch {::tacky::core::xml::parse \
                     "<w xmlns='jabber:client'>[dict get $row raw_xml]</w>"} wrap]} continue
