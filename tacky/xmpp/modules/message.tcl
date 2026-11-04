@@ -121,14 +121,22 @@ snit::type tacky_message {
     variable SyncReaders {}
 
     # The account catch-up (LIVENESS.md §4-§5). With a message in the store
-    # it walks the archive *forward* from the newest 1:1 server id, page
-    # after page until the server says complete, with no cap: nothing
-    # between the last stored message and now is left to the server's
-    # queue. Without one -- a new account -- it is the first walk: the
-    # last 30 days newest-first, this many pages of 50 at most, `older`
-    # holes bounding what it did not reach so each chat pages back on
-    # demand.
+    # it is two phases under one bracket. The PEEK first: the archive's
+    # newest page (PeekPageMax, `-before` the end), stored and told at
+    # once, so the newest messages draw within one round trip, an `older`
+    # hole per chat below what it brought where the archive between is
+    # unknown (PlacePeekHoles) so paging back fills on demand. When the
+    # page reaches the anchor the archive is contiguous and the run is
+    # over. Else the WALK: the archive *forward* from the newest 1:1
+    # server id, page after page until the server says complete, with no
+    # cap: nothing between the last stored message and now is left to the
+    # server's queue; the peek's rows come again as duplicates, in order,
+    # and the sweep of each page proves the holes false. Without a stored
+    # message -- a new account -- it is the first walk: the last 30 days
+    # newest-first, this many pages of 50 at most, `older` holes bounding
+    # what it did not reach so each chat pages back on demand.
     typevariable MaxCatchupPages 20
+    typevariable PeekPageMax 50
     # The forward walk's end is the server's `complete` -- and, against a
     # server that never says it (reviews/2026-09-28/tacky.md M2), a `last`
     # that repeats or points back at a page already walked, or this many
@@ -255,6 +263,11 @@ snit::type tacky_message {
     # else, with no session repair (Classify, omemo decryptForwarded's
     # skipUnreadable).
     variable FirstWalkLive 0
+    # 1 while the peek's page is filed (OnPeek): its rows are the newest
+    # and come before the older ones the walk brings, so an OMEMO row may
+    # be opened out of order within the ratchet's skip, or kept sealed
+    # (unreadable `sealed`) for the walk to open in order (omemo.tcl).
+    variable PeekLive 0
     # 1 while ingestLive classifies a stanza that arrived undelayed (a
     # WebXDC app's realtime data is told then only, webxdc.tcl Observe, and
     # a meeting invitation rings then only, meetings.tcl Observe).
@@ -501,14 +514,16 @@ snit::type tacky_message {
 
     # Bracket what a run that stopped short of now leaves unknown: a
     # `newer` hole after each 1:1 chat's newest citizen (the rooms are
-    # their own archives and bracket themselves). Pagination reaches the
-    # rest; the next connect's walk sweeps what it proves contiguous.
-    method PlaceReconnectHoles {} {
+    # their own archives and bracket themselves), the chats $except names
+    # left alone. Pagination reaches the rest; the next connect's walk
+    # sweeps what it proves contiguous.
+    method PlaceReconnectHoles {{except {}}} {
         # Collected before any insert: `hole add` writes to the table this
         # cursor is reading.
         set newest [$messagestore newestArchived]
         foreach {jid newestTs} $newest {
             if {[string match {*\?join} $jid]} continue
+            if {$jid in $except} continue
             $messagestore hole add $jid newer $newestTs
         }
     }
@@ -633,28 +648,73 @@ snit::type tacky_message {
     }
 
     # The anchor of a forward walk: the newest 1:1 citizen in the store, as
-    # {chatJid serverId timestamp}; {"" "" ""} when there is none (a new
-    # account, or one whose store holds rooms alone). The id is what the
-    # archive is asked to continue after; the timestamp is the fallback
-    # when it has no such id.
+    # {chatJid serverId timestamp newest}, newest the store's chat -> newest
+    # citizen stamp map the choice was made from; {"" "" "" {}} when there
+    # is none (a new account, or one whose store holds rooms alone). The id
+    # is what the archive is asked to continue after; the timestamp is the
+    # fallback when it has no such id. A walk that did not end
+    # (WalkFrontier) anchors where it got to instead: the peek's rows are
+    # the newest citizens now, and above the archive the walk has yet to
+    # read.
     method CatchupAnchor {} {
         set bestJid ""
         set bestTs ""
+        set newest [dict create]
         foreach {jid ts} [$messagestore newestArchived] {
             if {[string match {*\?join} $jid]} continue
+            dict set newest $jid $ts
             if {$bestTs eq "" || $ts > $bestTs} {
                 set bestJid $jid
                 set bestTs $ts
             }
         }
-        if {$bestTs eq ""} { return [list "" "" ""] }
-        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs]
+        if {$bestTs eq ""} {
+            $self WalkFrontier clear
+            return [list "" "" "" {}]
+        }
+        lassign [$self WalkFrontier get] fJid fSid fTs
+        if {$fSid ne "" && $fTs ne "" && $fTs <= $bestTs} {
+            return [list $fJid $fSid $fTs $newest]
+        }
+        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest]
+    }
+
+    # Where the account walk has read the archive to, kept in the store
+    # (module_state message/walk_frontier) from the peek's settle until the
+    # walk ends complete: {chatJid serverId timestamp}, the anchor the walk
+    # continues after and then each page's last id and top stamp; the chat
+    # is "" once a page has moved it. Without it a drop or a restart between
+    # the peek and the walk's end would anchor the next connect at the
+    # peek's newest row, above everything the walk had still to read: that
+    # archive left to pagination, its OMEMO rows opened out of order.
+    #   get         -> {chatJid serverId timestamp}, or {} for none
+    #   set J S T   writes it
+    #   clear       forgets it
+    method WalkFrontier {op args} {
+        set acc [$client account_id]
+        switch $op {
+            get {
+                if {[catch {[$client store] module_get_text $acc message walk_frontier} text]
+                        || [llength $text] != 3} { return {} }
+                lassign $text jid sid ts
+                if {$sid eq "" || ![string is wide -strict $ts]} { return {} }
+                return [list $jid $sid $ts]
+            }
+            set {
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                    $acc message walk_frontier $args]]}
+            }
+            clear {
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                    $acc message walk_frontier]]}
+            }
+        }
     }
 
     method DoCatchup {} {
         if {![$self CatchupStart ""]} return
         set CatchupRetried 0
-        lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs
+        lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest
         if {$anchorTs eq ""} {
             $self FirstWalk
             return
@@ -662,9 +722,11 @@ snit::type tacky_message {
         # The walk proves the archive contiguous from the anchor up for
         # every chat it covers, so the sweep of each page reaches down to
         # the anchor, not only to the page's own oldest (a reconnect hole
-        # sits right after the anchor, below the new arrivals).
-        set acc [dict create counts {} mins {} floor "" mode forward \
-            anchorJid $anchorJid anchorTs $anchorTs sweepFloor $anchorTs \
+        # sits right after the anchor, below the new arrivals). The peek
+        # goes first with the walk's cursor already decided (OnPeek).
+        set acc [dict create counts {} mins {} floor "" top "" mode peek \
+            anchorJid $anchorJid anchorSid $anchorSid anchorTs $anchorTs \
+            sweepFloor $anchorTs newest $newest \
             run [dict get $CatchupInFlight ""]]
         # A send of ours still pending (written to the last run's stream,
         # never acked) may sit in the archive before the anchor: the peer's
@@ -687,7 +749,90 @@ snit::type tacky_message {
         } else {
             set acc [$self CatchupFromStart $acc]
         }
+        $self CatchupQuery $acc 1 [mymethod OnPeek $acc 1]
+    }
+
+    # The peek's page: the archive's newest, filed as a walk's page is
+    # (CatchupPage, told as a room's newest page is: it speaks for
+    # everything above its newest row up to now) and the chats it stored
+    # rows in told their <CatchupDone> at once, since a host draws a chat's
+    # archived rows at that and not before. Then one of two ends. The page
+    # reached the anchor -- the archive says it is complete, or the anchor's
+    # own id is on the page -- and the walk's cursor is the anchor's id
+    # (no pending send or suspect stamp to start from before it): the
+    # archive is contiguous from the anchor up, the run settles as a
+    # complete walk would, and nothing more is asked. Or it did not: an
+    # `older` hole per chat below what it brought where the archive between
+    # is unknown (PlacePeekHoles), the frontier written (WalkFrontier), and
+    # the walk starts from the anchor as it always did; its pages bring the
+    # peek's rows again as duplicates and sweep the holes in order. An
+    # error is no evidence: the walk starts at once, with its own retry.
+    # Nothing of the peek judges a pending send (RetryPending runs at the
+    # run's settle, over the walk's floor, or the peek's when it closed the
+    # gap).
+    method OnPeek {acc page mamResult} {
+        if {![$self CatchupCurrent "" [dict get $acc run]]} {
+            jlog debug "catch-up: the peek of a settled run [dict get $acc run] dropped"
+            return
+        }
+        if {[dict exists $mamResult error]} {
+            jlog debug "catch-up: the peek errored; walking from the anchor"
+            $self StartWalk $acc
+            return
+        }
+        set PeekLive 1
+        try {
+            lassign [$self CatchupPage $mamResult "" "" 1] counts floor mins top
+        } finally {
+            set PeekLive 0
+        }
+        $self FlushSyncMarkers
+        set RunCounts {}
+        dict for {jid n} $counts {
+            $client emit message <CatchupDone> -jid $jid -count $n
+        }
+        dict set acc peekCounts $counts
+        dict set acc peekFloor $floor
+        set ids [dict create]
+        foreach resultNode [dict get $mamResult messages] {
+            dict set ids [xsearch $resultNode -get @id] 1
+        }
+        set anchorSid [dict get $acc anchorSid]
+        if {[dict exists $acc after] && $anchorSid ne ""
+                && ([dict get $mamResult complete] || [dict exists $ids $anchorSid])} {
+            dict set acc mode forward
+            dict set acc floor $floor
+            $self SettleCatchup $acc 1
+            return
+        }
+        dict set acc peekHoles [$self PlacePeekHoles [dict get $acc newest] $floor $mins]
+        $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs]
+        $self StartWalk $acc
+    }
+
+    # The walk after the peek: the cursor DoCatchup decided, from page 1.
+    method StartWalk {acc} {
+        dict set acc mode forward
         $self CatchupQuery $acc 1
+    }
+
+    # An `older` hole below a chat's oldest row on the peek's page, for
+    # each chat the page brought rows for whose archive below that row is
+    # unknown: the page's floor is above the chat's newest stored citizen
+    # (the gap between them was not on the page), or the chat had none. A
+    # chat the floor reaches down to was proven contiguous by the page
+    # itself, and its reconnect bracket swept with it. $newest is the
+    # store's chat -> newest citizen stamp map read before the page was
+    # filed (CatchupAnchor). Returns chat -> the stamp the hole was placed
+    # below, for the walk's settle to take back (SettleCatchup).
+    method PlacePeekHoles {newest floor mins} {
+        set placed [dict create]
+        dict for {jid minTs} $mins {
+            if {[dict exists $newest $jid] && $floor ne "" && $floor <= [dict get $newest $jid]} continue
+            $messagestore hole add $jid older $minTs
+            dict set placed $jid $minTs
+        }
+        return $placed
     }
 
     # The oldest stamp of a send still pending and not on this stream
@@ -816,9 +961,15 @@ snit::type tacky_message {
 
     # One page of the account run, from the cursor $acc carries: `-after`
     # for a forward walk (none on its first page from a start bound),
-    # `-before` for the first walk ("" is the newest page). Asked again
+    # `-before` for the first walk ("" is the newest page); the peek is the
+    # newest page alone, PeekPageMax of it, under no bound. Asked again
     # with the same $acc, it asks for the same page: the retry.
     method CatchupQuery {acc page {command ""}} {
+        if {[$self CatchupMode $acc] eq "peek"} {
+            if {$command eq ""} { set command [mymethod OnPeek $acc $page] }
+            $client mam query -max $PeekPageMax -before "" -command $command
+            return
+        }
         set q [list -max [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             lappend q -start [dict get $acc start]
@@ -865,8 +1016,8 @@ snit::type tacky_message {
         return 1
     }
 
-    # `forward` or `backward`; an accumulator without the key (a test's)
-    # is the first walk's shape.
+    # `peek`, `forward` or `backward`; an accumulator without the key (a
+    # test's) is the first walk's shape.
     method CatchupMode {acc} {
         if {[dict exists $acc mode]} { return [dict get $acc mode] }
         return backward
@@ -940,6 +1091,11 @@ snit::type tacky_message {
         set acc [$self MergeCatchupPage $acc \
             [$self CatchupPage $mamResult "" $sweepFloor]]
         if {[dict exists $acc run]} { set RunCounts [dict get $acc counts] }
+        # A page stored moves the frontier past it (WalkFrontier).
+        if {$mode eq "forward" && [dict exists $acc peekFloor] && $last ne ""
+                && [dict get $acc top] ne ""} {
+            $self WalkFrontier set "" $last [dict get $acc top]
+        }
 
         if {$mode eq "forward"} {
             if {$ahead} {
@@ -982,7 +1138,7 @@ snit::type tacky_message {
     }
 
     method MergeCatchupPage {acc pageResult} {
-        lassign $pageResult pageCounts pageFloor pageMin
+        lassign $pageResult pageCounts pageFloor pageMin pageTop
         set counts [dict get $acc counts]
         dict for {jid n} $pageCounts {
             dict incr counts $jid $n
@@ -999,6 +1155,10 @@ snit::type tacky_message {
         if {$pageFloor ne "" && ($floor eq "" || $pageFloor < $floor)} {
             dict set acc floor $pageFloor
         }
+        set top [dict getdef $acc top ""]
+        if {$pageTop ne "" && ($top eq "" || $pageTop > $top)} {
+            dict set acc top $pageTop
+        }
         return $acc
     }
 
@@ -1006,29 +1166,51 @@ snit::type tacky_message {
     # page's share, so notify doesn't alert per page and re-alert on the next.
     method SettleCatchup {acc complete {reason ""}} {
         set forward [expr {[$self CatchupMode $acc] eq "forward"}]
+        set peekHoles [dict getdef $acc peekHoles {}]
+        # A walk that reached the peek's page is complete whatever the
+        # server said: the peek proved the archive from its floor to now.
+        if {$forward && !$complete && [dict getdef $acc peekFloor ""] ne ""
+                && [dict getdef $acc top ""] ne ""
+                && [dict get $acc top] >= [dict get $acc peekFloor]} {
+            set complete 1
+            set reason ""
+        }
         if {!$complete} {
             if {$forward} {
                 # Stopped short of now: what follows each chat's newest is
-                # unknown until the next connect walks again.
-                $self PlaceReconnectHoles
+                # unknown until the next connect walks again. Not for a
+                # chat the peek bracketed: above its rows the archive is
+                # proven to now, and below them its hole stands.
+                $self PlaceReconnectHoles [dict keys $peekHoles]
             } else {
                 $self PlaceCatchupFloorHoles [dict get $acc mins]
             }
-        } elseif {$forward && [dict exists $acc anchorJid]} {
-            # Everything after the anchor is in: a bracket an earlier run
-            # left right after it is a proven false positive even when
-            # nothing new arrived for that chat (no page swept it then).
-            $messagestore hole remove [dict get $acc anchorJid] newer [dict get $acc anchorTs]
+        } elseif {$forward} {
+            if {[dict getdef $acc anchorJid ""] ne ""} {
+                # Everything after the anchor is in: a bracket an earlier run
+                # left right after it is a proven false positive even when
+                # nothing new arrived for that chat (no page swept it then).
+                $messagestore hole remove [dict get $acc anchorJid] newer [dict get $acc anchorTs]
+            }
+            # So is what the peek bracketed, now that the walk has read
+            # through to its rows (a sweep stops short of a hole right at
+            # its floor).
+            dict for {jid minTs} $peekHoles {
+                $messagestore hole remove $jid older $minTs
+            }
+            if {[dict exists $acc peekFloor]} { $self WalkFrontier clear }
         }
         if {$complete && [dict exists $acc run]
                 && [$self CatchupCurrent "" [dict get $acc run]]} {
             set WalkComplete 1
         }
+        $self SealedSettle $complete
         # Before the chats' <CatchupDone>: a front end reconciling on that
         # finds the rows' ticks already told.
         $self FlushSyncMarkers
         set RunCounts {}
         set totalCount 0
+        dict for {jid n} [dict getdef $acc peekCounts {}] { incr totalCount $n }
         dict for {jid n} [dict get $acc counts] {
             $client emit message <CatchupDone> -jid $jid -count $n
             incr totalCount $n
@@ -1215,17 +1397,18 @@ snit::type tacky_message {
     # <before/>): nothing newer was archived when it answered, so the page
     # speaks for everything above its newest message too, up to now.
     #
-    # Returns {perChatCount archiveFloor perChatMin}. Bounding the older edge
-    # is the caller's job, once its whole run has stopped.
+    # Returns {perChatCount archiveFloor perChatMin archiveTop}. Bounding
+    # the older edge is the caller's job, once its whole run has stopped.
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]
-        # Oldest timestamp this page returned: the floor of the range the
+        # Oldest and newest timestamps this page returned: the range the
         # archive just spoke for. Taken over EVERY result node, including
         # the drop/reaction/edit verdicts that skip the citizen loop below
         # - they still bound the page, and a citizen-only minimum would
         # sit above the true floor and over-report non-delivery.
         set archiveFloor ""
+        set archiveTop ""
         # Per-chat min/max input timestamps.
         set perChatMin [dict create]
         set perChatMax [dict create]
@@ -1323,6 +1506,9 @@ snit::type tacky_message {
                     if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                         set archiveFloor $rts
                     }
+                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                        set archiveTop $rts
+                    }
                     continue
                 }
                 set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
@@ -1331,6 +1517,9 @@ snit::type tacky_message {
                     set rts [dict get $r timestamp]
                     if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                         set archiveFloor $rts
+                    }
+                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                        set archiveTop $rts
                     }
                 }
                 # A reaction/edit/retract updates a stored message's display; it
@@ -1382,7 +1571,10 @@ snit::type tacky_message {
                         set newMsg [dict get $r msg]
                         if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
                         set result [$messagestore store [list $newMsg]]
-                        if {[llength [dict get $result inserted]] > 0} {
+                        # A row kept sealed for the walk to open in order
+                        # (the peek's, verdict `sealed`) is no arrival yet.
+                        if {[llength [dict get $result inserted]] > 0
+                                && ![dict getdef $r sealed 0]} {
                             dict incr perChatCount $chatJid
                         }
                     }
@@ -1395,6 +1587,11 @@ snit::type tacky_message {
                         if {[dict getdef $r clock server] eq "server"} {
                             $self Relocate $chatJid $r
                         }
+                    }
+                    opened {
+                        # The walk's copy of a row the peek kept sealed,
+                        # opened in order: patched in place.
+                        $self SealedOpened $chatJid $r
                     }
                 }
             }
@@ -1440,7 +1637,22 @@ snit::type tacky_message {
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
         }
-        return [list $perChatCount $archiveFloor $perChatMin]
+        return [list $perChatCount $archiveFloor $perChatMin $archiveTop]
+    }
+
+    # A row the peek stored sealed (unreadable `sealed`), opened in order
+    # by the walk's copy of it: $verdict is ParseResultNode's `opened`,
+    # {timestamp T stored_ts S msg M}. The row's content is replaced in
+    # place and the host told, so what it showed as a placeholder reads
+    # as the message (omemo.tcl says how a sealed row is opened).
+    method SealedOpened {chatJid verdict} {
+    }
+
+    # The run settled: $complete 1 when the archive is read through to now.
+    # Rows still sealed are then what this device cannot read, classified
+    # as any unreadable row is; a run that stopped short leaves them for
+    # the next connect's walk (omemo.tcl says how).
+    method SealedSettle {complete} {
     }
 
     method walkComplete {} { return $WalkComplete }
