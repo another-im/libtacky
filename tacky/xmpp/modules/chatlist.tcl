@@ -57,6 +57,17 @@
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
+# `bot` and `channel` (since 1.2.0-beta5) tell a chat-list tag's People
+# from its Bots and its Groups from its Channels (anotherim-js #84,
+# tackygram #10). `bot` is 1 for a 1:1 chat whose contact is known to be
+# a bot, an identity client/bot (caps.tcl `bot`: what their devices'
+# caps resolved to, or a disco#info answer of theirs, kept in the
+# store); `channel` is 1 for a room whose disco#info carries the
+# urn:tacky:room:1 form with kind channel (muc.tcl KindOf, kept in the
+# store). Both 0 on every other row, a room PM's and a secret chat's
+# among them; a change of either re-emits the row (caps:<Bot>,
+# muc:<Kind>).
+#
 # `name` is what names the row: a room's bookmark name, a MUC PM's nick,
 # and for a person the roster name, else the nickname they publish
 # (XEP-0172 over PEP), else the <nick/> their own latest 1:1 message or
@@ -158,6 +169,10 @@ snit::type tacky_chatlist {
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
         $client bus subscribe $self muc:<Space> [mymethod OnRoomState]
+        # A room's urn:tacky:room:1 kind (`channel`), a contact's bot
+        # identity (`bot`): learnt, kept and told by muc and caps.
+        $client bus subscribe $self muc:<Kind> [mymethod OnRoomState]
+        $client bus subscribe $self caps:<Bot> [mymethod OnBot]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
@@ -546,6 +561,11 @@ snit::type tacky_chatlist {
                 && $sp ne ""} {
             dict set entry space $sp
         }
+        # A broadcast channel: the kind its urn:tacky:room:1 form names
+        # (muc KindOf), kept across restarts.
+        dict set entry channel [expr {$isRoomEntry
+            && ![catch {$client muc KindOf [regsub {\?join$} $chatJid {}]} rk]
+            && $rk eq "channel"}]
         if {$tail ne ""} {
             # XEP-0245: a /me action's last line is "* <name> <rest>", the
             # name the author module gives the sender, as on a notification.
@@ -592,6 +612,10 @@ snit::type tacky_chatlist {
             && ![catch {$client otr capable $chatJid} c] && $c}]
         dict set entry otr_tagged [expr {$contact
             && ![catch {$client otr tagged $chatJid} c] && $c}]
+        # A contact known to be a bot (caps.tcl bot: a client/bot identity
+        # their devices or their disco#info gave, kept in the store).
+        dict set entry bot [expr {$contact
+            && ![catch {$client caps bot $chatJid} c] && $c}]
         if {$direct} {
             set Offers($chatJid) [list [dict get $entry otr_capable] \
                 [dict get $entry mtproto_direct_capable]]
@@ -740,6 +764,8 @@ snit::type tacky_chatlist {
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
         dict set entry callable 0
+        dict set entry bot 0
+        dict set entry channel 0
         dict set entry presence [$self ShowOf $peer]
         dict set entry idle_since [$client presence idle -jid $peer]
         set policy [$client notify get -chat $chatJid]
@@ -960,6 +986,13 @@ snit::type tacky_chatlist {
         set Shown($bare) $now
         set Offers($bare) $offers
         $self EmitIfChat $bare
+    }
+
+    # A contact turned out a bot, or a person after all (caps.tcl): their
+    # chat, when they have one, is said again; a stranger with none is not.
+    method OnBot {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid ne ""} { $self EmitIfChat $jid }
     }
 
     # A contact's one status moved (status.tcl, said once per change): the

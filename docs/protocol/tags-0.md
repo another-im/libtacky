@@ -38,6 +38,12 @@ other devices through each account's node.
   children of `<tag/>`; an older version keeps them as unknown criteria and
   ignores them when matching, so on it a tag of chosen chats alone shows
   every chat.
+- Since 1.2.0-beta5 two more selectors, `bot` (`<bot/>`) and `channel`
+  (`<channel/>`), booleans over the chat row's `bot` (a contact whose
+  identity is client/bot) and `channel` (a room whose disco#info carries
+  the `urn:tacky:room:1` form with `kind` channel). An older version keeps
+  them as unknown criteria and ignores them when matching, so on it a
+  People tag shows the bots too and a Channels tag every room.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
@@ -67,6 +73,14 @@ named in the singular):
   <tag id='t0d44f7e2' name='Rooms'>
     <kind>muc</kind>
   </tag>
+  <tag id='t7be0a512' name='Bots'>
+    <bot>1</bot>
+    <kind>chat</kind>
+  </tag>
+  <tag id='t19c3d0f4' name='Channels'>
+    <channel>1</channel>
+    <kind>muc</kind>
+  </tag>
 </tags>
 ```
 
@@ -77,16 +91,41 @@ named in the singular):
 - Criteria (`tags.tcl:Normalize`): `account` (a bare JID, lowercased;
   repeated for several), `group` (a roster group, any of them; repeated),
   `jid` (a glob over the chat's bare JID, case-insensitive), `kind` (`chat`
-  or `muc`), `muted` and `unread` (`0` or `1`), `chat` (a chat always
+  or `muc`), `muted` and `unread` (`0` or `1`), `bot` and `channel` (`0`
+  or `1`, since 1.2.0-beta5; below), `chat` (a chat always
   shown: a bare JID, lowercased, a room without `?join`; repeated) and
   `exclude` (a chat never shown, likewise; repeated).
 - Matching (`tags.tcl:Matches`): `exclude`, `account`, `unread` and `muted`
   hold for every chat, a listed one too ("exclude muted" and "exclude read"
   leave out an included chat as well); a chat named by a
   `<chat/>` is then shown; any other is shown when the selectors `group`,
-  `jid` and `kind` all hold, and -- when the tag has no selector -- only
-  when it names no `<chat/>`. A tag with no `<chat/>` and no `<exclude/>`
-  is the plain AND of the criteria, as before 1.2.0.
+  `jid`, `kind`, `bot` and `channel` all hold, and -- when the tag has no
+  selector -- only when it names no `<chat/>`. A tag with no `<chat/>` and
+  no `<exclude/>` is the plain AND of the criteria, as before 1.2.0.
+- `bot` and `channel` compare the chat row's flag of the same name
+  (`ChatEntry.bot`, `ChatEntry.channel`; a row without it is neither) with
+  the criterion, after `kind` and before `jid`. `bot` is true for a 1:1
+  chat whose contact has a disco identity of category `client` type `bot`
+  (from the caps of a device online, or a disco#info answer of theirs; any
+  server's bot, a gateway's among them); `channel` is true for a room
+  whose disco#info carries an XEP-0128 form with FORM_TYPE
+  `urn:tacky:room:1` and `kind` = `channel` (a gateway's broadcast
+  channel; the form is tackygram's, documented in its docs/rooms.md). Both
+  are learnt as answers come and kept in the account's store, so they
+  hold across restarts; a contact or room not yet heard from is neither.
+  With `kind`, they make the four kinds of chat a client's tag editor
+  offers:
+
+  | Kind of chat | Criteria |
+  |---|---|
+  | People | `<kind>chat</kind><bot>0</bot>` |
+  | Bots | `<kind>chat</kind><bot>1</bot>` |
+  | Groups | `<kind>muc</kind><channel>0</channel>` |
+  | Channels | `<kind>muc</kind><channel>1</channel>` |
+
+  A tag of `<kind>chat</kind>` alone (an older "Private") still shows bots
+  and people alike, and `<kind>muc</kind>` alone (the built-in
+  `groupchats`) every room.
 - An unknown child element is a criterion a newer client wrote: kept with
   its text, written back as it came, ignored when matching.
 - Tags appear in the order the user put them (`tags order`), new ones
@@ -153,7 +192,8 @@ and `tags.tcl:Parse`):
 - Removing the active tag sets this device's active tag back to `all`. A
   remote list that drops the active tag makes `tags active` answer `all`.
 - The matching rule is `tags.tcl:Matches`; a client applying tags to its
-  own rows mirrors it.
+  own rows mirrors it key for key, and a key added here is added there in
+  the same release.
 
 ## 7. Security considerations
 

@@ -22,6 +22,10 @@
 #   groups    a list of roster groups: a contact in at least one of them
 #   jid       a glob the chat's bare JID matches, case-insensitively
 #   kind      chat (a contact or a room PM) | muc (a room)
+#   bot       1: only chats whose row is a bot's (ChatEntry.bot); 0: only
+#             chats whose row is not (since 1.2.0-beta5)
+#   channel   1: only rooms that are broadcast channels (ChatEntry.channel);
+#             0: only chats whose row is not one (since 1.2.0-beta5)
 #   muted     1: only muted chats; 0: only chats that are not muted
 #   unread    1: only chats with unread messages; 0: only chats with none
 #   chats     a list of chat bare JIDs always shown (Telegram's "Included
@@ -32,7 +36,7 @@
 # `muted` and `unread` hold for every chat, a listed one too (Telegram's
 # "exclude muted" and "exclude read" leave out an included chat as well);
 # a chat in `chats` is then shown; any other is shown when the selectors
-# (`groups`, `jid`, `kind`) all hold, and -- with no selector -- only when
+# (`groups`, `jid`, `kind`, `bot`, `channel`) all hold, and -- with no selector -- only when
 # the tag lists no chats (a tag of three chosen chats is those three, not
 # every chat). Without `chats` and `exclude` this is the plain AND of
 # v1.0.0-beta2.
@@ -41,7 +45,13 @@
 # ignored by `match` here, so it survives this device's edits. The rule is
 # Matches below; a host that holds the chat rows applies the same one to
 # them itself (the client's own matcher), and `match` answers it over
-# every signed-in account's `chatlist get` as the reference.
+# every signed-in account's `chatlist get` as the reference. A host's
+# mirror follows it key for key: a key added here is added there in the
+# same release.
+#
+# With `bot` and `channel` a host's tag editor offers four kinds of chat
+# (anotherim-js #84): People {kind chat bot 0}, Bots {kind chat bot 1},
+# Groups {kind muc channel 0} and Channels {kind muc channel 1}.
 #
 # The active tag is this device's alone (the installation setting
 # tags_active, `all` until chosen): which tab is in front is not something
@@ -52,7 +62,7 @@
 # (microseconds, the last change's, here or on the device that made it):
 #   <tags xmlns='urn:tacky:tags:0'>
 #     <tag id='tdeadbeef' name='Work'>
-#       <kind>chat</kind><jid>*@example.com</jid><unread>1</unread>
+#       <kind>chat</kind><bot>0</bot><jid>*@example.com</jid><unread>1</unread>
 #       <muted>0</muted><group>Colleagues</group>...<account>me@example.com</account>...
 #     </tag>...
 #   </tags>
@@ -93,12 +103,12 @@ snit::type tacky_tags {
         unread     {Unread}      {unread 1}
         groupchats {Group chats} {kind muc}
     }
-    typevariable FILTER_KEYS {accounts chats exclude groups jid kind muted unread}
+    typevariable FILTER_KEYS {accounts bot channel chats exclude groups jid kind muted unread}
     # The list criteria and the element each value is written as.
     typevariable LIST_KEYS {accounts account chats chat exclude exclude groups group}
     # The criteria that pick chats; with none of them a tag that lists
     # chats shows those alone.
-    typevariable SELECTOR_KEYS {groups jid kind}
+    typevariable SELECTOR_KEYS {groups jid kind bot channel}
 
     variable backend
     # The custom tags, each {id I name N filter F}, as made.
@@ -287,7 +297,7 @@ snit::type tacky_tags {
         foreach key [lsort [dict keys $filter]] {
             set value [dict get $filter $key]
             switch -- $key {
-                unread - muted {
+                unread - muted - bot - channel {
                     if {![string is boolean -strict $value]} {
                         if {!$strict} continue
                         error "tags set: $key must be a boolean, got \"$value\""
@@ -378,7 +388,8 @@ snit::type tacky_tags {
     }
 
     # Whether one chat row (a chatlist entry of account $acc) satisfies every
-    # criterion of $filter. The one rule, mirrored by the hosts.
+    # criterion of $filter. The one rule, mirrored by the hosts' own
+    # matchers, which must stay in step with it.
     proc Matches {filter acc entry} {
         regsub {\?join$} [dict get $entry jid] {} bare
         set bare [string tolower $bare]
@@ -409,6 +420,14 @@ snit::type tacky_tags {
         if {[dict exists $filter kind] && [dict get $filter kind] ne ""
                 && [dict get $entry kind] ne [dict get $filter kind]} {
             return 0
+        }
+        # A bot's row, a broadcast channel's (ChatEntry.bot, .channel; a
+        # row without the flag is neither).
+        foreach key {bot channel} {
+            if {[dict exists $filter $key] && [dict get $filter $key] ne ""} {
+                set flag [expr {[dict exists $entry $key] && [AsBool [dict get $entry $key]]}]
+                if {$flag != [AsBool [dict get $filter $key]]} { return 0 }
+            }
         }
         if {[dict exists $filter jid] && [dict get $filter jid] ne ""} {
             if {![string match -nocase [Glob [dict get $filter jid]] $bare]} { return 0 }

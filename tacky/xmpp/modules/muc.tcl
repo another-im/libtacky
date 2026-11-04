@@ -89,6 +89,7 @@
 #     ;# reason; a room that already exists is an error, and is left
 #   $client muc FindService -command $cb    ;# our server's MUC service, "" if none
 #   $client muc SpaceOf $room               ;# the XEP-0503 space its disco#info names, "" if none
+#   $client muc KindOf $room                ;# the kind its urn:tacky:room:1 form names, "" if none
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
 #   $client muc MentionIds $room $nick
 #     ;# {occupantId realBareJid} of the occupant here under $nick, for a
@@ -195,6 +196,8 @@ snit::type tacky_muc {
 
     # Cap on occupants tracked per room; new ones past it are dropped.
     typevariable MaxOccupants 10000
+    # A gateway room's own form on its disco#info (LearnKind).
+    typevariable NS_ROOM_KIND urn:tacky:room:1
 
     # Rooms joined hidden (JoinHidden): room -> 1. Kept past the room's
     # state until the events that report it gone are out, so they are
@@ -223,6 +226,8 @@ snit::type tacky_muc {
     # still to go out.
     # XEP-0503: room -> the space its disco#info names, as read (SpaceOf).
     variable SpaceOfRoom -array {}
+    # room -> the kind its urn:tacky:room:1 form names, as read (KindOf).
+    variable KindOfRoom -array {}
     # XEP-0452 notifications told already (room|id|body), the latest 256.
     variable MentionsTold {}
     variable PersonFields {}
@@ -482,7 +487,10 @@ snit::type tacky_muc {
         if {$info eq ""} return
         set trusted [$self TrustsOccupantId $roomJid]
         dict set Rooms($roomJid) info $info
-        if {![info exists Hidden($roomJid)]} { $self LearnSpace $roomJid $stanza }
+        if {![info exists Hidden($roomJid)]} {
+            $self LearnSpace $roomJid $stanza
+            $self LearnKind $roomJid $info
+        }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
         if {![info exists Hidden($roomJid)]} { $self CheckAvatar $roomJid [dict get $info form] }
@@ -514,16 +522,24 @@ snit::type tacky_muc {
             }
         }
         set form {}
+        set kind ""
+        set kindSeen 0
         foreach x [xsearch $query x -ns jabber:x:data] {
-            if {[xsearch $x field @var FORM_TYPE value -get body]
-                    eq "http://jabber.org/protocol/muc#roominfo"} {
+            set formType [xsearch $x field @var FORM_TYPE value -get body]
+            if {$formType eq "http://jabber.org/protocol/muc#roominfo" && $form eq ""} {
                 set form [::tacky::forms::parse $x]
-                break
+            } elseif {$formType eq $NS_ROOM_KIND && !$kindSeen} {
+                # A gateway's room says what it is there (a Telegram
+                # channel, a group, ...): only its `kind` is kept (KindOf).
+                set kindSeen 1
+                set kind [string tolower [string trim \
+                    [xsearch $x field @var kind value -get body]]]
+                if {![regexp {^[a-z]{1,32}$} $kind]} { set kind "" }
             }
         }
         return [dict create fetched 1 \
             features [lsort -unique [xsearch $query feature -gather @var]] \
-            name $name form $form]
+            name $name form $form kind $kind]
     }
 
     # The info dict a room's questions are answered from: the joined (or
@@ -3391,6 +3407,7 @@ snit::type tacky_muc {
         set info [$self ParseRoomInfo $room $stanza]
         if {$info eq ""} return
         dict set SubRooms($room) info $info
+        $self LearnKind $room $info
         # A joined room's own answer has been told already.
         if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
         $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
@@ -3806,6 +3823,42 @@ snit::type tacky_muc {
         set v ""
         catch {set v [[$client store] module_get_text [$client account_id] muc_space [list $roomJid]]}
         set SpaceOfRoom($roomJid) $v
+        return $v
+    }
+
+    # -- a gateway room's kind (urn:tacky:room:1, since 1.2.0-beta5) --------
+    #
+    # A gateway's room may say what it is on the other network in a second
+    # XEP-0128 form on its disco#info, FORM_TYPE urn:tacky:room:1 (a
+    # Telegram gateway's: `kind` group, supergroup, forum, channel or
+    # gigagroup, and more fields nothing here reads). Only `kind` is kept
+    # (ParseRoomInfo), in the account's store (module state muc_kind), so
+    # the chat list's row says `channel` (kind channel: a broadcast
+    # channel) across restarts, before the room answers again; an answer
+    # without the form forgets it. A change is told on the bus as
+    # muc:<Kind> -jid ROOM.
+    #   $client muc KindOf $room   -> the kind, "" for none
+
+    method LearnKind {roomJid info} {
+        set roomJid [jid norm $roomJid]
+        set kind [dict getdef $info kind ""]
+        if {$kind eq [$self KindOf $roomJid]} return
+        set KindOfRoom($roomJid) $kind
+        catch {
+            set acct [$client account_id]
+            [$client store] commit [list [expr {$kind eq ""
+                ? [::tacky::core::storage::op_module_delete $acct muc_kind [list $roomJid]]
+                : [::tacky::core::storage::op_module_put_text $acct muc_kind [list $roomJid] $kind]}]]
+        }
+        $client bus publish muc:<Kind> -jid $roomJid
+    }
+
+    method KindOf {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[info exists KindOfRoom($roomJid)]} { return $KindOfRoom($roomJid) }
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] muc_kind [list $roomJid]]}
+        set KindOfRoom($roomJid) $v
         return $v
     }
 
