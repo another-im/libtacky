@@ -193,10 +193,21 @@ proc msg_mam_fail {iqStanza condition} {
 }
 
 # Helper: end the account run under way short of now -- its latest page
-# errors, and so does the one retry.
+# errors, and so does the one retry; the peek's error before them starts
+# the walk, so each error is answered until no query follows it.
 proc msg_catchup_stop_short {} {
-    msg_mam_fail [msg_last_mam_iq] remote-server-timeout
-    msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+    for {set n 0} {$n < 4} {incr n} {
+        set before [msg_mam_query_count]
+        msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+        if {[msg_mam_query_count] == $before} return
+    }
+}
+
+# Helper: answer the peek (the newest page a run with an anchor asks for
+# first, the latest query right after the ready) with nothing, short of
+# the archive's start: the walk from the anchor follows.
+proc msg_peek_empty {} {
+    msg_mam_finish [msg_last_mam_iq] {} false
 }
 
 # Helper: the RSM cursor of a MAM query IQ (`after` or `before`), "" if none.
@@ -806,15 +817,16 @@ test message-live-rows-read-at-a-wake-move-to-the-archive-stamp \
             lappend ::_moves new [dict get [dict get $ev -message] timestamp]
         }}}
         msg_ready
+        msg_peek_empty
         # The walk starts from before the link's last moment, by time, not
         # after the newest row's id (which is the row read at the wake).
-        set iq [mam_catchup_iq]
+        set iq [msg_last_mam_iq]
         set start [msg_mam_start $iq]
         set startsBefore [expr {$start ne "" && [ParseTimestamp $start] < $heardMs * 1000}]
         set noAfter [expr {[msg_mam_after $iq] eq ""}]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         set stamp [msg_recent_stamp 5400]
-        msg_catchup_finish [list \
+        msg_mam_finish $iq [list \
             [mam_result id arch2 queryid $qid from alice@example.com to $acc \
                 body "written while the phone slept" stamp $stamp]] true
         tacky unlisten moves
@@ -2196,7 +2208,8 @@ test message-catchup-walks-from-before-a-send-pending-at-close \
     -body {
         msg_pending_then_answer oid-close
         msg_ready
-        set iq [mam_catchup_iq]
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
         set before [msg_written_messages]
         msg_archive_answer $iq [list \
             [mam_result id s-question from $acc/res to alice@example.com \
@@ -2216,7 +2229,8 @@ test message-catchup-resends-a-send-pending-at-close-the-archive-lacks-once \
     -body {
         msg_pending_then_answer oid-lost
         msg_ready
-        msg_archive_answer [mam_catchup_iq] [list \
+        msg_peek_empty
+        msg_archive_answer [msg_last_mam_iq] [list \
             [mam_result id s-answer from alice@example.com/phone to $acc \
                 body "answer" stamp 2024-06-01T12:01:00Z]]
         set sent {}
@@ -2239,7 +2253,8 @@ test message-catchup-walks-from-the-anchor-id-with-only-a-newer-pending-send \
             from_jid $::acc own_id oid-later server_status pending encryption "" \
             timestamp [expr {$::pending_sent + 7200000000}]]]
         msg_ready
-        set iq [mam_catchup_iq]
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
         list [mam_iq_rsm $iq after] [mam_iq_field $iq start]
     } -result {s-answer {}}
 
@@ -2260,7 +2275,8 @@ test message-catchup-walks-from-the-anchor-id-past-a-send-that-never-left \
             from_jid alice@example.com/phone server_id s-answer timestamp $::pending_sent]]
         msg_parked oid-parked bob@example.com [expr {$::pending_sent - 7 * 86400000000}]
         msg_ready
-        set iq [mam_catchup_iq]
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
         list [mam_iq_rsm $iq after] [mam_iq_field $iq start]
     } -result {s-answer {}}
 
@@ -4550,7 +4566,8 @@ test message-catchup-on-resumed {a resumed stream runs the catch-up too} \
         msg_store [list \
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body anchor]]
         msg_ready_resumed
-        set iq [mam_catchup_iq]
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
         list [expr {$iq ne ""}] [mam_iq_rsm $iq after]
     } -result {1 s1}
 
@@ -4568,7 +4585,8 @@ test message-catchup-forward-from-the-newest-id {with a message in the store the
             [msg_msg timestamp 900 chat_jid room@muc.example.com?join \
                 from_jid room@muc.example.com/x server_id r9 body room]]
         msg_ready
-        set iq [mam_catchup_iq]
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
         list [mam_iq_rsm $iq after] [mam_iq_has_rsm $iq before] [mam_iq_field $iq start]
     } -result {b2 0 {}}
 
@@ -4581,6 +4599,7 @@ test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pag
         msg_store [list \
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
+        msg_peek_empty
         set cursors {}
         set pages [expr {$::tacky_message::MaxCatchupPages + 5}]
         for {set n 1} {$n <= $pages} {incr n} {
@@ -4598,7 +4617,7 @@ test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pag
             [msg_mam_query_count] $::_done \
             [llength [msg_store_latest alice@example.com 100]]
     } -result [list s0 s1 s[expr {$::tacky_message::MaxCatchupPages + 4}] \
-        [expr {$::tacky_message::MaxCatchupPages + 5}] [expr {$::tacky_message::MaxCatchupPages + 5}] \
+        [expr {$::tacky_message::MaxCatchupPages + 6}] [expr {$::tacky_message::MaxCatchupPages + 5}] \
         [expr {$::tacky_message::MaxCatchupPages + 6}]]
 
 test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from five minutes before its time, oldest first} \
@@ -4608,7 +4627,8 @@ test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the 
         msg_store [list \
             [msg_msg timestamp $ts chat_jid alice@example.com server_id gone body anchor]]
         msg_ready
-        msg_mam_fail [mam_catchup_iq] item-not-found
+        msg_peek_empty
+        msg_mam_fail [msg_last_mam_iq] item-not-found
         set iq [msg_last_mam_iq]
         set start [mam_iq_field $iq start]
         # Paging continues -after the page's last id, under the same start.
@@ -9283,6 +9303,7 @@ test message-catchup-forward-stops-on-a-repeating-last {a forward walk whose arc
         msg_store [list \
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
+        msg_peek_empty
         foreach n {1 2} {
             set iq [msg_last_mam_iq]
             set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
@@ -9293,7 +9314,7 @@ test message-catchup-forward-stops-on-a-repeating-last {a forward walk whose arc
         tacky unlisten catchupdone
         list [msg_mam_query_count] $::_done \
             [llength [$::_client message messagestore hole list alice@example.com]]
-    } -result {2 {1 repeating-last} 1}
+    } -result {3 {1 repeating-last} 1}
 
 test message-catchup-forward-stops-at-the-page-cap {a forward walk whose archive hands a fresh last id per page and never says complete stops at MaxForwardPages: <CatchupDone> says page-cap} \
     {*}$msg_common -body {
@@ -9306,6 +9327,7 @@ test message-catchup-forward-stops-at-the-page-cap {a forward walk whose archive
             msg_store [list \
                 [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
             msg_ready
+            msg_peek_empty
             for {set n 1} {$n <= 3} {incr n} {
                 set iq [msg_last_mam_iq]
                 set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
@@ -9318,7 +9340,248 @@ test message-catchup-forward-stops-at-the-page-cap {a forward walk whose archive
         } finally {
             set ::tacky_message::MaxForwardPages 400
         }
-    } -result {3 {3 page-cap}}
+    } -result {4 {3 page-cap}}
+
+# =============================================================================
+# The peek: the archive's newest page before the walk
+# =============================================================================
+
+# Helper: the peek's result nodes for $qid, one per {id from stamp body}.
+proc msg_peek_rows {qid rows} {
+    lmap row $rows {
+        lassign $row id from stamp body
+        mam_result id $id queryid $qid from $from/phone to user@test.example.com \
+            body $body stamp $stamp
+    }
+}
+
+# Helper: one <CatchupDone> listener collecting jid:count(:reason) into ::_events.
+proc msg_listen_done {} {
+    set ::_events {}
+    tacky listen -tag peekdone message <CatchupDone> {apply {{ev} {
+        set e [dict get $ev -jid]:[dict get $ev -count]
+        if {[dict exists $ev -reason]} { append e :[dict get $ev -reason] }
+        lappend ::_events $e
+    }}}
+}
+
+test message-catchup-peek-draws-before-the-walk {with an anchor the run asks the newest page first; its rows are stored and the chat told its <CatchupDone> before the walk's first query is answered, and the walk's copies of them are duplicates} \
+    {*}$msg_common -body {
+        msg_listen_done
+        msg_store [list \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set shape [list [mam_iq_has_rsm $peek before] [mam_iq_has_rsm $peek after] \
+            [mam_iq_field $peek start] [xsearch $peek query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm max -get body]]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}}] false
+        set drawn [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+        set told $::_events
+        set walk [msg_last_mam_iq]
+        set cursor [list [mam_iq_rsm $walk after] [mam_iq_has_rsm $walk before] \
+            [xsearch $walk query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm max -get body]]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}}] true
+        tacky unlisten peekdone
+        list $shape $drawn $told $cursor [msg_mam_query_count] $::_events \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {{1 0 {} 50} {one two} alice@example.com:2 {s0 0 250} 2 {alice@example.com:2 :2} {anchor one two}}
+
+test message-catchup-peek-closes-the-gap {a peek page that holds the anchor's id ends the run: no walk query, the anchor's bracket cleared, the total told} \
+    {*}$msg_common -body {
+        msg_listen_done
+        set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com server_id s0 body anchor]]
+        $::_client message messagestore hole add alice@example.com newer $ts
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s0 alice@example.com 2024-01-01T09:00:00Z anchor}
+            {s1 bob@example.com 2024-01-01T11:01:00Z one}}] false
+        tacky unlisten peekdone
+        list [msg_mam_query_count] $::_events [$::_client message walkComplete] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {1 {bob@example.com:1 :1} 1 0}
+
+test message-catchup-peek-complete-archive-closes-the-gap {a peek the archive calls complete ends the run with one query} \
+    {*}$msg_common -body {
+        msg_listen_done
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        msg_mam_finish [msg_last_mam_iq] {} true
+        tacky unlisten peekdone
+        list [msg_mam_query_count] $::_events
+    } -result {1 :0}
+
+test message-catchup-peek-with-a-pending-send-never-closes {with a send pending from before the anchor the walk from the start bound runs though the peek holds the anchor} \
+    {*}$msg_common -body {
+        set ts [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp [expr {$ts - 60000000}] chat_jid alice@example.com own_id oid1 body mine server_status pending] \
+            [msg_msg timestamp $ts chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s0 alice@example.com 2024-01-01T09:00:00Z anchor}}] true
+        set walk [msg_last_mam_iq]
+        list [msg_mam_query_count] [expr {[mam_iq_field $walk start] ne ""}] [mam_iq_has_rsm $walk after]
+    } -result {2 1 0}
+
+test message-catchup-peek-places-a-hole-and-the-walk-sweeps-it {below the peek's oldest row of a chat whose stored newest the page does not reach sits an older hole until the walk reads through to it} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] false
+        set holed [llength [$::_client message messagestore hole list alice@example.com]]
+        set bounded [dict get [$::_client message messagestore get latest alice@example.com 10] bounded]
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] true
+        list $holed $bounded [llength [$::_client message messagestore hole list alice@example.com]] \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {1 1 0 {anchor one five}}
+
+test message-catchup-peek-reaching-a-chats-newest-places-no-hole {a chat the peek page's floor reaches down to gets no hole and its reconnect bracket is swept, though another chat's anchor is not on the page} \
+    {*}$msg_common -body {
+        set ats [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $ats chat_jid alice@example.com server_id a0 body alice-old]]
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] chat_jid bob@example.com server_id b0 body bob-old]]
+        $::_client message messagestore hole add alice@example.com newer $ats
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {a0 alice@example.com 2024-01-01T09:00:00Z alice-old}
+            {a1 alice@example.com 2024-01-01T11:00:00Z alice-new}}] false
+        list [msg_mam_query_count] [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {2 0}
+
+test message-catchup-drop-after-the-peek-walks-from-the-anchor-next {a drop between the peek and the walk's end tells the chats nothing twice, and the next connect's walk continues after the anchor, not after the peek's newest row} \
+    {*}$msg_common -body {
+        msg_listen_done
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s2 alice@example.com 2024-01-01T11:02:00Z two}}] false
+        set anchor [lrange [$::_client message CatchupAnchor] 1 2]
+        $::_client conn fire_interrupted "connection closed by the server"
+        set afterDrop $::_events
+        msg_ready_resumed
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        tacky unlisten peekdone
+        list $anchor $afterDrop [mam_iq_rsm $walk after]
+    } -result [list [list s0 [ParseTimestamp 2024-01-01T09:00:00Z]] {alice@example.com:1 :0} s0]
+
+test message-catchup-resume-mid-walk-continues-after-the-last-page {a resume mid-walk walks on after the last page stored, the frontier moved past it, and clears the frontier once the walk completes} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] false
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}}] false
+        $::_client conn fire_interrupted "connection closed by the server"
+        msg_ready_resumed
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set resumedAfter [mam_iq_rsm $walk after]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] true
+        list $resumedAfter [$::_client message WalkFrontier get] \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {s1 {} {anchor one nine}}
+
+test message-catchup-peek-answered-after-a-drop-is-dropped {the peek of a run a drop settled stores nothing when it answers under the next run} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set old [msg_last_mam_iq]
+        $::_client conn fire_interrupted "connection closed by the server"
+        msg_ready_resumed
+        set qid [xsearch $old query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $old [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z late}}] false
+        list [msg_mam_query_count] [llength [msg_store_latest alice@example.com 10]] \
+            [expr {[msg_last_mam_iq] ne $old}]
+    } -result {2 1 1}
+
+test message-catchup-peek-error-starts-the-walk {a peek that errors is no evidence: the walk from the anchor goes at once, with its own retry} \
+    {*}$msg_common -body {
+        msg_listen_done
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+        set walk [msg_last_mam_iq]
+        set told $::_events
+        msg_mam_fail $walk remote-server-timeout
+        set retried [msg_mam_query_count]
+        msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+        tacky unlisten peekdone
+        list [mam_iq_rsm $walk after] $told $retried $::_events
+    } -result {s0 {} 3 :0}
+
+test message-catchup-walk-reaching-the-peek-is-complete {a walk the server would not end is complete once its pages reach the peek's floor: no reason, no bracket, the frontier cleared} \
+    {*}$msg_common -body {
+        msg_listen_done
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] false
+        foreach n {1 2} {
+            set walk [msg_last_mam_iq]
+            set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $walk [msg_peek_rows $qid {
+                {s5 alice@example.com 2024-01-01T11:05:00Z five}}] false
+        }
+        tacky unlisten peekdone
+        list [msg_mam_query_count] $::_events [$::_client message walkComplete] \
+            [llength [$::_client message messagestore hole list alice@example.com]] \
+            [$::_client message WalkFrontier get]
+    } -result {3 {alice@example.com:1 :1} 1 0 {}}
+
+test message-catchup-short-walk-brackets-no-peek-chat {a walk that stops short below the peek brackets the chats it reached and leaves the peek's chats to their own holes} \
+    {*}$msg_common -body {
+        msg_listen_done
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] false
+        foreach n {1 2} {
+            set walk [msg_last_mam_iq]
+            set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $walk [msg_peek_rows $qid {
+                {b1 bob@example.com 2024-01-01T10:30:00Z bob}}] false
+        }
+        tacky unlisten peekdone
+        list $::_events [$::_client message messagestore hole list alice@example.com] \
+            [llength [$::_client message messagestore hole list bob@example.com]] \
+            [lindex [$::_client message WalkFrontier get] 1]
+    } -result [list {alice@example.com:1 bob@example.com:1 :2:repeating-last} \
+        [list [expr {[ParseTimestamp 2024-01-01T11:05:00Z] - 1}]] 1 b1]
 
 test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward walk whose archive answers the same last id again settles short with the reason and the bracket after the room's newest} \
     {*}$msg_common -body {
@@ -9365,6 +9628,7 @@ test message-catchup-forward-asks-big-pages {the account's forward walk asks For
         msg_store [list \
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
+        msg_peek_empty
         list $first [mam_iq_rsm [msg_last_mam_iq] max]
     } -result {50 250}
 
@@ -9380,6 +9644,7 @@ test message-catchup-forward-asks-the-next-page-before-storing-this-one {a forwa
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         set ::_asked {}
         msg_ready
+        msg_peek_empty
         set iq [msg_last_mam_iq]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $iq [list \
@@ -9394,13 +9659,14 @@ test message-catchup-forward-asks-the-next-page-before-storing-this-one {a forwa
         tacky unlisten catchupdone
         list $::_asked [mam_iq_rsm $next after] [msg_mam_query_count] $::_done \
             [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
-    } -result {{2 2} s1 2 2 {anchor one two}}
+    } -result {{3 3} s1 3 2 {anchor one two}}
 
 test message-catchup-forward-page-asked-ahead-after-a-drop-is-dropped {the page asked ahead and answered after an interruption settled its run stores nothing and asks no further} \
     {*}$msg_common -body {
         msg_store [list \
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
+        msg_peek_empty
         set iq [msg_last_mam_iq]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $iq [list \
@@ -9414,13 +9680,14 @@ test message-catchup-forward-page-asked-ahead-after-a-drop-is-dropped {the page 
                 to user@test.example.com body two stamp 2024-01-01T09:02:00Z]] false
         list [msg_mam_query_count] \
             [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
-    } -result {2 {anchor one}}
+    } -result {3 {anchor one}}
 
 test message-catchup-page-is-one-commit {a catch-up page of several rows in several chats is written in one commit, not one per row} \
     {*}$msg_common -body {
         msg_store [list \
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
+        msg_peek_empty
         set iq [msg_last_mam_iq]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         set results {}

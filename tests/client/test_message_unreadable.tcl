@@ -325,7 +325,7 @@ test message-unreadable-catchup-walks-on-past-a-run \
         unr_catchup [list \
             [unr_archived a1 2024-01-01T10:00:00Z plain] \
             [unr_archived a2 2024-01-01T10:01:00Z not_for_us]]
-        $::_client message CatchupAnchor
+        lrange [$::_client message CatchupAnchor] 0 2
     } -result [list alice@example.com a2 [ParseTimestamp 2024-01-01T10:01:00Z]]
 
 test message-unreadable-clear-forgets-the-counts \
