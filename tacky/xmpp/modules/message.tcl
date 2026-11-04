@@ -119,6 +119,28 @@ snit::type tacky_message {
     # Room readers moved while a sync runs, {chat {reader row}}, told as
     # <Readers> when it settles (FlushSyncMarkers).
     variable SyncReaders {}
+    # What the host read while a sync covering the chat ran: chat -> the
+    # furthest timestamp mark_displayed named.
+    # A host marks the open chat displayed as each page lands, and each
+    # mark was a marker to the peer and a XEP-0490 publish, page after
+    # page; a `displayed` and an MDS item each cover every message up to
+    # theirs, so the furthest one at the settle says all the others did
+    # (FlushHeldDisplayed). A sync a drop settles leaves them for the next
+    # stream's to end. Memory-only: a read the process does not live to
+    # tell is told by the next one the host makes.
+    variable SyncDisplayed {}
+    # 1 while OnReady or OnResumed closes the old run and opens the next:
+    # a settle in between is not the sync's end, and flushes nothing.
+    variable Restarting 0
+    # XEP-0231 thumbnails an archived row named while its chat was quiet,
+    # {chatJid from cid targetId author idx mime} each, asked once it is
+    # not (FlushQuiet): the host draws a walk's rows at its end, and the
+    # sender's device may have gone by then, which MayFetchThumbnail asks
+    # again.
+    variable HeldThumbs {}
+    # 1 while a page of a sync is processed (PageMemo): what its rows set
+    # off is an archived row's doing (HoldsForArchived).
+    variable InPage 0
 
     # The account catch-up (LIVENESS.md §4-§5). With a message in the store
     # it walks the archive *forward* from the newest 1:1 server id, page
@@ -454,7 +476,8 @@ snit::type tacky_message {
         $self OpenOfflineWindow
         # A bracket left open by a run whose link died -- the rooms rejoin
         # and the account walks again; nothing stale may block either.
-        $self SettleStale
+        set Restarting 1
+        try { $self SettleStale } finally { set Restarting 0 }
         # What our account's services say they do is asked again, when first
         # needed (NeedOwnFeatures).
         set OwnFeatures {}
@@ -474,6 +497,9 @@ snit::type tacky_message {
         # message module is constructed before omemo, so its <Ready>
         # handler runs first).
         $self DoCatchup
+        # A server with no archive to walk opens no bracket: what was held
+        # goes now.
+        $self FlushQuiet
     }
 
     # The stream resumed: the wired set and the rooms stay, the archive is
@@ -486,8 +512,10 @@ snit::type tacky_message {
         set DropUs ""
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
-        $self CatchupSettled "" 0
+        set Restarting 1
+        try { $self CatchupSettled "" 0 } finally { set Restarting 0 }
         $self DoCatchup
+        $self FlushQuiet
     }
 
     # Every bracket still open from before this connection, settled with no
@@ -559,6 +587,40 @@ snit::type tacky_message {
             || ($chatJid ne "" && [dict exists $CatchupInFlight $chatJid])}
     }
 
+    # Whether what an archived row would have this client say about
+    # $chatJid waits: a sync covering the chat runs, or there is no stream
+    # to say it on. A module holding such a send flushes it at
+    # message:<Settled>, asking again then.
+    method Quiet {chatJid} {
+        expr {!$Live || [$self Syncing $chatJid]}
+    }
+
+    # Whether a send an archived row sets off now waits for the settle: the
+    # row is a sync's page's and its chat Quiet. A live message during a
+    # sync is answered as it comes.
+    method HoldsForArchived {chatJid} {
+        expr {$InPage && [$self Quiet $chatJid]}
+    }
+
+    # A sync has settled on a live stream: the held reads go, the held
+    # thumbnails are asked, and the modules holding sends of their own
+    # are told (message:<Settled>, the bus's alone).
+    method FlushQuiet {} {
+        if {!$Live} return
+        $self FlushHeldDisplayed
+        set thumbs $HeldThumbs
+        set HeldThumbs {}
+        foreach t $thumbs {
+            lassign $t chatJid from cid targetId author idx mime
+            if {[$self Quiet $chatJid]} {
+                lappend HeldThumbs $t
+                continue
+            }
+            $self FetchThumbnail $chatJid $from $cid $targetId $author $idx $mime
+        }
+        $client bus publish message:<Settled>
+    }
+
     # Tell what the held markers moved: one <Status> per row at the state it
     # ended in, one <OwnRead> per chat at our furthest read point.
     method FlushSyncMarkers {} {
@@ -599,6 +661,7 @@ snit::type tacky_message {
             set FirstWalkHeld ""
         }
         $self FlushSyncMarkers
+        if {!$Restarting} { $self FlushQuiet }
         if {$jid eq ""} {
             # Settled short (SettleCatchup has emptied it otherwise): each
             # chat its pages stored rows in is told, as a whole run would.
@@ -1637,6 +1700,7 @@ snit::type tacky_message {
     # The page memos on ($on 1, emptied) or off: IsKnownRoom's here and
     # omemo's IsRoom (RoomMemo).
     method PageMemo {on} {
+        set InPage $on
         set KnownRoomMemo [expr {$on ? [dict create {} 0] : ""}]
         catch {$client omemo RoomMemo $on}
     }
@@ -6265,8 +6329,39 @@ snit::type tacky_message {
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
-        if {[IsRoomChatJid $opts(-chat)]} {
-            $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+        # Quiet while a sync covering the chat runs: the furthest read goes
+        # once it settles (SyncDisplayed).
+        set chatJid $opts(-chat)
+        set held [expr {[dict exists $SyncDisplayed $chatJid]
+            ? [dict get $SyncDisplayed $chatJid] : ""}]
+        if {[$self Syncing $chatJid]} {
+            if {$held eq "" || $held < $opts(-timestamp)} {
+                dict set SyncDisplayed $chatJid $opts(-timestamp)
+            }
+            return
+        }
+        if {$held ne "" && $held <= $opts(-timestamp)} { dict unset SyncDisplayed $chatJid }
+        $self SendDisplayed $chatJid $row
+    }
+
+    # The held reads of every chat no sync covers any more, told as
+    # mark_displayed tells one: a marker for the furthest row, one publish.
+    # A chat still syncing (a room whose own walk runs on) keeps its own.
+    method FlushHeldDisplayed {} {
+        dict for {chatJid ts} $SyncDisplayed {
+            if {[$self Syncing $chatJid]} continue
+            dict unset SyncDisplayed $chatJid
+            set row [$messagestore rowAt $chatJid $ts]
+            if {$row eq "" || [dict get $row kind] ne "message"} continue
+            $self SendDisplayed $chatJid $row
+        }
+    }
+
+    # mark_displayed's wire side for $row of $chatJid, the row it named.
+    method SendDisplayed {chatJid row} {
+        set ts [dict get $row timestamp]
+        if {[IsRoomChatJid $chatJid]} {
+            $self PublishDisplayedAt $chatJid $ts
             return
         }
         # XEP-0333 §4: a 1:1 marker names the message by its 'id' attribute
@@ -6283,12 +6378,12 @@ snit::type tacky_message {
         # message without <markable/> MUST NOT be marked).
         # And, as a receipt, only to a party that sees our presence anyway.
         if {$markId ne "" && [dict get $row own_id] eq "" && [RowMarkable $row]
-                && [$self MarkersEnabled] && [$self SeesOurPresence $opts(-chat)]} {
-            $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId
+                && [$self MarkersEnabled] && [$self SeesOurPresence $chatJid]} {
+            $self SendMarker $chatJid displayed urn:xmpp:chat-markers:0 $markId
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
-        $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+        $self PublishDisplayedAt $chatJid $ts
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
@@ -9814,10 +9909,13 @@ snit::type tacky_message {
                 dict unset att thumb_cid_type
                 set targetId [dict getdef $parseArgs -origin_id ""]
                 if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
-                if {$targetId ne "" && [$self MayFetchThumbnail $rawFrom]} {
-                    catch {$client bob fetch $rawFrom $cid \
-                        [mymethod OnThumbnailFetched $chatJid $targetId \
-                            [NormalizeAuthorJid $chatJid $rawFrom] $idx $mime]}
+                if {$targetId ne ""} {
+                    set author [NormalizeAuthorJid $chatJid $rawFrom]
+                    if {[$self HoldsForArchived $chatJid]} {
+                        lappend HeldThumbs [list $chatJid $rawFrom $cid $targetId $author $idx $mime]
+                    } else {
+                        $self FetchThumbnail $chatJid $rawFrom $cid $targetId $author $idx $mime
+                    }
                 }
             }
             lappend out $att
@@ -9839,6 +9937,12 @@ snit::type tacky_message {
             return $fromJid
         }
         return [HashAuthorKey $room?join $fromJid [dict getdef $occ occupant_id ""]]
+    }
+
+    method FetchThumbnail {chatJid rawFrom cid targetId author idx mime} {
+        if {![$self MayFetchThumbnail $rawFrom]} return
+        catch {$client bob fetch $rawFrom $cid \
+            [mymethod OnThumbnailFetched $chatJid $targetId $author $idx $mime]}
     }
 
     method MayFetchThumbnail {rawFrom} {
