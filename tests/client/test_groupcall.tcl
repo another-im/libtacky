@@ -1553,6 +1553,61 @@ test groupcall-live-room-silent {a room that never answers is asked again once t
             [llength [lsearch -all -index 1 $::_emitted <Edited>]]
     } -result {{? 1} 2 0 1}
 
+# The room's catch-up walking forward from r0, a row already stored: its
+# first page, not complete, brings a call invite from bob and carol's
+# <left/> of that call while the page after it is asked ahead.
+proc gc_room_walk_invite {} {
+    c message messagestore store [list [dict create timestamp 1000000 chat_jid $::ROOM?join \
+        from_jid $::ROOM/bob body hi server_id r0 own_id "" raw_xml ""]]
+    c muc join -jid $::ROOM -nick me
+    c.conn feed [gc_presence bob -jid $::BOB]
+    c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
+    set q ""
+    foreach w [gc_written_to $::ROOM] {
+        if {[xsearch $w query -ns urn:xmpp:mam:2] ne ""} { set q $w }
+    }
+    set qid [xsearch $q query -ns urn:xmpp:mam:2 -get @queryid]
+    set t [expr {[clock seconds] - 120}]
+    foreach {rid msg} [list r1 [gc_call_invite $::ROOM/bob groupchat] \
+            r2 [gc_call_answer $::ROOM/carol groupchat left inv1]] {
+        incr t 30
+        c.conn feed [j message -from $::ROOM {
+            j result -ns urn:xmpp:mam:2 -queryid $qid -id $rid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [clock format $t -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                    j #as-is $msg
+                }
+            }
+        }]
+    }
+    c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j fin -ns urn:xmpp:mam:2 -complete false {
+            j set -ns http://jabber.org/protocol/rsm { j first -body r1; j last -body r2 }
+        }
+    }]
+}
+
+# The room's walk, its page asked ahead answered empty and complete.
+proc gc_room_walk_end {} {
+    set q ""
+    foreach w [gc_written_to $::ROOM] {
+        if {[xsearch $w query -ns urn:xmpp:mam:2] ne ""} { set q $w }
+    }
+    c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j fin -ns urn:xmpp:mam:2 -complete true
+    }]
+}
+
+test groupcall-live-archived-answer-asks-once-the-sync-settles \
+    {a call's invite and an answer to it that the room's catch-up brings ask the call's room nothing while the walk runs, and once when it settles} \
+    {*}$groupcall_env -body {
+        gc_room_walk_invite
+        set during [llength [gc_disco_asks call@muc.example.com]]
+        gc_room_walk_end
+        update
+        list [llength [gc_call_rows $ROOM?join]] $during [llength [gc_disco_asks call@muc.example.com]]
+    } -result {1 0 1}
+
 test groupcall-live-asked-once {reading the row again while the room has not answered asks once} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]

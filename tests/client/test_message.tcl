@@ -7809,6 +7809,117 @@ proc mds_publishes {} {
     return $pubs
 }
 
+# Quiet while syncing: nothing an archived row would make this client say
+# goes out before the sync settles. What the host does is the user's and
+# goes at once, its reads included.
+
+# The displayed markers and MDS publishes written so far, as {markers publishes}.
+proc msg_displayed_out {} {
+    list [msg_written_marker_count displayed urn:xmpp:chat-markers:0] [llength [mds_publishes]]
+}
+
+# Two markable messages from alice, the newer the walk's anchor.
+proc msg_two_markable {} {
+    msg_contact alice@example.com
+    msg_store [list \
+        [msg_msg timestamp 5000000 origin_id oid1 server_id sid1 raw_xml $::msg_markable_xml] \
+        [msg_msg timestamp 5100000 origin_id oid2 server_id sid2 raw_xml $::msg_markable_xml]]
+}
+
+test message-quiet-a-read-during-a-sync-goes-at-once \
+    {mark_displayed while the account's catch-up runs is the user reading: its marker and its XEP-0490 publish go at once, a second read of the same point publishes nothing again} \
+    {*}$msg_common \
+    -body {
+        msg_two_markable
+        msg_ready
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        set first [msg_displayed_out]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
+        set again [msg_displayed_out]
+        msg_catchup_finish {}
+        list $first $again [msg_displayed_out]
+    } -result {{1 1} {2 1} {2 1}}
+
+# The XEP-0231 data asks written to $to so far.
+proc msg_bob_asks {to} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $to
+                && [xsearch $st data -ns urn:xmpp:bob -get @cid] ne ""} { incr n }
+    }
+    return $n
+}
+
+# The walk's first page, not complete: a share from alice's online phone
+# whose thumbnail only its cid names.
+proc msg_walk_brings_share {} {
+    $::_client conn feed [j presence -from alice@example.com/phone]
+    set cid [::tacky::bob::cid "a picture"]
+    set r [mam_result_with sid3 2024-01-02T00:00:00Z \
+        [j message -from alice@example.com/phone -to user@test.example.com -type chat -id m3 {
+            j body -body https://dl.example/GET/pic.png
+            j file-sharing -ns urn:xmpp:sfs:0 -disposition inline -id f3 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body image/png
+                    j name -body pic.png
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/webp
+                }
+                j sources {
+                    j url-data -ns http://jabber.org/protocol/url-data -target https://dl.example/GET/pic.png
+                }
+            }
+        }]]
+    dict set r attrs queryid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+    msg_catchup_finish [list $r] false
+}
+
+test message-quiet-archived-thumbnail-asked-at-the-settle \
+    {a share the walk brings whose thumbnail only its cid names is not asked of its online sender while the walk runs; once it settles it is, once} \
+    {*}$msg_common \
+    -body {
+        msg_two_markable
+        msg_ready
+        msg_walk_brings_share
+        set during [msg_bob_asks alice@example.com/phone]
+        msg_mam_finish [msg_last_mam_iq] {}
+        list [expr {[msg_row {server_id sid3}] ne ""}] $during [msg_bob_asks alice@example.com/phone]
+    } -result {1 0 1}
+
+test message-quiet-archived-thumbnail-held-across-a-drop \
+    {a thumbnail held when the link drops mid-walk is asked neither at the drop nor at the next stream's start, but once that stream's walk settles, if its sender is online then} \
+    {*}$msg_common \
+    -body {
+        msg_two_markable
+        msg_ready
+        msg_walk_brings_share
+        $::_client conn fire_disconnect gone
+        set atDrop [msg_bob_asks alice@example.com/phone]
+        msg_ready
+        $::_client conn feed [j presence -from alice@example.com/phone]
+        set atReady [msg_bob_asks alice@example.com/phone]
+        msg_mam_finish [msg_last_mam_iq] {}
+        list $atDrop $atReady [msg_bob_asks alice@example.com/phone]
+    } -result {0 0 1}
+
+test message-quiet-no-receipt-for-an-archived-row \
+    {a message the walk brings that asked for a receipt and markers gets no `received`: only a live one does} \
+    {*}$msg_common \
+    -body {
+        msg_two_markable
+        msg_ready
+        set r [mam_result_with sid3 2024-01-02T00:00:00Z \
+            [j message -from alice@example.com/phone -to user@test.example.com -type chat -id m3 {
+                j body -body "asked"
+                j request -ns urn:xmpp:receipts
+                j markable -ns urn:xmpp:chat-markers:0
+            }]]
+        dict set r attrs queryid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list $r]
+        list [msg_written_marker_count received urn:xmpp:receipts] \
+            [msg_written_marker_count received urn:xmpp:chat-markers:0] \
+            [expr {[msg_row {server_id sid3}] ne ""}]
+    } -result {0 0 1}
+
 test message-mds-published-when-markers-are-off \
     {send_chat_markers=0 stops the marker to the peer, not the read point our own devices sync} \
     {*}$msg_common \

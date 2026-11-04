@@ -119,6 +119,18 @@ snit::type tacky_message {
     # Room readers moved while a sync runs, {chat {reader row}}, told as
     # <Readers> when it settles (FlushSyncMarkers).
     variable SyncReaders {}
+    # 1 while OnReady or OnResumed closes the old run and opens the next:
+    # a settle in between is not the sync's end, and flushes nothing.
+    variable Restarting 0
+    # XEP-0231 thumbnails an archived row named while its chat was quiet,
+    # {chatJid from cid targetId author idx mime} each, asked once it is
+    # not (FlushQuiet): the host draws a walk's rows at its end, and the
+    # sender's device may have gone by then, which MayFetchThumbnail asks
+    # again.
+    variable HeldThumbs {}
+    # 1 while a page of a sync is processed (PageMemo): what its rows set
+    # off is an archived row's doing (HoldsForArchived).
+    variable InPage 0
 
     # The account catch-up (LIVENESS.md §4-§5). With a message in the store
     # it is two phases under one bracket. The PEEK first: the archive's
@@ -490,7 +502,8 @@ snit::type tacky_message {
         # and the account walks again; nothing stale may block either. The
         # room walks waiting go first, so settling a stale one starts none.
         $self DropRoomWalks
-        $self SettleStale
+        set Restarting 1
+        try { $self SettleStale } finally { set Restarting 0 }
         # What our account's services say they do is asked again, when first
         # needed (NeedOwnFeatures).
         set OwnFeatures {}
@@ -510,6 +523,9 @@ snit::type tacky_message {
         # message module is constructed before omemo, so its <Ready>
         # handler runs first).
         $self DoCatchup
+        # A server with no archive to walk opens no bracket: what was held
+        # goes now.
+        $self FlushQuiet
     }
 
     # The stream resumed: the wired set and the rooms stay, the archive is
@@ -523,9 +539,13 @@ snit::type tacky_message {
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
         set RoomWalksHeld 1
-        $self CatchupSettled "" 0
-        set RoomWalksHeld 0
+        set Restarting 1
+        try { $self CatchupSettled "" 0 } finally {
+            set Restarting 0
+            set RoomWalksHeld 0
+        }
         $self DoCatchup
+        $self FlushQuiet
     }
 
     # Every bracket still open from before this connection, settled with no
@@ -601,6 +621,40 @@ snit::type tacky_message {
             || ($chatJid ne "" && [dict exists $CatchupInFlight $chatJid])}
     }
 
+    # Whether what an archived row would have this client say about
+    # $chatJid waits: a sync covering the chat runs, or there is no stream
+    # to say it on. A module holding such a send flushes it at
+    # message:<Settled>, asking again then.
+    method Quiet {chatJid} {
+        expr {!$Live || [$self Syncing $chatJid]}
+    }
+
+    # Whether a send an archived row sets off now waits for the settle: the
+    # row is a sync's page's and its chat Quiet. A live message during a
+    # sync is answered as it comes.
+    method HoldsForArchived {chatJid} {
+        expr {$InPage && [$self Quiet $chatJid]}
+    }
+
+    # A sync has settled on a live stream: the held thumbnails are asked,
+    # and the modules holding sends of their own are told
+    # (message:<Settled>, the bus's alone). What a sync a drop settles
+    # held waits for the next stream's to end.
+    method FlushQuiet {} {
+        if {!$Live} return
+        set thumbs $HeldThumbs
+        set HeldThumbs {}
+        foreach t $thumbs {
+            lassign $t chatJid from cid targetId author idx mime
+            if {[$self Quiet $chatJid]} {
+                lappend HeldThumbs $t
+                continue
+            }
+            $self FetchThumbnail $chatJid $from $cid $targetId $author $idx $mime
+        }
+        $client bus publish message:<Settled>
+    }
+
     # Tell what the held markers moved: one <Status> per row at the state it
     # ended in, one <OwnRead> per chat at our furthest read point.
     method FlushSyncMarkers {} {
@@ -641,6 +695,7 @@ snit::type tacky_message {
             set FirstWalkHeld ""
         }
         $self FlushSyncMarkers
+        if {!$Restarting} { $self FlushQuiet }
         if {$jid eq ""} {
             # Settled short (SettleCatchup has emptied it otherwise): each
             # chat its pages stored rows in is told, as a whole run would.
@@ -2016,6 +2071,7 @@ snit::type tacky_message {
     # The page memos on ($on 1, emptied) or off: IsKnownRoom's here and
     # omemo's IsRoom (RoomMemo).
     method PageMemo {on} {
+        set InPage $on
         set KnownRoomMemo [expr {$on ? [dict create {} 0] : ""}]
         catch {$client omemo RoomMemo $on}
     }
@@ -10194,10 +10250,13 @@ snit::type tacky_message {
                 dict unset att thumb_cid_type
                 set targetId [dict getdef $parseArgs -origin_id ""]
                 if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
-                if {$targetId ne "" && [$self MayFetchThumbnail $rawFrom]} {
-                    catch {$client bob fetch $rawFrom $cid \
-                        [mymethod OnThumbnailFetched $chatJid $targetId \
-                            [NormalizeAuthorJid $chatJid $rawFrom] $idx $mime]}
+                if {$targetId ne ""} {
+                    set author [NormalizeAuthorJid $chatJid $rawFrom]
+                    if {[$self HoldsForArchived $chatJid]} {
+                        lappend HeldThumbs [list $chatJid $rawFrom $cid $targetId $author $idx $mime]
+                    } else {
+                        $self FetchThumbnail $chatJid $rawFrom $cid $targetId $author $idx $mime
+                    }
                 }
             }
             lappend out $att
@@ -10219,6 +10278,12 @@ snit::type tacky_message {
             return $fromJid
         }
         return [HashAuthorKey $room?join $fromJid [dict getdef $occ occupant_id ""]]
+    }
+
+    method FetchThumbnail {chatJid rawFrom cid targetId author idx mime} {
+        if {![$self MayFetchThumbnail $rawFrom]} return
+        catch {$client bob fetch $rawFrom $cid \
+            [mymethod OnThumbnailFetched $chatJid $targetId $author $idx $mime]}
     }
 
     method MayFetchThumbnail {rawFrom} {

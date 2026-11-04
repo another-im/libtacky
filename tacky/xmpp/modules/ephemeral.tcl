@@ -235,6 +235,9 @@ snit::type tacky_ephemeral {
     variable TimerAt 0
     # chat -> 1 once this session asked whether its domain is a gateway.
     variable AskedGateway {}
+    # chat -> 1: the same question for a timer an archived row named while
+    # the chat synced (message Quiet), asked once the sync settles.
+    variable HeldGateway {}
     # Our negotiations still answerable by a bounce: id -> {chat entry to
     # sent}, entry the chat's timer before it, to the bare JID it went to,
     # sent its time in microseconds (Bounced). The newest 32.
@@ -253,6 +256,7 @@ snit::type tacky_ephemeral {
         $client caps addFeature $::ephemeral::NS
         $client bus subscribe $self messagestore:<Inserted> [mymethod Arm]
         $client bus subscribe $self messagestore:<EphemeralStarted> [mymethod OnStarted]
+        $client bus subscribe $self message:<Settled> [mymethod OnSettled]
         # The rows whose time ran out while the client was not running go
         # once every module is in (message's UncacheUrls, file's uncache).
         set Timer [after idle [mymethod Sweep]]
@@ -360,7 +364,20 @@ snit::type tacky_ephemeral {
             set by [expr {$own ? [jid bare [$client cget -jid]] : [jid norm [jid bare $from]]}]
         }
         $self Apply $chat $seconds $ts $by $own
-        $self AskGateway $chat
+        if {![catch {$client message HoldsForArchived $chatJid} hold] && $hold} {
+            dict set HeldGateway $chat 1
+        } else {
+            $self AskGateway $chat
+        }
+    }
+
+    # A sync settled: the questions held for the chats it covered.
+    method OnSettled {args} {
+        dict for {chat _} $HeldGateway {
+            if {![catch {$client message Quiet $chat} quiet] && $quiet} continue
+            dict unset HeldGateway $chat
+            $self AskGateway $chat
+        }
     }
 
     # Whether $from, not one of our devices, may set the chat's timer with

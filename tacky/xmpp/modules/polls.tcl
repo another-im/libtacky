@@ -53,6 +53,12 @@ snit::type tacky_polls {
     # creator (AskCreator), each once a session.
     variable Fetched -array {}
     variable Asked -array {}
+    # The same questions while the chat syncs (message Quiet), asked when
+    # it settles if still open: the walk may bring the poll a close names,
+    # or the close of a late poll, before it ends. chat -> id -> 1 and
+    # chat -> poll stamp -> 1.
+    variable HeldFetch {}
+    variable HeldAsk {}
 
     typevariable NS urn:fluux:poll:0
     typevariable DefaultEmojis {1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣}
@@ -72,10 +78,22 @@ snit::type tacky_polls {
         set client $options(-client)
         catch {$client caps addFeature $NS}
         catch {$client iq handler get $NS [mymethod OnResultsQuery]}
+        $client bus subscribe $self message:<Settled> [mymethod OnSettled]
     }
 
     destructor {
         catch {$client iq unhandler get $NS}
+        catch {$client bus unsubscribe $self}
+    }
+
+    # Whether the message module holds what an archived row would say
+    # about the chat now (message HoldsForArchived), and whether it still
+    # would at a settle (message Quiet).
+    method Holds {chatJid} {
+        expr {![catch {$client message HoldsForArchived $chatJid} q] && $q}
+    }
+    method Quiet {chatJid} {
+        expr {![catch {$client message Quiet $chatJid} q] && $q}
     }
 
     # The message module's store: `$self MS rowByTarget ...`.
@@ -527,6 +545,10 @@ snit::type tacky_polls {
     # then checks the close against it.
     method FetchPoll {chatJid id} {
         if {[info exists Fetched($chatJid,$id)] || [array size Fetched] >= $MaxAsks} return
+        if {[$self Holds $chatJid]} {
+            dict set HeldFetch $chatJid $id 1
+            return
+        }
         set Fetched($chatJid,$id) 1
         if {[catch {$client mam queryChat $chatJid -ids [list $id] -max 1 \
                 -command [mymethod OnFetched $chatJid $id]} err]} {
@@ -546,10 +568,39 @@ snit::type tacky_polls {
     method AskCreator {chatJid row} {
         set ts [dict get $row timestamp]
         if {[info exists Asked($chatJid,$ts)] || [array size Asked] >= $MaxAsks} return
+        if {[$self Holds $chatJid]} {
+            dict set HeldAsk $chatJid $ts 1
+            return
+        }
         set to [$self CreatorJid $chatJid $row]
         if {$to eq ""} return
         set Asked($chatJid,$ts) 1
         $self Ask $chatJid $ts $to "" ""
+    }
+
+    # A sync settled: what each chat no longer syncing held is asked, if it
+    # still needs asking -- a poll the walk brought needs no fetch, and a
+    # late poll it closed no tally.
+    method OnSettled {args} {
+        set fetch $HeldFetch
+        set ask $HeldAsk
+        dict for {chatJid ids} $fetch {
+            if {[$self Quiet $chatJid]} continue
+            dict unset HeldFetch $chatJid
+            dict for {id _} $ids {
+                if {![llength [$self PollRows $chatJid $id]]} { $self FetchPoll $chatJid $id }
+            }
+        }
+        dict for {chatJid stamps} $ask {
+            if {[$self Quiet $chatJid]} continue
+            dict unset HeldAsk $chatJid
+            dict for {ts _} $stamps {
+                set row [$self MS rowAt $chatJid $ts]
+                if {$row eq "" || [dict get $row poll] eq ""
+                        || [catch {dict getdef [dict get $row poll] closed 0} closed] || $closed} continue
+                $self AskCreator $chatJid $row
+            }
+        }
     }
 
     # The rows of the polls (not closes) $id names in the chat, in
