@@ -754,14 +754,16 @@ snit::type tacky_message {
     }
 
     # The anchor of a forward walk: the newest 1:1 citizen in the store, as
-    # {chatJid serverId timestamp newest}, newest the store's chat -> newest
-    # citizen stamp map the choice was made from; {"" "" "" {}} when there
-    # is none (a new account, or one whose store holds rooms alone). The id
-    # is what the archive is asked to continue after; the timestamp is the
-    # fallback when it has no such id. A walk that did not end
-    # (WalkFrontier) anchors where it got to instead: the peek's rows are
-    # the newest citizens now, and above the archive the walk has yet to
-    # read.
+    # {chatJid serverId timestamp newest provenFrom}, newest the store's
+    # chat -> newest citizen stamp map the choice was made from, provenFrom
+    # the stamp from which the walks since the last complete one have
+    # proved the archive (the anchor's own, or a frontier's origin);
+    # {"" "" "" {} ""} when there is none (a new account, or one whose
+    # store holds rooms alone). The id is what the archive is asked to
+    # continue after; the timestamp is the fallback when it has no such
+    # id. A walk that did not end (WalkFrontier) anchors where it got to
+    # instead: the peek's rows are the newest citizens now, and above the
+    # archive the walk has yet to read.
     method CatchupAnchor {} {
         set bestJid ""
         set bestTs ""
@@ -776,39 +778,46 @@ snit::type tacky_message {
         }
         if {$bestTs eq ""} {
             $self WalkFrontier clear
-            return [list "" "" "" {}]
+            return [list "" "" "" {} ""]
         }
-        lassign [$self WalkFrontier get] fJid fSid fTs
+        lassign [$self WalkFrontier get] fJid fSid fTs fFrom
         if {$fSid ne "" && $fTs ne "" && $fTs <= $bestTs} {
-            return [list $fJid $fSid $fTs $newest]
+            return [list $fJid $fSid $fTs $newest $fFrom]
         }
-        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest]
+        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest $bestTs]
     }
 
     # Where the account walk has read the archive to, kept in the store
     # (module_state message/walk_frontier) from the peek's settle until the
-    # walk ends complete: {chatJid serverId timestamp}, the anchor the walk
-    # continues after and then each page's last id and top stamp; the chat
-    # is "" once a page has moved it. Without it a drop or a restart between
-    # the peek and the walk's end would anchor the next connect at the
-    # peek's newest row, above everything the walk had still to read: that
-    # archive left to pagination, its OMEMO rows opened out of order.
-    #   get         -> {chatJid serverId timestamp}, or {} for none
-    #   set J S T   writes it
-    #   clear       forgets it
+    # walk ends complete: {chatJid serverId timestamp from}, the anchor the
+    # walk continues after and then each page's last id and top stamp; the
+    # chat is "" once a page has moved it. $from is where the walks since
+    # the last complete one began proving the archive (the first of them's
+    # anchor), carried unchanged from run to run: the complete end takes
+    # back every bracket above it, the spans those walks proved before
+    # they dropped included. Without the frontier a drop or a restart
+    # between the peek and the walk's end would anchor the next connect at
+    # the peek's newest row, above everything the walk had still to read:
+    # that archive left to pagination, its OMEMO rows opened out of order.
+    #   get           -> {chatJid serverId timestamp from}, or {} for none
+    #   set J S T ?F? writes it (F defaults to T)
+    #   clear         forgets it
     method WalkFrontier {op args} {
         set acc [$client account_id]
         switch $op {
             get {
                 if {[catch {[$client store] module_get_text $acc message walk_frontier} text]
-                        || [llength $text] != 3} { return {} }
-                lassign $text jid sid ts
+                        || [llength $text] ni {3 4}} { return {} }
+                lassign $text jid sid ts from
                 if {$sid eq "" || ![string is wide -strict $ts]} { return {} }
-                return [list $jid $sid $ts]
+                if {![string is wide -strict $from]} { set from $ts }
+                return [list $jid $sid $ts $from]
             }
             set {
+                lassign $args jid sid ts from
+                if {![string is wide -strict $from]} { set from $ts }
                 catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-                    $acc message walk_frontier $args]]}
+                    $acc message walk_frontier [list $jid $sid $ts $from]]]}
             }
             clear {
                 # A write only when there is one to forget: the usual run
@@ -824,7 +833,7 @@ snit::type tacky_message {
     method DoCatchup {} {
         if {![$self CatchupStart ""]} return
         set CatchupRetried 0
-        lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest
+        lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
         if {$anchorTs eq ""} {
             $self FirstWalk
             return
@@ -836,7 +845,7 @@ snit::type tacky_message {
         # goes first with the walk's cursor already decided (OnPeek).
         set acc [dict create counts {} mins {} floor "" top "" mode peek \
             anchorJid $anchorJid anchorSid $anchorSid anchorTs $anchorTs \
-            sweepFloor $anchorTs newest $newest \
+            sweepFloor $anchorTs newest $newest provenFrom $provenFrom \
             run [dict get $CatchupInFlight ""]]
         # A send of ours still pending (written to the last run's stream,
         # never acked) may sit in the archive before the anchor: the peer's
@@ -911,7 +920,8 @@ snit::type tacky_message {
                 && ([dict get $mamResult complete] || [dict exists $ids $anchorSid])}]
             if {!$closed} {
                 dict set acc peekHoles [$self PlacePeekHoles [dict get $acc newest] $floor $mins]
-                $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs]
+                $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs] \
+                    [dict getdef $acc provenFrom ""]
             }
         }
         $self FlushSyncMarkers
@@ -1215,7 +1225,7 @@ snit::type tacky_message {
                 [$self CatchupPage $mamResult "" $sweepFloor]]
             if {$mode eq "forward" && [dict getdef $acc anchorTs ""] ne "" && $last ne ""
                     && [dict get $acc top] ne ""} {
-                $self WalkFrontier set "" $last [dict get $acc top]
+                $self WalkFrontier set "" $last [dict get $acc top] [dict getdef $acc provenFrom ""]
             }
         }
         if {[dict exists $acc run]} { set RunCounts [dict get $acc counts] }
@@ -1320,11 +1330,16 @@ snit::type tacky_message {
             # rows no page of this run brought (a page sweeps only the
             # chats it has rows for, so no sweep reached it); and what the
             # peek bracketed below its rows (a sweep stops short of a hole
-            # right at its floor). The rooms bracket themselves. Collected
-            # before any delete: the removal writes to the table this
-            # cursor is reading.
+            # right at its floor). A run anchored at the frontier reaches
+            # down to where the walks before it, dropped, began proving
+            # (provenFrom): their pages proved their spans for every chat
+            # too, and nothing took their brackets back. The rooms bracket
+            # themselves. Collected before any delete: the removal writes
+            # to the table this cursor is reading.
             set from [dict getdef $acc sweepFloor ""]
             if {$from eq ""} { set from [dict get $acc floor] }
+            set origin [dict getdef $acc provenFrom ""]
+            if {$origin ne "" && ($from eq "" || $origin < $from)} { set from $origin }
             if {$from ne ""} {
                 foreach {jid _} [$messagestore newestArchived] {
                     if {[string match {*\?join} $jid]} continue
