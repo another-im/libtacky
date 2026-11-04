@@ -36,6 +36,11 @@ typedef struct {
 } tacky_media_test_camera_state;
 TACKY_MEDIA_API void tacky_media_test_camera(tacky_media_test_camera_state *out);
 
+/* The shared screen (device "screen"): its capture running now (the portal
+ * session and PipeWire stream, or the synthetic one), how many pcs hold it.
+ * Process-wide. */
+TACKY_MEDIA_API void tacky_media_test_screen(int *open, int *users);
+
 /* Frames published into the pc's preview stream (while it holds the camera)
  * and its incoming stream. TACKY_MEDIA_E_CLOSED for a closed pc. */
 TACKY_MEDIA_API int tacky_media_test_streams(tacky_media_pc *pc, uint64_t *preview, uint64_t *incoming);

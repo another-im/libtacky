@@ -42,7 +42,9 @@ that cannot renegotiate, `set_video` on an audio call answers with
 On `webrtc` on desktop Linux, Tacky can also send a screen instead of the
 camera: `set_video -on 1 -source screen` asks the desktop portal, where the
 user picks a screen or a window, and sends it on the same video content
-(an audio call gets one, as for the camera). `-source camera` goes back.
+(an audio call gets one, as for the camera). `-source camera` goes back;
+`-on 0 -source camera` goes back with the camera off, so the screen is
+let go (the portal session ends) rather than kept muted.
 `calls status` says `screen 1` where this works. Mark the content with
 `set_screen_share` as for any shared screen. If the user cancels the
 picker or stops sharing from the system, our video is muted and the host

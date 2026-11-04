@@ -58,10 +58,11 @@
  *   tacky::media::rtc::close-preview H NAME
  *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
  *   tacky::media::rtc::test-camera H     -> dict open opens users preview
+ *   tacky::media::rtc::test-screen H     -> dict open users
  *   tacky::media::rtc::test-streams H PC -> dict preview incoming
  *
- * The last two are the test hooks libtackymedia_webrtc exports beside the
- * header (its src/test_hooks.h: the shared camera's state, a pc's frame
+ * The last three are the test hooks libtackymedia_webrtc exports beside the
+ * header (its src/test_hooks.h: the shared camera's and screen's state, a pc's frame
  * counts), looked up by name when a library is opened by path and refused
  * as UNSUPPORTED when it has none; the linked implementation has none.
  *
@@ -284,6 +285,7 @@ typedef struct {
     uint64_t preview_frames;
 } TestCameraState;
 typedef void (*TestCameraFn)(TestCameraState *);
+typedef void (*TestScreenFn)(int *, int *);
 typedef int (*TestStreamsFn)(tacky_media_pc *, uint64_t *, uint64_t *);
 
 /* One open backend. */
@@ -295,6 +297,7 @@ typedef struct Backend {
     uint32_t abi;             /* the ABI spoken with it (config.abi) */
     TestCameraFn test_camera; /* the hooks, or NULL */
     TestStreamsFn test_streams;
+    TestScreenFn test_screen;
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -838,6 +841,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->test_camera, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_test_streams");
     memcpy(&be->test_streams, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_test_screen");
+    memcpy(&be->test_screen, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -1613,6 +1618,26 @@ TestCameraCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     return TCL_OK;
 }
 
+/* tacky::media::rtc::test-screen H -> the shared screen's state */
+static int
+TestScreenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    int open = 0, users = 0;
+    Tcl_Obj *d;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    be = GetBackend(interp, objv[1]);
+    if (be == NULL) return TCL_ERROR;
+    if (be->test_screen == NULL) return NoHooks(interp, "test-screen");
+    be->test_screen(&open, &users);
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "open", Tcl_NewBooleanObj(open));
+    Put(d, "users", Tcl_NewIntObj(users));
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
 /* tacky::media::rtc::test-streams H PC -> the pc's frame counts */
 static int
 TestStreamsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -1677,6 +1702,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "close-preview", ClosePreviewCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },
+        { "test-screen", TestScreenCmd },
         { "test-streams", TestStreamsCmd },
     };
     char name[64];

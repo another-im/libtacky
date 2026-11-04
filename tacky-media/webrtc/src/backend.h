@@ -321,6 +321,8 @@ void VideoState(Peer* peer, bool* sending, bool* receiving);
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming);
 // The shared camera, for tests: open now, times opened, holders, preview frames.
 void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview);
+// The shared screen, for tests: capturing now, holders.
+void VideoScreenState(int* open, int* users);
 
 }  // namespace tackywebrtc
 

@@ -2219,7 +2219,9 @@ that cannot renegotiate, `set_video` on an audio call answers with
 On `webrtc` on desktop Linux, Tacky can also send a screen instead of the
 camera: `set_video -on 1 -source screen` asks the desktop portal, where the
 user picks a screen or a window, and sends it on the same video content
-(an audio call gets one, as for the camera). `-source camera` goes back.
+(an audio call gets one, as for the camera). `-source camera` goes back;
+`-on 0 -source camera` goes back with the camera off, so the screen is
+let go (the portal session ends) rather than kept muted.
 `calls status` says `screen 1` where this works. Mark the content with
 `set_screen_share` as for any shared screen. If the user cancels the
 picker or stops sharing from the system, our video is muted and the host
@@ -5912,10 +5914,11 @@ Any implementation of the header can sit behind it: the libtackymedia this exten
   tacky::media::rtc::close-preview H NAME
   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
   tacky::media::rtc::test-camera H     -> dict open opens users preview
+  tacky::media::rtc::test-screen H     -> dict open users
   tacky::media::rtc::test-streams H PC -> dict preview incoming
 ```
 
-The last two are the test hooks libtackymedia_webrtc exports beside the header (its src/test_hooks.h: the shared camera's state, a pc's frame counts), looked up by name when a library is opened by path and refused as UNSUPPORTED when it has none; the linked implementation has none.
+The last three are the test hooks libtackymedia_webrtc exports beside the header (its src/test_hooks.h: the shared camera's and screen's state, a pc's frame counts), looked up by name when a library is opened by path and refused as UNSUPPORTED when it has none; the linked implementation has none.
 
 The options are the contract's own, so the adapter passes what it is given.
 
@@ -5925,7 +5928,7 @@ A refusal (a negative TACKY_MEDIA_E\_\*) is a Tcl error with -errorcode {TACKY t
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
 
-Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-streams`
+Commands: `tacky::media::rtc::add-remote-candidate`, `tacky::media::rtc::add-track`, `tacky::media::rtc::attach-audio`, `tacky::media::rtc::attach-video-receiver`, `tacky::media::rtc::attach-video-sender`, `tacky::media::rtc::buffered-amount`, `tacky::media::rtc::capabilities`, `tacky::media::rtc::close`, `tacky::media::rtc::close-data`, `tacky::media::rtc::close-peer`, `tacky::media::rtc::close-preview`, `tacky::media::rtc::codecs`, `tacky::media::rtc::create-peer`, `tacky::media::rtc::enumerate-audio-devices`, `tacky::media::rtc::enumerate-cameras`, `tacky::media::rtc::log-level`, `tacky::media::rtc::open`, `tacky::media::rtc::open-data-channel`, `tacky::media::rtc::open-preview`, `tacky::media::rtc::payload-types`, `tacky::media::rtc::send-data`, `tacky::media::rtc::set-audio-device`, `tacky::media::rtc::set-audio-volume`, `tacky::media::rtc::set-local-description`, `tacky::media::rtc::set-remote-description`, `tacky::media::rtc::set-video-device`, `tacky::media::rtc::set-video-enabled`, `tacky::media::rtc::stats`, `tacky::media::rtc::status`, `tacky::media::rtc::test-camera`, `tacky::media::rtc::test-screen`, `tacky::media::rtc::test-streams`
 
 ## tacky::media::view (ext/media)
 

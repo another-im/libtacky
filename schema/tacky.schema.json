@@ -3730,7 +3730,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "on": {"type": "bool", "required": true, "doc": "Camera on (1) or off (0)."},
             "sid": {"type": "string", "required": true, "doc": "The call."},
-            "source": {"type": "string", "doc": "Since 1.2.0-beta4, with on: `screen` sends a screen the user picks (the desktop portal) instead of the camera, on the same video content (added on an audio call); `camera` goes back; left out, the source stays. An error where the backend captures no screen (`calls status` screen 0) or is the page's. A screen that ends by itself mutes our video and says <ScreenShare> for us with enabled 0 and a <Warning>. Mark the content with set_screen_share."}
+            "source": {"type": "string", "doc": "Since 1.2.0-beta4, with on: `screen` sends a screen the user picks (the desktop portal) instead of the camera, on the same video content (added on an audio call); `camera` goes back; left out, the source stays. With on 0 the source is switched too, muted: on 0 source camera after a share lets the screen go (the portal session ends) and leaves the camera off. An error where the backend captures no screen (`calls status` screen 0) or is the page's. A screen that ends by itself mutes our video and says <ScreenShare> for us with enabled 0 and a <Warning>. Mark the content with set_screen_share."}
           },
           "reply": "string"
         },

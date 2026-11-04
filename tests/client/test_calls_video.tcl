@@ -839,6 +839,48 @@ test video-native-screen-ends {the screen ends by itself: our video is muted, th
         list $lost [vn_calls set-video-device] [vn_infos] [dict get [calls_state] $sid vsource]
     } -result {{{{<Warning> -sid SID -reason {screen sharing ended: the screen share was cancelled}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} {{mute 1}} {{session-info {}} {description-info 1}} 1 lost} {{set-video-device -id {}}} {{unmute 1}} camera}
 
+test video-native-screen-stop-camera-off {stopping a share with the camera off (-on 0 -source camera): muted first, then back to the camera, so the screen is released; the next camera on needs no switch} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 0 -source camera
+        set off [list [vn_calls {set-video-enabled set-video-device}] [vn_infos] [dict get [calls_state] $sid vsource] \
+            [dict get [lindex [c.calls list] 0] video_muted]]
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 1 -source camera
+        list $off [vn_calls set-video-device] [vn_infos] \
+            [dict get [lindex [c.calls list] 0] video_muted]
+    } -result {{{{set-video-enabled -on 0} {set-video-device -id {}}} {{mute 1}} camera 1} {} {{unmute 1}} 0}
+
+test video-native-screen-stop-camera-on {stopping a share with the camera on (-on 1 -source camera) goes back to the camera unmuted} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 1 -source camera
+        list [vn_calls set-video-device] [vn_infos] [dict get [calls_state] $sid vsource] \
+            [dict get [lindex [c.calls list] 0] video_muted]
+    } -result {{{set-video-device -id {}}} {} camera 0}
+
+test video-native-screen-lost-then-off {after the screen ended by itself, -on 0 -source camera lets the ended screen go and keeps video muted} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        mockrtc::fire [vn_pc $sid] deviceLost kind camera id screen reason "stopped"
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 0 -source camera
+        list [vn_calls set-video-device] [vn_infos] [dict get [calls_state] $sid vsource] \
+            [dict get [lindex [c.calls list] 0] video_muted]
+    } -result {{{set-video-device -id {}}} {} camera 1}
+
 test video-native-screen-would-not-start {a screen the system cannot give (no portal, no PipeWire) is a screen that ended} \
     {*}$native_env -body {
         vn_screen_caps

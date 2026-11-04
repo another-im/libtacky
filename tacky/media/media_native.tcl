@@ -163,12 +163,16 @@ foreach {verb command} {
 }
 unset verb command
 
-# The implementation's test hooks (the binding's test-camera and
+# The implementation's test hooks (the binding's test-camera, test-screen and
 # test-streams), for the suites that count frames: refused by an
 # implementation without them.
 proc ::tacky::media::native::TestCamera {} {
     variable B
     return [::tacky::media::rtc::test-camera $B]
+}
+proc ::tacky::media::native::TestScreen {} {
+    variable B
+    return [::tacky::media::rtc::test-screen $B]
 }
 proc ::tacky::media::native::TestStreams {pc} {
     variable B

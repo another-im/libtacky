@@ -954,8 +954,10 @@ snit::type tacky_calls {
     # -source screen|camera (since 1.2.0-beta4, an in-process backend
     # declaring screenCapture): what the camera on sends, the screen the
     # user picks (the desktop portal) or the camera, on the same video
-    # content; no -source keeps the one it has. The content's category is
-    # set_screen_share's to say. A screen that ends by itself (the picker
+    # content; no -source keeps the one it has. With -on 0 the source is
+    # switched too, muted: -on 0 -source camera after a share releases the
+    # screen (the portal session ends) and leaves the camera off. The
+    # content's category is set_screen_share's to say. A screen that ends by itself (the picker
     # cancelled, the share stopped from the system) mutes our video, says
     # <ScreenShare> for us with -enabled 0 and a <Warning>; the next camera
     # on is the camera.
@@ -976,13 +978,22 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid]} return
         if {[dict get $Calls $sid pc] eq -1} return
         if {$opts(-on) && [$self NativeVideoOn $sid $source]} return
-        if {$opts(-on) && [$self NativeBackend]} {
+        if {!$opts(-on)} {
+            # Off first, so the source switched to below starts muted: a
+            # screen given up for the camera is released (its stream and
+            # portal session closed), not kept muted until the next on.
+            $self SetMuted $sid video 1
+            if {![dict exists $Calls $sid]} return
+            if {$source ne "" && [$self NativeBackend]} { $self SwitchSource $sid $source }
+            return
+        }
+        if {[$self NativeBackend]} {
             # The screen lost: the camera comes back unless the screen is asked for.
             if {$source eq "" && [dict get $Calls $sid vsource] eq "lost"} { set source camera }
             if {$source ne ""} { $self SwitchSource $sid $source }
         }
-        $self SetMuted $sid video [expr {$opts(-on) ? 0 : 1}]
-        if {$opts(-on) && [dict exists $Calls $sid]} { $self NativeCameraUp $sid }
+        $self SetMuted $sid video 0
+        if {[dict exists $Calls $sid]} { $self NativeCameraUp $sid }
         return
     }
 

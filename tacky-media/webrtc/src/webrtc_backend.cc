@@ -1546,6 +1546,12 @@ void tacky_media_test_camera(tacky_media_test_camera_state* out) {
     VideoCameraState(&out->open, &out->opens, &out->users, &out->preview_frames);
 }
 
+void tacky_media_test_screen(int* open, int* users) {
+    if (open == nullptr || users == nullptr) return;
+    std::lock_guard<std::mutex> guard(g_ops);
+    VideoScreenState(open, users);
+}
+
 int tacky_media_test_streams(tacky_media_pc* pc, uint64_t* preview, uint64_t* incoming) {
     if (preview == nullptr || incoming == nullptr) return TACKY_MEDIA_E_INVALID;
     return OnPc(pc, [&](Peer* peer) {

@@ -876,4 +876,10 @@ void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview) {
     *preview = c.preview != nullptr ? c.preview->published() : 0;
 }
 
+void VideoScreenState(int* open, int* users) {
+    SharedScreen& s = Scr();
+    *open = s.open ? 1 : 0;
+    *users = static_cast<int>(s.users.size());
+}
+
 }  // namespace tackywebrtc
