@@ -35,6 +35,22 @@
 # vouches for), never from the nick or anything the occupant wrote.
 # Eligibility and membership rest on the room's word.
 #
+# The archive read ahead of its turn. The catch-up peeks at the archive's
+# newest page before it walks forward from where it left off
+# (message.tcl), so a message is read before the ones its sender wrote
+# before it. The Double Ratchet allows that within limits: the keys of the
+# messages skipped are derived and kept (MAX_SKIP ahead at most, MAX_SKIPPED
+# KEYS kept, the oldest dropped first -- which are the walk's next messages),
+# a ratchet step the peer took is one step at most (another needs our reply),
+# a key exchange with a new base key accepts the session anew and keeps one
+# previous state. decryptForwarded's mode `peek` asks the ratchet's lookahead
+# first (PeekRefuses) and unwraps only what costs nothing the walk needs;
+# everything else the ratchet refuses is no verdict then -- no heal, no run of
+# unreadable messages -- but a `sealed` result, which message.tcl keeps as a
+# placeholder until the walk's copy opens it in order. The side effects of an
+# archive's messages (heartbeats, key exchange answers, heals, republishes)
+# are held to the walk's end either way (AccountWalk).
+#
 # The wire methods and events are the schema's. Other modules call:
 #   encrypt_message CHAT TEXT ?EXTRA?   a message's <encrypted/> nodes, legacy
 #                     first, or raises TACKY_OMEMO_NOT_READY (keys being
