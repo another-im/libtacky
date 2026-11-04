@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.0-beta4. Licence GPL-3.0.
+Version 1.2.0-beta5. Licence GPL-3.0.
 
 ## What you get
 
@@ -111,11 +111,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs for Matrix's end-to-end encryption over vodozemac, with a C ABI | 827 | 1,022 | 100.0 % lines |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 921 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 1,983 | 3,943 | 100.0 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 84,041 | 135,075 | 99.0 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 84,173 | 135,318 | 99.0 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 10,626 | 5,442 | -- |
-| **total** (without *everything else*) | Tcl 88,573 · C/C++ 22,135 · Rust 18,270 | | **128,978** | **172,499** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
+| **total** (without *everything else*) | Tcl 88,705 · C/C++ 22,135 · Rust 18,270 | | **129,110** | **172,742** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-04 at commit `d6b9f834`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-04 at commit `a7314475`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -131,8 +131,8 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.0-beta4 (2026-11-04, at commit
-`572e1820`), three rigs per server, the six at once:
+Integration results, measured on 1.2.0-beta5 (2026-11-04, at commit
+`9697a7a6`), three rigs per server, the six at once:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
@@ -147,13 +147,13 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-128,978 lines of code, 172,499 lines of tests (14,737 of them integration suites), 9,961 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-04 at commit `d6b9f834`).
+129,110 lines of code, 172,742 lines of tests (14,737 of them integration suites), 9,977 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-04 at commit `a7314475`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 251 | 7470 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 251 | 7486 |
 | Tacky integration suites (tests/integration, need a server) | 58 | 304 |
 | Rust: tacky-core | 53 | 443 |
 | Rust: tacky-keyring | 6 | 52 |
@@ -163,7 +163,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 21 | 1312 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 4 | 4 |
-| **total** | **476** | **9961** |
+| **total** | **476** | **9977** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

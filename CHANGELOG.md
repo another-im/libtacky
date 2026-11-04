@@ -1,5 +1,37 @@
 # Changes
 
+## 1.2.0-beta5 — 2026-11-04
+
+Built on 1.2.0-beta4 (9309bf43), with the same toolchain.
+
+Chat list
+- A chat row says whether its contact is a bot: `ChatEntry.bot` is 1 when
+  the contact's devices or a disco#info answer of theirs have the identity
+  client/bot (any server's bot, a gateway's among them). Never for a room,
+  a room PM or a secret chat.
+- A room row says whether the room is a broadcast channel:
+  `ChatEntry.channel` is 1 when the room's disco#info carries the
+  `urn:tacky:room:1` form with `kind` channel. A plain room, a group, a
+  supergroup and a forum are not channels.
+- Both are kept in the account's store, so they hold across restarts
+  before any answer comes; a later answer that says otherwise changes them,
+  and a change re-emits the row so the host can re-filter. With `kind`, a
+  host can offer People, Bots, Groups and Channels folders, so a "people"
+  folder no longer lists bots.
+
+Tags
+- Two more filter keys, `bot` and `channel` (0 or 1), selectors beside
+  `kind`: People {kind chat, bot 0}, Bots {kind chat, bot 1}, Groups
+  {kind muc, channel 0}, Channels {kind muc, channel 1}. `tags set` takes
+  them as booleans; a chosen chat is still shown whatever they say. An
+  older version ignores them. The built-in tags are unchanged.
+
+Wire
+- A room's disco#info is read for the gateway's second XEP-0128 form,
+  FORM_TYPE `urn:tacky:room:1`; only its `kind` is kept, for joined and
+  subscribed (MUC/Sub) rooms alike.
+- The synced tags list carries `<bot/>` and `<channel/>` beside `<kind/>`.
+
 ## 1.2.0-beta4 — 2026-11-04
 
 Built on 1.2.0-beta3 (2b531cc6), with the same toolchain.
