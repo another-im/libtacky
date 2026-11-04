@@ -601,6 +601,54 @@ test ephemeral-a-bodiless-share-is-no-negotiation \
         list [ephemeral::negotiation $share] [ephemeral::negotiation $bare]
     } -result {0 1}
 
+# The disco#info questions to $to written so far.
+proc eph_disco_to {to} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $to
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info -get tag] ne ""} { incr n }
+    }
+    return $n
+}
+
+test ephemeral-an-archived-timer-asks-the-gateway-once-the-walk-settles \
+    {a timer the account's catch-up brings from a contact asks nothing of its domain while the walk runs, and whether it is a gateway once the walk settles} \
+    {*}$eph_common -body {
+        $::_client roster StoreItem [j item -jid 42@tg.example.com -subscription both]
+        $::_client conn fire_ready 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq ""} { set q $st }
+        }
+        set qid [xsearch $q query -ns urn:xmpp:mam:2 -get @queryid]
+        set stamp [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        $::_client conn feed [j message -from user@test.example.com {
+            j result -ns urn:xmpp:mam:2 -queryid $qid -id a1 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j message -type chat -id t9 -from 42@tg.example.com -to user@test.example.com {
+                        j body -body "from the archive"
+                        j ephemeral -ns $::NS_EPH -timer 86400
+                    }
+                }
+            }
+        }]
+        $::_client conn feed [j iq -type result -id [xsearch $q -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete false {
+                j set -ns http://jabber.org/protocol/rsm { j first -body a1; j last -body a1 }
+            }
+        }]
+        update
+        set during [eph_disco_to tg.example.com]
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq ""} { set q $st }
+        }
+        $::_client conn feed [j iq -type result -id [xsearch $q -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        update
+        list [llength [eph_messages 42@tg.example.com]] $during [eph_disco_to tg.example.com]
+    } -result {1 0 1}
+
 test ephemeral-a-gateways-messages-count-down-from-their-stamps \
     {once the contact's domain says it is a gateway, a received row counts down from its stamp unread, the one stored before the answer included (Telegram deletes from the send)} \
     {*}$eph_common -body {
