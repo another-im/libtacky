@@ -1419,6 +1419,13 @@ snit::type tacky_message {
     # the room's walk, put in line here, comes through it.
     method OnMucPeek {roomChatJid run mamResult} {
         if {![$self CatchupCurrent $roomChatJid $run]} return
+        if {![dict exists $RoomWalkStart $roomChatJid]} {
+            # Left while the page was in flight (OnMucLeft): nothing to
+            # walk, and the bracket closes rather than waits for the next
+            # stream.
+            $self CatchupSettled $roomChatJid 0
+            return
+        }
         set start [dict get $RoomWalkStart $roomChatJid]
         dict unset RoomWalkStart $roomChatJid
         if {[dict exists $mamResult error]} {
