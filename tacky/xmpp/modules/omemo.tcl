@@ -1767,9 +1767,12 @@ snit::type tacky_omemo {
     # heartbeat is due once per ratchet key and would not say it again for
     # that key. OnDisconnect keeps the held ones; the next connection's
     # settle sends them, and a fresh start reads them back (LoadHeld).
-    method Postpone {var key} {
-        if {[dict exists [set $var] $key]} return
-        dict set $var $key 1
+    # A held beat's value is 1 for a heartbeat, 2 for the answer to a key
+    # exchange (stored for the sender's archive, Heartbeat); the higher
+    # stays.
+    method Postpone {var key {val 1}} {
+        if {[dict getdef [set $var] $key 0] >= $val} return
+        dict set $var $key $val
         $self StoreHeld
     }
 
@@ -1778,16 +1781,18 @@ snit::type tacky_omemo {
             catch {$self DeleteRows $::xmpp::client::omemo::OWN_MODULE held}
             return
         }
+        set beats [dict keys [dict filter $PostponedBeats value 1]]
+        set answers [dict keys [dict filter $PostponedBeats value 2]]
         catch {$self PutText $::xmpp::client::omemo::OWN_MODULE held \
-            [dict create heals [dict keys $PostponedHeals] beats [dict keys $PostponedBeats]]}
+            [dict create heals [dict keys $PostponedHeals] beats $beats answers $answers]}
     }
 
     method LoadHeld {} {
         if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE held} v]
                 || $v eq "" || [catch {dict size $v}]} return
-        foreach {k var} {heals PostponedHeals beats PostponedBeats} {
+        foreach {k var val} {heals PostponedHeals 1 beats PostponedBeats 1 answers PostponedBeats 2} {
             foreach key [dict getdef $v $k {}] {
-                if {[llength $key] == 3} { dict set $var $key 1 }
+                if {[llength $key] == 3} { dict set $var $key $val }
             }
         }
     }
@@ -1810,9 +1815,9 @@ snit::type tacky_omemo {
         set beats $PostponedBeats
         set PostponedBeats [dict create]
         if {[dict size $heals] || [dict size $beats]} { $self StoreHeld }
-        foreach key [dict keys $beats] {
+        dict for {key val} $beats {
             lassign $key jid dev p
-            $self Heartbeat $jid $dev $p
+            $self Heartbeat $jid $dev $p [expr {$val == 2}]
         }
     }
 
@@ -3523,7 +3528,7 @@ snit::type tacky_omemo {
     # $relayed: a room named $jid as the sender (a room message, a room's
     # private message), so nothing in it is the word of $jid's server
     # (invariant 6): no key is pinned, taken or made a key change from it.
-    method Unwrap {jid enc when {relayed 0}} {
+    method Unwrap {jid enc when {relayed 0} {peek 0}} {
         set dev [dict get $enc sender_device]
         set p [dict get $enc profile]
         set popt [popt $p]
@@ -3551,7 +3556,9 @@ snit::type tacky_omemo {
         set kex [expr {![catch {tacky::omemo::ratchet session prekey_identity \
             [dict get $mine data] {*}$popt}]}]
         set sess [$self Session $jid $dev $p]
-        if {$sess eq "" && !$kex} { return [dict set d status no_session] }
+        if {$sess eq "" && !$kex} {
+            return [dict replace $d status [expr {$peek ? "sealed" : "no_session"}] refused no_session]
+        }
         # A plain message moves its session's chain: kept, so a move the store
         # could not take is undone, as a key exchange's is from `kept`.
         set sessBefore [expr {$kex ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]
@@ -3579,6 +3586,10 @@ snit::type tacky_omemo {
                 set provisional 1
             }
         }
+        if {$peek} {
+            set why [$self PeekRefuses $sess [dict get $mine data] $kex $popt]
+            if {$why ne ""} { return [dict replace $d status sealed refused $why] }
+        }
         # A key exchange may start the session over and spends a pre-key, and
         # its key is checked against the pin only once the ratchet read it:
         # what it moves is kept aside until then.
@@ -3599,7 +3610,10 @@ snit::type tacky_omemo {
                     # identity and moved nothing. Under another key than the
                     # pin this is a key change (below); under the pin the
                     # session was the stale one, and the exchange starts a new
-                    # one.
+                    # one. Neither out of order: a key change decided on the
+                    # newest message would read the older ones, still to
+                    # come, under a key the device had left.
+                    if {$peek} { return [dict replace $d status sealed refused identity] }
                     set key [pinOf $p \
                         [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
                     if {$relayed && $row eq ""} { return [dict set d status no_key] }
@@ -3623,6 +3637,14 @@ snit::type tacky_omemo {
                 }
             }
         } trap {TACKY tacky::omemo} {err opts} {
+            # Out of order nothing the ratchet refuses is its verdict: the
+            # walk reads the message in its turn, after what came before it
+            # (a key exchange that starts the session, the chain's earlier
+            # keys), and says then.
+            if {$peek} {
+                return [dict replace $d status sealed \
+                    refused [string tolower [lindex [dict get $opts -errorcode] 3]]]
+            }
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
                 STATE  {
@@ -3661,6 +3683,15 @@ snit::type tacky_omemo {
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]
         set key [pinOf $p $remote]
+        if {$peek && $row ne "" && [dict get $row key] ne $key} {
+            # Another identity than the pin, out of order: not decided here
+            # (above); what the exchange moved goes back.
+            lassign $kept storeBytes sessBytes
+            tacky::omemo::ratchet store free $Keys
+            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            return [dict replace $d status sealed refused identity]
+        }
         if {!$relayed && $row ne "" && [dict get $row key] ne $key
                 && [$self MayAutoAccept $jid $dev $key $sess $p]} {
             # Taken under blind trust: the old key's sessions went with it,
@@ -3766,6 +3797,35 @@ snit::type tacky_omemo {
             $self FetchDevicelist $jid $p
         }
         return $d
+    }
+
+    # Whether the peek (DoDecrypt's $isMam 3: the catch-up's newest page,
+    # read before the walk brings the older messages in order) may unwrap
+    # $data, a key for us, now: "" to go on, else why the row stays sealed
+    # for the walk. The ratchet's lookahead says what the unwrap would
+    # derive and keep for the messages before this one, which the walk then
+    # opens from the kept keys with no second derivation. It may not drop
+    # kept keys (the ratchet keeps MAX_SKIPPED_KEYS, oldest first out, and
+    # the oldest are the walk's next messages), and a key exchange with a
+    # new base key is not taken over a session there is: the ratchet keeps
+    # one previous state, and the walk still brings what the peer sent
+    # under the state before it. What the lookahead refuses (a gap past
+    # MAX_SKIP, a replayed exchange, no message at all) the unwrap would
+    # refuse the same.
+    method PeekRefuses {sess data kex popt} {
+        if {[catch {
+            if {$sess eq ""} {
+                set ahead [tacky::omemo::ratchet session prekey_lookahead $data {*}$popt]
+            } else {
+                set ahead [tacky::omemo::ratchet session lookahead $sess $data $kex]
+            }
+        } err opts]} {
+            if {[lindex [dict get $opts -errorcode] 0] ne "TACKY"} { return -options $opts $err }
+            return [string tolower [lindex [dict get $opts -errorcode] 3]]
+        }
+        if {[dict get $ahead fresh] && $sess ne ""} { return restart }
+        if {![dict get $ahead fits]} { return "[dict get $ahead derive] keys" }
+        return ""
     }
 
     # $row after a message read from its device at $when (0, or ahead of now,
@@ -4637,7 +4697,8 @@ snit::type tacky_omemo {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
         $self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
-            [dict get $r content] [expr {$kind eq "decrypt_error" ? [dict get $r reason] : ""}]
+            [dict get $r content] [expr {$kind in {decrypt_error sealed} ? [dict get $r reason] : ""}] \
+            [expr {$kind eq "sealed"}]
     }
 
     # What an <encrypted/> came to (DoDecrypt), a dict:
@@ -4669,8 +4730,11 @@ snit::type tacky_omemo {
     # One <encrypted/> from $peerJid through Unwrap, with every side effect:
     # trust events, the heartbeat or answer, a republish, a heal (each held
     # until mam:<QueryEnd> during an archive query, $isMam 1; $isMam 2, a new
-    # account's first walk, heals nothing). The result is Outcome's, "" for
-    # an element refused unread (malformed). $when is when it was sent as we
+    # account's first walk, heals nothing; $isMam 3, the catch-up's peek, the
+    # newest page read out of order, unwraps only what costs the ratchet
+    # nothing the walk needs (PeekRefuses) and takes no refusal as a verdict:
+    # the `sealed` result, for a row the walk opens in its turn). The result
+    # is Outcome's, "" for an element refused unread (malformed). $when is when it was sent as we
     # can vouch for it (SentAt), 0 for now: the device's last activity.
     # $sceTo and $sceGroup are OpenEnvelope's. $noticeChat is the chat a
     # message is filed in, where a 0.3 session's first message is told
@@ -4694,7 +4758,8 @@ snit::type tacky_omemo {
             set r [expr {$hasPayload ? [Failed not_for_us "" $p $dev] : [Result keytransport "" "" $p $dev]}]
             return [dict replace $r status not_for_us]
         }
-        if {[catch {$self Unwrap $peerJid [encFromNode $encNode $Device] $when $relayed} d opts]} {
+        if {[catch {$self Unwrap $peerJid [encFromNode $encNode $Device] $when $relayed \
+                [expr {$isMam == 3}]} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -4710,7 +4775,8 @@ snit::type tacky_omemo {
             $self EmitTrustList $peerJid
         }
         if {$isMam} { set mamHadOmemo 1 }
-        jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}]"
+        jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}][expr {
+            $status eq "sealed" ? ", [dict get $d refused]: for the walk" : ""}]"
         if {$p eq "legacy" && $status in {ok payload}} {
             set slot [list $peerJid $dev]
             if {[dict get $d session_new] && $peerJid ne $accountJid} {
@@ -4726,10 +4792,13 @@ snit::type tacky_omemo {
         # it reads something of ours; due whatever becomes of this message,
         # since the ratchet has moved.
         if {[dict get $d heartbeat_due] || [dict get $d ack_due]} {
+            # The answer to a key exchange is stored for the sender's archive
+            # (Heartbeat); a heartbeat alone is not.
+            set stored [expr {[dict get $d ack_due] ? 2 : 1}]
             if {$isMam} {
-                $self Postpone PostponedBeats [list $peerJid $dev $p]
+                $self Postpone PostponedBeats [list $peerJid $dev $p] $stored
             } else {
-                $self Heartbeat $peerJid $dev $p
+                $self Heartbeat $peerJid $dev $p [expr {$stored == 2}]
             }
         }
         # A payload that failed its tag opened its key all the same: what the
@@ -4811,6 +4880,7 @@ snit::type tacky_omemo {
                 return [Result plaintext [string trimright $body " \t"] $fp $p $dev]
             }
             duplicate { return [Result duplicate "" $fp $p $dev] }
+            sealed { return [Result sealed "" $fp $p $dev [dict get $d refused]] }
             untrusted {
                 # Told once, when the change is detected; the same new key
                 # again has nothing new to say.
@@ -4925,10 +4995,14 @@ snit::type tacky_omemo {
     # (which heals itself) and unknown_sender mark the node
     # `omemo_unreadable`: message.tcl counts such a message in its chat's run
     # of the day rather than storing it, but for one that arrives live.
-    method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""}} {
+    # $sealed: the catch-up's peek left the message for the walk (DoDecrypt,
+    # $failed why): an empty message marked `omemo_sealed`, which message.tcl
+    # stores as a placeholder with the stanza as it came, to open in order.
+    method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""} {sealed 0}} {
         set out [dict create tag message body {} tail {} children {} \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \
             decrypted 1 sender_fp $fp]
+        if {$sealed} { dict set out omemo_sealed $failed }
         # The profile that decrypted it, for the row's omemo_profiles: a
         # placeholder has no sender_fp, and so none.
         if {$fp ne "" && $p ne ""} { dict set out omemo_profile $p }
@@ -5003,12 +5077,16 @@ snit::type tacky_omemo {
     # plaintext message with no <body>, never the original, whose fallback
     # text would land in the chat as a phantom message. not_for_us and crypto
     # come back marked `omemo_unreadable`, for message.tcl to count in the
-    # day's run. $skipUnreadable is a new account's first walk (message.tcl
+    # day's run. $mode 1 is a new account's first walk (message.tcl
     # FirstWalkLive): its archive predates this device's keys, so no session
-    # repair is queued for it (DoDecrypt's isMam 2).
-    method decryptForwarded {msgNode {ts ""} {skipUnreadable 0}} {
+    # repair is queued for it (DoDecrypt's isMam 2). $mode `peek` is the
+    # catch-up's newest page, read before the walk brings what came before
+    # it: what the ratchet may not open out of order comes back as an empty
+    # message marked `omemo_sealed` (SynthesisePlain), for message.tcl to
+    # keep sealed until the walk's copy opens it in its turn (isMam 3).
+    method decryptForwarded {msgNode {ts ""} {mode 0}} {
         set when [expr {[string is wide -strict $ts] && $ts > 0 ? $ts / 1000000 : 0}]
-        set mam [expr {$skipUnreadable ? 2 : 1}]
+        set mam [expr {$mode eq "peek" ? 3 : $mode ? 2 : 1}]
         # An archived bounce is still a bounce (OnMessage).
         if {[xsearch $msgNode -get @type] eq "error"} { return $msgNode }
         if {![::xmpp::client::omemo::hasSealParts $msgNode]} { return $msgNode }
@@ -5933,28 +6011,37 @@ snit::type tacky_omemo {
     # rebuilt: the reply a sending chain's forward secrecy waits for
     # (XEP-0384: after 53 messages with none sent back), or the answer a key
     # exchange repeats itself until it has.
-    method Heartbeat {jid dev p} {
+    # $answer: the message answers a key exchange, and is stored for the
+    # sender's archive; a heartbeat alone is not (SendEmpty).
+    method Heartbeat {jid dev p {answer 0}} {
         if {$Keys eq "" || $p ni $::xmpp::client::omemo::PROFILES} return
         if {[$self Session $jid $dev $p] eq ""} {
             jlog debug "OMEMO heartbeat $jid/$dev ($p): no session"
             return
         }
-        $self SendEmpty $jid $p [$self EmptyMessage $jid $dev $p]
-        jlog debug "OMEMO heartbeat $jid/$dev ($p): sent"
+        $self SendEmpty $jid $p [$self EmptyMessage $jid $dev $p] $answer
+        jlog debug "OMEMO [expr {$answer ? "answer" : "heartbeat"}] $jid/$dev ($p): sent"
     }
 
-    # The message around a payload-less <encrypted/>: a store hint, so it
-    # reaches a device that is offline, and no body, since there is nothing
-    # for a client without OMEMO to show. Under :2 an EME hint names it; under
-    # 0.3 none, as 0.3 clients write it.
-    method SendEmpty {jid p enc} {
+    # The message around a payload-less <encrypted/>: no body, since there
+    # is nothing for a client without OMEMO to show; under :2 an EME hint
+    # names it, under 0.3 none, as 0.3 clients write it. A store hint when
+    # $stored, so it reaches a device that is offline through its archive:
+    # a heal's re-key and the answer to a key exchange, which the sender
+    # repeats on every message until it reads one. A heartbeat alone
+    # (XEP-0384 6: so the sender takes a ratchet step) is not stored: a
+    # device offline takes the same step from our next message, and every
+    # stored heartbeat is a row each of our devices reads again at every
+    # catch-up (OMEMO 0.3's blanket "SHOULD include a <store/> hint"; OMEMO
+    # 2 asks nothing of the kind).
+    method SendEmpty {jid p enc {stored 1}} {
         $client write [j message -to $jid -type chat {
             j #as-is [encToNode $enc]
             if {$p eq "v2"} {
                 j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO \
                     -namespace [ns v2]
             }
-            j store -ns $::xmpp::client::omemo::NS_HINTS
+            if {$stored} { j store -ns $::xmpp::client::omemo::NS_HINTS }
         }]
     }
 
