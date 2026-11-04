@@ -1,5 +1,5 @@
 # Unit tests for the rows the catch-up's peek stores sealed (message.tcl
-# Open, SealedOpened, SealedSettle, DecryptPhase; messagestore sealedOpened,
+# Open, ApplyOpened, SettleSealed, DecryptPhase; messagestore sealedOpened,
 # sealedHide, sealedRows): an archived OMEMO message read ahead of its turn
 # that the ratchet may not open yet is a placeholder with the stanza as it
 # came, never a verdict on what this device can read, and the walk's copy
@@ -89,7 +89,7 @@ proc sealed_file {rn} {
             return [list new [lindex [dict get $res inserted] 0] [dict getdef $r sealed 0]]
         }
         opened {
-            $::_client message SealedOpened alice@example.com $r
+            $::_client message ApplyOpened alice@example.com $r
             return [list opened [dict get $r stored_ts] [dict get [dict get $r inner] verdict]]
         }
     }
@@ -184,10 +184,10 @@ test sealed-settle-opens-what-the-walk-did-not-meet \
         lassign [sealed_file [sealed_result s2 2024-01-01T00:01:00Z later]] - ts2 -
         sealed_phase 0
         set ::_modes {}
-        $::_client message SealedSettle 0
+        $::_client message SettleSealed 0
         set short [list [sealed_row $ts1] [sealed_row $ts2] [llength [$::_client message messagestore sealedRows]]]
         set ::_events {}
-        $::_client message SealedSettle 1
+        $::_client message SettleSealed 1
         list $short [sealed_row $ts1] [sealed_row $ts2] $::_modes \
             [lmap e $::_events {lindex $e 0}] [llength [$::_client message messagestore sealedRows]]
     } -result [list [list {sealed {} 1 s1} {sealed {} 1 s2} 2] {{} {opened text} 0 s1} {{} {opened text} 0 s2} \

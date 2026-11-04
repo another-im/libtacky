@@ -2458,7 +2458,7 @@ snit::type tacky_message {
                 if {[dict get $verdict seen]} return
                 $self OnUnreadable $chatJid $verdict
             }
-            opened { $self SealedOpened $chatJid $verdict }
+            opened { $self ApplyOpened $chatJid $verdict }
             confirmed {
                 $self HandleConfirmation $chatJid \
                     [list [dict get $verdict reconciled]]
@@ -8248,7 +8248,7 @@ snit::type tacky_message {
                     unreadable {
                         if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
                     }
-                    opened { $self SealedOpened $chatJid $r }
+                    opened { $self ApplyOpened $chatJid $r }
                 }
             }
         } finally {
@@ -8264,14 +8264,14 @@ snit::type tacky_message {
     # paged back into while the run is in flight (HistoryBack), which the
     # walk reaches in order later. omemo.tcl reads what it may open now
     # from it (decryptForwarded's mode `peek`); what it may not stays a
-    # sealed row (Open) until the walk's copy opens it (SealedOpened).
+    # sealed row (Open) until the walk's copy opens it (ApplyOpened).
     method DecryptPhase {} {
         expr {$PeekLive || ($HistoryBack && [$self CatchupRun ""] ne "") ? "peek" : "walk"}
     }
 
     # A row the peek stored sealed (unreadable `sealed`), opened by a later
     # copy of its stanza: the walk's, in order; a page paged back into; the
-    # settle's own reading (SealedSettle). $verdict is Classify's `opened`,
+    # settle's own reading (SettleSealed). $verdict is Classify's `opened`,
     # {timestamp T stored_ts S inner V}, V what the opened stanza
     # classified to. A message replaces the row's content in place (the
     # row keeps its stamp, ids and place; the host hears <Edited>); what
@@ -8279,7 +8279,7 @@ snit::type tacky_message {
     # read (counted in its day's run as any archived one), nothing to show
     # -- takes the placeholder off the chat (<Removed>). A row still sealed
     # (a later peek that could not open it either) is left as it is.
-    method SealedOpened {chatJid verdict} {
+    method ApplyOpened {chatJid verdict} {
         set ts [dict get $verdict stored_ts]
         set inner [dict get $verdict inner]
         set hide 1
@@ -8312,7 +8312,7 @@ snit::type tacky_message {
     # session repair it asks for held to the run's end as a page's is. A
     # run that stopped short leaves them sealed: the next connect's walk
     # passes them in order.
-    method SealedSettle {complete} {
+    method SettleSealed {complete} {
         if {!$complete} return
         foreach row [$messagestore sealedRows] {
             set chatJid [dict get $row chat_jid]
@@ -8323,7 +8323,7 @@ snit::type tacky_message {
             if {$node eq ""} continue
             set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
             set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
-            if {[dict get $r verdict] eq "opened"} { $self SealedOpened $chatJid $r }
+            if {[dict get $r verdict] eq "opened"} { $self ApplyOpened $chatJid $r }
         }
         $self FlushRuns
     }
@@ -8506,7 +8506,7 @@ snit::type tacky_message {
     #   {verdict reaction  timestamp T ...}           XEP-0444 reaction
     #   {verdict opened    timestamp T stored_ts S inner V}
     #                      the copy of a row stored sealed (the peek's,
-    #                      Open) read now: V its verdict (SealedOpened)
+    #                      Open) read now: V its verdict (ApplyOpened)
     # A `new` verdict marked `sealed 1` stores a placeholder (unreadable
     # `sealed`) the walk opens in order, not an arrival.
     # $clock is the clock $ts is on, `server` or `local` (ingestLive,
@@ -8720,7 +8720,7 @@ snit::type tacky_message {
         # Read ahead of its turn and not opened (omemo_sealed, the peek):
         # its row is a placeholder with the stanza as it came, never a
         # verdict on what this device can read; the walk's copy, in order,
-        # opens it in place (SealedOpened). Marked `sealed` for the page not
+        # opens it in place (ApplyOpened). Marked `sealed` for the page not
         # to count it as an arrival.
         if {[dict exists $msgNode omemo_sealed]} {
             set msg [$self ParseMessage $msgNode \
