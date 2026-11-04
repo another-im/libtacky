@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.2.0-beta5. Licence GPL-3.0.
+Version 1.2.0-rc1. Licence GPL-3.0.
 
 ## What you get
 
@@ -102,7 +102,7 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 3,905 | 3,486 | 99.3 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 12,917 | 7,810 | 98.9 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 1,393 | 719 | 99.7 % lines |
-|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,543 | 2,933 | 99.9 % lines |
+|  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 2,543 | 2,933 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,065 | 2,194 | 100.0 % procs |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,009 | 1,906 | 97.8 % procs |
 |  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 9,949 | 10,538 | -- |
@@ -115,7 +115,7 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 10,626 | 5,442 | -- |
 | **total** (without *everything else*) | Tcl 88,705 · C/C++ 22,135 · Rust 18,270 | | **129,110** | **172,742** | Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-04 at commit `a7314475`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-11-04 at commit `d2df40f2`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -131,8 +131,8 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results, measured on 1.2.0-beta5 (2026-11-04, at commit
-`9697a7a6`), three rigs per server, the six at once:
+Integration results, measured on 1.2.0-rc1 (2026-11-04, at commit
+`d2df40f2`), three rigs per server, the six at once:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
@@ -147,7 +147,7 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-129,110 lines of code, 172,742 lines of tests (14,737 of them integration suites), 9,977 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-04 at commit `a7314475`).
+129,110 lines of code, 172,742 lines of tests (14,737 of them integration suites), 9,977 test cases. Coverage: Tcl 99.0 % procs · Rust 99.3 % lines · C 99.1 % lines (`make coverage-all` on 2026-11-04 at commit `d2df40f2`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->

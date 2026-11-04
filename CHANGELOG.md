@@ -1,5 +1,11 @@
 # Changes
 
+## 1.2.0-rc1 — 2026-11-04
+
+Built on 1.2.0-beta5 (d2df40f2), with the same toolchain. The first release
+candidate of 1.2: no change since 1.2.0-beta5; what 1.2 brings is in the
+beta sections below.
+
 ## 1.2.0-beta5 — 2026-11-04
 
 Built on 1.2.0-beta4 (9309bf43), with the same toolchain.
