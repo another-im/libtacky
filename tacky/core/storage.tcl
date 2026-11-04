@@ -1257,7 +1257,10 @@ snit::type tacky_store {
             # a write the connection has already acked to the server.
             $db eval {PRAGMA foreign_keys = ON}
             $db eval {PRAGMA journal_mode = WAL}
-            $db eval {PRAGMA synchronous = FULL}
+            # A transient store is deleted on close, so no commit to it can
+            # outlive the process: it skips the fsync (the tests' stores, one
+            # pair a fixture, and a session with no config dir).
+            $db eval [expr {$Temp ne "" ? {PRAGMA synchronous = OFF} : {PRAGMA synchronous = FULL}}]
             $db eval {PRAGMA busy_timeout = 5000}
             # What is deleted or overwritten is zeroed in place, not left in
             # the file's free space: a removed setting (the app's old PIN
