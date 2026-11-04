@@ -1,5 +1,42 @@
 # Changes
 
+## 1.2.0-rc2 — 2026-11-04
+
+Built on 1.2.0-rc1 (9c847b7c), with the same toolchain.
+
+OMEMO
+- A room send leaves out a member with no usable key and goes to the
+  others (issue 12; the rule since 1.1.19, now pinned case by case): under
+  blind trust a member whose keys were never verified nor refused is
+  encrypted to; a refused, changed or (blind trust off) undecided key is
+  skipped, and so is an undecided device of a member who verified another.
+  The send fails only when no other member is reached.
+- `OmemoRoomStatus.unreachable_sent` (bool): true when the members in
+  `unreachable` were left out of a send that went to the others, false
+  when they stopped it. A host can now tell "not delivered to" from
+  "not sent" without the event.
+
+Chat list / messages
+- A read or displayed mark on a captioned picture re-emits its chat row
+  (issue 14): the picture and its folded caption are one row, and the
+  list showed delivered until it was reloaded. No schema or wire change.
+
+Internals
+- bus: unsubscribe touches only the tag's own events.
+- storage: a transient store skips the fsync.
+
+Tests
+- Issue 13 as reported: a comment then three forwards into an OMEMO room
+  leave in order (fixed since 1.1.19).
+- Issue 12's room send rule, one unit case per rule, and an integration
+  case with a member without OMEMO on a real server.
+- Faster suites: cheap Argon2 for the Tcl suites (tacky-keyring's
+  `test-kdf` feature, refused in release), OTR DSA keys from a pool, the
+  native media backend worked out once per suite, in-process peers do not
+  wait out the close.
+- The storage suite wants a transient store at synchronous OFF and a
+  file-backed one at FULL, as the fsync skip has it.
+
 ## 1.2.0-rc1 — 2026-11-04
 
 Built on 1.2.0-beta5 (d2df40f2), with the same toolchain. The first release
