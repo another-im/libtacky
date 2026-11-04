@@ -119,16 +119,6 @@ snit::type tacky_message {
     # Room readers moved while a sync runs, {chat {reader row}}, told as
     # <Readers> when it settles (FlushSyncMarkers).
     variable SyncReaders {}
-    # What the host read while a sync covering the chat ran: chat -> the
-    # furthest timestamp mark_displayed named.
-    # A host marks the open chat displayed as each page lands, and each
-    # mark was a marker to the peer and a XEP-0490 publish, page after
-    # page; a `displayed` and an MDS item each cover every message up to
-    # theirs, so the furthest one at the settle says all the others did
-    # (FlushHeldDisplayed). A sync a drop settles leaves them for the next
-    # stream's to end. Memory-only: a read the process does not live to
-    # tell is told by the next one the host makes.
-    variable SyncDisplayed {}
     # 1 while OnReady or OnResumed closes the old run and opens the next:
     # a settle in between is not the sync's end, and flushes nothing.
     variable Restarting 0
@@ -602,12 +592,12 @@ snit::type tacky_message {
         expr {$InPage && [$self Quiet $chatJid]}
     }
 
-    # A sync has settled on a live stream: the held reads go, the held
-    # thumbnails are asked, and the modules holding sends of their own
-    # are told (message:<Settled>, the bus's alone).
+    # A sync has settled on a live stream: the held thumbnails are asked,
+    # and the modules holding sends of their own are told
+    # (message:<Settled>, the bus's alone). What a sync a drop settles
+    # held waits for the next stream's to end.
     method FlushQuiet {} {
         if {!$Live} return
-        $self FlushHeldDisplayed
         set thumbs $HeldThumbs
         set HeldThumbs {}
         foreach t $thumbs {
@@ -6329,39 +6319,8 @@ snit::type tacky_message {
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
-        # Quiet while a sync covering the chat runs: the furthest read goes
-        # once it settles (SyncDisplayed).
-        set chatJid $opts(-chat)
-        set held [expr {[dict exists $SyncDisplayed $chatJid]
-            ? [dict get $SyncDisplayed $chatJid] : ""}]
-        if {[$self Syncing $chatJid]} {
-            if {$held eq "" || $held < $opts(-timestamp)} {
-                dict set SyncDisplayed $chatJid $opts(-timestamp)
-            }
-            return
-        }
-        if {$held ne "" && $held <= $opts(-timestamp)} { dict unset SyncDisplayed $chatJid }
-        $self SendDisplayed $chatJid $row
-    }
-
-    # The held reads of every chat no sync covers any more, told as
-    # mark_displayed tells one: a marker for the furthest row, one publish.
-    # A chat still syncing (a room whose own walk runs on) keeps its own.
-    method FlushHeldDisplayed {} {
-        dict for {chatJid ts} $SyncDisplayed {
-            if {[$self Syncing $chatJid]} continue
-            dict unset SyncDisplayed $chatJid
-            set row [$messagestore rowAt $chatJid $ts]
-            if {$row eq "" || [dict get $row kind] ne "message"} continue
-            $self SendDisplayed $chatJid $row
-        }
-    }
-
-    # mark_displayed's wire side for $row of $chatJid, the row it named.
-    method SendDisplayed {chatJid row} {
-        set ts [dict get $row timestamp]
-        if {[IsRoomChatJid $chatJid]} {
-            $self PublishDisplayedAt $chatJid $ts
+        if {[IsRoomChatJid $opts(-chat)]} {
+            $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
             return
         }
         # XEP-0333 §4: a 1:1 marker names the message by its 'id' attribute
@@ -6378,12 +6337,12 @@ snit::type tacky_message {
         # message without <markable/> MUST NOT be marked).
         # And, as a receipt, only to a party that sees our presence anyway.
         if {$markId ne "" && [dict get $row own_id] eq "" && [RowMarkable $row]
-                && [$self MarkersEnabled] && [$self SeesOurPresence $chatJid]} {
-            $self SendMarker $chatJid displayed urn:xmpp:chat-markers:0 $markId
+                && [$self MarkersEnabled] && [$self SeesOurPresence $opts(-chat)]} {
+            $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
-        $self PublishDisplayedAt $chatJid $ts
+        $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
     }
 
     # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
