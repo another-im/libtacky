@@ -236,6 +236,27 @@ snit::type tacky_message {
     variable SuspectUntilUs ""
     variable SuspectWalked 0
     variable SuspectRoomsDone {}
+    # The rooms' forward walks, run behind the account's and a few at a
+    # time (PumpRoomWalks) rather than one per joined room at once beside
+    # it. A room's walk start, taken at its join before its newest page
+    # (the peek) stores anything: room chat jid -> {mode after|start value
+    # cursor sweepFloor}. The rooms whose peek left a gap, waiting for a
+    # walk: room chat jid -> that start, with `peeked` 1 when a peek is
+    # above the gap. The rooms walking now, the same. A drop or a fresh
+    # stream empties the line (the walks running settle with the rest);
+    # the next stream's joins fill it again.
+    variable RoomWalkStart {}
+    variable RoomWalkQueue {}
+    variable RoomWalking {}
+    # Set while a resumed stream settles the account run it is about to
+    # start again: no room walk starts in between.
+    variable RoomWalksHeld 0
+    # Room walks at once. Each asks its next page ahead, so two keep four
+    # room queries in flight beside the account's; one room whose service
+    # is slow does not stall the rest; and one thread stores and decrypts
+    # every page, so more walks would only interleave and delay the rooms
+    # first in line.
+    typevariable MaxRoomWalks 2
     typevariable ActivityNoteUs [expr {60 * 1000000}]
     # own_id -> how many RetryPending passes found that OMEMO send still
     # parked (ParkedMaxPasses).
@@ -453,7 +474,9 @@ snit::type tacky_message {
         $self NoteActivity 1
         $self OpenOfflineWindow
         # A bracket left open by a run whose link died -- the rooms rejoin
-        # and the account walks again; nothing stale may block either.
+        # and the account walks again; nothing stale may block either. The
+        # room walks waiting go first, so settling a stale one starts none.
+        $self DropRoomWalks
         $self SettleStale
         # What our account's services say they do is asked again, when first
         # needed (NeedOwnFeatures).
@@ -486,7 +509,9 @@ snit::type tacky_message {
         set DropUs ""
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
+        set RoomWalksHeld 1
         $self CatchupSettled "" 0
+        set RoomWalksHeld 0
         $self DoCatchup
     }
 
@@ -521,8 +546,10 @@ snit::type tacky_message {
         array set opts {-jid "" -involuntary 0}
         array set opts $args
         catch {dict unset JoinHistory [jid norm [jid bare $opts(-jid)]]}
-        if {!$opts(-involuntary)} return
         set chatJid $opts(-jid)?join
+        dict unset RoomWalkQueue $chatJid
+        dict unset RoomWalkStart $chatJid
+        if {!$opts(-involuntary)} return
         set newestTs [lindex [$messagestore newestArchived $chatJid] 1]
         if {$newestTs eq ""} return
         $messagestore hole add $chatJid newer $newestTs
@@ -620,6 +647,12 @@ snit::type tacky_message {
         # The chats opened this run fill from their contacts' archives now
         # that ours has landed (gwhistory.tcl); not on a drop's settling.
         if {$jid eq "" && $Live} { $gwhistory afterCatchup }
+        # The account's walk or a room's has ended: the next rooms in line
+        # walk now.
+        if {$jid eq "" || [dict exists $RoomWalking $jid]} {
+            dict unset RoomWalking $jid
+            $self PumpRoomWalks
+        }
     }
 
     # Whether the forward walk may ask the page after $last, or must stop:
@@ -1053,13 +1086,34 @@ snit::type tacky_message {
         }
     }
 
-    # Fetch a joined room's own archive - the account archive holds no
-    # groupchat, so nothing else syncs a room. With a stored id the room is
-    # walked forward from it to complete, as the account is; without one
-    # (the first join) it gets its newest page.
+    # Sync a joined room's own archive - the account archive holds no
+    # groupchat, so nothing else syncs a room. Its newest page comes first
+    # (the peek), so the room draws within one round trip; without a
+    # stored id (the first join) that page is all it gets. With one, a peek
+    # that did not reach back to it leaves the span between unknown, and
+    # the room's forward walk from the id fills it, in line behind the
+    # account's walk and the other rooms' (PumpRoomWalks).
     method DoMucCatchup {roomChatJid} {
+        # In line for its walk already: its peek has been, the walk comes.
+        if {[dict exists $RoomWalkQueue $roomChatJid]} return
         if {![$self CatchupStart $roomChatJid]} return
         set run [dict get $CatchupInFlight $roomChatJid]
+        set start [$self MucWalkStart $roomChatJid]
+        if {$start eq ""} {
+            $self MucCatchupPage $roomChatJid $run
+            return
+        }
+        dict set RoomWalkStart $roomChatJid $start
+        $client mam queryChat $roomChatJid -before {} -max 50 \
+            -command [mymethod OnMucPeek $roomChatJid $run]
+    }
+
+    # Where a room's forward walk would start, read from the store before
+    # the room's peek stores anything (after it, the room's newest is the
+    # peek's): {mode after value <id> sweepFloor <its stamp>} past the
+    # room's newest stored id, {mode start value <stamp> sweepFloor
+    # <stamp>} from a stamp, "" when the room has nothing stored.
+    method MucWalkStart {roomChatJid} {
         set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
         set sid ""
         if {$newestTs ne ""} {
@@ -1090,17 +1144,104 @@ snit::type tacky_message {
         }
         if {$from ne ""} {
             set from [expr {max($from, 0)}]
-            $client mam queryChat $roomChatJid -start [FormatTimestampISO $from] \
-                -max $ForwardPageMax \
+            return [dict create mode start value $from sweepFloor $from]
+        }
+        if {$sid eq ""} { return "" }
+        return [dict create mode after value $sid sweepFloor $newestTs]
+    }
+
+    # The newest page of a room with a stored id, stored and told at once
+    # as a newest page is (CatchupPage's tail), and the room's bracket
+    # closed on it, so an open room draws it now rather than after the
+    # walk. A page that reaches back to where the walk would start, or to
+    # the archive's start, leaves no gap and no walk. Else an `older` hole
+    # below it marks the span between, which paging fills on demand until
+    # the room's walk, put in line here, comes through it.
+    method OnMucPeek {roomChatJid run mamResult} {
+        if {![$self CatchupCurrent $roomChatJid $run]} return
+        set start [dict get $RoomWalkStart $roomChatJid]
+        dict unset RoomWalkStart $roomChatJid
+        if {[dict exists $mamResult error]} {
+            # No peek: the walk is all the room gets, as before peeks.
+            dict set start peeked 0
+            dict set RoomWalkQueue $roomChatJid $start
+            $self CatchupSettled $roomChatJid 0
+            $self PumpRoomWalks
+            return
+        }
+        lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins
+        set gap [expr {![dict get $mamResult complete] && $floor ne ""
+            && $floor > [dict get $start sweepFloor]}]
+        if {$gap} {
+            $self PlaceCatchupFloorHoles $mins
+            dict set start peeked 1
+            # In line before the bracket closes: what RetryPending marked
+            # for the room waits for the walk (FlushRoomRetry).
+            dict set RoomWalkQueue $roomChatJid $start
+        }
+        $self CatchupSettled $roomChatJid [dict getdef $perChatCount $roomChatJid 0]
+        if {$gap} { $self PumpRoomWalks }
+    }
+
+    # Start the room walks in line while there is room for them: none
+    # beside the account's walk, whose new 1:1 messages come first; at most
+    # MaxRoomWalks at once; the room with the newest message first -- the
+    # chat list's order, so the rooms the user looks at fill first. Each
+    # walk's settle starts the next (CatchupSettled).
+    method PumpRoomWalks {} {
+        if {!$Live || $RoomWalksHeld || [dict exists $CatchupInFlight ""]} return
+        while {[dict size $RoomWalking] < $MaxRoomWalks && [dict size $RoomWalkQueue]} {
+            set next ""
+            set nextTs ""
+            dict for {chatJid _} $RoomWalkQueue {
+                set ts [$messagestore maxTimestamp $chatJid]
+                if {$next eq "" || ($ts ne "" && ($nextTs eq "" || $ts > $nextTs))} {
+                    set next $chatJid
+                    set nextTs $ts
+                }
+            }
+            set start [dict get $RoomWalkQueue $next]
+            dict unset RoomWalkQueue $next
+            $self DoMucWalk $next $start
+        }
+    }
+
+    # A room's forward walk, from past its stored id or from a stamp to
+    # complete, as the account's is; under a bracket of its own, the
+    # peek's having closed.
+    method DoMucWalk {roomChatJid start} {
+        if {![$self CatchupStart $roomChatJid]} return
+        dict set RoomWalking $roomChatJid $start
+        set run [dict get $CatchupInFlight $roomChatJid]
+        if {[dict get $start mode] eq "start"} {
+            $client mam queryChat $roomChatJid \
+                -start [FormatTimestampISO [dict get $start value]] -max $ForwardPageMax \
                 -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
             return
         }
-        if {$sid eq ""} {
-            $self MucCatchupPage $roomChatJid $run
-            return
-        }
+        set sid [dict get $start value]
         $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
             -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]
+    }
+
+    # Whether a room's archive is still to be read: its sync runs, or its
+    # walk is in line.
+    method RoomSyncing {chatJid} {
+        expr {[dict exists $CatchupInFlight $chatJid] || [dict exists $RoomWalkQueue $chatJid]}
+    }
+
+    # The stream the room walks were lined up on is gone, and the line with
+    # it; the walks running settle with the rest (SettleStale).
+    method DropRoomWalks {} {
+        set RoomWalkStart {}
+        set RoomWalkQueue {}
+    }
+
+    # Whether the room's walk running now follows a peek that reached
+    # below where it started.
+    method RoomWalkPeeked {roomChatJid} {
+        expr {[dict exists $RoomWalking $roomChatJid]
+            && [dict getdef [dict get $RoomWalking $roomChatJid] peeked 0]}
     }
 
     method MucCatchupPage {roomChatJid run} {
@@ -1129,23 +1270,30 @@ snit::type tacky_message {
     # stored, $after the cursor this page was asked with, $seen the cursors
     # before it (ForwardStop). An id the room's archive does not know
     # (item-not-found) is answered with the newest page instead, as a first
-    # join gets.
+    # join gets -- unless the peek was that page already.
+    #
+    # The walk is contiguous from its start, so each page sweeps down to
+    # there (CatchupPage's sweep floor): the hole the peek left below it
+    # goes once a page reaches it. Stopped short after a peek, that hole
+    # still brackets what is unknown; without one, a `newer` hole after the
+    # room's newest does.
     method OnMucCatchupForward {roomChatJid run page count after seen mamResult} {
         if {![$self CatchupCurrent $roomChatJid $run]} return
+        set peeked [$self RoomWalkPeeked $roomChatJid]
         if {[dict exists $mamResult error]} {
             set cond ""
             if {[dict exists $mamResult error_condition]} {
                 set cond [dict get $mamResult error_condition]
             }
             if {$cond eq "item-not-found" && $page == 1} {
-                $self MucCatchupPage $roomChatJid $run
+                if {$peeked} {
+                    $self CatchupSettled $roomChatJid $count
+                } else {
+                    $self MucCatchupPage $roomChatJid $run
+                }
                 return
             }
-            # Stopped short: bracket what follows the room's newest.
-            set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
-            if {$newestTs ne ""} {
-                $messagestore hole add $roomChatJid newer $newestTs
-            }
+            if {!$peeked} { $self MucStoppedShortHole $roomChatJid }
             $self CatchupSettled $roomChatJid $count
             return
         }
@@ -1165,7 +1313,11 @@ snit::type tacky_message {
                         $last $seen]
             }
         }
-        lassign [$self CatchupPage $mamResult $roomChatJid] perChatCount _ _
+        set sweepFloor ""
+        if {[dict exists $RoomWalking $roomChatJid]} {
+            set sweepFloor [dict getdef [dict get $RoomWalking $roomChatJid] sweepFloor ""]
+        }
+        lassign [$self CatchupPage $mamResult $roomChatJid $sweepFloor] perChatCount _ _
         if {[dict exists $perChatCount $roomChatJid]} {
             incr count [dict get $perChatCount $roomChatJid]
         }
@@ -1175,16 +1327,22 @@ snit::type tacky_message {
         }
         if {$stop ne ""} {
             # The room's archive would not end: stopped short, as an
-            # error leaves it (the bracket after the newest).
+            # error leaves it.
             jlog warn "catch-up $roomChatJid: the archive would not end ($stop at page $page, last $last); stopping short"
-            set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
-            if {$newestTs ne ""} {
-                $messagestore hole add $roomChatJid newer $newestTs
-            }
+            if {!$peeked} { $self MucStoppedShortHole $roomChatJid }
             $self CatchupSettled $roomChatJid $count $stop
             return
         }
         $self CatchupSettled $roomChatJid $count
+    }
+
+    # A room walk with no peek above it stopped short: bracket what
+    # follows the room's newest.
+    method MucStoppedShortHole {roomChatJid} {
+        set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
+        if {$newestTs ne ""} {
+            $messagestore hole add $roomChatJid newer $newestTs
+        }
     }
 
     # The answer to a page a room's forward walk asked ahead: the count is
@@ -1492,7 +1650,9 @@ snit::type tacky_message {
         # The chats opened so far fill again on the next connection.
         $gwhistory reset
         # The query settles these itself, but not until the session is back -
-        # too long to leave a sync showing as running.
+        # too long to leave a sync showing as running. The rooms rejoin on
+        # the next stream and line up again from their peeks.
+        $self DropRoomWalks
         $self SettleStale
     }
 
@@ -5535,7 +5695,7 @@ snit::type tacky_message {
             if {[string match {*\?join} $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
                 set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
-                if {($joined && ![dict exists $CatchupInFlight $chatJid])
+                if {($joined && ![$self RoomSyncing $chatJid])
                         || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
                     dict set ArchiveJudged [dict get $msg own_id] 1
                     $self RetrySend $msg
@@ -5654,6 +5814,7 @@ snit::type tacky_message {
     # ack, the room's own echo) is not sent again, and two runs that
     # marked the room send each row once.
     method FlushRoomRetry {roomChatJid} {
+        if {[dict exists $RoomWalkQueue $roomChatJid]} return
         regsub {\?join$} $roomChatJid {} roomJid
         if {![info exists PendingRetry($roomJid)]} return
         if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return

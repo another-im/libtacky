@@ -2146,6 +2146,33 @@ test message-catchup-muc-row-defers-not-failed \
         list status [dict get $r server_status] reason [dict get $r fail_reason]
     } -result {status pending reason {}}
 
+# Helper: the first MAM query to $toJid that is a room's walk (no <before/>,
+# which only its peek and a first join's page carry); "" if none went.
+proc msg_room_walk_iq {toJid} {
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && [xsearch $stanza -get @to] eq $toJid && ![mam_iq_has_rsm $stanza before]} {
+            return $stanza
+        }
+    }
+    return ""
+}
+
+# Helper: answer the latest <before/> page asked of $room (its peek) with
+# $results, the archive not reaching its start unless $complete.
+proc msg_room_peek {room results {complete false}} {
+    set peek ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && [xsearch $stanza -get @to] eq $room && [mam_iq_has_rsm $stanza before]} {
+            set peek $stanza
+        }
+    }
+    if {$peek eq ""} { error "no peek asked of $room" }
+    set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+    msg_mam_finish $peek [lmap r $results { dict set r attrs queryid $qid; set r }] $complete
+}
+
 # A send written to the last run's stream and never acked is still pending
 # after a restart, and the peer's answer to it, archived after it, is the
 # newest row: the anchor. A walk from after the anchor never sees the
@@ -2368,7 +2395,10 @@ test message-room-walk-confirms-a-send-pending-at-close \
         msg_ready
         msg_catchup_finish {}
         msg_muc_join room@conf.example.com me
-        set iq [mam_iq_to room@conf.example.com]
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T12:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
         set early [msg_sent_to room@conf.example.com "to room"]
         msg_archive_answer $iq [list \
             [mam_result id r-mine from room@conf.example.com/me type groupchat \
@@ -2414,8 +2444,11 @@ test message-room-walk-resends-a-send-pending-at-close-the-room-lacks-once \
         msg_ready
         msg_catchup_finish {}
         msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
         set early [msg_sent_to room@conf.example.com "to room"]
-        msg_archive_answer [mam_iq_to room@conf.example.com] [list \
+        msg_archive_answer [msg_room_walk_iq room@conf.example.com] [list \
             [mam_result id r-newer from room@conf.example.com/bob type groupchat \
                 body "newer" stamp 2024-06-01T12:01:00Z]]
         list early $early sent [msg_sent_to room@conf.example.com "to room"]
@@ -4896,7 +4929,11 @@ test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward
                 from_jid room@muc.example.com/alice server_id r1 body old]]
         msg_ready
         msg_muc_join room@muc.example.com me
-        set iq [mam_iq_to room@muc.example.com]
+        msg_room_peek room@muc.example.com [list \
+            [mam_result id r3 from room@muc.example.com/alice \
+                type groupchat body three stamp 2024-01-01T10:01:00Z]]
+        msg_catchup_finish {}
+        set iq [msg_room_walk_iq room@muc.example.com]
         set first [list [mam_iq_rsm $iq after] [mam_iq_has_rsm $iq before]]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $iq [list \
@@ -4912,21 +4949,42 @@ test message-muc-catchup-forward-from-the-room-id {a rejoined room walks forward
             [llength [$::_client message messagestore hole list room@muc.example.com?join]]
     } -result {r1 0 room@muc.example.com r2 3 0}
 
-test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does not know falls back to the newest page} \
+test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does not know falls back to the newest page when no peek got it} \
     {*}$msg_common \
     -body {
         msg_store [list \
             [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
                 from_jid room@muc.example.com/alice server_id gone body old]]
         msg_ready
+        msg_catchup_finish {}
         msg_muc_join room@muc.example.com me
-        msg_mam_fail [mam_iq_to room@muc.example.com] item-not-found
+        msg_mam_fail [mam_iq_to room@muc.example.com] service-unavailable
+        msg_mam_fail [msg_room_walk_iq room@muc.example.com] item-not-found
         set next [msg_last_mam_iq]
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
-# The room's newest page (an empty <before/>) is the archive's tail: nothing
-# newer was archived when it answered. So the `newer` hole an involuntary
+test message-muc-catchup-unknown-id-after-a-peek-settles {a room id the archive does not know, after the room's peek, settles the walk without asking the newest page again} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id gone body old]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@muc.example.com me
+        msg_room_peek room@muc.example.com [list \
+            [mam_result id p1 from room@muc.example.com/alice \
+                type groupchat body new stamp 2024-01-01T10:00:00Z]]
+        set asked [msg_mam_query_count]
+        msg_mam_fail [msg_room_walk_iq room@muc.example.com] item-not-found
+        list [expr {[msg_mam_query_count] - $asked}] \
+            [$::_client message CatchupRun room@muc.example.com?join] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {0 {} 1}
+
+# The room's newest page (its peek at the join, an empty <before/>) is the
+# archive's tail: nothing newer was archived when it answered. So the `newer` hole an involuntary
 # leave put after the room's newest message is no gap when the page holds
 # only that message -- what followed it came in live, not yet archived.
 test message-muc-catchup-tail-page-clears-the-leave-hole \
@@ -4941,11 +4999,8 @@ test message-muc-catchup-tail-page-clears-the-leave-hole \
         $::_client emit muc <Left> -jid room@muc.example.com -involuntary 1
         set before [llength [$::_client message messagestore hole list room@muc.example.com?join]]
         msg_muc_join room@muc.example.com me
-        msg_mam_fail [mam_iq_to room@muc.example.com] item-not-found
-        set iq [msg_last_mam_iq]
-        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
-        msg_mam_finish $iq [list \
-            [mam_result id gone queryid $qid from room@muc.example.com/alice \
+        msg_room_peek room@muc.example.com [list \
+            [mam_result id gone from room@muc.example.com/alice \
                 type groupchat body old stamp 2024-01-01T10:00:00Z]] true
         list $before [llength [msg_store_latest room@muc.example.com?join]] \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]]
@@ -9330,8 +9385,12 @@ test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward wal
         msg_store [list \
             [msg_msg timestamp 100 chat_jid $room?join from_jid $room/alice server_id r1 body old]]
         msg_ready
+        msg_catchup_finish {}
         msg_muc_join $room me
-        set iq [mam_iq_to $room]
+        msg_room_peek $room [list \
+            [mam_result id r9 from $room/alice \
+                type groupchat body newest stamp 2024-01-01T10:05:00Z]]
+        set iq [msg_room_walk_iq $room]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $iq [list \
             [mam_result id r2 queryid $qid from $room/alice \
@@ -9342,9 +9401,13 @@ test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward wal
             [mam_result id r2 queryid $qid2 from $room/alice \
                 type groupchat body two stamp 2024-01-01T10:00:00Z]] false
         tacky unlisten catchupdone
+        # The span between the walk's reach and the peek stays bracketed by
+        # the hole the peek left under it; nothing above the peek is.
         list [mam_iq_rsm $next after] [msg_mam_query_count] $::_done \
-            [llength [$::_client message messagestore hole list $room?join]]
-    } -result {r2 3 {1 repeating-last} 1}
+            [llength [$::_client message messagestore hole list $room?join]] \
+            [expr {[lindex [$::_client message messagestore hole list $room?join] 0] < \
+                [lindex [$::_client message messagestore newestArchived $room?join] 1]}]
+    } -result {r2 4 {1 repeating-last} 1 1}
 
 # ---- a forward walk's pace: big pages, the next asked ahead, one commit ------
 
@@ -9449,11 +9512,15 @@ test message-muc-catchup-forward-asks-ahead-in-big-pages {a room's forward walk 
         msg_store [list \
             [msg_msg timestamp 100 chat_jid $room?join from_jid $room/alice server_id r1 body old]]
         msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_room_peek $room [list \
+            [mam_result id r9 from $room/alice \
+                type groupchat body newest stamp 2024-01-01T10:05:00Z]]
         set ::_asked {}
         $::_client bus subscribe ::_probe messagestore:<Inserted> \
             {apply {{args} { lappend ::_asked [msg_mam_queries_to room@muc.example.com] }}}
-        msg_muc_join $room me
-        set iq [mam_iq_to $room]
+        set iq [msg_room_walk_iq $room]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish $iq [list \
             [mam_result id r2 queryid $qid from $room/alice \
@@ -9467,7 +9534,213 @@ test message-muc-catchup-forward-asks-ahead-in-big-pages {a room's forward walk 
         tacky unlisten catchupdone
         list [mam_iq_rsm $iq max] [mam_iq_rsm $next max] [mam_iq_rsm $next after] \
             $::_asked [msg_mam_queries_to $room] $::_done
-    } -result {250 250 r2 {2 2} 2 2}
+    } -result {250 250 r2 {3 3} 3 2}
+
+# ---- the rooms' walks: a peek at the join, the walk in line ------------------
+
+# The stamp of minute $min past 2024-01-01T10:00:00Z.
+proc msg_min_stamp {min} {
+    clock format [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ \
+        -timezone :UTC] + $min * 60}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
+}
+
+# A room whose store holds one message, id $sid at minute 0: a cursor its
+# walk goes on from.
+proc msg_room_with_cursor {room sid} {
+    msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id $sid \
+        body old timestamp [expr {[clock scan 2024-01-01T10:00:00Z \
+            -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]]]
+}
+
+# Join $room and answer its peek with one message at minute $min, short of
+# the room's stored id: a gap the room's walk is to fill.
+proc msg_room_join_peeked {room min} {
+    msg_muc_join $room me
+    msg_room_peek $room [list [mam_result id p-$room from $room/bob type groupchat \
+        body new stamp [msg_min_stamp $min]]]
+}
+
+# How many messages the store holds for $room: all of them, where a page
+# (msg_store_latest) stops at a hole.
+proc msg_room_held {room} {
+    llength [lmap r [$::_client message messagestore rows $room?join] {
+        if {[dict get $r kind] ne "message"} continue
+        set r
+    }]
+}
+
+# The rooms a walk query (no <before/>) went to, in order.
+proc msg_room_walks {} {
+    set out {}
+    foreach stanza [$::_client conn get_written] {
+        set to [xsearch $stanza -get @to]
+        if {$to ne "" && [xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && ![mam_iq_has_rsm $stanza before]} { lappend out [lindex [split $to @] 0] }
+    }
+    return $out
+}
+
+# The latest query of the account's own archive.
+proc msg_last_account_iq {} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne "" && [xsearch $stanza -get @to] eq ""} {
+            set found $stanza
+        }
+    }
+    return $found
+}
+
+test message-room-walks-wait-for-the-account-and-go-two-at-a-time-newest-first \
+    {five rooms with stored ids peek at their join; their walks wait for the account's walk, then go two at a time, the room with the newest message first} \
+    {*}$msg_common -body {
+        foreach n {1 2 3 4 5} { msg_room_with_cursor r$n@muc.example.com c$n }
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        foreach n {1 2 3 4 5} min {20 10 30 15 25} {
+            msg_room_join_peeked r$n@muc.example.com $min
+        }
+        set during [msg_room_walks]
+        msg_catchup_finish {}
+        set first [msg_room_walks]
+        msg_mam_finish [msg_room_walk_iq r3@muc.example.com] {}
+        set second [msg_room_walks]
+        msg_mam_finish [msg_room_walk_iq r5@muc.example.com] {}
+        msg_mam_finish [msg_room_walk_iq r1@muc.example.com] {}
+        set third [msg_room_walks]
+        list $during $first $second $third [mam_iq_rsm [msg_room_walk_iq r2@muc.example.com] after]
+    } -result {{} {r3 r5} {r3 r5 r1} {r3 r5 r1 r4 r2} c2}
+
+test message-room-peek-draws-before-the-walk \
+    {a room's peek is stored, told and closes the room's bracket before its walk, which opens one of its own and fills the gap} \
+    {*}$msg_common -body {
+        set room r1@muc.example.com
+        set ::_ev {}
+        tacky listen -tag o2s message <CatchupStarted> {apply {{ev} {
+            if {[dict get $ev -jid] ne ""} { lappend ::_ev started } }}}
+        tacky listen -tag o2d message <CatchupDone> {apply {{ev} {
+            if {[dict get $ev -jid] ne ""} { lappend ::_ev done:[dict get $ev -count] } }}}
+        tacky listen -tag o2t message <Tail> {apply {{ev} {
+            if {[dict get $ev -jid] eq "r1@muc.example.com?join"} { lappend ::_ev tail } }}}
+        msg_room_with_cursor $room c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_room_join_peeked $room 20
+        set atPeek [list $::_ev [msg_room_held $room] \
+            [llength [$::_client message messagestore hole list $room?join]]]
+        set walk [msg_room_walk_iq $room]
+        msg_archive_answer $walk [list \
+            [mam_result id c1 from $room/alice type groupchat body old stamp [msg_min_stamp 0]] \
+            [mam_result id w1 from $room/carol type groupchat body between stamp [msg_min_stamp 10]] \
+            [mam_result id p-$room from $room/bob type groupchat body new stamp [msg_min_stamp 20]]]
+        tacky unlisten o2s
+        tacky unlisten o2d
+        tacky unlisten o2t
+        list $atPeek [mam_iq_rsm $walk after] $::_ev \
+            [lmap m [msg_store_latest $room?join] {dict get $m content body}] \
+            [llength [$::_client message messagestore hole list $room?join]]
+    } -result {{{started tail done:1 started} 2 1} c1 {started tail done:1 started tail done:1} {old between new} 0}
+
+test message-room-peek-reaching-the-stored-id-walks-no-further \
+    {a room's peek that reaches back to its stored id closes the gap: one bracket, no walk, no hole} \
+    {*}$msg_common -body {
+        set room r1@muc.example.com
+        set ::_ev {}
+        tacky listen -tag o2s message <CatchupStarted> {apply {{ev} {
+            if {[dict get $ev -jid] ne ""} { lappend ::_ev started } }}}
+        tacky listen -tag o2d message <CatchupDone> {apply {{ev} {
+            if {[dict get $ev -jid] ne ""} { lappend ::_ev done:[dict get $ev -count] } }}}
+        msg_room_with_cursor $room c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_room_peek $room [list \
+            [mam_result id c1 from $room/alice type groupchat body old stamp [msg_min_stamp 0]] \
+            [mam_result id p1 from $room/bob type groupchat body new stamp [msg_min_stamp 20]]]
+        tacky unlisten o2s
+        tacky unlisten o2d
+        list $::_ev [msg_room_walks] [llength [msg_store_latest $room?join]] \
+            [llength [$::_client message messagestore hole list $room?join]]
+    } -result {{started done:1} {} 2 0}
+
+test message-room-walks-in-line-go-with-a-drop \
+    {a drop empties the rooms' line: the walks in line never start, the next stream's walk starts none, and a walk the drop settled stores nothing} \
+    {*}$msg_common -body {
+        foreach n {1 2 3} { msg_room_with_cursor r$n@muc.example.com c$n }
+        msg_ready
+        foreach n {1 2 3} min {30 20 10} { msg_room_join_peeked r$n@muc.example.com $min }
+        msg_catchup_finish {}
+        set walking [msg_room_walks]
+        set iq [msg_room_walk_iq r1@muc.example.com]
+        $::_client conn fire_interrupted "connection closed by the server"
+        msg_archive_answer $iq [list \
+            [mam_result id w1 from r1@muc.example.com/carol type groupchat body late stamp [msg_min_stamp 5]]]
+        set afterDrop [msg_room_walks]
+        $::_client conn clear
+        msg_ready
+        msg_catchup_finish {}
+        list $walking $afterDrop [msg_room_walks] [msg_room_held r1@muc.example.com]
+    } -result {{r1 r2} {r1 r2} {} 2}
+
+test message-room-left-in-line-is-not-walked \
+    {a room left while its walk waits in line is not walked; the others are} \
+    {*}$msg_common -body {
+        foreach n {1 2 3} { msg_room_with_cursor r$n@muc.example.com c$n }
+        msg_ready
+        foreach n {1 2 3} min {30 20 10} { msg_room_join_peeked r$n@muc.example.com $min }
+        $::_client emit muc <Left> -jid r2@muc.example.com
+        msg_catchup_finish {}
+        set first [msg_room_walks]
+        msg_mam_finish [msg_room_walk_iq r1@muc.example.com] {}
+        msg_mam_finish [msg_room_walk_iq r3@muc.example.com] {}
+        list $first [msg_room_walks]
+    } -result {{r1 r3} {r1 r3}}
+
+test message-room-joined-while-the-line-runs-joins-it \
+    {a room joined while two rooms walk peeks at once and walks when a slot frees} \
+    {*}$msg_common -body {
+        foreach n {1 2 3} { msg_room_with_cursor r$n@muc.example.com c$n }
+        msg_ready
+        msg_catchup_finish {}
+        msg_room_join_peeked r1@muc.example.com 30
+        msg_room_join_peeked r2@muc.example.com 20
+        set before [msg_room_walks]
+        msg_room_join_peeked r3@muc.example.com 10
+        set queued [msg_room_walks]
+        msg_mam_finish [msg_room_walk_iq r2@muc.example.com] {}
+        list $before $queued [msg_room_walks]
+    } -result {{r1 r2} {r1 r2} {r1 r2 r3}}
+
+test message-room-walks-wait-for-a-resumed-account-walk \
+    {a resumed stream walks the account again before the rooms in line: settling the old account run starts no room walk} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        msg_room_join_peeked r1@muc.example.com 20
+        msg_ready_resumed
+        set resumed [msg_room_walks]
+        msg_mam_finish [msg_last_account_iq] {}
+        list $resumed [msg_room_walks]
+    } -result {{} r1}
+
+test message-room-send-pending-waits-for-the-walk-in-line \
+    {a room send pending at close is not sent when the account's walk settles while the room waits in line, but once the room's walk has looked for it} \
+    {*}$msg_common -body {
+        msg_room_pending_then_newer oid-room-line
+        msg_ready
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T12:05:00Z]]
+        set atPeek [msg_sent_to room@conf.example.com "to room"]
+        msg_catchup_finish {}
+        set atAccount [msg_sent_to room@conf.example.com "to room"]
+        msg_archive_answer [msg_room_walk_iq room@conf.example.com] [list \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        list $atPeek $atAccount [msg_sent_to room@conf.example.com "to room"]
+    } -result {0 0 1}
 
 # ---- the first walk's wait (L1) ----------------------------------------------
 
