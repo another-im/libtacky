@@ -1079,6 +1079,26 @@ test chatlist-channel-change-reemits-the-row {the answer that names a channel re
             [[c store] module_get_text [c account_id] muc_kind {news@tg.example.com}]
     } -result {{news@tg.example.com?join 1} {news@tg.example.com?join 0} {}}
 
+test chatlist-channel-of-a-subscribed-room {a room followed without a join (MUC/Sub) learns its kind from the disco#info its first event asks} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert news@tg.example.com name News
+        c muc OnSubscribedSubject news@tg.example.com \
+            [j message -from news@tg.example.com/admin -type groupchat { j subject -body Hi }]
+        set q [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -from news@tg.example.com -id [xsearch $q -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:tacky:room:1 }
+                    j field -var kind { j value -body channel }
+                }
+            }
+        }]
+        list [xsearch $q query -ns http://jabber.org/protocol/disco#info -get ns] \
+            [by_jid [c chatlist get] channel]
+    } -result {http://jabber.org/protocol/disco#info {news@tg.example.com?join 1}}
+
 # --- kind and encrypted_possible ---------------------------------------------
 
 test chatlist-kind-chat-and-muc {a contact is kind chat, a bookmarked room kind muc; both may encrypt} \
