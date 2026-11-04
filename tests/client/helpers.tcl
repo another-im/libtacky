@@ -29,11 +29,21 @@ set ::tacky_webrtc_lib [tacky_webrtc_lib]
 # needs a backend for real -- a peer connection, a device, a data channel
 # over loopback -- runs under the `nativeMedia` constraint, over whichever
 # this is.
+#
+# Worked out once: the binding is on auto_path or it is not, for the
+# process's whole life (mock_rtc.tcl defines its commands but never provides
+# the package). Asked afresh, a build without it paid Tcl's `package unknown`
+# scan of every auto_path directory on each fixture, a miss being cached by
+# nothing.
 proc tacky_native_backend {} {
-    if {[catch {package require tacky::media::rtc}]} { return "" }
-    if {$::tacky::media::rtc::linked} { return datachannel }
-    if {[file exists $::tacky_webrtc_lib]} { return webrtc }
-    return ""
+    if {![info exists ::tacky_native_backend_is]} {
+        set ::tacky_native_backend_is [expr {
+            [catch {package require tacky::media::rtc}] ? ""
+            : $::tacky::media::rtc::linked ? "datachannel"
+            : [file exists $::tacky_webrtc_lib] ? "webrtc" : ""
+        }]
+    }
+    return $::tacky_native_backend_is
 }
 if {[tacky_native_backend] eq "webrtc"} {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
