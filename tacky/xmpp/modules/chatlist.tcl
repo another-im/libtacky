@@ -937,9 +937,18 @@ snit::type tacky_chatlist {
         $self EmitIfTail $opts(-jid) $opts(-newtimestamp)
     }
 
+    # The newest row is the tail, or a caption folded into the tail
+    # (XEP-0367, messagestore foldCaption): a mark on the picture whose
+    # caption came after it is a mark on the row the list shows
+    # (libtacky #14).
     method EmitIfTail {chatJid ts} {
         if {$chatJid eq "" || $ts eq ""} return
-        if {$ts ne [$client message max_timestamp -chat $chatJid]} return
+        set max [$client message max_timestamp -chat $chatJid]
+        if {$ts ne $max} {
+            if {$max eq ""} return
+            set facts [$client message messagestore rowFacts $chatJid $max]
+            if {$facts eq "" || [dict get $facts attached_ts] ne $ts} return
+        }
         $self EmitEntry $chatJid
     }
 

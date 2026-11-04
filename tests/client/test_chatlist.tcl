@@ -447,6 +447,31 @@ test chatlist-status-of-tail-reemits {a delivery mark on the tail re-emits it wi
         set got
     } -result {read}
 
+test chatlist-status-of-captioned-tail-reemits {a read mark on a picture whose caption is folded into it re-emits the row (libtacky #14)} \
+    {*}$chatlist_common \
+    -body {
+        # Our picture at 100 and its XEP-0367 caption at 200, folded into
+        # it: the chat list's row is the picture's, the newest stamp the
+        # caption's. The peer's displayed marker names the picture.
+        chatlist_chat_insert alice@example.com timestamp 100 body "" own_id oid1 \
+            remote_status delivered \
+            attachments [list [dict create url https://up.example/p.jpg type image mime image/jpeg name p.jpg]]
+        chatlist_chat_insert alice@example.com timestamp 200 body cap own_id oid2 \
+            remote_status delivered attach_to oid1
+        c message messagestore foldCaption alice@example.com 200 100
+        set got {}
+        tacky listen chatlist <Item> \
+            {apply {{e} {
+                set m [dict get [dict get $e -item] last_message]
+                lappend ::got [dict get $m timestamp] [dict get $m remote_status]
+            }}}
+        foreach r [c message messagestore markRemoteStatus alice@example.com oid1 read] {
+            c bus publish message:<Status> -jid alice@example.com \
+                -timestamp [dict get $r timestamp] -remote_status read
+        }
+        set got
+    } -result {100 read}
+
 test chatlist-confirm-reemits-at-new-slot {a confirmation that moved the tail row is judged where it landed} \
     {*}$chatlist_common \
     -body {
