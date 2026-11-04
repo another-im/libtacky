@@ -302,6 +302,11 @@ std::vector<CameraInfo> VideoEnumerate();
 bool VideoOpenPreview(uint64_t tag, const std::string& device, const std::string& dir);
 void VideoClosePreview(uint64_t tag);
 void VideoClosePeer(Peer* peer);
+// After a description is applied: a sender or receiver whose transceiver
+// stopped (its m-section rejected or removed in a renegotiation) lets its
+// camera, its track and its incoming stream go, so a later video m-section
+// starts afresh. Under g_ops.
+void VideoReap(Peer* peer);
 // Drops the shared camera; before the engine's threads go.
 void VideoCloseAll();
 // Whether the peer sends its camera and receives video.

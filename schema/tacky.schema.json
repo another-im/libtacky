@@ -3723,7 +3723,7 @@
         },
         "set_video": {
           "kind": "request",
-          "doc": "Turn the local camera on or off on a live video call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists.",
+          "doc": "Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0-beta4), on adds a video content: the camera is added and offered in a Jingle content-add, and <Renegotiated> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

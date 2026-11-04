@@ -148,13 +148,13 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.3 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.4 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0}
 
 test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]

@@ -559,6 +559,51 @@ void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming) {
     if (peer->video->incoming != nullptr) *incoming = peer->video->incoming->published();
 }
 
+namespace {
+
+// Whether `transceiver` is gone for media: stopped, or on its way.
+bool Ended(const scoped_refptr<RtpTransceiverInterface>& transceiver) {
+    return transceiver->stopped() || transceiver->stopping();
+}
+
+}  // namespace
+
+void VideoReap(Peer* peer) {
+    PeerVideo* v = peer->video;
+    if (v == nullptr) return;
+    // A stopped transceiver may already be out of the pc's list (libwebrtc
+    // drops one once the description that stopped it is applied), so what
+    // is gone is what no live transceiver still carries.
+    bool sender_live = false, receiver_live = false;
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (Ended(transceiver)) continue;
+        if (v->sender != nullptr && transceiver->sender() == v->sender) sender_live = true;
+        if (v->remote_track != nullptr &&
+            transceiver->receiver()->track() == v->remote_track) {
+            receiver_live = true;
+        }
+    }
+    bool sender_gone = v->sender != nullptr && !sender_live;
+    bool receiver_gone = v->remote_track != nullptr && !receiver_live;
+    if (sender_gone) {
+        RTC_LOG(LS_INFO) << "tacky: video sender " << v->local_handle
+                         << " ended by a renegotiation";
+        if (v->holds_camera) ReleaseCamera(peer->tag());
+        v->holds_camera = false;
+        peer->local_tracks.erase(v->local_handle);
+        v->local_track = nullptr;
+        v->sender = nullptr;
+        v->local_handle.clear();
+    }
+    if (receiver_gone) {
+        RTC_LOG(LS_INFO) << "tacky: incoming video ended by a renegotiation";
+        if (v->sink != nullptr) v->remote_track->RemoveSink(v->sink.get());
+        v->remote_track = nullptr;
+        v->sink.reset();
+        v->incoming.reset();
+    }
+}
+
 void VideoClosePeer(Peer* peer) {
     if (peer->video == nullptr) return;
     PeerVideo* v = peer->video;

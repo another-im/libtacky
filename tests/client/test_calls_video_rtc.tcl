@@ -331,3 +331,162 @@ test video-rtc-audio-call-has-no-video {the same rig without -video connects and
         set r
     } -result {{incoming-video 0} {video-events 0 0 0 0} {ended 0 0 0 0}}
 
+
+# -- Video added to a running audio call (since 1.2.0-beta4) ---------------
+#
+# set_video -on 1 on an audio call: the backend adds a video track to the
+# live pc and makes a new offer, calls.tcl sends it as a content-add, the
+# far side's backend applies the offer and answers it with its camera off
+# (a <mute/> for the content), and the content-accept becomes the answer
+# applied here. Only a backend declaring `renegotiate` does it (webrtc);
+# datachannel says no through <Renegotiated> -rejected and the call goes on.
+
+# The pc of $acc's call (c's or c2's), and its frame counts.
+proc vc_pc {client sid} {
+    foreach v [$client.calls info vars] {
+        if {[string match *::Calls $v] && [dict exists [set $v] $sid]} {
+            return [dict get [set $v] $sid pc]
+        }
+    }
+    return ""
+}
+proc vc_frames {client sid key} {
+    set pc [vc_pc $client $sid]
+    if {$pc in {"" -1}} { return 0 }
+    if {[catch {::tacky::media::native::TestStreams $pc} d]} { return 0 }
+    return [dict get $d $key]
+}
+
+::tcltest::testConstraint renegotiates [expr {[tacky_native_backend] eq "webrtc"}]
+::tcltest::testConstraint noRenegotiation [expr {[tacky_native_backend] eq "datachannel"}]
+
+# An audio call from juliet to romeo, up on both sides.
+proc vc_audio_call {} {
+    set sid [c.calls start -to $::test::vc::RBARE]
+    vc_wait {[vc_has $::test::vc::RBARE <Incoming>]}
+    c2.calls accept -sid $sid
+    vc_wait {[vc_has $::test::vc::JBARE <Active>] && [vc_has $::test::vc::RBARE <Active>]}
+    vc_settle
+    return $sid
+}
+
+test video-rtc-camera-joins-audio-call {juliet turns her camera on in an audio call; romeo sees it, and his own camera follows when he turns it on} \
+    -constraints {nativeMedia renegotiates} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        set waits {}
+        set sid [vc_audio_call]
+        lappend r [list before [vc_has $J <VideoPreview>] [vc_has $R <VideoTrack>]]
+
+        c.calls set_video -sid $sid -on 1
+        lappend waits [vc_wait {[vc_has $J <Renegotiated>] && [vc_has $R <Renegotiated>]}]
+        set jr [vc_event $J <Renegotiated>]
+        set rr [vc_event $R <Renegotiated>]
+        lappend r [list renegotiated \
+            [vc_key $jr -video_local] [vc_key $jr -video_remote] [vc_key $jr -rejected] \
+            [vc_key $rr -video_local] [vc_key $rr -video_remote] [vc_key $rr -rejected]]
+        # Juliet's camera reaches romeo: her self-view, his incoming
+        # stream, and frames decoded into it.
+        lappend waits [vc_wait {[vc_has $J <VideoPreview>] && [vc_has $R <VideoTrack>]
+            && [vc_frames c2 $sid incoming] > 5}]
+        lappend r [list juliet-video [vc_has $J <VideoPreview>] [vc_has $R <VideoTrack>] \
+            [expr {[vc_frames c2 $sid incoming] > 5}]]
+        # Romeo answered with his camera off and said so.
+        lappend waits [vc_wait {[vc_get $J <PeerState> -video_muted] eq "1"}]
+        lappend r [list romeo-muted [vc_get $J <PeerState> -video_muted] [vc_has $R <VideoPreview>]]
+
+        c2.calls set_video -sid $sid -on 1
+        lappend waits [vc_wait {[vc_has $R <VideoPreview>] && [vc_has $J <VideoTrack>]
+            && [vc_frames c $sid incoming] > 5}]
+        lappend r [list romeo-video [vc_has $R <VideoPreview>] [vc_has $J <VideoTrack>] \
+            [expr {[vc_frames c $sid incoming] > 5}] [vc_get $J <PeerState> -video_muted]]
+        lappend r [list list-video \
+            [dict get [lindex [c.calls list] 0] video_local] \
+            [dict get [lindex [c2.calls list] 0] video_local]]
+
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        lappend r [list ended [vc_get $J <Ended> -video] [vc_get $R <Ended> -video] \
+            [vc_has $J <Failed>] [vc_has $R <Failed>]]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {{before 0 0} {renegotiated 1 1 {} 1 1 {}} {juliet-video 1 1 1} {romeo-muted 1 0} {romeo-video 1 1 1 0} {list-video 1 1} {ended 1 1 0 0}}
+
+test video-rtc-camera-refused-keeps-audio {a peer that rejects the content-add: juliet's camera goes, the call stays up and can try again} \
+    -constraints {nativeMedia renegotiates} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        set waits {}
+        set sid [vc_audio_call]
+        # Romeo's side plays a client that takes no video mid-call: the
+        # content-add it receives is rejected as a non-renegotiating
+        # backend's would be.
+        set ::vc_reject 1
+        rename vc_relay vc_relay_plain
+        proc vc_relay {src srcFull dst dstBare} {
+            if {$::vc_reject && $src eq "c"} {
+                foreach st [c.conn get_written] {
+                    set jn [xsearch $st jingle -ns urn:xmpp:jingle:1 -get node]
+                    if {$jn eq "" || [xsearch $jn -get @action] ne "content-add"} continue
+                    # Answer for romeo: the ack, then the reject.
+                    set id [xsearch $st -get @id]
+                    c.conn feed [j iq -type result -from $::test::vc::RFULL -to $::test::vc::JFULL -id $id]
+                    set names [xsearch $jn content -gather @name]
+                    c.conn feed [j iq -type set -from $::test::vc::RFULL -to $::test::vc::JFULL -id rj1 {
+                        j jingle -ns urn:xmpp:jingle:1 -action content-reject -sid [xsearch $jn -get @sid] {
+                            foreach n $names { j content -creator initiator -name $n }
+                            j reason { j failed-application }
+                        }
+                    }]
+                    set ::vc_reject 0
+                    lappend ::vc_log [list c iq content-add-rejected]
+                }
+                c.conn clear
+                return
+            }
+            vc_relay_plain $src $srcFull $dst $dstBare
+        }
+        c.calls set_video -sid $sid -on 1
+        lappend waits [vc_wait {[vc_has $J <Renegotiated>]}]
+        for {set i 0} {$i < 10} {incr i} { vc_pump }
+        set jr [vc_event $J <Renegotiated>]
+        lappend r [list rejected [vc_key $jr -rejected] [vc_key $jr -video_local] \
+            [vc_key $jr -video_remote]]
+        # The camera was let go: the shared camera has no holder left.
+        set cam [::tacky::media::native::TestCamera]
+        lappend r [list camera-users [dict get $cam users]]
+        lappend r [list still-up [vc_has $J <Ended>] [vc_has $J <Failed>] \
+            [dict get [lindex [c.calls list] 0] state]]
+        # And a second try goes through, romeo answering this time.
+        set ::_emitted {}
+        c.calls set_video -sid $sid -on 1
+        lappend waits [vc_wait {[vc_has $J <Renegotiated>] && [vc_has $R <Renegotiated>]
+            && [vc_frames c2 $sid incoming] > 5}]
+        lappend r [list again [vc_get $J <Renegotiated> -video_local] [vc_get $J <Renegotiated> -rejected] \
+            [expr {[vc_frames c2 $sid incoming] > 5}]]
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -cleanup {
+        if {[info commands vc_relay_plain] ne ""} {
+            rename vc_relay ""
+            rename vc_relay_plain vc_relay
+        }
+    } -result {{rejected 1 0 0} {camera-users 0} {still-up 0 0 active} {again 1 {} 1}}
+
+test video-rtc-no-renegotiation-says-so {datachannel does not renegotiate: set_video on an audio call says so and the call goes on} \
+    -constraints {nativeMedia noRenegotiation} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set sid [vc_audio_call]
+        c.calls set_video -sid $sid -on 1
+        vc_settle
+        set jr [vc_event $J <Renegotiated>]
+        list [vc_key $jr -rejected] [vc_key $jr -reason] [vc_has $J <Failed>] \
+            [lsearch -glob $::vc_log *content-add*]
+    } -cleanup {
+        catch {c.calls hangup -sid $sid}
+        vc_settle
+    } -result {1 {the media backend does not renegotiate} 0 -1}

@@ -356,6 +356,8 @@ snit::type tacky_calls {
 
     variable client
     variable Calls           ;# sid -> dict (see file header)
+    # Our video tracks added mid-call get fresh handles (NativeVideoOn).
+    variable VideoSeq 0
     variable SdpErrors       ;# sid -> reason, see TakeSdpError
     # sid -> {from initiate {stanza jingle} rest {stanza ...}}: a group-call
     # initiate groupcall holds (file header, "Group-call legs"), and what its
@@ -940,15 +942,64 @@ snit::type tacky_calls {
 
     # The camera on or off on a live video call: set_mute's video half,
     # so the peer hears of it too (a <mute/> for the video content, once
-    # the session exists). Video is negotiated at start/answer; this only
-    # stops and restarts capture.
+    # the session exists). On an audio call whose media backend is this
+    # process's own (datachannel, webrtc: not the page's or the app's,
+    # which renegotiate by themselves) the camera on adds a video content
+    # (since 1.2.0-beta4): a video track on the live pc and a new offer,
+    # which "Renegotiation" below turns into a content-add; <Renegotiated>
+    # tells how it ended. Off stays the mute, as Conversations does it.
     tackymethod set_video {args} {
         array set opts {-sid "" -on 1}
         array set opts $args
-        if {![dict exists $Calls $opts(-sid)]} return
-        if {[dict get $Calls $opts(-sid) pc] eq -1} return
-        $self SetMuted $opts(-sid) video [expr {$opts(-on) ? 0 : 1}]
+        set sid $opts(-sid)
+        if {![dict exists $Calls $sid]} return
+        if {[dict get $Calls $sid pc] eq -1} return
+        if {$opts(-on) && [$self NativeVideoOn $sid]} return
+        $self SetMuted $sid video [expr {$opts(-on) ? 0 : 1}]
         return
+    }
+
+    # The backends whose pcs live in this process: set_video drives their
+    # renegotiation itself.
+    method NativeBackend {} {
+        expr {[::tacky::media backend] in {datachannel webrtc}}
+    }
+
+    # set_video -on 1 on a native backend's call with no video content: one
+    # is added (1), or the call cannot take one and <Renegotiated> says so
+    # (1); 0 for a call that has video already, or another backend.
+    method NativeVideoOn {sid} {
+        if {![$self NativeBackend] || ![dict get $Calls $sid jingle]} { return 0 }
+        if {[llength [$self ContentsOf $sid video]]} { return 0 }
+        # Our offer is on its way already (its localDescription to come).
+        if {[dict get $Calls $sid vsend]} { return 1 }
+        set why [$self RenegBlocked $sid]
+        if {$why ne ""} {
+            jlog inform "call $sid: no video added: $why"
+            $self Renegotiated $sid -rejected 1 -reason $why
+            return 1
+        }
+        set pc [dict get $Calls $sid pc]
+        set track $VIDEO_MID-[incr VideoSeq]
+        dict set Calls $sid video_muted 0
+        ::tacky::media addTrack $pc $track -kind video -direction sendrecv
+        if {![dict exists $Calls $sid]} { return 1 }
+        $self AttachVideoSender $sid $track
+        if {![dict exists $Calls $sid]} { return 1 }
+        ::tacky::media setLocalDescription $pc -type offer
+        return 1
+    }
+
+    # The camera of a video content the peer added, answered with it off
+    # (PeerRenegotiationAnswer), comes up once we may send on it.
+    method NativeCameraUp {sid} {
+        if {![$self NativeBackend] || ![::tacky::media capability renegotiate]} return
+        set call [dict get $Calls $sid]
+        if {[dict get $call vsend] || ![llength [$self ContentsOf $sid video]]} return
+        if {![$self MaySend $sid video]} return
+        set track [dict get $call vtrack]
+        if {$track eq -1} { set track $VIDEO_MID }
+        $self AttachVideoSender $sid $track
     }
 
     # =====================================================================
@@ -1014,6 +1065,7 @@ snit::type tacky_calls {
         if {[dict get $Calls $sid $key] == $on} return
         dict set Calls $sid $key $on
         $self ApplyLocalMedia $sid
+        if {$media eq "video" && !$on} { $self NativeCameraUp $sid }
         if {$quiet || ![dict get $Calls $sid jingle]} return
         set tag [expr {$on ? "mute" : "unmute"}]
         set payload {}
@@ -1987,7 +2039,11 @@ snit::type tacky_calls {
         if {[dict get $ev kind] eq "video"} {
             if {[dict get $call vtrack] ne -1} return
             $self AttachVideoReceiver $sid $tr
-            if {[dict get $call video_local]} {
+            # A camera muted on a backend that renegotiates waits for the
+            # unmute (NativeCameraUp): a content the peer added mid-call is
+            # answered with ours off (MuteUnsentVideo), and stays so.
+            if {[dict get $call video_local] && !([dict get $call video_muted]
+                    && [$self NativeBackend] && [::tacky::media capability renegotiate])} {
                 $self AttachVideoSender $sid $tr
             }
             return
@@ -2052,6 +2108,15 @@ snit::type tacky_calls {
                         && [dict get $ev sdpType] eq "answer"} {
                     $client emit calls <Warning> -sid $sid \
                         -reason "session-accept rejected: $reason"
+                    return
+                }
+                # The peer's renegotiation offer, reported after the call
+                # that applied it returned: its contents are rejected and
+                # the call goes on (OfferToHost takes a synchronous one).
+                set reneg [dict get $Calls $sid reneg]
+                if {$reneg ne "" && [dict get $reneg by] eq "peer"} {
+                    dict unset SdpErrors $sid
+                    $self RenegOfferFailed $sid $reason
                     return
                 }
                 # An offer we cannot apply is fatal, and the
@@ -3865,8 +3930,28 @@ snit::type tacky_calls {
         dict set Calls $sid video_local $local
         dict set Calls $sid video_remote $remote
         if {$local || $remote} { dict set Calls $sid had_video 1 }
+        if {$reneg eq ""} { $self SyncNativeVideo $sid $local $remote }
         $client emit calls <Renegotiated> -sid $sid -video_local $local \
             -video_remote $remote {*}$args
+    }
+
+    # A native backend let go of what a renegotiation rejected or removed
+    # (the camera of a sender, the stream of a receiver: the header's
+    # renegotiate): the call's flags follow, so a later content attaches
+    # afresh, and a call left with no video at all says <VideoEnded> as a
+    # call's teardown does.
+    method SyncNativeVideo {sid local remote} {
+        if {![$self NativeBackend]} return
+        set call [dict get $Calls $sid]
+        set had [expr {[dict get $call vsend] || [dict get $call vrecv]}]
+        if {!$local} { dict set Calls $sid vsend 0 }
+        if {!$remote} {
+            dict set Calls $sid vrecv 0
+            dict set Calls $sid vtrack -1
+        }
+        if {$had && !$local && !$remote} {
+            $client emit calls <VideoEnded> -sid $sid -mid $VIDEO_MID
+        }
     }
 
     # The host's new offer, the session standing. $prevSdp is the local
@@ -4114,19 +4199,13 @@ snit::type tacky_calls {
         set pc [dict get $Calls $sid pc]
         ::tacky::media setRemoteDescription $pc -sdp $offer -type offer
         if {![dict exists $Calls $sid]} return
-        if {[$self TakeSdpError $sid] ne ""} {
-            set reneg [dict get $Calls $sid reneg]
-            dict set Calls $sid reneg ""
-            if {[dict get $reneg kind] eq "add"} {
-                foreach name [dict get $reneg names] { dict unset Calls $sid contents $name }
-                dict set Calls $sid remote_jingle [calls_jingle_without \
-                    [dict get $Calls $sid remote_jingle] [dict get $reneg names]]
-                $self SendContentAction $sid content-reject \
-                    [lmap n [dict get $reneg names] {list [$self TheirCreator $sid] $n ""}] \
-                    failed-application
-            }
+        set err [$self TakeSdpError $sid]
+        if {$err ne ""} {
+            if {[dict get $Calls $sid reneg] ne ""} { $self RenegOfferFailed $sid $err }
             return
         }
+        # Failed already, reported as it was applied (OnMediaError).
+        if {[dict get $Calls $sid reneg] eq ""} return
         if {![::tacky::media capability autoAnswer]} {
             ::tacky::media setLocalDescription $pc -type answer
         }
@@ -4164,12 +4243,49 @@ snit::type tacky_calls {
             if {![dict exists $Calls $sid]} return
             $self NotePeerCategory $sid \
                 [calls_jingle_only [dict get $reneg added] $kept] [dict get $reneg from]
+            $self MuteUnsentVideo $sid $kept
         }
         if {[llength $rejected]} {
             $self SendContentAction $sid content-reject \
                 [lmap n $rejected {list $theirs $n ""}] decline
         }
         $self Renegotiated $sid
+    }
+
+    # A native backend answers the peer's video content sendrecv with no
+    # camera on it (the user did not ask for one): the content is ours to
+    # send on, muted, and the peer is told so (XEP-0167 7's <mute/>), as
+    # Conversations answers; set_video -on 1 brings the camera up
+    # (NativeCameraUp). The page and the app answer with their own camera.
+    method MuteUnsentVideo {sid names} {
+        if {![$self NativeBackend] || [dict get $Calls $sid vsend]} return
+        set mine [$self OurCreator $sid]
+        set payload {}
+        foreach name $names {
+            set c [dict get $Calls $sid contents $name]
+            if {[dict get $c media] ne "video"} continue
+            if {[dict get $c senders] ni [list both $mine]} continue
+            lappend payload [j mute -ns $NS_RTP_INFO -creator [dict get $c creator] -name $name]
+        }
+        if {![llength $payload]} return
+        dict set Calls $sid video_muted 1
+        $self SendSessionInfo $sid $payload
+    }
+
+    # The peer's renegotiation offer did not apply on the backend (one that
+    # says so after the call returned, as webrtc does): its new contents
+    # are rejected and the call goes on as it was.
+    method RenegOfferFailed {sid reason} {
+        set reneg [dict get $Calls $sid reneg]
+        dict set Calls $sid reneg ""
+        jlog warn "call $sid: the peer's renegotiation did not apply: $reason"
+        if {[dict get $reneg kind] ne "add"} return
+        foreach name [dict get $reneg names] { dict unset Calls $sid contents $name }
+        dict set Calls $sid remote_jingle [calls_jingle_without \
+            [dict get $Calls $sid remote_jingle] [dict get $reneg names]]
+        $self SendContentAction $sid content-reject \
+            [lmap n [dict get $reneg names] {list [$self TheirCreator $sid] $n ""}] \
+            failed-application
     }
 
     method OnContentAcceptAck {sid stanza} {

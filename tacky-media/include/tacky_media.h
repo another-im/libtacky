@@ -140,6 +140,8 @@
  *        side runs, not only whether it is open
  *   1.2  TACKY_MEDIA_CAP_DATA_BACKPRESSURE (see dataMessage)
  *   1.3  deviceLost of kind camera
+ *   1.4  TACKY_MEDIA_CAP_RENEGOTIATE (a pc that is up adds or loses a video
+ *        m-section by a new offer and answer)
  */
 
 #ifndef TACKY_MEDIA_H
@@ -165,7 +167,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 3
+#define TACKY_MEDIA_ABI_MINOR 4
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -269,9 +271,17 @@ typedef enum {
     TACKY_MEDIA_CAP_DATA_BACKPRESSURE = 1u << 14 /* ABI 1.2: incoming data-channel messages
                                             wait in the engine and the peer is held back
                                             by flow control; nothing is lost however
-                                            slowly the host polls (see dataMessage) */
+                                            slowly the host polls (see dataMessage) */,
+    TACKY_MEDIA_CAP_RENEGOTIATE    = 1u << 15  /* ABI 1.4: a pc that is up renegotiates: a
+                                            video track added to it and
+                                            tacky_media_set_local_description give a
+                                            new offer whose answer may reject the new
+                                            m-section (port 0); a remote offer that adds
+                                            or rejects one is applied and answered. A
+                                            rejected or removed video m-section lets
+                                            its camera and its incoming stream go */
 } tacky_media_cap;
-#define TACKY_MEDIA_CAP_COUNT 15
+#define TACKY_MEDIA_CAP_COUNT 16
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 TACKY_MEDIA_API const char *tacky_media_capability_name(tacky_media_cap flag);
@@ -420,7 +430,9 @@ TACKY_MEDIA_API int tacky_media_set_log_level(tacky_media_backend *b, tacky_medi
  * ICE_RESTART: libdatachannel's ICE agent (libjuice) refuses new ICE
  * credentials on a pc that is up ("ICE restart is not supported"), so a
  * restart is a new pc there; a caller asks this flag before it offers or
- * accepts one (its iceRestart capability is 0). */
+ * accepts one (its iceRestart capability is 0). Not RENEGOTIATE either: one
+ * video pipeline per pc, set up from the first descriptions.
+ * libtackymedia_webrtc (webrtc/README.md) declares RENEGOTIATE. */
 TACKY_MEDIA_API int tacky_media_capabilities(tacky_media_backend *b, uint32_t *flags);
 TACKY_MEDIA_API int tacky_media_capability(tacky_media_backend *b, tacky_media_cap flag);
 

@@ -964,6 +964,7 @@ static int
 CapCount(uint32_t abi)
 {
     if ((abi & 0xffffu) < 2) return 14;     /* DATA_BACKPRESSURE is 1.2's */
+    if ((abi & 0xffffu) < 4) return 15;     /* RENEGOTIATE is 1.4's */
     return TACKY_MEDIA_CAP_COUNT;
 }
 

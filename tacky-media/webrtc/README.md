@@ -17,9 +17,13 @@ what it was.
 
 Both keep the header; where the header leaves room, this one does:
 
-- Capabilities: `sharedCapture`, `preview` and `iceRestart` (one camera for
-  the process, held while any sender or preview uses it; libwebrtc answers a
-  second offer with new ICE credentials); no `autoAnswer` (the callee calls
+- Capabilities: `sharedCapture`, `preview`, `iceRestart` and `renegotiate`
+  (one camera for the process, held while any sender or preview uses it;
+  libwebrtc answers a second offer with new ICE credentials; a video track
+  added to a pc that is up and a new offer, or a remote offer adding or
+  rejecting a video m-section, renegotiate, and a rejected or removed one
+  lets its camera and incoming stream go; offers that cross roll back, as
+  `enable_implicit_rollback`); no `autoAnswer` (the callee calls
   `tacky_media_set_local_description` for its answer) and no `sdpSanitize`
   (`TACKY_MEDIA_FLAG_SANITIZE_SDP` is accepted and changes nothing), and no
   `dataBackpressure` (below). `tacky_media_status.name` is `webrtc`.

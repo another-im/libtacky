@@ -2102,7 +2102,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `set_hold`: Put a call on hold or take it off (XEP-0167 session-info \<hold/\>, \<unhold/\>): held, we neither send nor listen, and the peer is told. Needs the Jingle session to exist (after the session-initiate); an error before that or for a call that is not live. The host and remote backends leave muting their own tracks to the host.
 - `set_mute`: Stop or resume sending audio, video or both on a call (XEP-0167 session-info \<mute/\>, \<unmute/\>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera stops where the backend owns them. Needs the Jingle session to exist; an error before that, for a call that is not live, or for a medium the call does not carry.
 - `set_screen_share`: Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; \<ScreenShare\> reports it. The pixels are the host's to switch: Tacky's media backends capture no screen, so the host feeds its screen capture into the call's video (a host or remote backend's own track). An error on a call with no video or no session yet.
-- `set_video`: Turn the local camera on or off on a live video call; off is set_mute's video half, so the peer is told \<mute/\> for the video content once the session exists.
+- `set_video`: Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told \<mute/\> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0-beta4), on adds a video content: the camera is added and offered in a Jingle content-add, and \<Renegotiated\> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description).
 - `start`: Call a contact and answer the new call's session id.
 - `status`: What calls run on: the media status and every media backend in the build.
 
@@ -2178,9 +2178,9 @@ Events:
 ### Adding and removing video in a running call
 
 A 1:1 call can gain or lose a video content (a camera or a shared
-screen) after it started. This works on the `remote` media backend only
-(the `renegotiate` capability). It is the host's own renegotiation of its
-peer connection:
+screen) after it started, on a media backend with the `renegotiate`
+capability: `remote` and `webrtc` (not `datachannel`). On `remote` it is
+the host's own renegotiation of its peer connection:
 
 - To add video, the host adds a video track, makes a new offer and sets
   it, then reports it with `local_description -type offer`. Tacky sends a
@@ -2204,6 +2204,17 @@ and the previous one has ended. If the two sides add video at the same
 moment, both are rejected; try again. `set_screen_share` needs a video
 content, so call it after video was added. A group call's leg and a Matrix
 call do not renegotiate.
+
+On `webrtc` Tacky holds the peer connection, so the host only asks.
+`set_video -on 1` on an audio call adds the camera: Tacky adds the video
+track, sends the content-add and applies the answer, and `<VideoPreview>`,
+`<VideoTrack>` and `<Renegotiated>` follow as for a video call. When the
+peer adds video, Tacky accepts it with our camera off and tells the peer
+it is muted; `set_video -on 1` turns the camera on. When video ends by
+a content-reject or a content-remove, the camera is released, and
+`<VideoEnded>` arrives once the call has no video left. On a backend
+that cannot renegotiate, `set_video` on an audio call answers with
+`<Renegotiated> -rejected 1` and the call continues.
 
 ## groupcall
 
@@ -5298,7 +5309,11 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
                     report it with `calls local_description`
     -> role answer: build a pc, add the local media, wait for <MediaRemote>
   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
-    -> apply it; for an offer, make the answer and report it
+    -> apply it; for an offer, make the answer and report it. Mid-call
+       (since 1.2.0-beta4) an offer is the peer adding or removing a
+       video content and an answer the peer's reply to the page's own
+       new offer (calls.tcl, "Renegotiation"); the page renegotiates by
+       reporting a new offer with `calls local_description`
   calls <MediaCandidate> -sid $sid -mid $mid -candidate "candidate:..."
   calls <MediaClose>     -sid $sid
 

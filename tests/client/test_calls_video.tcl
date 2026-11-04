@@ -597,6 +597,173 @@ test video-hangup-mid-renegotiation {hanging up with a content-add pending leave
         list [dict exists [calls_state] $sid] [expr {$timer in [after info]}]
     } -result {0 0}
 
+# -- The native backends (since 1.2.0-beta4) -------------------------------
+#
+# The same renegotiation where the pc is this process's own (datachannel,
+# webrtc): set_video -on 1 on an audio call adds the video track and asks
+# for the offer, the peer's content-add is applied and answered by the
+# backend with the camera off (a <mute/>), and what a renegotiation rejects
+# or removes is let go. tests/client/mock_rtc.tcl plays webrtc's backend:
+# `renegotiate` and no `autoAnswer`.
+
+package require tacky::mockrtc
+mockrtc::install
+
+set native_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -extra-setup {
+    mockrtc::reset
+    mockrtc::caps {renegotiate 1 autoAnswer 0}
+    tacky_media_reopen
+}]
+
+proc vn_pc {sid} { dict get [calls_state] $sid pc }
+
+# The binding's calls since the last vn_mark, the pc and backend handles
+# left out: {command args...} each.
+proc vn_mark {} { set ::vn_from [llength [mockrtc::log]] }
+proc vn_calls {{names ""}} {
+    set out {}
+    foreach entry [lrange [mockrtc::log] $::vn_from end] {
+        set name [lindex $entry 0]
+        if {$names ne "" && $name ni $names} continue
+        lappend out [list $name {*}[lrange $entry 2 end]]
+    }
+    return $out
+}
+
+# An audio call of ours on the native backend, accepted and connected.
+proc vn_call {} {
+    set sid [c.calls start -to peer@example.com]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    mockrtc::fire [vn_pc $sid] localDescription sdp $::AUDIO_OFFER sdpType offer
+    c.conn feed [v_accept $sid]
+    mockrtc::fire [vn_pc $sid] connectionState state connected
+    c.conn clear
+    set ::_emitted {}
+    vn_mark
+    return $sid
+}
+
+# The SDP the last set-remote-description of $type carried.
+proc vn_remote_sdp {type} {
+    set sdp ""
+    foreach call [mockrtc::calls set-remote-description] {
+        if {[media_opt $call -type] eq $type} { set sdp [media_opt $call -sdp] }
+    }
+    return $sdp
+}
+proc media_opt {call opt} { lindex $call [lsearch -exact $call $opt]+1 }
+
+# The session-info payloads we sent: tag and name.
+proc vn_infos {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        if {[xsearch $w jingle -get @action] ne "session-info"} continue
+        foreach p [dict get [xsearch $w jingle -get node] children] {
+            lappend out [list [dict get $p tag] [xsearch $p -get @name]]
+        }
+    }
+    return $out
+}
+
+test video-native-camera-on-adds-video {set_video -on 1 on an audio call: a video track, its camera and an offer; the offer is a content-add and the accept the answer} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        c.calls set_video -sid $sid -on 1
+        set asked [vn_calls]
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+        set sent [v_sent]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        list $asked $sent [v_mlines [vn_remote_sdp answer]] [v_events $sid <Renegotiated>] \
+            [dict get [calls_state] $sid vsend] [dict get [lindex [c.calls list] 0] video_local]
+    } -result {{{add-track video-1 -kind video -direction sendrecv} {attach-video-sender video-1 -device-id {}} {set-local-description -sdp {} -type offer}} {{content-add 1}} {{audio 9 0} {video 9 1}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} 1 1}
+
+test video-native-camera-refused {a content-reject: the answer rejects the m-section, the camera is let go, the call goes on and can add video again} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        c.calls set_video -sid $sid -on 1
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+        c.conn feed [v_action $sid content-reject [list [j content -creator initiator -name 1]]]
+        set first [list [v_mlines [vn_remote_sdp answer]] [v_events $sid <Renegotiated>] \
+            [dict get [calls_state] $sid vsend] [dict get [calls_state] $sid state]]
+        vn_mark
+        c.calls set_video -sid $sid -on 1
+        list $first [vn_calls add-track] [v_events $sid <Failed>]
+    } -result {{{{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer rejected the content (no reason)}}} 0 active} {{add-track video-2 -kind video -direction sendrecv}} {}}
+
+test video-native-camera-on-twice-one-offer {a second set_video before the offer came back adds nothing} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        c.calls set_video -sid $sid -on 1
+        c.calls set_video -sid $sid -on 1
+        llength [vn_calls add-track]
+    } -result 1
+
+test video-native-no-renegotiate {a backend that does not renegotiate (datachannel): set_video on an audio call says so in <Renegotiated>, nothing is added or sent} \
+    {*}$native_env -body {
+        mockrtc::caps {renegotiate 0}
+        tacky_media_reopen
+        set sid [vn_call]
+        c.calls set_video -sid $sid -on 1
+        list [vn_calls] [v_sent] [v_events $sid <Renegotiated>]
+    } -result {{} {} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the media backend does not renegotiate}}}}
+
+test video-native-peer-adds-video {the peer's content-add: the backend applies it and answers, the accept goes out with our camera muted, and set_video brings the camera up} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        set pc [vn_pc $sid]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set asked [lmap c [vn_calls] {lindex $c 0}]
+        set offer [v_mlines [vn_remote_sdp offer]]
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass active} $::AUDIO_SECTION] \
+            [video_section v1 9 active sendrecv]]]
+        mockrtc::fire $pc localDescription sdp $answer sdpType answer
+        mockrtc::fire $pc track track peer-v kind video mid v1
+        set after [list [v_sent] [vn_infos] [v_events $sid <Renegotiated>] \
+            [dict get [lindex [c.calls list] 0] video_muted] [lmap c [vn_calls attach-video-receiver] {lindex $c 1}]]
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 1
+        list $asked $offer $after [vn_infos] [vn_calls attach-video-sender] \
+            [dict get [lindex [c.calls list] 0] video_muted]
+    } -result {{set-remote-description set-local-description} {{audio 9 0} {video 9 v1}} {{{content-accept v1} {session-info {}}} {{mute v1}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} 1 peer-v} {{unmute v1}} {{attach-video-sender peer-v -device-id {}}} 0}
+
+test video-native-peer-removes-video {the peer's content-remove: the backend answers an offer with it rejected, the video flags fall and <VideoEnded> says the video is over} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        set pc [vn_pc $sid]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass active} $::AUDIO_SECTION] \
+            [video_section v1 9 active sendrecv]]]
+        mockrtc::fire $pc localDescription sdp $answer sdpType answer
+        mockrtc::fire $pc track track peer-v kind video mid v1
+        c.calls set_video -sid $sid -on 1
+        set ::_emitted {}
+        c.conn clear
+        c.conn feed [v_action $sid content-remove [list [j content -creator responder -name v1]] cr1]
+        set offer [v_mlines [vn_remote_sdp offer]]
+        set stopped [vsdp [concat [vhead 0 4] [string map {actpass active} $::AUDIO_SECTION] \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:v1" "a=inactive"]]]
+        mockrtc::fire $pc localDescription sdp $stopped sdpType answer
+        set call [dict get [calls_state] $sid]
+        list $offer [v_sent] [v_events $sid] [dict get $call vsend] [dict get $call vrecv] [dict get $call vtrack]
+    } -result {{{audio 9 0} {video 0 v1}} {} {{<VideoEnded> -sid SID -mid video} {<Renegotiated> -sid SID -video_local 0 -video_remote 0}} 0 0 -1}
+
+test video-native-peer-offer-fails-later {the backend reports after the fact that the peer's offer did not apply: the content is rejected and the call goes on} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        set pc [vn_pc $sid]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        mockrtc::fire $pc error op setRemoteDescription reason "no such codec" fatal 1 sdpType offer
+        list [v_sent] [dict get [calls_state] $sid state] [v_events $sid <Failed>] \
+            [dict get [calls_state] $sid reneg] [dict exists [calls_state] $sid contents v1]
+    } -result {{{content-reject v1}} active {} {} 0}
+
 # -- The SDP helpers -------------------------------------------------------
 
 test video-sdp-align-order {the answer follows the offer's order, a missing mid rejected, BUNDLE live} \

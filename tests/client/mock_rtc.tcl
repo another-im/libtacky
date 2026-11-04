@@ -31,6 +31,14 @@ namespace eval mockrtc {
     # What buffered-amount answers: a full buffer unless a suite says
     # otherwise (mockrtc::buffered).
     variable Buffered 1048576
+    # What capabilities answers: libtackymedia's, unless a suite plays
+    # another implementation (mockrtc::caps, e.g. webrtc's renegotiate 1
+    # autoAnswer 0).
+    variable DEFAULT_CAPS {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1
+        videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1
+        sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1
+        iceRestart 0 preview 0 dataBackpressure 1}
+    variable Caps $DEFAULT_CAPS
 
     variable COMMANDS {
         open close status capabilities codecs payload-types
@@ -82,9 +90,21 @@ proc mockrtc::reset {} {
     variable Log
     variable Fail
     variable Buffered
+    variable Caps
+    variable DEFAULT_CAPS
     set Log {}
     set Fail {}
     set Buffered 1048576
+    set Caps $DEFAULT_CAPS
+}
+
+# The flags capabilities answers from now on, over libtackymedia's; the
+# backend reads them when it opens, so a suite sets them before the client
+# opens it (tacky_env's -extra-setup runs too late for that: the client
+# opened media already), or reopens it (tacky::media init).
+proc mockrtc::caps {flags} {
+    variable Caps
+    set Caps [dict merge $Caps $flags]
 }
 
 proc mockrtc::log {} {
@@ -159,10 +179,8 @@ proc mockrtc::Dispatch {name args} {
         }
         close { set Command "" }
         capabilities {
-            return {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1
-                videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1
-                sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1
-                iceRestart 0 preview 0 dataBackpressure 1}
+            variable Caps
+            return $Caps
         }
         codecs { return {audio opus video vp8} }
         payload-types {

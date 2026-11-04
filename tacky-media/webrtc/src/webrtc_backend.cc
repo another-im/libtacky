@@ -690,7 +690,10 @@ bool SetDirection(Peer* peer, const std::string& track, tacky_media_direction di
 // none of ours.
 void SendOnOfferedLines(Peer* peer, bool no_video) {
     for (auto& transceiver : peer->pc()->GetTransceivers()) {
-        if (transceiver->stopped() || transceiver->sender()->track() != nullptr) continue;
+        if (transceiver->stopped() || transceiver->stopping() ||
+            transceiver->sender()->track() != nullptr) {
+            continue;
+        }
         auto remote = transceiver->receiver()->track();
         if (remote == nullptr) continue;
         bool ok = false;
@@ -848,7 +851,7 @@ uint32_t Capabilities() {
            TACKY_MEDIA_CAP_VIDEO_DEVICE | TACKY_MEDIA_CAP_VIDEO_CHANNEL |
            TACKY_MEDIA_CAP_SHARED_CAPTURE | TACKY_MEDIA_CAP_PREVIEW | TACKY_MEDIA_CAP_TRICKLE_ICE |
            TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_ICE_RESTART |
-           TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS;
+           TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_RENEGOTIATE;
 }
 
 struct DeviceIn {
@@ -1058,6 +1061,9 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     // it gathers on every interface it uses, and ignores loopback.
     PeerConnectionInterface::RTCConfiguration cfg;
     cfg.sdp_semantics = SdpSemantics::kUnifiedPlan;
+    // A renegotiation's offers may cross (both sides add video at once):
+    // the peer's offer then rolls ours back, as a browser's does.
+    cfg.enable_implicit_rollback = true;
     for (size_t i = 0; i < c->ice_server_count; i++) {
         cfg.servers.push_back(ParseIceServer(c->ice_servers[i]));
     }
@@ -1128,6 +1134,13 @@ int tacky_media_set_local_description(tacky_media_pc* pc, const char* sdp, const
         // The offer of a data pc whose channel this side opened is on its way
         // already (tacky_media_open_data_channel); a second would be a second offer.
         if (pc->offered && !(type != nullptr && strcmp(type, "answer") == 0)) return TACKY_MEDIA_OK;
+        // An answer asked for with no remote offer to answer (one that did
+        // not apply) is nothing: implicit, it would be a new offer.
+        if (type != nullptr && strcmp(type, "answer") == 0 &&
+            peer->pc()->signaling_state() != PeerConnectionInterface::kHaveRemoteOffer) {
+            EmitError(peer->tag(), "setLocalDescription", "no remote offer to answer", false);
+            return TACKY_MEDIA_OK;
+        }
         MakeLocalDescription(peer);
         return TACKY_MEDIA_OK;
     });
@@ -1146,14 +1159,20 @@ int tacky_media_set_remote_description(tacky_media_pc* pc, const char* sdp, cons
         }
         auto obs = make_ref_counted<RemoteObs>(peer->tag(), parsed);
         peer->pc()->SetRemoteDescription(std::move(desc), obs);
-        // Before the caller asks for the answer.
-        if (parsed != SdpType::kOffer) return TACKY_MEDIA_OK;
+        // Before the caller asks for the answer, and before what a
+        // renegotiation rejected is let go.
         if (!obs->done.Wait(TimeDelta::Seconds(5))) {
-            EmitError(peer->tag(), "setRemoteDescription",
-                      "timed out; nothing sent on the offered lines", false);
+            if (parsed == SdpType::kOffer) {
+                EmitError(peer->tag(), "setRemoteDescription",
+                          "timed out; nothing sent on the offered lines", false);
+            }
             return TACKY_MEDIA_OK;
         }
-        if (obs->ok) SendOnOfferedLines(peer, pc->no_video);
+        if (!obs->ok) return TACKY_MEDIA_OK;
+        // A video m-section the description rejects (port 0): its camera
+        // and incoming stream go (TACKY_MEDIA_CAP_RENEGOTIATE).
+        VideoReap(peer);
+        if (parsed == SdpType::kOffer) SendOnOfferedLines(peer, pc->no_video);
         return TACKY_MEDIA_OK;
     });
 }

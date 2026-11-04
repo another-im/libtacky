@@ -1,9 +1,9 @@
 ### Adding and removing video in a running call
 
 A 1:1 call can gain or lose a video content (a camera or a shared
-screen) after it started. This works on the `remote` media backend only
-(the `renegotiate` capability). It is the host's own renegotiation of its
-peer connection:
+screen) after it started, on a media backend with the `renegotiate`
+capability: `remote` and `webrtc` (not `datachannel`). On `remote` it is
+the host's own renegotiation of its peer connection:
 
 - To add video, the host adds a video track, makes a new offer and sets
   it, then reports it with `local_description -type offer`. Tacky sends a
@@ -27,3 +27,14 @@ and the previous one has ended. If the two sides add video at the same
 moment, both are rejected; try again. `set_screen_share` needs a video
 content, so call it after video was added. A group call's leg and a Matrix
 call do not renegotiate.
+
+On `webrtc` Tacky holds the peer connection, so the host only asks.
+`set_video -on 1` on an audio call adds the camera: Tacky adds the video
+track, sends the content-add and applies the answer, and `<VideoPreview>`,
+`<VideoTrack>` and `<Renegotiated>` follow as for a video call. When the
+peer adds video, Tacky accepts it with our camera off and tells the peer
+it is muted; `set_video -on 1` turns the camera on. When video ends by
+a content-reject or a content-remove, the camera is released, and
+`<VideoEnded>` arrives once the call has no video left. On a backend
+that cannot renegotiate, `set_video` on an audio call answers with
+`<Renegotiated> -rejected 1` and the call continues.

@@ -507,7 +507,7 @@ static void t_names(void)
     static const char *const caps[TACKY_MEDIA_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
         "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview",
-        "dataBackpressure" };
+        "dataBackpressure", "renegotiate" };
     for (int i = 0; i < TACKY_MEDIA_CAP_COUNT; i++)
         CHECK(strcmp(tacky_media_capability_name((tacky_media_cap)(1u << i)), caps[i]) == 0);
     CHECK(tacky_media_capability_name(0) == NULL);
