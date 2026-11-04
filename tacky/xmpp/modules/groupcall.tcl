@@ -213,6 +213,11 @@ snit::type tacky_groupcall {
     variable Asking -array {}
     variable Gen -array {}
     variable NotHosted -array {}
+    # room -> the chat it came up for: a liveness question that came up
+    # while the chat synced (message Quiet) -- a walk over a call's invite
+    # and its patches asked it at each one -- asked once the sync settles
+    # (OnSettled).
+    variable HeldAsk -array {}
     variable NoVideoWarned -array {}
     # <State> (see there): what the snapshot needs beyond the call's own
     # state, the flush due per room and the last state sent.
@@ -241,6 +246,7 @@ snit::type tacky_groupcall {
         $client bus subscribe $self <Disconnect>      [mymethod OnDisconnect]
         $client bus subscribe $self <Ready>           [mymethod OnDisconnect]
         $client bus subscribe $self <Closing>         [mymethod OnClosing]
+        $client bus subscribe $self message:<Settled> [mymethod OnSettled]
         # After the subscriptions above, so each event is seen once this
         # module has acted on it.
         foreach ev {<Changed> <Started> <Joined> <PeerJoined> <PeerLeft>
@@ -1729,8 +1735,25 @@ snit::type tacky_groupcall {
         if {[info exists Live($room)]} { return $Live($room) }
         if {[info exists NotHosted($room)]} { return "" }
         if {$chat ne "" && ![$self MayAsk $chat $room]} { return "" }
+        if {![catch {$client message HoldsForArchived $chat} hold] && $hold} {
+            set HeldAsk($room) $chat
+            return ""
+        }
         $self AskRoom $room
         return ""
+    }
+
+    # A sync settled: the rooms asked about while it ran are asked now,
+    # unless an answer or a call of ours came meanwhile. A chat-less ask
+    # waits only for the account's sync.
+    method OnSettled {args} {
+        foreach {room chat} [array get HeldAsk] {
+            if {![catch {$client message Quiet $chat} quiet] && $quiet} continue
+            unset HeldAsk($room)
+            if {[info exists Live($room)] || [info exists NotHosted($room)]
+                    || [info exists Rooms($room)]} continue
+            $self AskRoom $room
+        }
     }
 
     # Whether $room is on a service a hosted call for $chat would be made
