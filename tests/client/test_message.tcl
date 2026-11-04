@@ -7807,6 +7807,45 @@ test message-quiet-displayed-held-across-a-resume \
         list $atResume [msg_displayed_out]
     } -result {{0 0} {1 1}}
 
+# The XEP-0231 data asks written to $to so far.
+proc msg_bob_asks {to} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $to
+                && [xsearch $st data -ns urn:xmpp:bob -get @cid] ne ""} { incr n }
+    }
+    return $n
+}
+
+test message-quiet-archived-thumbnail-asked-at-the-settle \
+    {a share the walk brings whose thumbnail only its cid names is not asked of its online sender while the walk runs; once it settles it is, once} \
+    {*}$msg_common \
+    -body {
+        msg_two_markable
+        msg_ready
+        $::_client conn feed [j presence -from alice@example.com/phone]
+        set cid [::tacky::bob::cid "a picture"]
+        set r [mam_result_with sid3 2024-01-02T00:00:00Z \
+            [j message -from alice@example.com/phone -to user@test.example.com -type chat -id m3 {
+                j body -body https://dl.example/GET/pic.png
+                j file-sharing -ns urn:xmpp:sfs:0 -disposition inline -id f3 {
+                    j file -ns urn:xmpp:file:metadata:0 {
+                        j media-type -body image/png
+                        j name -body pic.png
+                        j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/webp
+                    }
+                    j sources {
+                        j url-data -ns http://jabber.org/protocol/url-data -target https://dl.example/GET/pic.png
+                    }
+                }
+            }]]
+        dict set r attrs queryid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list $r] false
+        set during [msg_bob_asks alice@example.com/phone]
+        msg_mam_finish [msg_last_mam_iq] {}
+        list [expr {[msg_row {server_id sid3}] ne ""}] $during [msg_bob_asks alice@example.com/phone]
+    } -result {1 0 1}
+
 test message-quiet-no-receipt-for-an-archived-row \
     {a message the walk brings that asked for a receipt and markers gets no `received`: only a live one does} \
     {*}$msg_common \
