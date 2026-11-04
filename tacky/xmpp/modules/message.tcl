@@ -601,7 +601,12 @@ snit::type tacky_message {
         set chatJid $opts(-jid)?join
         dict unset RoomWalkQueue $chatJid
         dict unset RoomWalkStart $chatJid
-        if {!$opts(-involuntary)} return
+        if {!$opts(-involuntary)} {
+            # Left for good as far as this client knows: the walk's
+            # frontier goes with the line; a kick keeps it for the rejoin.
+            $self RoomFrontier $chatJid clear
+            return
+        }
         set newestTs [lindex [$messagestore newestArchived $chatJid] 1]
         if {$newestTs eq ""} return
         $messagestore hole add $chatJid newer $newestTs
@@ -826,6 +831,43 @@ snit::type tacky_message {
                 if {![llength [$self WalkFrontier get]]} return
                 catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
                     $acc message walk_frontier]]}
+            }
+        }
+    }
+
+    # Where a room's forward walk has read the room's archive to, kept in
+    # the store (module_state message/walk_frontier/<room chat>) from the
+    # room peek's settle that leaves a gap until the walk ends complete:
+    # the walk's start as MucWalkStart shapes it, {mode after|start value
+    # sweepFloor}, then each stored page's last id and top stamp. Without
+    # it a drop between the peek and the walk's end would let the next
+    # join anchor at the peek's rows (the room's newest now): its peek
+    # would reach down to them, see no gap, and the span below -- bracketed
+    # by the peek's hole, so paging fills it -- would never be walked in
+    # order. A voluntary leave forgets it; a kick keeps it for the rejoin.
+    #   get      -> {mode M value V sweepFloor T}, or "" for none
+    #   set D    writes the start dict D's three keys
+    #   clear    forgets it
+    method RoomFrontier {roomChatJid op {start ""}} {
+        set acc [$client account_id]
+        set key walk_frontier/$roomChatJid
+        switch $op {
+            get {
+                if {[catch {[$client store] module_get_text $acc message $key} text]
+                        || [llength $text] != 3} { return "" }
+                lassign $text mode value ts
+                if {$mode ni {after start} || $value eq "" || ![string is wide -strict $ts]} { return "" }
+                return [dict create mode $mode value $value sweepFloor $ts]
+            }
+            set {
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                    $acc message $key [list [dict get $start mode] [dict get $start value] \
+                        [dict get $start sweepFloor]]]]}
+            }
+            clear {
+                if {[$self RoomFrontier $roomChatJid get] eq ""} return
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                    $acc message $key]]}
             }
         }
     }
@@ -1399,6 +1441,15 @@ snit::type tacky_message {
         set run [dict get $CatchupInFlight $roomChatJid]
         set start [$self MucWalkStart $roomChatJid]
         if {$start eq ""} {
+            # The first join's page is read in its turn, not as a peek
+            # (OnMucCatchup files it with the phase off): no walk follows
+            # it, so an OMEMO row the lookahead refused -- the device's
+            # earlier messages to us, in the account's archive, still to
+            # come -- would stay sealed with nothing to open it until the
+            # account's next complete settle, hours away when that run
+            # settled before the page came. Read now it opens or fails as
+            # it would have before peeks; the room's own rows before it
+            # are none.
             $self MucCatchupPage $roomChatJid $run
             return
         }
@@ -1418,6 +1469,20 @@ snit::type tacky_message {
         if {$newestTs ne ""} {
             set sid [$messagestore cursorServerId $roomChatJid after $newestTs]
         }
+        # A walk that did not end anchors where it got to (RoomFrontier):
+        # the peek's rows are the room's newest now, above the archive the
+        # walk has yet to read. One above the room's newest is stale (the
+        # rows it stood on are gone) and forgotten.
+        set frontier [$self RoomFrontier $roomChatJid get]
+        set anchorTs $newestTs
+        if {$frontier ne ""} {
+            if {$newestTs ne "" && [dict get $frontier sweepFloor] <= $newestTs} {
+                set anchorTs [dict get $frontier sweepFloor]
+            } else {
+                $self RoomFrontier $roomChatJid clear
+                set frontier ""
+            }
+        }
         # A send of ours to the room still pending from the last run: the
         # walk starts before it, as the account's does (DoCatchup), so the
         # room's copy confirms it before the retry, which waits for this
@@ -1427,24 +1492,29 @@ snit::type tacky_message {
         # walk starts from before the sleep, once per room and drop.
         set suspectTs ""
         if {$SuspectFromUs ne "" && ![dict exists $SuspectRoomsDone $roomChatJid]
-                && $newestTs ne "" && $SuspectFromUs < $newestTs} {
+                && $anchorTs ne "" && $SuspectFromUs < $anchorTs} {
             set suspectTs $SuspectFromUs
         }
         dict set SuspectRoomsDone $roomChatJid 1
         set from ""
-        if {$pendingTs ne "" && ($newestTs eq ""
-                || $pendingTs - $PendingMarginUs < $newestTs)} {
+        if {$pendingTs ne "" && ($anchorTs eq ""
+                || $pendingTs - $PendingMarginUs < $anchorTs)} {
             set from $pendingTs
-            if {$newestTs ne "" && $newestTs < $from} { set from $newestTs }
+            if {$anchorTs ne "" && $anchorTs < $from} { set from $anchorTs }
             set from [expr {$from - $PendingMarginUs}]
         }
         if {$suspectTs ne "" && ($from eq "" || $suspectTs - $AnchorMarginUs < $from)} {
             set from [expr {$suspectTs - $AnchorMarginUs}]
         }
+        if {$frontier ne "" && [dict get $frontier mode] eq "start"
+                && ($from eq "" || [dict get $frontier value] < $from)} {
+            set from [dict get $frontier value]
+        }
         if {$from ne ""} {
             set from [expr {max($from, 0)}]
             return [dict create mode start value $from sweepFloor $from]
         }
+        if {$frontier ne ""} { return $frontier }
         if {$sid eq ""} { return "" }
         return [dict create mode after value $sid sweepFloor $newestTs]
     }
@@ -1478,17 +1548,25 @@ snit::type tacky_message {
         # Read ahead of its turn, as the account's peek is: an OMEMO row
         # the ratchet may not open out of order stays sealed for the
         # room's walk (DecryptPhase).
-        set PeekLive 1
-        try {
-            lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins
-        } finally {
-            set PeekLive 0
+        # The page, the hole under it and the walk's frontier in one
+        # commit, as the account's peek (OnPeek): the page's rows are the
+        # room's newest the moment they are in.
+        $messagestore transaction {
+            set PeekLive 1
+            try {
+                lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins
+            } finally {
+                set PeekLive 0
+            }
+            set gap [expr {![dict get $mamResult complete] && $floor ne ""
+                && $floor > [dict get $start sweepFloor]}]
+            if {$gap} {
+                $self PlaceCatchupFloorHoles $mins
+                $self RoomFrontier $roomChatJid set $start
+            }
         }
         set n [dict getdef $perChatCount $roomChatJid 0]
-        set gap [expr {![dict get $mamResult complete] && $floor ne ""
-            && $floor > [dict get $start sweepFloor]}]
         if {$gap} {
-            $self PlaceCatchupFloorHoles $mins
             dict set start peeked 1
             # In line before the bracket closes: what RetryPending marked
             # for the room waits for the walk (FlushRoomRetry).
@@ -1607,11 +1685,26 @@ snit::type tacky_message {
                 set cond [dict get $mamResult error_condition]
             }
             if {$cond eq "item-not-found" && $page == 1} {
-                if {$peeked} {
-                    $self CatchupSettled $roomChatJid $count
-                } else {
+                if {!$peeked} {
                     $self MucCatchupPage $roomChatJid $run
+                    return
                 }
+                # The id the walk continues after is one the room's
+                # archive does not know (trimmed, or the frontier's from
+                # another archive): from its time then, as the account's
+                # walk does (CatchupFromStart); from a time already, the
+                # walk is over, the peek being the newest page.
+                set start [dict get $RoomWalking $roomChatJid]
+                if {[dict get $start mode] eq "after"} {
+                    set from [expr {max([dict get $start sweepFloor] - $AnchorMarginUs, 0)}]
+                    dict set RoomWalking $roomChatJid [dict replace $start \
+                        mode start value $from sweepFloor $from]
+                    $client mam queryChat $roomChatJid \
+                        -start [FormatTimestampISO $from] -max $ForwardPageMax \
+                        -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
+                    return
+                }
+                $self CatchupSettled $roomChatJid $count
                 return
             }
             if {!$peeked} { $self MucStoppedShortHole $roomChatJid }
@@ -1638,7 +1731,14 @@ snit::type tacky_message {
         if {[dict exists $RoomWalking $roomChatJid]} {
             set sweepFloor [dict getdef [dict get $RoomWalking $roomChatJid] sweepFloor ""]
         }
-        lassign [$self CatchupPage $mamResult $roomChatJid $sweepFloor] perChatCount _ _
+        # A page stored moves the frontier past it, in the page's own
+        # commit, as the account's walk does.
+        $messagestore transaction {
+            lassign [$self CatchupPage $mamResult $roomChatJid $sweepFloor] perChatCount _ _ top
+            if {$last ne "" && $top ne ""} {
+                $self RoomFrontier $roomChatJid set [dict create mode after value $last sweepFloor $top]
+            }
+        }
         if {[dict exists $perChatCount $roomChatJid]} {
             incr count [dict get $perChatCount $roomChatJid]
         }
@@ -1655,8 +1755,10 @@ snit::type tacky_message {
             return
         }
         # The room's archive read through: what its peek kept sealed and
-        # the walk did not meet is read in its turn now.
+        # the walk did not meet is read in its turn now, and the next join
+        # anchors at the room's newest again.
         incr count [dict getdef [$self SettleSealed 1 $roomChatJid] $roomChatJid 0]
+        $self RoomFrontier $roomChatJid clear
         $self CatchupSettled $roomChatJid $count
     }
 
