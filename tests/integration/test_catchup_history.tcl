@@ -951,7 +951,7 @@ namespace eval ::test::catchup_hist {
 
     test catchup-hist-quiet-until-settled \
         {between <Ready> and the account's <CatchupDone> the client sends its senders no marker, receipt, MDS publish, vCard or disco ask for archived messages; after it, at most one of each kind per sender} \
-        {*}$common -constraints {withServer lane_O3} -body {
+        {*}$common -constraints withServer -body {
             variable Chatter
             set senders [start 10 {catchup0 catchup1}]
             fill [concat {catchup0 30 omemo catchup1 30 omemo} \
