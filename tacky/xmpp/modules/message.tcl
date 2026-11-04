@@ -705,6 +705,10 @@ snit::type tacky_message {
                     $acc message walk_frontier $args]]}
             }
             clear {
+                # A write only when there is one to forget: the usual run
+                # (the peek closed the gap, or the walk found no frontier
+                # set) has none.
+                if {![llength [$self WalkFrontier get]]} return
                 catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
                     $acc message walk_frontier]]}
             }
