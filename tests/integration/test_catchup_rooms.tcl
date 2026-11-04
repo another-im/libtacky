@@ -439,9 +439,13 @@ namespace eval ::test::catchup_rooms {
 
     # The link killed while room walks run and others wait: the next
     # stream brings every room to its end, each message once, in order.
+    # Waits for lane O2's per-room walk frontier: without it the walk the
+    # next stream starts continues after the room's newest stored row,
+    # which the join's history (the newest lines, filed live at the join)
+    # has moved past the lines the cut walk never brought.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody lane_O2} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1

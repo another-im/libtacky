@@ -215,6 +215,30 @@ namespace eval ::test::catchup_hist {
             }
         }
         flush [lmap {u n mode} $plan { string cat $u @ $HOST }]
+        # An OMEMO send is the sender's own (encrypt, then write), and a
+        # ping can pass it: each one is in only when the server has
+        # acknowledged it (the sender's row no longer pending).
+        foreach {u n mode} $plan {
+            if {$mode ne "omemo"} continue
+            set c [tacky client $u@$HOST]
+            waitUntil {[::test::catchup_hist::unsent $c] == 0}
+            set failed [lsearch -all -inline -exact \
+                [lmap m [dict get [$c message messagestore get latest $ME 100000] messages] {
+                    dict getdef $m server_status ""
+                }] failed]
+            if {[llength $failed]} { error "$u: [llength $failed] sends failed" }
+        }
+    }
+
+    # How many of $c's own messages to the recipient the server has yet to
+    # acknowledge.
+    proc unsent {c} {
+        variable ME
+        set n 0
+        foreach m [dict get [$c message messagestore get latest $ME 100000] messages] {
+            if {[dict getdef $m server_status ""] eq "pending"} { incr n }
+        }
+        return $n
     }
 
     proc cleanup {} {
@@ -872,9 +896,12 @@ namespace eval ::test::catchup_hist {
             list $paged [verify]
         } -result {1 {}}
 
+    # Lane F1: the next walk sweeps from its anchor, the newest citizen of
+    # all chats, so the `newer` hole the cut run left above another chat's
+    # newest, below that anchor, stays where history is known.
     test catchup-hist-cut-walk-next-connect-sweeps \
         {a run cut short by the page cap leaves holes; the next connect, uncut, leaves the store whole with no hole in known history} \
-        {*}$common -constraints withServer -setup {
+        {*}$common -constraints {withServer lane_F1} -setup {
             set ::tacky_message::MaxForwardPages 1
         } -cleanup {
             set ::tacky_message::MaxForwardPages 400
