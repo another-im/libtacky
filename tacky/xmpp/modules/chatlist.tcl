@@ -171,6 +171,7 @@ snit::type tacky_chatlist {
         $client bus subscribe $self muc:<Space> [mymethod OnRoomState]
         # A room's urn:tacky:room:1 kind (`channel`), a contact's bot
         # identity (`bot`): learnt, kept and told by muc and caps.
+        $client bus subscribe $self muc:<Kind> [mymethod OnRoomState]
         $client bus subscribe $self caps:<Bot> [mymethod OnBot]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
@@ -560,6 +561,11 @@ snit::type tacky_chatlist {
                 && $sp ne ""} {
             dict set entry space $sp
         }
+        # A broadcast channel: the kind its urn:tacky:room:1 form names
+        # (muc KindOf), kept across restarts.
+        dict set entry channel [expr {$isRoomEntry
+            && ![catch {$client muc KindOf [regsub {\?join$} $chatJid {}]} rk]
+            && $rk eq "channel"}]
         if {$tail ne ""} {
             # XEP-0245: a /me action's last line is "* <name> <rest>", the
             # name the author module gives the sender, as on a notification.
@@ -759,6 +765,7 @@ snit::type tacky_chatlist {
         dict set entry closed [expr {$chatJid in $closed}]
         dict set entry callable 0
         dict set entry bot 0
+        dict set entry channel 0
         dict set entry presence [$self ShowOf $peer]
         dict set entry idle_since [$client presence idle -jid $peer]
         set policy [$client notify get -chat $chatJid]

@@ -1003,6 +1003,82 @@ test chatlist-json-bot-and-channel-typed {bot and channel go over the wire as bo
             jid a@b unread 0 last_activity 0 bot 1 channel 0]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"bot":true,"channel":false}}}
 
+# --- channel: a room whose urn:tacky:room:1 form says kind channel ----------
+
+# Join $room and answer the disco#info the join asks with a gateway's
+# room answer: the muc#roominfo form, and when $kind is not "" a second
+# form urn:tacky:room:1 with that kind (tackygram's, component/muc.tcl).
+proc room_answers_kind {room kind} {
+    c muc join -jid $room -nick me
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $st -get @to] eq $room} { set q $st }
+    }
+    c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name News
+            j feature -var http://jabber.org/protocol/muc
+            j feature -var muc_moderated
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/muc#roominfo }
+                j field -var muc#roominfo_occupants { j value -body 3 }
+            }
+            if {$kind ne ""} {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body urn:tacky:room:1 }
+                    j field -var kind { j value -body $kind }
+                    j field -var admin { j value -body 0 }
+                    j field -var username { j value -body news }
+                }
+            }
+        }
+    }]
+}
+
+proc forget_room_kinds {} {
+    foreach v [c.muc info vars KindOfRoom] { array unset $v * }
+}
+
+test chatlist-channel-from-the-rooms-form {a room whose disco#info names kind channel in a urn:tacky:room:1 form is a channel; a group, a plain room and a contact are not} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert news@tg.example.com name News
+        bookmark_insert chat@tg.example.com name Chat
+        bookmark_insert plain@muc.example.com name Plain
+        roster_insert alice@example.com name Alice
+        room_answers_kind news@tg.example.com channel
+        room_answers_kind chat@tg.example.com supergroup
+        room_answers_kind plain@muc.example.com ""
+        list [by_jid [c chatlist get] channel] [c muc KindOf chat@tg.example.com]
+    } -result {{alice@example.com 0 chat@tg.example.com?join 0 news@tg.example.com?join 1 plain@muc.example.com?join 0} supergroup}
+
+test chatlist-channel-kept-across-a-restart {the room's kind is kept in the account's store: with the memory gone and no answer yet, the row is still a channel} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert news@tg.example.com name News
+        room_answers_kind news@tg.example.com channel
+        forget_room_kinds
+        list [[c store] module_get_text [c account_id] muc_kind {news@tg.example.com}] \
+            [by_jid [c chatlist get] channel]
+    } -result {channel {news@tg.example.com?join 1}}
+
+test chatlist-channel-change-reemits-the-row {the answer that names a channel re-emits the room's row with channel 1; an answer without the form later makes it 0 and forgets it} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert news@tg.example.com name News
+        set ::evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] channel] }}}
+        room_answers_kind news@tg.example.com channel
+        set first [lrange $::evs end-1 end]
+        c muc leave -jid news@tg.example.com
+        set ::evs {}
+        room_answers_kind news@tg.example.com ""
+        list $first [lrange $::evs end-1 end] \
+            [[c store] module_get_text [c account_id] muc_kind {news@tg.example.com}]
+    } -result {{news@tg.example.com?join 1} {news@tg.example.com?join 0} {}}
+
 # --- kind and encrypted_possible ---------------------------------------------
 
 test chatlist-kind-chat-and-muc {a contact is kind chat, a bookmarked room kind muc; both may encrypt} \
