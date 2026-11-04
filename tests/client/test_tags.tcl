@@ -797,6 +797,72 @@ test tags-chosen-chats-round-trip {chats and exclude are written one <chat/> and
         list [regexp {<chat>a@example.com</chat><chat>b@example.com</chat><exclude>c@example.com</exclude>} $xml] $filter
     } -result {1 {chats {a@example.com b@example.com} exclude c@example.com}}
 
+# -- bot and channel: People, Bots, Groups, Channels (since 1.2.0-beta5) -------
+
+# Mark a contact as a bot and a room as a channel the way caps.tcl and
+# muc.tcl keep them (the account's store), so the rows carry the flags.
+proc tags_bot {bare} {
+    [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+        [$::_client account_id] caps_bot [list $bare] 1]]
+}
+proc tags_room_kind {room kind} {
+    [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+        [$::_client account_id] muc_kind [list $room] $kind]]
+}
+
+test tags-set-bot-and-channel-are-booleans {bot and channel are kept as 0 and 1 like unread, and a value that is no boolean is refused} \
+    {*}$tags_env -body {
+        set t [tacky tags set -name X -filter {kind chat bot false channel yes}]
+        list [dict get $t filter] \
+            [catch {tacky tags set -name X -filter {bot maybe}} e1] $e1 \
+            [catch {tacky tags set -name X -filter {channel 2x}} e2] $e2
+    } -result {{bot 0 channel 1 kind chat} 1 {tags set: bot must be a boolean, got "maybe"} 1 {tags set: channel must be a boolean, got "2x"}}
+
+test tags-match-people-bots-groups-channels {the editor's four kinds: People {kind chat bot 0}, Bots {kind chat bot 1}, Groups {kind muc channel 0}, Channels {kind muc channel 1}; a row without the flag is neither} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster weather@gw.example.com name Weather
+        tags_bot weather@gw.example.com
+        tags_bookmark news@gw.example.com
+        tags_bookmark chat@gw.example.com
+        tags_bookmark plain@muc.example.com
+        tags_room_kind news@gw.example.com channel
+        tags_room_kind chat@gw.example.com supergroup
+        set people [dict get [tacky tags set -name People -filter {kind chat bot 0}] id]
+        set bots [dict get [tacky tags set -name Bots -filter {kind chat bot 1}] id]
+        set groups [dict get [tacky tags set -name Groups -filter {kind muc channel 0}] id]
+        set channels [dict get [tacky tags set -name Channels -filter {kind muc channel 1}] id]
+        set rows [dict create jid a@example.com kind chat unread 0]
+        list [tags_match $people] [tags_match $bots] [tags_match $groups] [tags_match $channels] \
+            [::tacky_tags::Matches {bot 0 channel 0} $::acc $rows] \
+            [::tacky_tags::Matches {bot 1} $::acc $rows]
+    } -result {alice@example.com weather@gw.example.com {chat@gw.example.com?join plain@muc.example.com?join} news@gw.example.com?join 1 0}
+
+test tags-match-bot-and-channel-are-selectors {bot and channel pick chats like kind: a chosen chat is shown whatever they say, and with them a tag of chosen chats is not those alone} \
+    {*}$tags_env -body {
+        tags_roster alice@example.com name Alice
+        tags_roster weather@gw.example.com name Weather
+        tags_bot weather@gw.example.com
+        tags_bookmark news@gw.example.com
+        tags_room_kind news@gw.example.com channel
+        set bots [dict get [tacky tags set -name B -filter {bot 1 chats {alice@example.com}}] id]
+        set notChannels [dict get [tacky tags set -name N -filter {channel 0 chats {news@gw.example.com}}] id]
+        list [tags_match $bots] [tags_match $notChannels]
+    } -result {{alice@example.com weather@gw.example.com} {alice@example.com news@gw.example.com?join weather@gw.example.com}}
+
+test tags-bot-and-channel-on-the-wire {bot and channel go in the synced list as <bot/> and <channel/> with 0 or 1, are read back by a fresh module, and from another device a value that is no boolean is dropped} \
+    {*}$tags_env -body {
+        tacky tags set -name B -filter {kind chat bot 1}
+        tacky tags set -name G -filter {kind muc channel 0}
+        set xml [tacky setting get -key tags_custom]
+        tacky_tags fresh -owner tacky
+        set filters [lmap t [lrange [fresh list] end-1 end] {dict get $t filter}]
+        set junk [fresh Parse {<tags xmlns='urn:tacky:tags:0'><tag id='t00000001' name='J'><bot>perhaps</bot><channel>1</channel></tag></tags>}]
+        fresh destroy
+        list [regexp {<bot>1</bot><kind>chat</kind>} $xml] [regexp {<channel>0</channel><kind>muc</kind>} $xml] \
+            $filters [dict get [lindex $junk 0] filter]
+    } -result {1 1 {{bot 1 kind chat} {channel 0 kind muc}} {channel 1}}
+
 # -- the order of the custom tags ---------------------------------------------
 
 test tags-order-moves-custom-tags {order puts the named custom tags first in the order given, the rest after as they were; says so and keeps it across a restart} \
