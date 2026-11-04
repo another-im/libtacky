@@ -363,6 +363,47 @@ fn a_restart_from_another_identity_is_refused() {
 }
 
 #[test]
+fn lookahead_reads_the_cost_of_an_unwrap_and_refuses_null() {
+    let (alice, bob) = (new_store(), new_store());
+    let a = initiate(alice, bob);
+    let (first, _) = encrypt(a, alice, b"first");
+    let mut b = null_mut();
+    let mut used = 0;
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, first.as_ptr(), first.len(), &mut b, out, cap, len, &mut used) }).unwrap();
+    let (reply, _) = encrypt(b, bob, b"reply");
+    decrypt(a, alice, &reply, 0).unwrap();
+    // Alice's next chain is a ratchet step for Bob, its first chain read.
+    let sent: Vec<_> = (0..3).map(|_| encrypt(a, alice, b"k").0).collect();
+    let mut ahead = tacky_omemo::ffi::Lookahead { derive: 9, fits: 9, step: 9, fresh: 9 };
+    let before = session_bytes(b);
+    unsafe {
+        assert_eq!(tacky_omemo_session_lookahead(b, sent[2].as_ptr(), sent[2].len(), 0, &mut ahead), 0);
+        assert_eq!(ahead, tacky_omemo::ffi::Lookahead { derive: 2, fits: 1, step: 1, fresh: 0 });
+        assert_eq!(session_bytes(b), before);
+        assert_eq!(tacky_omemo_session_lookahead(null(), sent[2].as_ptr(), sent[2].len(), 0, &mut ahead), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_lookahead(b, sent[2].as_ptr(), sent[2].len(), 0, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_lookahead(b, null(), 1, 0, &mut ahead), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_lookahead(b, b"\xff".as_ptr(), 1, 0, &mut ahead), TACKY_OMEMO_E_ENCODING);
+        // A key exchange from a device Bob holds no session with.
+        let other = new_store();
+        let o = initiate(other, bob);
+        let (exchange, prekey) = encrypt(o, other, b"fresh");
+        assert_eq!(prekey, 1);
+        assert_eq!(tacky_omemo_prekey_message_lookahead_profile(TACKY_OMEMO_PROFILE_LEGACY, exchange.as_ptr(), exchange.len(), &mut ahead), 0);
+        assert_eq!(ahead, tacky_omemo::ffi::Lookahead { derive: 0, fits: 1, step: 0, fresh: 1 });
+        assert_eq!(tacky_omemo_prekey_message_lookahead_profile(TACKY_OMEMO_PROFILE_LEGACY, sent[2].as_ptr(), sent[2].len(), &mut ahead), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_prekey_message_lookahead_profile(7, exchange.as_ptr(), exchange.len(), &mut ahead), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_prekey_message_lookahead_profile(TACKY_OMEMO_PROFILE_LEGACY, exchange.as_ptr(), exchange.len(), null_mut()), TACKY_OMEMO_E_NULL);
+        tacky_omemo_session_free(o);
+        tacky_omemo_store_free(other);
+        for (session, store) in [(a, alice), (b, bob)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+}
+
+#[test]
 fn sessions_refuse_null_and_what_they_did_not_write() {
     let (alice, bob) = (new_store(), new_store());
     let a = initiate(alice, bob);
@@ -439,7 +480,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 37);
+    assert_eq!(defined.len(), 39);
     assert_eq!(defined, declared);
 }
 

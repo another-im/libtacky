@@ -86,6 +86,21 @@ pub struct Prekey {
     pub key: Key,
 }
 
+/// What unwrapping a message would cost a session
+/// (`tacky_omemo_lookahead_t`, [`session::Lookahead`]).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lookahead {
+    /// The message keys the unwrap would derive and keep.
+    pub derive: u32,
+    /// 1 when the keys kept after it fit the session's limit, else 0.
+    pub fits: c_int,
+    /// 1 when the unwrap takes a ratchet step, else 0.
+    pub step: c_int,
+    /// 1 when the message is a key exchange that accepts the session anew.
+    pub fresh: c_int,
+}
+
 fn code(error: Error) -> c_int {
     match error {
         Error::Random => TACKY_OMEMO_E_RANDOM,
@@ -547,6 +562,37 @@ pub unsafe extern "C" fn tacky_omemo_session_decrypt_key(session: *mut Omemo, st
         // SAFETY: the header asks for `key_cap` writable bytes at `key` and a writable `key_len`.
         unsafe { deliver(&unwrapped.key_material, key, key_cap, key_len) }?;
         (*session, *store, *used) = (next, next_store, unwrapped.used_prekey.unwrap_or(0));
+        Ok(())
+    })
+}
+
+/// What unwrapping a message would cost, nothing changed.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_lookahead`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_lookahead(session: *const Omemo, message: *const u8, len: usize, prekey: c_int, out: *mut Lookahead) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live session, `len` readable bytes at `message` and a writable `out`.
+        let (session, message, out) = unsafe { (get(session)?, bytes(message, len)?, get_mut(out)?) };
+        let ahead = session.lookahead(message, prekey != 0).map_err(code)?;
+        *out = Lookahead { derive: ahead.derive, fits: ahead.fits.into(), step: ahead.step.into(), fresh: ahead.fresh.into() };
+        Ok(())
+    })
+}
+
+/// What accepting a session from a pre-key message would cost.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_prekey_message_lookahead_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_prekey_message_lookahead_profile(profile_number: c_int, message: *const u8, len: usize, out: *mut Lookahead) -> c_int {
+    run(|| {
+        let profile = profile(profile_number)?;
+        // SAFETY: the header asks for `len` readable bytes at `message` and a writable `out`.
+        let (message, out) = unsafe { (bytes(message, len)?, get_mut(out)?) };
+        let ahead = AnySession::lookahead_fresh(profile, message).map_err(code)?;
+        *out = Lookahead { derive: ahead.derive, fits: ahead.fits.into(), step: ahead.step.into(), fresh: ahead.fresh.into() };
         Ok(())
     })
 }
