@@ -33,9 +33,9 @@ check "a fresh file is at schema v5" {[$db onecolumn {PRAGMA user_version}] == 5
 check "  with omemo_profiles and the unreadable columns on chat_message" \
     {[llength [$db eval {SELECT name FROM pragma_table_info('chat_message')
                          WHERE name IN ('omemo_profiles', 'unreadable', 'unreadable_run')}]] == 3}
-check "WAL, foreign keys on, synchronous FULL" \
+check "WAL, foreign keys on, synchronous OFF (a transient store skips the fsync)" \
     {[$db onecolumn {PRAGMA journal_mode}] eq "wal" && [$db onecolumn {PRAGMA foreign_keys}] == 1
-     && [$db onecolumn {PRAGMA synchronous}] == 2}
+     && [$db onecolumn {PRAGMA synchronous}] == 0}
 set tables [$db eval {SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name}]
 foreach t {accounts roster roster_meta pep_items module_state app_state otr_key otr_fingerprint
            chat_message chat_fts message_reaction chat_own_read chat_notify webxdc_update webxdc_instance
@@ -262,6 +262,8 @@ check "a transient store's file is gone after destroy" {![file exists $transient
 set path [file join $dir a.db]
 tacky_store create F -path $path
 check "a new store file is 0600" {[format %o [expr {[file attributes $path -permissions] & 0o777}]] eq "600"}
+check "a file-backed store is WAL with synchronous FULL" \
+    {[[F db] onecolumn {PRAGMA journal_mode}] eq "wal" && [[F db] onecolumn {PRAGMA synchronous}] == 2}
 set fa [F account_id alice@example.com]
 F commit [list [::tacky::core::storage::op_app_put setting theme dark] [::tacky::core::storage::op_module_put $fa m k $blob]]
 F destroy
