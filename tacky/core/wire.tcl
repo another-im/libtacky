@@ -702,6 +702,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
+        calls/<Renegotiated>    {dict {video_local bool video_remote bool rejected bool}}
         calls/<ConferenceInfo>  {dict {info conference_info}}
         meetings/<Invited>      {dict {meeting meeting}}
         webxdc/<Realtime>       {dict {data base64}}

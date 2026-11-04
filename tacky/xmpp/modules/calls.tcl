@@ -23,6 +23,11 @@
 # tacky calls conference_info  -acc $jid -sid $sid
 #   ;# XEP-0298 Coin (since 1.2.0): what the call's mixer last said
 #
+# tacky listen calls <Renegotiated>    $cmd  ;# -sid $sid -video_local B -video_remote B ?-rejected 1 -reason R?
+#   ;# (since 1.2.0-beta4) a content-add / content-accept / content-reject /
+#   ;# content-remove exchange is over: video added to or taken from a
+#   ;# running call, see "Renegotiation" below
+#
 # Enumeration and the persisted preferred device + volume live on the
 # process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
 # has no per-call override — `tacky audio set_volume` is the only knob.
@@ -524,6 +529,12 @@ snit::type tacky_calls {
     # local_sdp    : our last local description, as the backend made it
     # video_local  : 1 if this side offered/wants to send video
     # video_remote : 1 if the peer's propose advertised media=video
+    #                (both follow a renegotiation: "Renegotiation" below)
+    # had_video    : 1 once either was, for the call's history row
+    # answered     : 1 once the callee's session-accept went out
+    # our_setup    : the DTLS role (active|passive) of that accept
+    # reneg        : the renegotiation under way, "" for none
+    # sdp_version  : the origin version of the last description we built
     # vtrack       : media handle of the video track, -1 when absent
     # vsend/vrecv  : 1 once we have asked the backend for that half and it
     #                has not reported the attach failed
@@ -548,8 +559,9 @@ snit::type tacky_calls {
             held 0 audio_muted 0 video_muted 0 \
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
             screen 0 peer_category "" focus 0 conference "" \
-            video_local $wantVideo video_remote 0 \
+            video_local $wantVideo video_remote 0 had_video $wantVideo \
             vtrack -1 vsend 0 vrecv 0 \
+            answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" sas {} \
             started_ts [clock microseconds] answered_ts "" ring_timer ""]
@@ -615,7 +627,8 @@ snit::type tacky_calls {
         set answered [dict get $call answered_ts]
         set durationMs [expr {$answered eq "" ? 0 : ($now - $answered) / 1000}]
         set direction [expr {[dict get $call initiator] ? "out" : "in"}]
-        set video [expr {[dict get $call video_local] || [dict get $call video_remote] ? 1 : 0}]
+        set video [expr {[dict get $call video_local] || [dict get $call video_remote]
+            || [dict get $call had_video] ? 1 : 0}]
         set record [dict create state $outcome direction $direction \
             duration_ms $durationMs video $video sid $sid reason $reason]
         set args [list -sid $sid -outcome $outcome -direction $direction \
@@ -1345,7 +1358,26 @@ snit::type tacky_calls {
         }
 
         jlog debug "SDP $sdpType to [dict get $call peer] (sid=$sid)\n$sdp"
+        set prevSdp [dict get $call local_sdp]
         dict set Calls $sid local_sdp $sdp
+
+        # A renegotiation ("Renegotiation" below): the host's answer to the
+        # peer's content-add or content-remove, or its own offer once the
+        # session stands. A second answer of the callee's with none under
+        # way is no second session-accept.
+        set reneg [dict get $call reneg]
+        if {$sdpType eq "answer" && $reneg ne "" && [dict get $reneg by] eq "peer"} {
+            $self PeerRenegotiationAnswer $sid $sdp
+            return
+        }
+        if {$sdpType eq "offer" && [dict get $call restarting] == 0 && [$self Established $sid]} {
+            $self LocalRenegotiation $sid $sdp $prevSdp
+            return
+        }
+        if {$sdpType eq "answer" && !$isInitiator && [dict get $call answered]} {
+            jlog debug "call $sid: an answer with no renegotiation under way is dropped"
+            return
+        }
 
         # SDP->Jingle (creator stays "initiator" on both sides — the
         # responder echoes the initiator's content names verbatim).
@@ -1397,6 +1429,10 @@ snit::type tacky_calls {
             dict set jingle attrs action session-accept
             dict set jingle attrs sid $sid
             dict set jingle attrs responder $me
+            dict set Calls $sid answered 1
+            if {[regexp -line {^a=setup:(active|passive)} $sdp -> role]} {
+                dict set Calls $sid our_setup $role
+            }
         } else {
             return
         }
@@ -1409,7 +1445,7 @@ snit::type tacky_calls {
     # an encrypt can still say not ready, in which case the description
     # waits a step and tries again. A call whose keys never come fails
     # closed rather than go out with a fingerprint the server could swap.
-    method ShipDescription {sid jingle sdpType tries} {
+    method ShipDescription {sid jingle sdpType tries {cb ""}} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
         if {[$self WantsOmemo $sid]} {
@@ -1422,7 +1458,7 @@ snit::type tacky_calls {
             if {[catch {$self SealFingerprints $jingle $peer $anyMode} sealed err]} {
                 if {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
                     after $KEY_WAIT_STEP_MS \
-                        [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
+                        [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}] $cb]
                     return
                 }
                 $self FailCall $sid "OMEMO keys for $peer unavailable: $sealed" security-error
@@ -1438,7 +1474,7 @@ snit::type tacky_calls {
                 set trust [$client omemo trustOf $peer $dev]
                 if {$trust eq "" && $tries > 0} {
                     after $KEY_WAIT_STEP_MS \
-                        [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
+                        [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}] $cb]
                     return
                 }
                 # The reason is the host's; the peer, and every server on the
@@ -1450,7 +1486,9 @@ snit::type tacky_calls {
             }
             set jingle $sealed
         }
-        if {$sdpType eq "offer"} {
+        if {$cb ne ""} {
+            # A content-add or content-accept: its own answer's handler.
+        } elseif {$sdpType eq "offer"} {
             set cb [mymethod OnInitiateAck $sid]
         } else {
             set cb [mymethod OnAcceptAck $sid]
@@ -2709,12 +2747,9 @@ snit::type tacky_calls {
                 }
             }
             content-add {
-                # XEP-0166 §7.2.1: acknowledge, then accept or reject. A
-                # call cannot renegotiate its peer connection, so the
-                # content goes back rejected.
-                $self AckIq $stanza
-                $self SendContentAction $sid content-reject \
-                    [$self ContentRefs $jingle] failed-application
+                # XEP-0166 §7.2.1: acknowledge, then accept or reject
+                # ("Renegotiation" below).
+                $self HandlePeerContentAdd $stanza $jingle $sid $from
             }
             content-modify {
                 $self HandleContentModify $stanza $jingle $sid
@@ -2737,10 +2772,14 @@ snit::type tacky_calls {
                 # is not understood (§7.2.5, §7.2.13).
                 $self IqError $stanza unsupported-info
             }
-            content-accept - content-reject -
+            content-accept {
+                $self HandleContentAccept $stanza $jingle $sid $from
+            }
+            content-reject {
+                $self HandleContentReject $stanza $jingle $sid
+            }
             transport-accept - transport-reject {
-                # Answers to a content-add or transport-replace, neither
-                # of which a call ever sends.
+                # Answers to a transport-replace, which a call never sends.
                 $self IqError $stanza out-of-order
             }
         }
@@ -2865,6 +2904,13 @@ snit::type tacky_calls {
             lappend names $name
         }
         $self AckIq $stanza
+        # Our own content-add the peer takes back before answering it.
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg ne "" && [dict get $reneg by] eq "us"
+                && [llength [calls_lsubtract $names [dict get $reneg names]]] == 0} {
+            $self RefuseOwnAdd $sid "the peer removed the content"
+            return
+        }
         foreach name $names {
             dict set Calls $sid contents $name removed 1
         }
@@ -2876,6 +2922,7 @@ snit::type tacky_calls {
             $self EndSession $sid [dict get $Calls $sid peer] success
             return
         }
+        $self OfferRemoval $sid $names
         $self ApplyLocalMedia $sid
     }
 
@@ -3691,6 +3738,8 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid]} return
         set timer [dict get $Calls $sid ring_timer]
         if {$timer ne ""} { after cancel $timer }
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg ne "" && [dict exists $reneg timer]} { after cancel [dict get $reneg timer] }
         $self CancelInterrupted $sid
         $self CancelRestartWait $sid
         dict unset Calls $sid
@@ -3699,6 +3748,428 @@ snit::type tacky_calls {
     method NewSid {} {
         binary scan [tacky::omemo::random 16] H* hex
         return "tk-$hex"
+    }
+
+    # -- Renegotiation: content-add, content-accept, content-reject and
+    #    content-remove (XEP-0166 7.2.1-7.2.6; since 1.2.0-beta4) ----------
+    #
+    # A running 1:1 call gains or loses a video content (a camera, or a
+    # shared screen) the way a browser's peer connection does it: the host
+    # renegotiates. Its new local offer, reported as the first one was
+    # (local_description -type offer), is compared with the session: an
+    # m-section whose name the session lacks goes out in a content-add,
+    # one it had that the offer rejects (port zero) or leaves out in a
+    # content-remove. The peer's content-accept becomes the answer the host
+    # applies (<MediaRemote> -type answer: the peer's description with the
+    # accepted contents, in the offer's order); a content-reject, an error
+    # reply or RENEG_TIMEOUT_MS of silence an answer with those m-sections
+    # rejected, so the pc is stable again and the audio goes on. The peer's
+    # content-add is the mirror: an offer for the host (<MediaRemote> -type
+    # offer, the peer's description with the new contents after the ones
+    # it has), whose answer is a content-accept for each new m-section it
+    # kept and a content-reject for each it rejected. The peer's
+    # content-remove is an offer with that m-section rejected, whose answer
+    # says nothing to the peer. Each ends in <Renegotiated> -video_local
+    # -video_remote, with -rejected 1 -reason when our own offer was not
+    # taken.
+    #
+    # One renegotiation at a time (`reneg`: by us|peer, the names, and for
+    # ours the offer and its timer, for the peer's the description with the
+    # new contents): a content-add crossing ours is rejected, and our offer
+    # crossing the peer's is left unanswered, since the host applying the
+    # peer's offer rolls its own back. Only a 1:1 call on a backend that
+    # renegotiates (`renegotiate`) does any of this, once its session
+    # stands (the accept sent or taken); a group call's leg, a Matrix call
+    # or a session not yet accepted rejects a content-add as before. The
+    # new contents ride the session's DTLS association (BUNDLE, and one
+    # certificate per pc): their fingerprint is the session's, verified --
+    # and OMEMO-opened where it came sealed -- when the session was set up,
+    # whatever the stanza carried; ours are sealed as the descriptions were
+    # (ShipDescription). Camera off is no renegotiation: set_mute -media
+    # video keeps the content (XEP-0167 7's mute), as Conversations does.
+
+    typevariable RENEG_TIMEOUT_MS 30000
+
+    # The session stands: its pc is up with both descriptions on it.
+    method Established {sid} {
+        set call [dict get $Calls $sid]
+        if {![dict get $call jingle] || [dict get $call pc] eq -1
+                || [dict get $call remote_jingle] eq ""} { return 0 }
+        if {[dict get $call initiator]} { return [dict get $call accepted] }
+        return [dict get $call answered]
+    }
+
+    # Why the call cannot renegotiate now, "" when it can.
+    method RenegBlocked {sid} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call group] ne ""} { return "a group call's leg does not renegotiate" }
+        if {[dict get $call matrix]} { return "a Matrix call does not renegotiate" }
+        if {![::tacky::media capability renegotiate]} { return "the media backend does not renegotiate" }
+        if {![$self Established $sid]} { return "the session is not established" }
+        if {[dict get $call restarting]} { return "an ICE restart is under way" }
+        if {[dict get $call reneg] ne ""} { return "a renegotiation is under way" }
+        return ""
+    }
+
+    method OurCreator {sid} {
+        expr {[dict get $Calls $sid initiator] ? "initiator" : "responder"}
+    }
+
+    method TheirCreator {sid} {
+        expr {[dict get $Calls $sid initiator] ? "responder" : "initiator"}
+    }
+
+    # The peer's description as an SDP the host can take, and the DTLS role
+    # an answer of the peer's states (an offer's actpass is not one): the
+    # caller has the peer's own, the callee the other side of its accept.
+    method RemoteSdp {sid jingle answer} {
+        set call [dict get $Calls $sid]
+        set author [expr {[dict get $call initiator] ? 0 : 1}]
+        set sdp [::jinglesdp::to_sdp $jingle -initiator $author]
+        if {$answer} {
+            set role [expr {[dict get $call our_setup] eq "passive" ? "active" : "passive"}]
+            if {[dict get $call initiator]} {
+                set t [calls_session_transport [dict get $call remote_jingle]]
+                set role [xsearch $t fingerprint -get @setup]
+                if {$role ni {active passive}} { set role active }
+            }
+            regsub -all -line {^a=setup:actpass} $sdp "a=setup:$role" sdp
+        }
+        return $sdp
+    }
+
+    method NextSdpVersion {sid} {
+        dict incr Calls $sid sdp_version
+        dict get $Calls $sid sdp_version
+    }
+
+    # Where the call stands on video, once a renegotiation is over: a
+    # content of it we send on (video_local) and one the peer does.
+    method Renegotiated {sid args} {
+        if {![dict exists $Calls $sid]} return
+        set mine [$self OurCreator $sid]
+        set theirs [$self TheirCreator $sid]
+        set local 0
+        set remote 0
+        dict for {name c} [dict get $Calls $sid contents] {
+            if {[dict get $c media] ne "video" || [dict get $c removed]} continue
+            if {[dict get $c senders] in [list both $mine]} { set local 1 }
+            if {[dict get $c senders] in [list both $theirs]} { set remote 1 }
+        }
+        dict set Calls $sid video_local $local
+        dict set Calls $sid video_remote $remote
+        if {$local || $remote} { dict set Calls $sid had_video 1 }
+        $client emit calls <Renegotiated> -sid $sid -video_local $local \
+            -video_remote $remote {*}$args
+    }
+
+    # The host's new offer, the session standing. $prevSdp is the local
+    # description it replaces.
+    method LocalRenegotiation {sid sdp prevSdp} {
+        set call [dict get $Calls $sid]
+        lassign [calls_offer_changes [dict get $call contents] $sdp] added removed
+        set why [$self RenegBlocked $sid]
+        if {$why ne ""} {
+            set reneg [dict get $call reneg]
+            if {$reneg ne "" && [dict get $reneg by] eq "peer"} {
+                # The host applying the peer's offer rolls this one back,
+                # and an answer would find no offer of its to answer.
+                dict set Calls $sid local_sdp $prevSdp
+                $self Renegotiated $sid -rejected 1 -reason $why
+                return
+            }
+            $self AnswerOwnOffer $sid $sdp $added -rejected 1 -reason $why
+            return
+        }
+        if {[llength $removed]} {
+            set refs {}
+            foreach name $removed {
+                dict set Calls $sid contents $name removed 1
+                lappend refs [list [dict get $Calls $sid contents $name creator] $name ""]
+            }
+            dict set Calls $sid remote_jingle \
+                [calls_jingle_without [dict get $Calls $sid remote_jingle] $removed]
+            $self SendContentAction $sid content-remove $refs
+        }
+        if {![llength $added]} {
+            # Nothing for the peer to accept: a removal, or an offer that
+            # changes nothing a content says.
+            $self AnswerOwnOffer $sid $sdp {}
+            return
+        }
+        set jingle [::jinglesdp::from_sdp $sdp -creator [$self OurCreator $sid] \
+            -initiator [dict get $call initiator]]
+        set jingle [calls_jingle_only $jingle $added]
+        # A name the session had and removed is a new content now.
+        foreach name $added { dict unset Calls $sid contents $name }
+        $self NoteContents $sid $jingle
+        dict set jingle attrs action content-add
+        dict set jingle attrs sid $sid
+        set timer [after $RENEG_TIMEOUT_MS [mymethod OnRenegTimeout $sid]]
+        dict set Calls $sid reneg [dict create by us names $added offer $sdp timer $timer]
+        $self ShipDescription $sid $jingle content $KEY_WAIT_STEPS \
+            [mymethod OnContentAddAck $sid]
+    }
+
+    # The answer to the host's offer that the peer's description makes,
+    # each m-section named in $reject (and any the description lacks)
+    # rejected; then <Renegotiated> with $args.
+    method AnswerOwnOffer {sid offer reject args} {
+        set call [dict get $Calls $sid]
+        set pc [dict get $call pc]
+        if {$pc ne -1 && [dict get $call remote_jingle] ne ""} {
+            if {[catch {$self RemoteSdp $sid [dict get $call remote_jingle] 1} base]} {
+                jlog warn "call $sid: no answer for the host's offer: $base"
+            } else {
+                set answer [calls_sdp_align $base $offer $reject [$self NextSdpVersion $sid]]
+                ::tacky::media setRemoteDescription $pc -sdp $answer -type answer
+                if {![dict exists $Calls $sid]} return
+                $self TakeSdpError $sid
+            }
+        }
+        $self Renegotiated $sid {*}$args
+    }
+
+    method OnContentAddAck {sid stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        if {![dict exists $Calls $sid]} return
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg eq "" || [dict get $reneg by] ne "us"} return
+        set cond [lindex [xsearch $stanza error * -gather tag] 0]
+        $self RefuseOwnAdd $sid "the peer refused the content-add ($cond)"
+    }
+
+    method OnRenegTimeout {sid} {
+        if {![dict exists $Calls $sid]} return
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg eq "" || [dict get $reneg by] ne "us"} return
+        dict unset reneg timer
+        dict set Calls $sid reneg $reneg
+        $self RefuseOwnAdd $sid "no answer to the content-add" 1
+    }
+
+    # Our content-add was not taken: its contents go, the host gets an
+    # answer with their m-sections rejected, and with $withdraw the peer a
+    # content-remove for them (it never answered, so may yet hold them).
+    method RefuseOwnAdd {sid reason {withdraw 0}} {
+        set reneg [dict get $Calls $sid reneg]
+        if {[dict exists $reneg timer]} { after cancel [dict get $reneg timer] }
+        dict set Calls $sid reneg ""
+        set names [dict get $reneg names]
+        if {$withdraw} {
+            set refs [lmap name $names {list [$self OurCreator $sid] $name ""}]
+            $self SendContentAction $sid content-remove $refs
+        }
+        foreach name $names { dict unset Calls $sid contents $name }
+        jlog inform "call $sid: video not added: $reason"
+        $self AnswerOwnOffer $sid [dict get $reneg offer] $names -rejected 1 -reason $reason
+    }
+
+    # The peer's content-accept of our content-add: the contents it names
+    # (all or some of ours) join the session, and the host gets the answer.
+    method HandleContentAccept {stanza jingle sid from} {
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg eq "" || [dict get $reneg by] ne "us"} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        set contents {}
+        set names {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [xsearch $c -get @name]
+            if {$name ni [dict get $reneg names] || $name in $names} {
+                $self IqError $stanza bad-request
+                return
+            }
+            lappend names $name
+            lappend contents $c
+        }
+        if {![llength $contents]} {
+            $self IqError $stanza bad-request
+            return
+        }
+        set call [dict get $Calls $sid]
+        set contents [calls_on_session_transport $contents \
+            [calls_session_transport [dict get $call remote_jingle]]]
+        set merged [calls_jingle_with [dict get $call remote_jingle] $contents]
+        if {[catch {$self RemoteSdp $sid $merged 1} base]} {
+            jlog warn "content-accept from $from (sid=$sid) is malformed: $base"
+            $self IqError $stanza bad-request
+            $self RefuseOwnAdd $sid "malformed content-accept" 1
+            return
+        }
+        $self AckIq $stanza
+        if {[dict exists $reneg timer]} { after cancel [dict get $reneg timer] }
+        dict set Calls $sid reneg ""
+        set rejected [calls_lsubtract [dict get $reneg names] $names]
+        foreach name $rejected { dict unset Calls $sid contents $name }
+        dict set Calls $sid remote_jingle $merged
+        set accepted [calls_jingle_only $merged $names]
+        $self NoteContents $sid $accepted
+        set answer [calls_sdp_align $base [dict get $reneg offer] $rejected \
+            [$self NextSdpVersion $sid]]
+        ::tacky::media setRemoteDescription [dict get $call pc] -sdp $answer -type answer
+        if {![dict exists $Calls $sid]} return
+        $self TakeSdpError $sid
+        $self NotePeerCategory $sid $accepted $from
+        $self Renegotiated $sid
+    }
+
+    # The peer's content-reject: of our content-add, or out of order.
+    method HandleContentReject {stanza jingle sid} {
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg eq "" || [dict get $reneg by] ne "us"} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        $self AckIq $stanza
+        set why [lindex [xsearch $jingle reason * -gather tag] 0]
+        if {$why eq ""} { set why "no reason" }
+        $self RefuseOwnAdd $sid "the peer rejected the content ($why)"
+    }
+
+    # The peer's content-add: an offer for the host, or rejected outright.
+    method HandlePeerContentAdd {stanza jingle sid from} {
+        set contents {}
+        set names {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [xsearch $c -get @name]
+            if {$name eq "" || $name in $names} {
+                $self IqError $stanza bad-request
+                return
+            }
+            # The party that adds a content creates it (XEP-0166 7.2.1).
+            if {[xsearch $c -get @creator] eq ""} {
+                dict set c attrs creator [$self TheirCreator $sid]
+            }
+            lappend names $name
+            lappend contents $c
+        }
+        if {![llength $contents]} {
+            $self IqError $stanza bad-request
+            return
+        }
+        set refs [$self ContentRefs $jingle]
+        set why [$self RenegBlocked $sid]
+        # A content of a name the session has, or one that is no audio or
+        # video RTP description, is nothing a call takes.
+        if {$why eq ""} {
+            foreach c $contents name $names {
+                set media [xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1 -get @media]
+                if {$media ni {audio video}} {
+                    set why "a content that is no audio or video"
+                } elseif {[dict exists $Calls $sid contents $name]
+                        && ![dict get $Calls $sid contents $name removed]} {
+                    set why "a content name the session has"
+                }
+            }
+        }
+        if {$why ne ""} {
+            jlog inform "call $sid: the peer's content-add rejected: $why"
+            $self AckIq $stanza
+            $self SendContentAction $sid content-reject $refs failed-application
+            return
+        }
+        set call [dict get $Calls $sid]
+        set contents [calls_on_session_transport $contents \
+            [calls_session_transport [dict get $call remote_jingle]]]
+        set merged [calls_jingle_with [dict get $call remote_jingle] $contents]
+        if {[catch {$self RemoteSdp $sid $merged 0} base]} {
+            jlog warn "content-add from $from (sid=$sid) is malformed: $base"
+            $self IqError $stanza bad-request
+            return
+        }
+        $self AckIq $stanza
+        set offer [calls_sdp_align $base [dict get $call local_sdp] {} [$self NextSdpVersion $sid]]
+        set added [calls_jingle_only $merged $names]
+        foreach name $names { dict unset Calls $sid contents $name }
+        $self NoteContents $sid $added
+        dict set Calls $sid reneg [dict create by peer kind add names $names \
+            merged $merged added $added from $from]
+        $self OfferToHost $sid $offer
+    }
+
+    # The peer's content-remove, applied: an offer for the host with those
+    # m-sections rejected, when the call renegotiates at all.
+    method OfferRemoval {sid names} {
+        if {[$self RenegBlocked $sid] ne ""} return
+        set call [dict get $Calls $sid]
+        set remote [calls_jingle_without [dict get $call remote_jingle] $names]
+        if {[catch {$self RemoteSdp $sid $remote 0} base]} return
+        dict set Calls $sid remote_jingle $remote
+        set offer [calls_sdp_align $base [dict get $call local_sdp] $names [$self NextSdpVersion $sid]]
+        dict set Calls $sid reneg [dict create by peer kind remove names $names]
+        $self OfferToHost $sid $offer
+    }
+
+    method OfferToHost {sid offer} {
+        set pc [dict get $Calls $sid pc]
+        ::tacky::media setRemoteDescription $pc -sdp $offer -type offer
+        if {![dict exists $Calls $sid]} return
+        if {[$self TakeSdpError $sid] ne ""} {
+            set reneg [dict get $Calls $sid reneg]
+            dict set Calls $sid reneg ""
+            if {[dict get $reneg kind] eq "add"} {
+                foreach name [dict get $reneg names] { dict unset Calls $sid contents $name }
+                dict set Calls $sid remote_jingle [calls_jingle_without \
+                    [dict get $Calls $sid remote_jingle] [dict get $reneg names]]
+                $self SendContentAction $sid content-reject \
+                    [lmap n [dict get $reneg names] {list [$self TheirCreator $sid] $n ""}] \
+                    failed-application
+            }
+            return
+        }
+        if {![::tacky::media capability autoAnswer]} {
+            ::tacky::media setLocalDescription $pc -type answer
+        }
+    }
+
+    # The host's answer to the peer's offer: a content-accept for each new
+    # m-section it kept, a content-reject for each it rejected; a removal's
+    # answer has nothing to tell the peer.
+    method PeerRenegotiationAnswer {sid sdp} {
+        set reneg [dict get $Calls $sid reneg]
+        dict set Calls $sid reneg ""
+        if {[dict get $reneg kind] ne "add"} {
+            $self Renegotiated $sid
+            return
+        }
+        set theirs [$self TheirCreator $sid]
+        set jingle [::jinglesdp::from_sdp $sdp -creator $theirs \
+            -initiator [dict get $Calls $sid initiator]]
+        set names [dict get $reneg names]
+        set jingle [calls_jingle_only $jingle $names]
+        set kept {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] eq "content"} { lappend kept [xsearch $c -get @name] }
+        }
+        set rejected [calls_lsubtract $names $kept]
+        foreach name $rejected { dict unset Calls $sid contents $name }
+        dict set Calls $sid remote_jingle \
+            [calls_jingle_without [dict get $reneg merged] $rejected]
+        if {[llength $kept]} {
+            $self NoteContents $sid $jingle
+            dict set jingle attrs action content-accept
+            dict set jingle attrs sid $sid
+            $self ShipDescription $sid $jingle content $KEY_WAIT_STEPS \
+                [mymethod OnContentAcceptAck $sid]
+            if {![dict exists $Calls $sid]} return
+            $self NotePeerCategory $sid \
+                [calls_jingle_only [dict get $reneg added] $kept] [dict get $reneg from]
+        }
+        if {[llength $rejected]} {
+            $self SendContentAction $sid content-reject \
+                [lmap n $rejected {list $theirs $n ""}] decline
+        }
+        $self Renegotiated $sid
+    }
+
+    method OnContentAcceptAck {sid stanza} {
+        if {[xsearch $stanza -get @type] eq "error" && [dict exists $Calls $sid]} {
+            $client emit calls <Warning> -sid $sid -reason "content-accept rejected"
+        }
     }
 
     # -- XEP-0507 Jingle Content Category (since 1.2.0) -------------------
@@ -4474,4 +4945,236 @@ proc coin_merge_list {cur upd kind} {
         }
     }
     return $cur
+}
+
+# -- Renegotiation helpers (tacky_calls, "Renegotiation") -------------------
+
+# The words of $a that are not in $b, in $a's order.
+proc calls_lsubtract {a b} {
+    set out {}
+    foreach x $a { if {$x ni $b} { lappend out $x } }
+    return $out
+}
+
+# What a new local offer changes against a session's contents (name ->
+# dict as NoteContents keeps them): {added removed}, the names of its live
+# m-sections (port not zero) the session has not got live, and the live
+# contents it rejects or leaves out.
+proc calls_offer_changes {contents sdp} {
+    set live {}
+    foreach s [dict get [calls_sdp_split $sdp] sections] {
+        if {[dict get $s port] ne "0"} { lappend live [dict get $s mid] }
+    }
+    set added {}
+    foreach mid $live {
+        if {![dict exists $contents $mid] || [dict get $contents $mid removed]} {
+            lappend added $mid
+        }
+    }
+    set removed {}
+    dict for {name c} $contents {
+        if {![dict get $c removed] && $name ni $live} { lappend removed $name }
+    }
+    list $added $removed
+}
+
+# $jingle with only the contents named in $names; its groups as they are.
+proc calls_jingle_only {jingle names} {
+    set out {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] eq "content" && [xsearch $c -get @name] ni $names} continue
+        lappend out $c
+    }
+    dict set jingle children $out
+    return $jingle
+}
+
+# $jingle without the contents named in $names, nor those names in its
+# groups (a group left naming none goes).
+proc calls_jingle_without {jingle names} {
+    set out {}
+    foreach c [dict get $jingle children] {
+        set tag [dict get $c tag]
+        if {$tag eq "content" && [xsearch $c -get @name] in $names} continue
+        if {$tag eq "group"} {
+            set kids {}
+            foreach k [dict get $c children] {
+                if {[xsearch $k -get @name] in $names} continue
+                lappend kids $k
+            }
+            if {![llength $kids]} continue
+            dict set c children $kids
+        }
+        lappend out $c
+    }
+    dict set jingle children $out
+    return $jingle
+}
+
+# $jingle with the content nodes $contents after its own (one of a name it
+# has replacing it), each new name added to every BUNDLE group it has.
+proc calls_jingle_with {jingle contents} {
+    set names [lmap c $contents {xsearch $c -get @name}]
+    set jingle [calls_jingle_without $jingle $names]
+    set out {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] eq "group" && [xsearch $c -get @semantics] eq "BUNDLE"} {
+            foreach name $names {
+                dict lappend c children [j content -ns urn:xmpp:jingle:apps:grouping:0 -name $name]
+            }
+        }
+        lappend out $c
+    }
+    dict set jingle children [concat $out $contents]
+    return $jingle
+}
+
+# The ice-udp transport of the first content in $jingle that has one,
+# without its candidates: the session's own, which BUNDLE puts every
+# content on. "" when there is none.
+proc calls_session_transport {jingle} {
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] ne "content"} continue
+        set t [xsearch $c transport -ns $::tacky_jingle::NS_ICE_UDP -get node]
+        if {$t eq ""} continue
+        set kids {}
+        foreach k [dict get $t children] {
+            if {[dict get $k tag] ne "candidate"} { lappend kids $k }
+        }
+        dict set t children $kids
+        return $t
+    }
+    return ""
+}
+
+# The content nodes $contents on the session's transport $session: every
+# DTLS fingerprint they carry (plain or sealed) replaced by the session's,
+# and the session's ICE credentials where a content has none or no
+# ice-udp transport at all. A pc has one certificate, verified when the
+# session was set up; a content-add naming another is no way to swap it.
+proc calls_on_session_transport {contents session} {
+    if {$session eq ""} { return $contents }
+    set fps {}
+    foreach k [dict get $session children] {
+        if {[dict get $k tag] eq "fingerprint"} { lappend fps $k }
+    }
+    set out {}
+    foreach c $contents {
+        set t [xsearch $c transport -ns $::tacky_jingle::NS_ICE_UDP -get node]
+        if {$t eq "" || [xsearch $t -get @ufrag] eq ""} {
+            set fresh $session
+            if {$t ne ""} {
+                foreach k [dict get $t children] {
+                    if {[dict get $k tag] eq "candidate"} { dict lappend fresh children $k }
+                }
+            }
+        } else {
+            set fresh $t
+            set kids {}
+            foreach k [dict get $t children] {
+                if {[dict get $k tag] ne "fingerprint"} { lappend kids $k }
+            }
+            dict set fresh children [concat $kids $fps]
+        }
+        set kids {}
+        foreach k [dict get $c children] {
+            if {[dict get $k tag] eq "transport"} continue
+            lappend kids $k
+        }
+        lappend kids $fresh
+        dict set c children $kids
+        lappend out $c
+    }
+    return $out
+}
+
+# An SDP split at its m-lines: {head LINES sections {{media M port P mid
+# MID lines LINES} ...}}, a section's mid its a=mid or, as jinglesdp reads
+# it, its media kind.
+proc calls_sdp_split {sdp} {
+    set head {}
+    set sections {}
+    set cur ""
+    foreach raw [split $sdp "\n"] {
+        set line [string trimright $raw "\r"]
+        if {$line eq ""} continue
+        if {[string match "m=*" $line]} {
+            if {$cur ne ""} { lappend sections $cur }
+            set parts [split [string range $line 2 end] " "]
+            set cur [dict create media [lindex $parts 0] port [lindex $parts 1] \
+                mid "" lines [list $line]]
+            continue
+        }
+        if {$cur eq ""} {
+            lappend head $line
+            continue
+        }
+        if {[regexp {^a=mid:(\S+)} $line -> mid]} { dict set cur mid $mid }
+        dict lappend cur lines $line
+    }
+    if {$cur ne ""} { lappend sections $cur }
+    set out {}
+    foreach s $sections {
+        if {[dict get $s mid] eq ""} { dict set s mid [dict get $s media] }
+        lappend out $s
+    }
+    dict create head $head sections $out
+}
+
+# A section rejected (RFC 3264 6: port zero), its mid kept.
+proc calls_sdp_rejected {section} {
+    set parts [split [string range [lindex [dict get $section lines] 0] 2 end] " "]
+    set formats [lrange $parts 3 end]
+    if {![llength $formats]} { set formats 0 }
+    dict set section port 0
+    dict set section lines [list \
+        "m=[lindex $parts 0] 0 [lindex $parts 2] [join $formats { }]" \
+        "c=IN IP4 0.0.0.0" "a=mid:[dict get $section mid]" "a=inactive"]
+    return $section
+}
+
+# $sdp with its m-sections in the order of $template's (RFC 3264 8: a
+# description keeps every m-line of the last, in place), its own the
+# template lacks after them; a mid of the template's $sdp has not, or one
+# named in $reject, rejected; a=group:BUNDLE naming the live ones; and the
+# origin's version $version when one is given.
+proc calls_sdp_align {sdp template {reject {}} {version ""}} {
+    set ours [calls_sdp_split $sdp]
+    set byMid {}
+    foreach s [dict get $ours sections] { dict set byMid [dict get $s mid] $s }
+    set sections {}
+    set seen {}
+    foreach s [dict get [calls_sdp_split $template] sections] {
+        set mid [dict get $s mid]
+        lappend seen $mid
+        if {[dict exists $byMid $mid] && $mid ni $reject} {
+            lappend sections [dict get $byMid $mid]
+        } elseif {[dict exists $byMid $mid]} {
+            lappend sections [calls_sdp_rejected [dict get $byMid $mid]]
+        } else {
+            lappend sections [calls_sdp_rejected $s]
+        }
+    }
+    foreach s [dict get $ours sections] {
+        if {[dict get $s mid] in $seen} continue
+        if {[dict get $s mid] in $reject} { set s [calls_sdp_rejected $s] }
+        lappend sections $s
+    }
+    set live {}
+    foreach s $sections {
+        if {[dict get $s port] ne "0"} { lappend live [dict get $s mid] }
+    }
+    set lines {}
+    foreach line [dict get $ours head] {
+        if {[string match "a=group:BUNDLE*" $line]} {
+            if {![llength $live]} continue
+            set line "a=group:BUNDLE [join $live { }]"
+        } elseif {$version ne "" && [string match "o=*" $line]} {
+            set o [split [string range $line 2 end] " "]
+            set line "o=[join [lreplace $o 2 2 $version] { }]"
+        }
+        lappend lines $line
+    }
+    foreach s $sections { lappend lines {*}[dict get $s lines] }
+    return "[join $lines "\r\n"]\r\n"
 }

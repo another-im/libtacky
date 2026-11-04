@@ -665,7 +665,13 @@ proc jinglesdp::from_sdp {sdp args} {
 
     set parsed [ParseSdp $sdp]
     set sessionAttrs [dict get $parsed attrs]
-    set mediaList [dict get $parsed media]
+    # A rejected m-section (port zero, RFC 3264 §6) describes nothing to
+    # send or receive: no content comes of it, nor a group word.
+    set mediaList {}
+    foreach media [dict get $parsed media] {
+        if {[dict get $media port] eq "0"} continue
+        lappend mediaList $media
+    }
 
     # Every a=group line (RFC 5888 allows several: BUNDLE beside LS),
     # each naming only the mids this SDP has.

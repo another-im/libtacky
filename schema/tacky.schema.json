@@ -3632,7 +3632,7 @@
         },
         "local_description": {
           "kind": "request",
-          "doc": "The page's local SDP description (the remote media backend).",
+          "doc": "The page's local SDP description (the remote media backend). Mid-call, once the session stands, a new offer is a renegotiation (since 1.2.0-beta4): an m-section the session lacks goes to the peer in a content-add, one it rejects (port 0) in a content-remove, and the answer comes back as MediaRemote (type answer), the new m-sections rejected when the peer did not take them; an answer after a MediaRemote offer becomes a content-accept or content-reject. <Renegotiated> reports each.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -3876,6 +3876,18 @@
             "held": {"type": "bool", "required": true, "doc": "The peer has us on hold: it neither sends nor listens."},
             "sid": {"type": "string", "required": true, "doc": "The call."},
             "video_muted": {"type": "bool", "required": true, "doc": "The peer is not sending video."}
+          }
+        },
+        "Renegotiated": {
+          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Says whether the call now has a video content we send on and one the peer sends on.",
+          "since": "1.2.0-beta4",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "reason": {"type": "string", "doc": "Why our offer was not taken, for the log (with rejected)."},
+            "rejected": {"type": "bool", "doc": "Our own offer was not taken: the peer rejected or never answered the content-add, or the call cannot renegotiate now. Its new m-sections were answered rejected."},
+            "sid": {"type": "string", "required": true, "doc": "The call."},
+            "video_local": {"type": "bool", "required": true, "doc": "The call has a video content we send on."},
+            "video_remote": {"type": "bool", "required": true, "doc": "The call has a video content the peer sends on."}
           }
         },
         "Ringing": {

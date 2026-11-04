@@ -123,12 +123,14 @@ proc ::tacky::media::remote::Close {} {
 # and answers an offer by itself. trickleIce because RTCPeerConnection does;
 # sharedCapture because a browser hands the same getUserMedia tracks (or a
 # second capture of the same device) to as many RTCPeerConnections as asked;
-# preview because the page shows that camera with no pc (<MediaPreviewOpen>).
+# preview because the page shows that camera with no pc (<MediaPreviewOpen>);
+# renegotiate because the page adds or stops a call's video by a new offer
+# of its own and answers the peer's (calls.tcl, "Renegotiation").
 proc ::tacky::media::remote::Capabilities {} {
     return {
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0
         autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1
-        audioCalls 1 videoCalls 1 preview 1
+        audioCalls 1 videoCalls 1 preview 1 renegotiate 1
     }
 }
 

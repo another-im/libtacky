@@ -85,6 +85,14 @@
 #                 -type offer -ice-restart 1 sets an offer under new ICE
 #                 credentials (the host app's restartIce(), opened with
 #                 -ice-restart 1); without it a call only follows the peer's
+#   renegotiate   the host renegotiates a pc that is up on its own (since
+#                 1.2.0-beta4): it may report a new local offer mid-call (a
+#                 video content added or stopped), takes a remote offer that
+#                 adds or rejects an m-section and answers it, and takes a
+#                 remote answer with an m-section rejected (port 0); what a
+#                 call's content-add, content-accept, content-reject and
+#                 content-remove need (calls.tcl, "Renegotiation"). Without
+#                 it a peer's content-add is rejected
 #   dataBackpressure  incoming data-channel messages wait in the backend
 #                 and the peer is held back by flow control, so nothing is
 #                 lost however slowly the caller takes them (datachannel);
@@ -210,6 +218,7 @@ namespace eval ::tacky::media {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
+        renegotiate
     }
 
     # The data channel's pacing constants, shared by every sender over it.
