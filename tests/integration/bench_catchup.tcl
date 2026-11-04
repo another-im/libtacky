@@ -782,6 +782,21 @@ namespace eval ::bench::catchup {
         say "dump devices: $n stale own devices, Js2 device [$js2 omemo device_id], ours $myDev, in [expr {[clock milliseconds] - $t0}] ms"
     }
 
+    # A ping on Js2's stream, answered past everything written before it:
+    # "ok", else what the answer said.
+    proc Js2Ping {js2} {
+        variable HOST
+        variable TIMEOUT
+        set ::bench::catchup::js2pong ""
+        $js2 iq request -type get -to $HOST -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{st} {
+                set t [xsearch $st -get @type]
+                set ::bench::catchup::js2pong [expr {$t eq "result" ? "ok" : "answered '$t' [xsearch $st error 0 -get tag]"}]
+            }}}
+        wait_var ::bench::catchup::js2pong $TIMEOUT
+        return $::bench::catchup::js2pong
+    }
+
     # The dump's mix, BENCH_ROUNDS blocks of 25 archived stanzas.
     proc FillDump {} {
         variable HOST
@@ -794,6 +809,7 @@ namespace eval ::bench::catchup {
         set myDev $::bench::catchup::myDev
         set p [expr {[$js2 omemo Session $ME $myDev v2] ne "" ? "v2" : "legacy"}]
         say "filling (dump mix): $ROUNDS blocks of 25, heartbeats under $p"
+        set ::bench::catchup::js2fail 0
         set t0 [clock milliseconds]
         set k 0
         for {set i 0} {$i < $ROUNDS} {incr i} {
@@ -825,6 +841,9 @@ namespace eval ::bench::catchup {
                 foreach s $SENDERS { ping $s@$HOST }
                 rawPing
                 AnswerDump
+                # Paced by its own stream: written faster than the server
+                # takes them, Js2's messages were lost with its stream.
+                if {[Js2Ping $js2] ne "ok"} { incr ::bench::catchup::js2fail }
             }
         }
         foreach s $SENDERS { ping $s@$HOST }
@@ -838,11 +857,8 @@ namespace eval ::bench::catchup {
         # stream is past every one of them, and destroying it before
         # dropped most of the mix.
         set t1 [clock milliseconds]
-        set ::bench::catchup::js2pong 0
-        $js2 iq request -type get -to $HOST -payload [j ping -ns urn:xmpp:ping] \
-            -command {apply {args { set ::bench::catchup::js2pong 1 }}}
-        wait_value ::bench::catchup::js2pong 1 $TIMEOUT
-        say "Js2 drained in [expr {[clock milliseconds] - $t1}] ms"
+        set r [Js2Ping $js2]
+        say "Js2 drained in [expr {[clock milliseconds] - $t1}] ms ($r); its pings during the fill failed $::bench::catchup::js2fail times"
         js close
         js destroy
         $js2 destroy
