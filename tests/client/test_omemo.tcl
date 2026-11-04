@@ -1279,10 +1279,24 @@ test omemo-heartbeat-after-53-unanswered {juliet sends romeo's device an empty m
         set beats [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]
         set enc [lindex [xsearch [lindex $beats 0] encrypted] 0]
         set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $enc]]
+        # A heartbeat alone carries no store hint: a device offline takes
+        # the ratchet step from our next message, and a stored one is a row
+        # every device of ours reads at every catch-up.
         list $before [llength $beats] [llength [c delivered]] \
              [llength [xsearch [lindex $beats 0] store -ns urn:xmpp:hints]] \
              [dict get $d status] [dict get $d is_key_transport]
-    } -result {0 1 53 1 ok 1}
+    } -result {0 1 53 0 ok 1}
+
+test omemo-answer-to-a-key-exchange-is-stored {the empty message that answers a key exchange carries a store hint: an offline sender learns from its archive that the exchange was taken, or repeats it on every message} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::romeoOffers legacy
+        c clear
+        c feed [::test::omemo::romeoSends hello]
+        set answers [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]
+        list [llength $answers] [llength [xsearch [lindex $answers 0] store -ns urn:xmpp:hints]]
+    } -result {1 1}
 
 test omemo-heartbeat-not-when-replying {a reply in between is the answer: no heartbeat at 53} \
     {*}$common -body {
@@ -1344,6 +1358,163 @@ test omemo-heartbeat-once-per-account-walk {the account catch-up walk's pages ho
         c emit mam <QueryEnd> -id q4
         lappend after [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
     } -result {0 0 0 0 1 2}
+
+# ---- the catch-up's peek: the archive's newest page read before the walk ----
+#
+# decryptForwarded's mode `peek` reads a message ahead of the ones before
+# it. The ratchet opens it from skipped keys where that costs nothing the
+# walk needs; what it may not open comes back as an empty message marked
+# `omemo_sealed` (never `omemo_unreadable`, never a heal), for message.tcl
+# to keep sealed until the walk's copy opens it in order.
+
+# $n of romeo's messages, as nodes, none fed yet.
+proc ::test::omemo::romeoBacklog {n} {
+    set out {}
+    for {set i 1} {$i <= $n} {incr i} { lappend out [romeoSends "m$i"] }
+    return $out
+}
+
+proc ::test::omemo::bodyOf {node} {
+    if {[dict exists $node omemo_sealed]} { return sealed:[dict get $node omemo_sealed] }
+    if {[dict exists $node omemo_unreadable]} { return unreadable:[dict get $node omemo_unreadable] }
+    set b [xsearch $node body -get node]
+    expr {$b eq "" ? "bodyless" : [dict get $b body]}
+}
+
+test omemo-peek-opens-out-of-order-within-the-bound {the peek opens the newest message ahead of the nine before it, the walk opens those from the kept keys, and the walk's copy of the newest is a duplicate with nothing to show} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set msgs [::test::omemo::romeoBacklog 10]
+        set peek [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 9] "" peek]]
+        set walk {}
+        foreach m [lrange $msgs 0 8] {
+            lappend walk [::test::omemo::bodyOf [c omemo decryptForwarded $m]]
+        }
+        set again [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 9]]]
+        list $peek $walk $again [llength [c written]]
+    } -result {m10 {m1 m2 m3 m4 m5 m6 m7 m8 m9} bodyless 0}
+
+test omemo-peek-keeps-a-row-sealed-past-the-bound {a message whose unwrap would drop kept keys stays sealed in the peek, nothing goes out for it, and the walk opens it and what came before it in order} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        # 1002 ahead: 1001 keys to keep for the ones before, past the
+        # ratchet's 1000; 1000 ahead fits.
+        set msgs [::test::omemo::romeoBacklog 1002]
+        set far [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 1001] "" peek]]
+        set written [llength [c written]]
+        set near [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 999] "" peek]]
+        set first [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 0]]]
+        set last [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 1001]]]
+        list $far $written $near $first $last
+    } -result {{sealed:1001 keys} 0 m1000 m1 m1002}
+
+test omemo-peek-keeps-a-broken-key-sealed {a key the ratchet refuses is no verdict in the peek: sealed, no heal; the walk's reading heals as today} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set bad [::test::omemo::breakKey [::test::omemo::romeoSends a]]
+        set node [::xmpp::client::omemo::bundlesNode legacy 4242]
+        set peek [::test::omemo::bodyOf [c omemo decryptForwarded $bad "" peek]]
+        set fetchedAfterPeek [::test::omemo::fetchesOf $::test::omemo::ROMEO $node]
+        set walk [::test::omemo::bodyOf [c omemo decryptForwarded $bad]]
+        c emit mam <QueryEnd> -id q1
+        list $peek $fetchedAfterPeek $walk [expr {[::test::omemo::fetchesOf $::test::omemo::ROMEO $node] > 0}]
+    } -result {sealed:crypto 0 unreadable:crypto 1}
+
+test omemo-peek-keeps-a-key-exchange-over-a-session-sealed {a key exchange with a new base key is not taken ahead of its turn over a session there is (the state before the previous one would go, with the messages the walk still brings under it); the walk takes it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set old [::test::omemo::romeoSends "under the old session"]
+        $::R forget_session $::test::omemo::JBARE [c omemo device_id]
+        set fresh [::test::omemo::romeoSends "started over"]
+        set peek [::test::omemo::bodyOf [c omemo decryptForwarded $fresh "" peek]]
+        set walk [list [::test::omemo::bodyOf [c omemo decryptForwarded $old]] \
+            [::test::omemo::bodyOf [c omemo decryptForwarded $fresh]]]
+        list $peek $walk
+    } -result {sealed:restart {{under the old session} {started over}}}
+
+test omemo-peek-takes-a-key-exchange-where-there-is-no-session {a key exchange from a device we hold no session with is taken in the peek: nothing of it is lost} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::romeoOffers legacy
+        c clear
+        set msgs [::test::omemo::romeoBacklog 3]
+        set peek [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 2] "" peek]]
+        set walk [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 0]]]
+        list $peek $walk
+    } -result {m3 m1}
+
+test omemo-peek-heartbeat-held-to-the-settle-once {the heartbeat the peek's newest message makes due goes once, at the account walk's settle; the walk's older messages, from the kept keys, make none} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set msgs [::test::omemo::romeoBacklog 60]
+        c emit message <CatchupStarted> -jid ""
+        c omemo decryptForwarded [lindex $msgs 59] "" peek
+        c emit mam <QueryEnd> -id peek
+        set during [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        foreach m [lrange $msgs 0 58] { c omemo decryptForwarded $m }
+        c emit mam <QueryEnd> -id walk
+        set walked [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        c emit message <CatchupDone> -jid "" -count 60
+        set settled [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+        c emit message <CatchupStarted> -jid ""
+        c emit message <CatchupDone> -jid "" -count 0
+        list $during $walked $settled [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
+    } -result {0 0 1 1}
+
+test omemo-peek-then-walk-across-a-restart {what the peek moved is in the store: a client started on the same store opens the older messages from the kept keys} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set msgs [::test::omemo::romeoBacklog 5]
+        set peek [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 4] "" peek]]
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
+        c2 ready
+        ::test::omemo::settle c2
+        set walk {}
+        foreach m [lrange $msgs 0 3] {
+            lappend walk [::test::omemo::bodyOf [c2 omemo decryptForwarded $m]]
+        }
+        set again [::test::omemo::bodyOf [c2 omemo decryptForwarded [lindex $msgs 4]]]
+        c2 destroy
+        list $peek $walk $again
+    } -result {m5 {m1 m2 m3 m4} bodyless}
+
+test omemo-own-devices-take-the-peers-profile {to a peer on 0.3 alone, our other device listed under both profiles is written in 0.3 beside the peer: one element for everyone, not a second one in :2 that only our device reads} \
+    {*}$common -body {
+        ::test::omemo::up
+        set ::J2 [omemo_peer $::test::omemo::JBARE 999]
+        set dev [c omemo device_id]
+        foreach p {legacy v2} {
+            srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode $p] current \
+                [::xmpp::client::omemo::deviceListToNode $p [list $dev 999]]
+            srv put $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode $p 999] [expr {$p eq "v2" ? 999 : "current"}] \
+                [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
+        }
+        ::test::omemo::romeoOffers legacy
+        c disconnect
+        ::test::omemo::up
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        set els [c omemo encrypt_message $::test::omemo::ROMEO "to both, once"]
+        set el [lindex $els 0]
+        set d [$::J2 decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $el]]
+        list [llength $els] [dict get $el ns] [lsort -integer [xsearch $el header key -gather @rid]] \
+            [dict get $d status] [encoding convertfrom utf-8 [dict get $d plaintext]]
+    } -result {1 eu.siacs.conversations.axolotl {999 4242} ok {to both, once}}
 
 # The empty messages client $cl wrote to $jid.
 proc ::test::omemo::emptiesOf {cl jid} {

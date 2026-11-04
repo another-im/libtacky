@@ -339,6 +339,43 @@ int tacky_omemo_session_decrypt_key(tacky_omemo_session_t *session,
                                       uint8_t *key, size_t key_cap, size_t *key_len,
                                       uint32_t *used_prekey);
 
+/* What tacky_omemo_session_decrypt_key of `message` would cost the session,
+ * into `*out`, with nothing derived, checked or changed: the header alone
+ * is read (a forged one reads as whatever it claims). `derive` is how many
+ * message keys the unwrap would derive ahead of the message and keep for
+ * the messages before it (the chain's counters up to its own, and for a
+ * ratchet step the rest of the chain it leaves; 0 for a key kept already
+ * or a message behind the chain); `fits` 1 when the keys kept after the
+ * unwrap all fit the session's limit (else the oldest are dropped, which
+ * are the keys of the messages still to come in order); `step` 1 for a
+ * ratchet step; `fresh` 1 for a key exchange with a new base key, which
+ * accepts the session anew and lets the state before the previous one go.
+ * For a host reading an archive newest first: whether to unwrap now, out
+ * of order, or to wait for the message's turn. A pre-key message is judged
+ * on the state its base key was accepted by, a ratchet message on the
+ * current state only. TACKY_OMEMO_E_GAP as the unwrap would say,
+ * TACKY_OMEMO_E_STATE for a replayed key exchange, TACKY_OMEMO_E_ENCODING
+ * for what is no message. */
+typedef struct tacky_omemo_lookahead {
+    uint32_t derive;
+    int fits;
+    int step;
+    int fresh;
+} tacky_omemo_lookahead_t;
+
+int tacky_omemo_session_lookahead(const tacky_omemo_session_t *session,
+                                    const uint8_t *message, size_t len,
+                                    int prekey,
+                                    tacky_omemo_lookahead_t *out);
+
+/* tacky_omemo_session_lookahead of `profile`'s pre-key message with no
+ * session to judge it on: accepted anew (tacky_omemo_session_accept_profile),
+ * `fresh` 1, `derive` the message's counter. TACKY_OMEMO_E_ENCODING when the
+ * bytes are not such a pre-key message. */
+int tacky_omemo_prekey_message_lookahead_profile(int profile,
+                                                 const uint8_t *message, size_t len,
+                                                 tacky_omemo_lookahead_t *out);
+
 /* The identity key a pre-key message claims, raw, into `out`, without
  * verifying anything: for a caller told TACKY_OMEMO_E_IDENTITY to record
  * the key the device now claims. TACKY_OMEMO_E_ENCODING when the bytes are

@@ -24,7 +24,7 @@ here stores, fetches or trusts anything.
 | `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC (appended for OMEMO 0.3, an `OMEMOAuthenticatedMessage` for OMEMO 2) |
 | `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them; `sign_ed25519`, `verify_ed25519` and `ed25519_identity` as the specification makes them, for OMEMO 2; the two identity forms converted; over curve25519-dalek |
 | `src/store.rs` | `Store`: identity, signed pre-key (signed for both profiles) and the one before it, 100 one-time pre-keys, `Bundle` per profile, `to_bytes` |
-| `src/session.rs` | `Session<P>`: `initiate`, `restart`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
+| `src/session.rs` | `Session<P>`: `initiate`, `restart`, `accept`, `encrypt_key`, `decrypt_key`, `lookahead`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
 | `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together; `seal_v2` and `open_v2`: OMEMO 2's HKDF, AES-256-CBC and truncated HMAC |
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |

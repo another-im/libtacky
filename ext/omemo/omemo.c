@@ -30,6 +30,10 @@
  *                        -> {bytes BYTES prekey 0|1}
  *   tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY
  *                        -> {key_material BYTES used_prekey N}
+ *   tacky::omemo::ratchet session lookahead SESSION BYTES PREKEY
+ *                        -> {derive N fits 0|1 step 0|1 fresh 0|1}
+ *   tacky::omemo::ratchet session prekey_lookahead BYTES ?-profile PROFILE?
+ *                        -> the same, for a key exchange with no session
  *   tacky::omemo::ratchet session wants_heartbeat | restart_pending |
  *                        remote_identity | to_bytes |
  *                        free  SESSION;  from_bytes BYTES      -> SESSION
@@ -726,6 +730,60 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     return TCL_OK;
 }
 
+/* A tacky_omemo_lookahead_t as the dict the two lookahead commands answer. */
+static Tcl_Obj *
+lookahead_dict(const tacky_omemo_lookahead_t *ahead)
+{
+    Tcl_Obj *result = Tcl_NewDictObj();
+    Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("derive", -1), Tcl_NewWideIntObj(ahead->derive));
+    Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("fits", -1), Tcl_NewBooleanObj(ahead->fits));
+    Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("step", -1), Tcl_NewBooleanObj(ahead->step));
+    Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("fresh", -1), Tcl_NewBooleanObj(ahead->fresh));
+    return result;
+}
+
+/* tacky::omemo::ratchet session lookahead SESSION BYTES PREKEY
+ *   -> {derive N fits 0|1 step 0|1 fresh 0|1}: what decrypt_key would cost,
+ * nothing changed. */
+static int
+SessionLookaheadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_session_t *session;
+    const unsigned char *message;
+    Tcl_Size mlen;
+    tacky_omemo_lookahead_t ahead;
+    int prekey, rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "session bytes prekey");
+    if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    /* The flag first, as in SessionDecryptCmd. */
+    if (Tcl_GetBooleanFromObj(interp, objv[3], &prekey) != TCL_OK) return TCL_ERROR;
+    if ((message = atcl_bytes(interp, objv[2], &mlen)) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_session_lookahead(session, message, (size_t) mlen, prekey, &ahead);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, lookahead_dict(&ahead));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet session prekey_lookahead BYTES ?-profile PROFILE?
+ *   -> {derive N fits 0|1 step 0|1 fresh 1}: lookahead for a key exchange
+ * there is no session to judge on. */
+static int
+SessionPrekeyLookaheadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *message;
+    Tcl_Size mlen;
+    tacky_omemo_lookahead_t ahead;
+    int rc, profile;
+    (void) cd;
+    if (profile_tail(interp, objc, objv, 2, "bytes ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
+    if ((message = atcl_bytes(interp, objv[1], &mlen)) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_prekey_message_lookahead_profile(profile, message, (size_t) mlen, &ahead);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, lookahead_dict(&ahead));
+    return TCL_OK;
+}
+
 /* tacky::omemo::ratchet session wants_heartbeat SESSION -> 0|1 */
 static int
 SessionHeartbeatCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -959,6 +1017,8 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::session::accept",             SessionAcceptCmd},
         {"::tacky::omemo::ratchet::session::encrypt_key",        SessionEncryptCmd},
         {"::tacky::omemo::ratchet::session::decrypt_key",        SessionDecryptCmd},
+        {"::tacky::omemo::ratchet::session::lookahead",          SessionLookaheadCmd},
+        {"::tacky::omemo::ratchet::session::prekey_lookahead",   SessionPrekeyLookaheadCmd},
         {"::tacky::omemo::ratchet::session::wants_heartbeat",    SessionHeartbeatCmd},
         {"::tacky::omemo::ratchet::session::restart_pending",    SessionRestartPendingCmd},
         {"::tacky::omemo::ratchet::session::remote_identity",    SessionRemoteIdentityCmd},

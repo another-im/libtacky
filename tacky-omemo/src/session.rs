@@ -126,6 +126,31 @@ impl std::fmt::Debug for Unwrapped {
     }
 }
 
+/// What unwrapping a message would cost the session, read off the
+/// message's header before any key is derived ([`Session::lookahead`]):
+/// for a host reading an archive newest first, which decides from it
+/// whether to unwrap out of order now or to wait for the message's turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lookahead {
+    /// How many message keys the unwrap would derive ahead of the message
+    /// and keep for the messages before it: the chain's counters up to
+    /// the message's, and, for a ratchet step, the rest of the chain it
+    /// leaves. 0 for a message whose key is kept already, and for one
+    /// behind the chain (which the unwrap refuses).
+    pub derive: u32,
+    /// Whether the keys kept after the unwrap all fit [`MAX_SKIPPED_KEYS`]:
+    /// when they do not, the oldest are dropped, which are the keys of the
+    /// messages still to come in order.
+    pub fits: bool,
+    /// Whether the message's ratchet key is not the peer's current one, so
+    /// the unwrap takes a ratchet step.
+    pub step: bool,
+    /// Whether the message is a key exchange with a new base key, which
+    /// accepts the session anew and lets the state before the previous one
+    /// go.
+    pub fresh: bool,
+}
+
 /// The Double Ratchet state with one peer device.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Session<P: Profile> {
@@ -320,6 +345,44 @@ impl<P: Profile> Session<P> {
         Err(refused)
     }
 
+    /// What [`Session::decrypt_key`] of `bytes` would cost, with nothing
+    /// derived, checked or changed: the header alone is read, so a forged
+    /// one reads as whatever it claims. A pre-key message is judged on the
+    /// state its base key was accepted by (the current or the previous),
+    /// as `fresh` when neither has it, and as [`Error::State`] when it is
+    /// a replay; a ratchet message on the current state only (the previous
+    /// one is a fallback the decrypt tries on its own). [`Error::Gap`] as
+    /// the decrypt would say, [`Error::Encoding`] for what is no message.
+    pub fn lookahead(&self, bytes: &[u8], prekey: bool) -> Result<Lookahead, Error> {
+        if prekey {
+            let message = wire::parse_prekey_message::<P>(bytes)?;
+            let header = wire::parse_message::<P>(&message.message)?.header;
+            for state in [Some(&self.state), self.previous.as_ref()].into_iter().flatten() {
+                if state.accepted_base == Some(message.base) {
+                    return state.lookahead(&header, true);
+                }
+            }
+            if self.accepted.contains(&message.base) {
+                return Err(Error::State);
+            }
+            return Self::lookahead_fresh(bytes);
+        }
+        self.state.lookahead(&wire::parse_message::<P>(bytes)?.header, false)
+    }
+
+    /// [`Session::lookahead`] of a pre-key message where there is no session
+    /// to judge it on, or whose base key is new to the session: accepted
+    /// anew ([`Session::accept`]), the state has no receiving chain until
+    /// the message names the ratchet key, then its counter is skipped to.
+    pub fn lookahead_fresh(bytes: &[u8]) -> Result<Lookahead, Error> {
+        let message = wire::parse_prekey_message::<P>(bytes)?;
+        let header = wire::parse_message::<P>(&message.message)?.header;
+        if header.n > MAX_SKIP {
+            return Err(Error::Gap);
+        }
+        Ok(Lookahead { derive: header.n, fits: header.n as usize <= MAX_SKIPPED_KEYS, step: false, fresh: true })
+    }
+
     /// `state`, advanced past a message, in place of the current state or
     /// (`current` false) of the previous one, which then becomes current
     /// and the current one previous.
@@ -495,6 +558,20 @@ impl AnySession {
     /// [`Session::decrypt_key`].
     pub fn decrypt_key(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<Unwrapped, Error> {
         each!(self, s => s.decrypt_key(store, bytes, prekey))
+    }
+
+    /// [`Session::lookahead`].
+    pub fn lookahead(&self, bytes: &[u8], prekey: bool) -> Result<Lookahead, Error> {
+        each!(self, s => s.lookahead(bytes, prekey))
+    }
+
+    /// [`Session::lookahead_fresh`] under the profile numbered `profile`.
+    pub fn lookahead_fresh(profile: u32, bytes: &[u8]) -> Result<Lookahead, Error> {
+        match profile {
+            crate::Legacy::ID => Session::<crate::Legacy>::lookahead_fresh(bytes),
+            crate::V2::ID => Session::<crate::V2>::lookahead_fresh(bytes),
+            _ => Err(Error::Encoding),
+        }
     }
 
     /// [`Session::wants_heartbeat`].
@@ -858,6 +935,43 @@ impl State {
         Ok(())
     }
 
+    /// What [`State::receive_from`] of a message with `header` would
+    /// derive and keep on this state ([`Session::lookahead`]): nothing for
+    /// a key kept already; the counters up to the message's on the current
+    /// chain; for another ratchet key the rest of the current chain to
+    /// `pn` and the new chain to `n` (a repeat of the key exchange takes no
+    /// step: [`Error::State`], as the unwrap says). [`Error::Gap`] where
+    /// [`State::skip`] would refuse.
+    fn lookahead(&self, header: &Header, repeat: bool) -> Result<Lookahead, Error> {
+        let Header { dh, n, pn } = *header;
+        let mut out = Lookahead { derive: 0, fits: true, step: false, fresh: false };
+        if self.skipped.iter().any(|skipped| skipped.dh == dh && skipped.n == n) {
+            return Ok(out);
+        }
+        if self.their_ratchet == Some(dh) {
+            if n > self.received {
+                out.derive = n - self.received;
+            }
+        } else {
+            if repeat && self.their_ratchet.is_some() {
+                return Err(Error::State);
+            }
+            out.step = true;
+            if self.their_ratchet.is_some() {
+                out.derive = pn.saturating_sub(self.received);
+            }
+            if out.derive > MAX_SKIP || n > MAX_SKIP {
+                return Err(Error::Gap);
+            }
+            out.derive = out.derive.saturating_add(n);
+        }
+        if out.derive > MAX_SKIP && !out.step {
+            return Err(Error::Gap);
+        }
+        out.fits = self.skipped.len().saturating_add(out.derive as usize) <= MAX_SKIPPED_KEYS;
+        Ok(out)
+    }
+
     /// The skipped key for message `n` under ratchet key `dh`, removed: a
     /// key opens one message.
     fn take_skipped(&mut self, dh: &Key, n: u32) -> Option<Zeroizing<Key>> {
@@ -1169,6 +1283,83 @@ mod tests {
         let before = b.to_bytes();
         assert_eq!(b.decrypt_key(&mut bob, &next, false).unwrap_err(), Error::Gap);
         assert_eq!(b.to_bytes(), before);
+    }
+
+    #[test]
+    fn lookahead_counts_the_keys_an_out_of_order_unwrap_keeps_and_changes_nothing() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"on the chain");
+        let sent: Vec<_> = (0..5).map(|_| a.encrypt_key(&alice, b"k").unwrap().0).collect();
+        let before = b.to_bytes();
+        assert_eq!(b.lookahead(&sent[4], false).unwrap(), Lookahead { derive: 4, fits: true, step: false, fresh: false });
+        assert_eq!(b.lookahead(&sent[0], false).unwrap(), Lookahead { derive: 0, fits: true, step: false, fresh: false });
+        assert_eq!(b.to_bytes(), before, "a lookahead derives nothing");
+        b.decrypt_key(&mut bob, &sent[4], false).unwrap();
+        assert_eq!(b.state.skipped.len(), 4);
+        // Kept already: nothing more to derive. Behind the chain and not
+        // kept: nothing either (the unwrap refuses it).
+        assert_eq!(b.lookahead(&sent[0], false).unwrap().derive, 0);
+        assert_eq!(b.lookahead(&sent[4], false).unwrap().derive, 0);
+        assert_eq!(b.decrypt_key(&mut bob, &sent[4], false).unwrap_err(), Error::State);
+        assert_eq!(b.lookahead(b"\xff", false).unwrap_err(), Error::Encoding);
+    }
+
+    #[test]
+    fn lookahead_of_a_ratchet_step_counts_the_rest_of_the_chain_it_leaves() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"seen");
+        for _ in 0..3 {
+            a.encrypt_key(&alice, b"not yet seen").unwrap();
+        }
+        deliver(&bob, &mut b, &mut alice, &mut a, b"answer");
+        let next: Vec<_> = (0..2).map(|_| a.encrypt_key(&alice, b"new chain").unwrap().0).collect();
+        assert_eq!(b.lookahead(&next[1], false).unwrap(), Lookahead { derive: 3 + 1, fits: true, step: true, fresh: false });
+        b.decrypt_key(&mut bob, &next[1], false).unwrap();
+        assert_eq!(b.state.skipped.len(), 4);
+    }
+
+    #[test]
+    fn lookahead_says_when_the_kept_keys_would_not_fit_and_when_the_gap_is_refused() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"on the chain");
+        let sent: Vec<_> = (0..MAX_SKIP + 2).map(|_| a.encrypt_key(&alice, b"k").unwrap().0).collect();
+        let at = |n: usize| b.lookahead(&sent[n], false);
+        assert_eq!(at(MAX_SKIPPED_KEYS).unwrap(), Lookahead { derive: MAX_SKIPPED_KEYS as u32, fits: true, step: false, fresh: false });
+        assert_eq!(at(MAX_SKIPPED_KEYS + 1).unwrap(), Lookahead { derive: MAX_SKIPPED_KEYS as u32 + 1, fits: false, step: false, fresh: false });
+        assert_eq!(at(MAX_SKIP as usize).unwrap().derive, MAX_SKIP);
+        assert_eq!(at(MAX_SKIP as usize + 1).unwrap_err(), Error::Gap);
+        // Kept keys count against the room left.
+        b.decrypt_key(&mut bob, &sent[600], false).unwrap();
+        assert_eq!(b.state.skipped.len(), 600);
+        assert!(b.lookahead(&sent[1001], false).unwrap().fits, "600 kept + 400 more");
+        assert!(!b.lookahead(&sent[1002], false).unwrap().fits, "600 kept + 401 more");
+    }
+
+    #[test]
+    fn lookahead_of_a_key_exchange_tells_a_repeat_from_a_fresh_one_and_a_replay() {
+        let (alice, mut a, mut bob, b) = started();
+        // Alice has not heard back: her messages repeat the exchange.
+        let sent: Vec<_> = (0..3).map(|_| a.encrypt_key(&alice, b"again").unwrap().0).collect();
+        // Bob read the first message, counter 0: the fourth is 3 on, two
+        // keys to keep for the two between.
+        assert_eq!(b.lookahead(&sent[2], true).unwrap(), Lookahead { derive: 2, fits: true, step: false, fresh: false });
+        // Another device of alice's, from the same bundle: a session anew.
+        let other = Store::generate().unwrap();
+        let mut o = Omemo::initiate(&other, &bundle_of(&bob, true)).unwrap();
+        let fresh: Vec<_> = (0..2).map(|_| o.encrypt_key(&other, b"fresh").unwrap().0).collect();
+        assert_eq!(b.lookahead(&fresh[1], true).unwrap(), Lookahead { derive: 1, fits: true, step: false, fresh: true });
+        assert_eq!(Omemo::lookahead_fresh(&fresh[1]).unwrap(), b.lookahead(&fresh[1], true).unwrap(), "with no session to judge it on");
+        assert_eq!(Omemo::lookahead_fresh(b"\xff").unwrap_err(), Error::Encoding, "no pre-key message");
+        // Alice starting over twice: the first exchange is neither state's
+        // any more, a replay.
+        let (mut alice, mut a, mut bob, mut b) = started();
+        let (first, _) = a.encrypt_key(&alice, b"first again").unwrap();
+        for _ in 0..2 {
+            a.restart(&alice, &bundle_of(&bob, true)).unwrap();
+            deliver(&alice, &mut a, &mut bob, &mut b, b"started over");
+        }
+        assert_eq!(b.lookahead(&first, true).unwrap_err(), Error::State);
+        assert_eq!(b.decrypt_key(&mut bob, &first, true).unwrap_err(), Error::State);
     }
 
     #[test]
