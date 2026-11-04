@@ -515,7 +515,9 @@ room message no longer fails closed when one member cannot be encrypted to
 (no device listed, every device untrusted or undecided past blind trust,
 held back by the downgrade rule, no bundle to be had): PlanRoom plans the
 others, leaves that member out and says so, `<MembersUnreachable> -sent 1`,
-OmemoRoomStatus `unreachable`, and the row's `omemo_left_out` (column of
+OmemoRoomStatus `unreachable` (with `unreachable_sent` true since
+1.2.0-rc2, so a host reading the status later still tells "not delivered
+to" from "not sent"), and the row's `omemo_left_out` (column of
 OMEMO_COLUMNS, recorded from `omemo last_left_out` right after
 BuildMessageStanza wire, by send, RetrySend (so FlushHeld's rows too)
 and forward, and by schedule.tcl's Prepared and edit through `message

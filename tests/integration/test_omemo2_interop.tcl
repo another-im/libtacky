@@ -546,6 +546,32 @@ namespace eval ::test::omemo2_int {
             v2_answer {[bot-v2 rx=v2 got=legacy,v2] both of you} \
             profile v2]
 
+    # Issue 12: a member with no OMEMO device does not stop the room; the
+    # bot gets the message, our row names whom it left out.
+    test omemo2-int-room-member-without-omemo-is-left-out \
+        {a room with a legacy bot and a member who has no OMEMO device: the bot reads our message, the row names the other member as left out, and the send does not fail} \
+        {*}[with botLegacy] -body {
+            set bot $::test::omemo2_int::LEGACY
+            set none search6b@$::test::omemo2_int::HOST
+            set c [tacky client $::test::omemo2_int::ME]
+            set room [::test::omemo2_int::makeRoom [list $bot]]
+            wait_call $c muc affiliation -jid $room -target $none -affiliation member
+            ::test::omemo2_int::waitFor {$none in [lmap m [dict get [$c omemo room_status -jid $room] members] {
+                dict get $m jid
+            }]}
+            set nick [::test::omemo2_int::user $bot]
+            set got [::test::omemo2_int::awaitTexts $room?join [list "\[$nick "] {
+                tacky message send -acc $::test::omemo2_int::ME -chat $room?join -body "partial room"
+            }]
+            regsub { got=[^\]]*} [lindex $got 1] {} answer
+            set row [::test::omemo2_int::rowWithBody $c $room?join "partial room"]
+            list answer $answer status [expr {[dict get $row server_status] ne "failed"}] \
+                left_out [dict getdef $row omemo_left_out {}] \
+                unreachable [dict get [$c omemo room_status -jid $room] unreachable]
+        } -result [list answer {[bot rx=legacy] partial room} status 1 \
+            left_out [list search6b@example.local] \
+            unreachable [list [list jid search6b@example.local reason no_devices]]]
+
     # ---- our own second device -------------------------------------------
 
     # Two libtacky clients on one account: what the first sends to a peer

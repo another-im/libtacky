@@ -297,7 +297,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         tune        {active bool length int rating int received int}
         location    {active bool lat double lon double accuracy double timestamp int received int}
         omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int verified bool}
-        omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}}}
+        omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}} unreachable_sent bool}
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
         muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}} keys omemo_member_keys}
         omemo_own_device {device int this bool lists list bundles list last_active int}

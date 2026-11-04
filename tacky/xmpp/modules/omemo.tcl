@@ -1196,6 +1196,8 @@ snit::type tacky_omemo {
     #   profile      the profile the last message went out under
     #   unreachable  {jid reason ...}: whom the last send left out, or who
     #                stopped it when it reached no one else
+    #   sent         1 when that send went to the others, 0 when it was not
+    #                sent (or left out no one)
     #   shown        the OmemoRoomStatus last emitted
     variable Rooms {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
@@ -5161,7 +5163,7 @@ snit::type tacky_omemo {
     # The room entry, created on first use.
     method RoomEntry {room} {
         if {![dict exists $Rooms $room]} {
-            dict set Rooms $room [dict create profile "" unreachable {} shown ""]
+            dict set Rooms $room [dict create profile "" unreachable {} sent 0 shown ""]
         }
         return [dict get $Rooms $room]
     }
@@ -5712,6 +5714,7 @@ snit::type tacky_omemo {
             return
         }
         dict set Rooms $room unreachable {}
+        dict set Rooms $room sent 0
         $self EmitRoomStatus $room
     }
 
@@ -5720,6 +5723,7 @@ snit::type tacky_omemo {
     method RoomLeftOut {room left sent} {
         set list [$self UnreachableList $left]
         dict set Rooms $room unreachable $left
+        dict set Rooms $room sent $sent
         jlog warn "OMEMO $room: [expr {$sent ? "sent, leaving out" : "not sent; no usable device for"}]\
             [join [lmap e $list {format %s:%s [dict get $e jid] [dict get $e reason]}] {, }]"
         $client emit omemo <MembersUnreachable> -jid $room -members $list -sent $sent
@@ -5735,7 +5739,7 @@ snit::type tacky_omemo {
     }
 
     # {jid eligible reasons enabled offered member_list members attention
-    # profile unreachable}. offered: whether there is a switch to show (the
+    # profile unreachable unreachable_sent}. offered: whether there is a switch to show (the
     # room qualifies, or it is on and can be switched off). members: each
     # member's MemberKeys, those needing attention first, then by JID.
     method RoomStatus {room} {
@@ -5760,7 +5764,9 @@ snit::type tacky_omemo {
             members     $members \
             attention   $attention \
             profile     [dict getdef $st profile ""] \
-            unreachable [$self UnreachableList [dict getdef $st unreachable {}]]]
+            unreachable [$self UnreachableList [dict getdef $st unreachable {}]] \
+            unreachable_sent [expr {[dict size [dict getdef $st unreachable {}]]
+                && [dict getdef $st sent 0]}]]
     }
 
     # A member's keys as a room message sees them: {jid keys trusted undecided
