@@ -10839,3 +10839,232 @@ test message-forward-plain-text-parked-is-downgraded-as-before \
         lassign [fwd_retry_downgraded] written status reason
         list [llength $written] [expr {[string first "plain original" $written] >= 0}] $reason
     } -result {1 1 {}}
+
+# =============================================================================
+# The peek's commit, the frontier across drops, the brackets a complete
+# walk takes back, a room's peek and its leave
+# =============================================================================
+
+# Helper: a room's archived OMEMO message as a MAM result, id $id for
+# query $qid, stamped $stamp; the payload is whatever stand-in for the
+# ratchet the test installed reads.
+proc msg_room_omemo_result {room id qid stamp} {
+    j result -ns urn:xmpp:mam:2 -id $id -queryid $qid {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type groupchat -from $room/bob -id o-$id {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid 4242 { j key -rid 1 -body AAAA }
+                    j payload -body later
+                }
+                j body -body "I sent you an OMEMO encrypted message"
+            }
+        }
+    }
+}
+
+# Helper: stand in for the ratchet with $script as decryptForwarded's
+# body (args: type selfns win self msgNode ts mode), run $body, put the
+# real one back.
+proc msg_with_ratchet_standin {script body} {
+    rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
+    proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {mode 0}} $script
+    try {
+        uplevel 1 $body
+    } finally {
+        rename ::tacky_omemo::Snit_methoddecryptForwarded {}
+        rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
+    }
+}
+
+test message-catchup-peek-page-holes-and-frontier-are-one-commit \
+    {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier, and its next walk starts at the anchor, not at the page's newest row} \
+    {*}$msg_common -body {
+        rename ::tacky_message::Snit_methodPlacePeekHoles ::tacky_message::Snit_methodPlacePeekHoles.real
+        proc ::tacky_message::Snit_methodPlacePeekHoles {type selfns win self args} { error "killed here" }
+        try {
+            msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+                chat_jid alice@example.com server_id s0 body anchor]]
+            msg_ready
+            set peek [msg_last_mam_iq]
+            set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+            catch {msg_mam_finish $peek [msg_peek_rows $qid {
+                {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] false}
+        } finally {
+            rename ::tacky_message::Snit_methodPlacePeekHoles {}
+            rename ::tacky_message::Snit_methodPlacePeekHoles.real ::tacky_message::Snit_methodPlacePeekHoles
+        }
+        set stored [llength [msg_store_latest alice@example.com 10]]
+        set frontier [expr {[$::_client message WalkFrontier get] ne ""}]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_peek_empty
+        list $stored $frontier [mam_iq_rsm [msg_last_mam_iq] after] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {1 0 s0 0}
+
+test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
+    {a run anchored at the frontier (a drop mid-walk) that completes takes back the bracket an earlier run left after the anchor the peek started from, as a run anchored there would} \
+    {*}$msg_common -body {
+        set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_store [list [msg_msg timestamp [expr {$t0 - 3600000000}] chat_jid bob@example.com \
+            from_jid bob@example.com/pc server_id b0 body older]]
+        # An earlier run that stopped short bracketed alice above her newest.
+        $::_client message messagestore hole add alice@example.com newer $t0
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {{b5 bob@example.com 2024-01-01T11:05:00Z five}}] false
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {b1 bob@example.com 2024-01-01T10:01:00Z one}
+            {b2 bob@example.com 2024-01-01T10:02:00Z two}}] false
+        $::_client conn fire_disconnect gone
+        msg_ready
+        set peek2 [msg_last_mam_iq]
+        set qid [xsearch $peek2 query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek2 [msg_peek_rows $qid {{b5 bob@example.com 2024-01-01T11:05:00Z five}}] false
+        set walk2 [msg_last_mam_iq]
+        set cursor [mam_iq_rsm $walk2 after]
+        set qid [xsearch $walk2 query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk2 [msg_peek_rows $qid {{b5 bob@example.com 2024-01-01T11:05:00Z five}}] true
+        list $cursor [$::_client message CatchupRun ""] \
+            [$::_client message messagestore hole list alice@example.com] \
+            [$::_client message messagestore hole list bob@example.com] \
+            [$::_client message WalkFrontier get]
+    } -result {b2 {} {} {} {}}
+
+test message-catchup-short-run-brackets-at-its-top \
+    {a run that stops short brackets every chat above the run's top, not at the chat's own newest below it; the next complete walk, anchored at the top, takes every bracket back} \
+    {*}$msg_common -body {
+        set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id a0 body alice]]
+        msg_store [list [msg_msg timestamp [expr {$t0 + 1000000}] chat_jid bob@example.com \
+            from_jid bob@example.com/pc server_id b0 body bob]]
+        msg_ready
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        # One page, both chats, bob's row the top; then the archive errors out.
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {a1 alice@example.com 2024-01-01T10:01:00Z one}
+            {b1 bob@example.com 2024-01-01T10:02:00Z two}}] false
+        msg_catchup_stop_short
+        set top [ParseTimestamp 2024-01-01T10:02:00Z]
+        set short [list [$::_client message messagestore hole list alice@example.com] \
+            [$::_client message messagestore hole list bob@example.com]]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_peek_empty
+        set cursor [mam_iq_rsm [msg_last_mam_iq] after]
+        msg_mam_finish [msg_last_mam_iq] {} true
+        list [expr {$short eq [list [list [expr {$top + 1}]] [list [expr {$top + 1}]]]}] $cursor \
+            [llength [$::_client message messagestore hole list alice@example.com]] \
+            [llength [$::_client message messagestore hole list bob@example.com]] \
+            [$::_client message WalkFrontier get]
+    } -result {1 b1 0 0 {}}
+
+test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
+    {a frontier left by a drop mid-walk is cleared by the next complete walk even when that run's peek errored; the connect after it anchors at the newest citizen} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {{s5 alice@example.com 2024-01-01T11:05:00Z five}}] false
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T10:01:00Z one}
+            {s2 alice@example.com 2024-01-01T10:02:00Z two}}] false
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_mam_fail [msg_last_mam_iq] remote-server-timeout
+        set walk2 [msg_last_mam_iq]
+        set cursor2 [mam_iq_rsm $walk2 after]
+        set qid [xsearch $walk2 query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk2 [msg_peek_rows $qid {
+            {s3 alice@example.com 2024-01-01T10:03:00Z three}
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] true
+        set frontier [$::_client message WalkFrontier get]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_peek_empty
+        list $cursor2 $frontier [mam_iq_rsm [msg_last_mam_iq] after]
+    } -result {s2 {} s5}
+
+test message-room-peek-answered-after-a-leave-settles \
+    {the answer to a room's peek after the room was left settles the room's bracket with nothing, rather than raise and leave the room syncing until the next stream} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        set peek [mam_iq_to r1@muc.example.com]
+        $::_client emit muc <Left> -jid r1@muc.example.com
+        set err [catch {msg_mam_finish $peek [list [mam_result id p1 from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]] false} msg]
+        list $err [$::_client message CatchupRun r1@muc.example.com?join] \
+            [$::_client message Quiet r1@muc.example.com?join] [msg_room_walks]
+    } -result {0 {} 0 {}}
+
+test message-room-peek-is-read-ahead-of-its-turn \
+    {a room's peek (its newest page at the join, read before the room's walk brings the older rows) hands its OMEMO rows to the ratchet as the account's peek does, in mode peek} \
+    {*}$msg_common -body {
+        set ::_modes {}
+        msg_with_ratchet_standin {
+            if {[lindex [xsearch $msgNode encrypted] 0] ne ""} { lappend ::_modes $mode }
+            return [$self SynthesisePlain $msgNode "opened" "" legacy]
+        } {
+            msg_room_with_cursor r1@muc.example.com c1
+            msg_ready
+            msg_catchup_finish {}
+            msg_muc_join r1@muc.example.com me
+            set peek [mam_iq_to r1@muc.example.com]
+            set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $peek [list [msg_room_omemo_result r1@muc.example.com p1 $qid 2024-01-01T11:00:00Z]] false
+        }
+        set ::_modes
+    } -result peek
+
+test message-room-peek-seals-and-its-walk-opens-and-counts \
+    {a room's peek keeps an OMEMO row the ratchet may not open out of order as a sealed placeholder and counts it for nothing; the room's walk opens it in order, in place, and the room's <CatchupDone> counts it then} \
+    {*}$msg_common -body {
+        msg_with_ratchet_standin {
+            if {[lindex [xsearch $msgNode encrypted] 0] eq ""} { return $msgNode }
+            if {$mode eq "peek"} { return [$self SynthesisePlain $msgNode "" "" legacy {} "1001 keys" 1] }
+            return [$self SynthesisePlain $msgNode "opened text" "" legacy]
+        } {
+            msg_room_with_cursor r1@muc.example.com c1
+            msg_ready
+            msg_catchup_finish {}
+            msg_muc_join r1@muc.example.com me
+            msg_listen_done
+            set peek [mam_iq_to r1@muc.example.com]
+            set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $peek [list \
+                [mam_result id p1 queryid $qid from r1@muc.example.com/bob type groupchat body plain stamp 2024-01-01T11:00:00Z] \
+                [msg_room_omemo_result r1@muc.example.com p2 $qid 2024-01-01T11:01:00Z]] false
+            set rows {}
+            foreach m [msg_store_latest r1@muc.example.com?join 10] {
+                lappend rows [list [dict getdef $m unreadable ""] [dict get $m content body]]
+            }
+            # Two rows: the room's `older` hole under the peek's rows bounds
+            # the page the host reads.
+            set peeked [list $::_events [lsort $rows] [llength [$::_client message messagestore sealedRows]]]
+            set walk [msg_room_walk_iq r1@muc.example.com]
+            set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $walk [list \
+                [mam_result id p1 queryid $qid from r1@muc.example.com/bob type groupchat body plain stamp 2024-01-01T11:00:00Z] \
+                [msg_room_omemo_result r1@muc.example.com p2 $qid 2024-01-01T11:01:00Z]] true
+            tacky unlisten peekdone
+        }
+        set rows {}
+        foreach m [msg_store_latest r1@muc.example.com?join 10] {
+            lappend rows [list [dict getdef $m unreadable ""] [dict get $m content body]]
+        }
+        list $peeked $::_events [lsort $rows] [llength [$::_client message messagestore sealedRows]]
+    } -result {{r1@muc.example.com?join:1 {{sealed {}} {{} plain}} 1} {r1@muc.example.com?join:1 r1@muc.example.com?join:1} {{{} old} {{} plain} {{} {opened text}}} 0}
