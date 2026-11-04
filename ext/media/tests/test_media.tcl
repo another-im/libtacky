@@ -127,7 +127,7 @@ test tackymedia-commands {the binding's commands, one per call of the header} -b
     open-data-channel send-data buffered-amount close-data attach-audio
     set-audio-device set-audio-volume attach-video-sender attach-video-receiver
     set-video-enabled set-video-device open-preview close-preview stats
-    test-camera test-streams
+    test-camera test-screen test-streams
 }]
 
 # -- the backend ------------------------------------------------------------
