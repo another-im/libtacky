@@ -1336,14 +1336,16 @@ snit::type tacky_message {
                 && [$self CatchupCurrent "" [dict get $acc run]]} {
             set WalkComplete 1
         }
-        $self SettleSealed $complete
+        # The rows still sealed, opened now, are this run's arrivals too.
+        set counts [dict get $acc counts]
+        dict for {jid n} [$self SettleSealed $complete] { dict incr counts $jid $n }
         # Before the chats' <CatchupDone>: a front end reconciling on that
         # finds the rows' ticks already told.
         $self FlushSyncMarkers
         set RunCounts {}
         set totalCount 0
         dict for {jid n} [dict getdef $acc peekCounts {}] { incr totalCount $n }
-        dict for {jid n} [dict get $acc counts] {
+        dict for {jid n} $counts {
             $client emit message <CatchupDone> -jid $jid -count $n
             incr totalCount $n
         }
@@ -1854,8 +1856,12 @@ snit::type tacky_message {
                     }
                     opened {
                         # The walk's copy of a row the peek kept sealed,
-                        # opened in order: patched in place.
-                        $self ApplyOpened $chatJid $r
+                        # opened in order: patched in place, and an
+                        # arrival of this page when it reads as a message
+                        # (the peek counted the placeholder for nothing).
+                        if {[$self ApplyOpened $chatJid $r]} {
+                            dict incr perChatCount $chatJid
+                        }
                     }
                 }
             }
@@ -8752,16 +8758,22 @@ snit::type tacky_message {
     # read (counted in its day's run as any archived one), nothing to show
     # -- takes the placeholder off the chat (<Removed>). A row still sealed
     # (a later peek that could not open it either) is left as it is.
+    # Answers 1 when the row now reads as a message, else 0: the caller
+    # counts it as an arrival then (a placeholder is counted nowhere --
+    # not in the unread tally, the chat list's row or an alert -- and the
+    # host hears of the change only through the chat's <CatchupDone>).
     method ApplyOpened {chatJid verdict} {
         set ts [dict get $verdict stored_ts]
         set inner [dict get $verdict inner]
         set hide 1
+        set opened 0
         switch [dict get $inner verdict] {
             new {
-                if {[dict getdef $inner sealed 0]} return
+                if {[dict getdef $inner sealed 0]} { return 0 }
                 set msg [dict get $inner msg]
                 if {[$messagestore sealedOpened $chatJid $ts $msg] ne ""} {
                     $self EmitMessagePatch $chatJid $ts
+                    set opened 1
                 }
                 set hide 0
             }
@@ -8774,6 +8786,7 @@ snit::type tacky_message {
         if {$hide && [$messagestore sealedHide $chatJid $ts] ne ""} {
             $client emit message <Removed> -jid $chatJid -timestamp $ts
         }
+        return $opened
     }
 
     # The account run settled ($complete 1: the archive read through to
@@ -8784,9 +8797,11 @@ snit::type tacky_message {
     # this device cannot read, classified as any archived row is, the
     # session repair it asks for held to the run's end as a page's is. A
     # run that stopped short leaves them sealed: the next connect's walk
-    # passes them in order.
+    # passes them in order. Answers chat -> the rows that now read as
+    # messages, for the settle's <CatchupDone> to count.
     method SettleSealed {complete} {
-        if {!$complete} return
+        set opened [dict create]
+        if {!$complete} { return $opened }
         foreach row [$messagestore sealedRows] {
             set chatJid [dict get $row chat_jid]
             # The stanza as it came (RowStanzaId reads raw_xml the same way).
@@ -8796,9 +8811,12 @@ snit::type tacky_message {
             if {$node eq ""} continue
             set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
             set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
-            if {[dict get $r verdict] eq "opened"} { $self ApplyOpened $chatJid $r }
+            if {[dict get $r verdict] eq "opened" && [$self ApplyOpened $chatJid $r]} {
+                dict incr opened $chatJid
+            }
         }
         $self FlushRuns
+        return $opened
     }
 
     # MAM preamble: pull the envelope (archive id, server stamp, ids) off one
