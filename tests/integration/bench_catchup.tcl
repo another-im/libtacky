@@ -833,6 +833,16 @@ namespace eval ::bench::catchup {
         rawPing
         foreach u $SENDERS { ping $u@$HOST }
         say "filled in [expr {[clock milliseconds] - $t0}] ms"
+        # Js2's stream still holds what it wrote (its big key-laden
+        # messages leave at the server's pace): a ping answered on that
+        # stream is past every one of them, and destroying it before
+        # dropped most of the mix.
+        set t1 [clock milliseconds]
+        set ::bench::catchup::js2pong 0
+        $js2 iq request -type get -to $HOST -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {args { set ::bench::catchup::js2pong 1 }}}
+        wait_value ::bench::catchup::js2pong 1 $TIMEOUT
+        say "Js2 drained in [expr {[clock milliseconds] - $t1}] ms"
         js close
         js destroy
         $js2 destroy
