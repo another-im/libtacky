@@ -920,7 +920,7 @@ test media-description-and-security-info-are-unsupported {description-info and s
         set out
     } -result {{feature-not-implemented unsupported-info} {feature-not-implemented unsupported-info}}
 
-test media-content-add-is-acked-and-rejected {a content-add is acknowledged, then rejected by name, since a call cannot renegotiate} \
+test media-content-add-is-acked-and-rejected {a content-add is acknowledged, then rejected by name, on a backend that does not renegotiate} \
     {*}$media_env -body {
         media_callee tk-ca1
         c.conn feed [media_action content-add tk-ca1 $::MEDIA_PEER {

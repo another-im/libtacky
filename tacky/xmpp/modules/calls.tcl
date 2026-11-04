@@ -3839,8 +3839,9 @@ snit::type tacky_calls {
     }
 
     method NextSdpVersion {sid} {
-        dict incr Calls $sid sdp_version
-        dict get $Calls $sid sdp_version
+        set v [expr {[dict get $Calls $sid sdp_version] + 1}]
+        dict set Calls $sid sdp_version $v
+        return $v
     }
 
     # Where the call stands on video, once a renegotiation is over: a
@@ -3851,8 +3852,13 @@ snit::type tacky_calls {
         set theirs [$self TheirCreator $sid]
         set local 0
         set remote 0
+        # A content still waiting for its answer does not count yet.
+        set pending {}
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg ne ""} { set pending [dict get $reneg names] }
         dict for {name c} [dict get $Calls $sid contents] {
             if {[dict get $c media] ne "video" || [dict get $c removed]} continue
+            if {$name in $pending} continue
             if {[dict get $c senders] in [list both $mine]} { set local 1 }
             if {[dict get $c senders] in [list both $theirs]} { set remote 1 }
         }

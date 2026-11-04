@@ -1,0 +1,632 @@
+# Unit tests for video added to and taken from a running call (since
+# 1.2.0-beta4): the host's renegotiation over the `remote` media backend
+# turned into XEP-0166 content-add, content-accept, content-reject and
+# content-remove, and the peer's back into offers and answers for the host
+# (tacky/xmpp/modules/calls.tcl, "Renegotiation"). The fake server is the
+# mock connection; the page is these tests calling local_description.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::callshelpers
+
+set video_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -backend-args {-media remote}]
+
+set VPEER peer@example.com/phone
+set NS_J urn:xmpp:jingle:1
+set NS_RTP urn:xmpp:jingle:apps:rtp:1
+set NS_ICE urn:xmpp:jingle:transports:ice-udp:1
+set NS_DTLS urn:xmpp:jingle:apps:dtls:0
+
+proc vsdp {lines} { return "[join $lines "\r\n"]\r\n" }
+
+set AUDIO_SECTION {
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 0"
+    "c=IN IP4 0.0.0.0"
+    "a=rtcp:9 IN IP4 0.0.0.0"
+    "a=ice-ufrag:abcd"
+    "a=ice-pwd:xyzxyzxyzxyzxyzxyzxyzx"
+    "a=ice-options:trickle"
+    "a=fingerprint:sha-256 AA:BB:CC:DD"
+    "a=setup:actpass"
+    "a=mid:0"
+    "a=sendrecv"
+    "a=rtcp-mux"
+    "a=rtpmap:111 opus/48000/2"
+    "a=rtpmap:0 PCMU/8000"
+}
+
+proc video_section {mid {port 9} {setup actpass} {dir sendrecv}} {
+    list "m=video $port UDP/TLS/RTP/SAVPF 96" \
+        "c=IN IP4 0.0.0.0" \
+        "a=rtcp:9 IN IP4 0.0.0.0" \
+        "a=ice-ufrag:abcd" \
+        "a=ice-pwd:xyzxyzxyzxyzxyzxyzxyzx" \
+        "a=fingerprint:sha-256 AA:BB:CC:DD" \
+        "a=setup:$setup" \
+        "a=mid:$mid" \
+        "a=$dir" \
+        "a=rtcp-mux" \
+        "a=rtpmap:96 VP8/90000"
+}
+
+proc vhead {bundle {version 2}} {
+    list "v=0" "o=- 4611731400430051336 $version IN IP4 127.0.0.1" "s=-" "t=0 0" \
+        "a=group:BUNDLE $bundle"
+}
+
+# The page's first offer (audio), and its later ones.
+set AUDIO_OFFER [vsdp [concat [vhead 0] $AUDIO_SECTION]]
+set VIDEO_OFFER [vsdp [concat [vhead "0 1" 3] $AUDIO_SECTION [video_section 1]]]
+# Camera stopped: the video m-section rejected.
+set STOPPED_OFFER [vsdp [concat [vhead 0 4] $AUDIO_SECTION \
+    [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:1" "a=inactive"]]]
+
+proc v_accept {sid} {
+    j iq -type set -from $::VPEER -to user@test.example.com -id sa1 {
+        j jingle -ns urn:xmpp:jingle:1 -action session-accept -sid $sid {
+            j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics BUNDLE {
+                j content -ns urn:xmpp:jingle:apps:grouping:0 -name 0
+            }
+            j content -creator initiator -name 0 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                    -ufrag def -pwd defdefdefdef {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                        -hash sha-256 -setup active -body CC:DD
+                }
+            }
+        }
+    }
+}
+
+# A video content of the peer's: in a content-add (creator responder, the
+# peer having answered our call) or a content-accept (our content, its
+# description); $fp is what its transport claims for a fingerprint.
+proc v_content {creator name {fp EE:FF} {extra ""}} {
+    j content -creator $creator -name $name -senders both {
+        j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+            j payload-type -id 96 -name VP8 -clockrate 90000
+            if {$extra ne ""} { j #as-is $extra }
+        }
+        j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+            -ufrag def -pwd defdefdefdef {
+            j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                -hash sha-256 -setup actpass -body $fp
+        }
+    }
+}
+
+# A Jingle set from the peer carrying the nodes $nodes.
+proc v_action {sid action nodes {id ca1}} {
+    j iq -type set -from $::VPEER -to user@test.example.com -id $id {
+        j jingle -ns urn:xmpp:jingle:1 -action $action -sid $sid {
+            foreach n $nodes { j #as-is $n }
+        }
+    }
+}
+
+proc v_answer_extdisco {} {
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] ne "iq"} continue
+        set child [lindex [dict get $w children] 0]
+        if {$child ne "" && [dict get $child tag] eq "services"} {
+            c.conn feed [j iq -type result -from test.example.com \
+                -to user@test.example.com -id [xsearch $w -get @id] {
+                j services -ns urn:xmpp:extdisco:2
+            }]
+            return
+        }
+    }
+    error "no extdisco request was written"
+}
+
+# An audio call of ours, accepted by the peer and connected; the wire and
+# the events cleared.
+proc v_call {} {
+    set sid [c.calls start -to peer@example.com]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    c.calls local_description -sid $sid -sdp $::AUDIO_OFFER -type offer
+    c.conn feed [v_accept $sid]
+    c.calls media_state -sid $sid -state connected
+    c.conn clear
+    set ::_emitted {}
+    return $sid
+}
+
+# The Jingle sets we wrote, as {action {content names}} each.
+proc v_sent {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w -get @type] ne "set"} continue
+        set jn [xsearch $w jingle -ns $::NS_J -get node]
+        if {$jn eq ""} continue
+        lappend out [list [xsearch $jn -get @action] [xsearch $jn content -gather @name]]
+    }
+    return $out
+}
+
+proc v_last_jingle {action} {
+    foreach w [lreverse [c.conn get_written]] {
+        set jn [xsearch $w jingle -ns $::NS_J -get node]
+        if {$jn ne "" && [xsearch $jn -get @action] eq $action} { return $jn }
+    }
+    return ""
+}
+
+# The id of the last iq set we wrote, for the peer's answer to it.
+proc v_last_set_id {} {
+    foreach w [lreverse [c.conn get_written]] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @type] eq "set"} {
+            return [xsearch $w -get @id]
+        }
+    }
+    return ""
+}
+
+# Events by name, sid replaced.
+proc v_events {sid {name ""}} {
+    set out {}
+    foreach e [calls_events] {
+        if {[lindex $e 0] eq "<Security>"} continue
+        if {$name ne "" && [lindex $e 0] ne $name} continue
+        lappend out [string map [list $sid SID] $e]
+    }
+    return $out
+}
+
+proc v_remote_sdp {sid type} {
+    foreach e [lreverse [calls_events]] {
+        if {[lindex $e 0] ne "<MediaRemote>"} continue
+        set d [lrange $e 1 end]
+        if {[dict get $d -type] eq $type} { return [dict get $d -sdp] }
+    }
+    return ""
+}
+
+# An SDP's m-lines as {media port mid} each.
+proc v_mlines {sdp} {
+    set out {}
+    foreach s [dict get [calls_sdp_split $sdp] sections] {
+        lappend out [list [dict get $s media] [dict get $s port] [dict get $s mid]]
+    }
+    return $out
+}
+
+# The SDP's lines matching $pattern, CRs dropped.
+proc v_lines {sdp pattern} {
+    set out {}
+    foreach line [split [string map {"\r" ""} $sdp] "\n"] {
+        if {[regexp -- $pattern $line]} { lappend out $line }
+    }
+    return [lsort -unique $out]
+}
+
+proc v_line {sdp pattern} {
+    lindex [v_lines $sdp $pattern] 0
+}
+
+# -- Case 1: we add video ---------------------------------------------------
+
+test video-add-sends-content-add {a mid-call offer with a new m-section is a content-add of it alone} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        set jn [v_last_jingle content-add]
+        set c [xsearch $jn content -get node]
+        list [v_sent] [xsearch $c -get @creator] \
+            [xsearch $c description -ns $::NS_RTP -get @media] \
+            [xsearch $c description payload-type -gather @name] \
+            [xsearch $jn group content -gather @name] \
+            [xsearch $c transport -ns $::NS_ICE -get @ufrag] \
+            [xsearch $c transport fingerprint -ns $::NS_DTLS -get body] \
+            [v_events $sid]
+    } -result {{{content-add 1}} initiator video VP8 {0 1} abcd AA:BB:CC:DD {}}
+
+test video-add-accepted-answers-the-host {content-accept: the host's answer, on the session's DTLS} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn clear
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1 EE:FF]]]
+        set sdp [v_remote_sdp $sid answer]
+        set call [dict get [calls_state] $sid]
+        list [xsearch [calls_last_written] -get @type] [v_mlines $sdp] \
+            [v_line $sdp {^a=group:BUNDLE.*$}] \
+            [v_lines $sdp {^a=fingerprint:.*$}] \
+            [v_lines $sdp {^a=setup:.*$}] \
+            [regexp {o=- \S+ 3 } $sdp] \
+            [lindex [v_events $sid <Renegotiated>] end] \
+            [dict get $call video_local] [dict get $call video_remote] \
+            [dict get $call reneg]
+    } -result {result {{audio 9 0} {video 9 1}} {a=group:BUNDLE 0 1} {{a=fingerprint:sha-256 CC:DD}} a=setup:active 1 {<Renegotiated> -sid SID -video_local 1 -video_remote 1} 1 1 {}}
+
+test video-add-in-the-list {list reports the call's video once added} \
+    {*}$video_env -body {
+        set sid [v_call]
+        set before [dict get [lindex [c.calls list] 0] video_local]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        set row [lindex [c.calls list] 0]
+        list $before [dict get $row video_local] [dict get $row video_remote]
+    } -result {0 1 1}
+
+test video-add-rejected-keeps-the-audio {content-reject: the m-section answered rejected, the call goes on} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn clear
+        c.conn feed [v_action $sid content-reject [list \
+            [j content -creator initiator -name 1] [j reason { j failed-application }]]]
+        set sdp [v_remote_sdp $sid answer]
+        set call [dict get [calls_state] $sid]
+        list [xsearch [calls_last_written] -get @type] [v_mlines $sdp] \
+            [v_line $sdp {^a=group:BUNDLE.*$}] \
+            [v_events $sid <Renegotiated>] \
+            [dict get $call state] [dict exists $call contents 1] [dict get $call reneg] \
+            [v_sent]
+    } -result {result {{audio 9 0} {video 0 1}} {a=group:BUNDLE 0} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer rejected the content (failed-application)}}} active 0 {} {}}
+
+test video-add-gateway-reject-then-retry {a gateway that rejects every content-add leaves the call able to try again} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn feed [v_action $sid content-reject [list \
+            [j content -creator initiator -name 1] [j reason { j failed-application }]]]
+        c.conn clear
+        set ::_emitted {}
+        # The camera again: the browser reuses the stopped slot under a new mid.
+        set again [vsdp [concat [vhead "0 2" 5] $::AUDIO_SECTION \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:1" "a=inactive"] \
+            [video_section 2]]]
+        c.calls local_description -sid $sid -sdp $again -type offer
+        c.conn feed [v_action $sid content-reject [list [j content -creator initiator -name 2]]]
+        list [v_sent] [v_mlines [v_remote_sdp $sid answer]] \
+            [dict get [calls_state] $sid state]
+    } -result {{{content-add 2}} {{audio 9 0} {video 0 1} {video 0 2}} active}
+
+test video-add-error-reply {an error reply to the content-add is a rejection} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        set id [v_last_set_id]
+        c.conn feed [j iq -type error -from $::VPEER -to user@test.example.com -id $id {
+            j error -type cancel {
+                j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        list [v_mlines [v_remote_sdp $sid answer]] [v_events $sid <Renegotiated>]
+    } -result {{{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer refused the content-add (feature-not-implemented)}}}}
+
+test video-add-times-out {no answer: the content withdrawn, the host answered rejected} \
+    {*}$video_env -body {
+        set ::tacky_calls::RENEG_TIMEOUT_MS 20
+        try {
+            set sid [v_call]
+            c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+            after 60 {set ::v_wait 1}; vwait ::v_wait
+            list [v_sent] [v_mlines [v_remote_sdp $sid answer]] \
+                [dict get [lrange [lindex [v_events $sid <Renegotiated>] 0] 1 end] -rejected]
+        } finally { set ::tacky_calls::RENEG_TIMEOUT_MS 30000 }
+    } -result {{{content-add 1} {content-remove 1}} {{audio 9 0} {video 0 1}} 1}
+
+test video-accept-out-of-order {a content-accept with nothing of ours pending is out of order} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        list [xsearch [calls_last_written] -get @type] \
+            [xsearch [calls_last_written] error out-of-order -get tag] [v_events $sid]
+    } -result {error out-of-order {}}
+
+test video-accept-of-another-name {a content-accept naming a content we did not add is bad-request} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 7]]]
+        list [xsearch [calls_last_written] -get @type] \
+            [xsearch [calls_last_written] error bad-request -get tag] \
+            [dict get [calls_state] $sid reneg names]
+    } -result {error bad-request 1}
+
+# -- Case 2: the peer adds video ------------------------------------------
+
+test video-peer-add-offers-the-host {the peer's content-add is an offer, the new m-section after ours} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1 EE:FF]]]
+        set sdp [v_remote_sdp $sid offer]
+        list [xsearch [calls_last_written] -get @type] [v_mlines $sdp] \
+            [v_line $sdp {^a=group:BUNDLE.*$}] \
+            [v_lines $sdp {^a=fingerprint:.*$}] \
+            [v_sent] [v_events $sid <Renegotiated>]
+    } -result {result {{audio 9 0} {video 9 v1}} {a=group:BUNDLE 0 v1} {{a=fingerprint:sha-256 CC:DD}} {} {}}
+
+test video-peer-add-accepted {the host's answer keeping it is a content-accept} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [video_section v1 9 passive recvonly]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        set jn [v_last_jingle content-accept]
+        set c [xsearch $jn content -get node]
+        list [v_sent] [xsearch $c -get @creator] [xsearch $c -get @senders] \
+            [xsearch $c transport fingerprint -ns $::NS_DTLS -get body] \
+            [v_events $sid <Renegotiated>] [dict get [calls_state] $sid reneg]
+    } -result {{{content-accept v1}} responder responder AA:BB:CC:DD {{<Renegotiated> -sid SID -video_local 0 -video_remote 1}} {}}
+
+test video-peer-add-rejected-by-the-host {the host's answer rejecting it is a content-reject} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        set answer [vsdp [concat [vhead 0 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:v1" "a=inactive"]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        set jn [v_last_jingle content-reject]
+        list [v_sent] [xsearch $jn reason * -get tag] [v_events $sid <Renegotiated>] \
+            [dict exists [calls_state] $sid contents v1]
+    } -result {{{content-reject v1}} decline {{<Renegotiated> -sid SID -video_local 0 -video_remote 0}} 0}
+
+test video-peer-add-before-accept {a content-add before the session stands is rejected, the host told nothing} \
+    {*}$video_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+        v_answer_extdisco
+        c.calls local_description -sid $sid -sdp $::AUDIO_OFFER -type offer
+        c.conn clear
+        set ::_emitted {}
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        list [v_sent] [xsearch [v_last_jingle content-reject] reason * -get tag] [v_events $sid]
+    } -result {{{content-reject v1}} failed-application {}}
+
+test video-peer-add-crossing-ours {a content-add crossing ours is rejected; ours goes on} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn clear
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        list [v_sent] [dict get [calls_state] $sid reneg by] [v_events $sid <MediaRemote>]
+    } -result {{{content-reject v1}} us {}}
+
+test video-our-offer-crossing-theirs {our offer crossing the peer's gets no answer, only <Renegotiated>} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        set ::_emitted {}
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        list [v_sent] [v_events $sid] [dict get [calls_state] $sid reneg by] \
+            [string equal [dict get [calls_state] $sid local_sdp] $::AUDIO_OFFER]
+    } -result {{} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a renegotiation is under way}}} peer 1}
+
+test video-peer-add-taken-name {a content-add naming a live content is rejected} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder 0]]]
+        list [v_sent] [v_events $sid]
+    } -result {{{content-reject 0}} {}}
+
+test video-peer-add-no-description {a content-add with no RTP description is rejected} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [j content -creator responder -name x {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag a -pwd b
+            }]]]
+        list [v_sent] [v_events $sid]
+    } -result {{{content-reject x}} {}}
+
+test video-peer-add-no-transport {a content-add with no transport rides the session's} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [j content -creator responder -name v1 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+                    j payload-type -id 96 -name VP8 -clockrate 90000
+                }
+            }]]]
+        set sdp [v_remote_sdp $sid offer]
+        list [v_mlines $sdp] [llength [lsearch -all [split [string map {"\r" ""} $sdp] "\n"] a=ice-ufrag:def]] \
+            [llength [lsearch -all [split [string map {"\r" ""} $sdp] "\n"] {a=fingerprint:sha-256 CC:DD}]]
+    } -result {{{audio 9 0} {video 9 v1}} 2 2}
+
+test video-peer-add-malformed {a content-add that will not convert is bad-request} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [j content -creator responder -name v1 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media video
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag a -pwd b
+            }]]]
+        list [xsearch [calls_last_written] -get @type] [v_sent] [v_events $sid] \
+            [dict get [calls_state] $sid reneg]
+    } -result {error {} {} {}}
+
+test video-callee-renegotiates {the callee adds video too: its content is the responder's} \
+    {*}$video_env -body {
+        set sid tk-vcallee
+        c.conn feed [calls_jmi_in propose $sid $::VPEER]
+        c.calls accept -sid $sid
+        c.conn feed [v_action $sid session-initiate [list [j content -creator initiator -name audio -senders both {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                    -ufrag abc -pwd xyzxyzxyzxyz {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                        -hash sha-256 -setup actpass -body AA:BB
+                }
+            }]] si1]
+        v_answer_extdisco
+        set audio [string map {a=mid:0 a=mid:audio actpass active} $::AUDIO_SECTION]
+        c.calls local_description -sid $sid -sdp [vsdp [concat [vhead audio] $audio]] -type answer
+        c.calls media_state -sid $sid -state connected
+        c.conn clear
+        set ::_emitted {}
+        c.calls local_description -sid $sid \
+            -sdp [vsdp [concat [vhead "audio 1" 3] $audio [video_section 1 9 active]]] -type offer
+        set c [xsearch [v_last_jingle content-add] content -get node]
+        c.conn feed [v_action $sid content-accept [list [v_content responder 1]]]
+        set sdp [v_remote_sdp $sid answer]
+        list [xsearch $c -get @creator] [v_mlines $sdp] \
+            [v_lines $sdp {^a=setup:.*$}] \
+            [v_lines $sdp {^a=fingerprint:.*$}] \
+            [lindex [v_events $sid <Renegotiated>] end]
+    } -result {responder {{audio 9 audio} {video 9 1}} a=setup:passive {{a=fingerprint:sha-256 AA:BB}} {<Renegotiated> -sid SID -video_local 1 -video_remote 1}}
+
+test video-callee-second-answer-dropped {an answer with no renegotiation under way is no second session-accept} \
+    {*}$video_env -body {
+        set sid tk-vcallee2
+        c.conn feed [calls_jmi_in propose $sid $::VPEER]
+        c.calls accept -sid $sid
+        c.conn feed [v_action $sid session-initiate [list [j content -creator initiator -name audio -senders both {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                    j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                    -ufrag abc -pwd xyzxyzxyzxyz {
+                    j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                        -hash sha-256 -setup actpass -body AA:BB
+                }
+            }]] si1]
+        v_answer_extdisco
+        set answer [vsdp [concat [vhead audio] [string map {a=mid:0 a=mid:audio actpass active} $::AUDIO_SECTION]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        c.conn clear
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        v_sent
+    } -result {}
+
+# -- Case 3: video taken away -----------------------------------------------
+
+proc v_with_video {} {
+    set sid [v_call]
+    c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+    c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+    c.conn clear
+    set ::_emitted {}
+    return $sid
+}
+
+test video-camera-off-is-a-mute {camera off keeps the content: a session-info mute, no renegotiation} \
+    {*}$video_env -body {
+        set sid [v_with_video]
+        c.calls set_mute -sid $sid -on 1 -media video
+        set jn [v_last_jingle session-info]
+        list [v_sent] [xsearch $jn mute -get @name] [dict get [calls_state] $sid contents 1 removed]
+    } -result {{{session-info {}}} 1 0}
+
+test video-we-remove {our offer stopping the video is a content-remove, answered by us} \
+    {*}$video_env -body {
+        set sid [v_with_video]
+        c.calls local_description -sid $sid -sdp $::STOPPED_OFFER -type offer
+        list [v_sent] [v_mlines [v_remote_sdp $sid answer]] [v_events $sid <Renegotiated>] \
+            [dict get [calls_state] $sid contents 1 removed]
+    } -result {{{content-remove 1}} {{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0}} 1}
+
+test video-peer-removes {the peer's content-remove: an offer with it rejected, its answer kept to us} \
+    {*}$video_env -body {
+        set sid [v_with_video]
+        c.conn feed [v_action $sid content-remove [list [j content -creator initiator -name 1]] cr1]
+        set offer [v_remote_sdp $sid offer]
+        c.conn clear
+        set ::_emitted {}
+        set answer [vsdp [concat [vhead 0 4] [string map {actpass passive} $::AUDIO_SECTION] \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:1" "a=inactive"]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        list [v_mlines $offer] [v_line $offer {^a=group:BUNDLE.*$}] [v_sent] \
+            [v_events $sid <Renegotiated>] [dict get [calls_state] $sid state]
+    } -result {{{audio 9 0} {video 0 1}} {a=group:BUNDLE 0} {} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0}} active}
+
+# -- Case 4: the screen ----------------------------------------------------
+
+test video-screen-share-on-the-added-content {set_screen_share marks the content added mid-call} \
+    {*}$video_env -body {
+        set sid [v_with_video]
+        c.calls set_screen_share -sid $sid -enabled 1
+        set jn [v_last_jingle description-info]
+        list [v_sent] [xsearch $jn content -get @creator] [v_events $sid <ScreenShare>]
+    } -result {{{description-info 1}} initiator {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 1}}}
+
+test video-screen-share-before-video {set_screen_share on an audio call is still an error} \
+    {*}$video_env -body {
+        set sid [v_call]
+        list [catch {c.calls set_screen_share -sid $sid -enabled 1} err] [string map [list $sid SID] $err]
+    } -result {1 {set_screen_share: call SID has no video}}
+
+test video-peer-adds-its-screen {the peer's content-add of its screen is <ScreenShare> once accepted} \
+    {*}$video_env -body {
+        set sid [v_call]
+        set cat [j category -ns urn:xmpp:jingle:apps:category:0 -name slides]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1 EE:FF $cat]]]
+        set before [v_events $sid <ScreenShare>]
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [video_section v1 9 passive recvonly]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        list $before [v_events $sid <ScreenShare>]
+    } -result {{} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 1}}}
+
+# -- Calls that do not renegotiate ------------------------------------------
+
+test video-group-leg-rejects {a group call's leg rejects a content-add as before, and answers the page's offer rejected} \
+    {*}$video_env -body {
+        set sid [c.calls StartGroupSession -room room@conference.example.com -peer $::VPEER]
+        v_answer_extdisco
+        c.calls local_description -sid $sid -sdp $::AUDIO_OFFER -type offer
+        c.conn feed [v_accept $sid]
+        c.conn clear
+        set ::_emitted {}
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set sent [v_sent]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        list $sent [v_sent] [v_mlines [v_remote_sdp $sid answer]] \
+            [v_events $sid <Renegotiated>]
+    } -result {{{content-reject v1}} {{content-reject v1}} {{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a group call's leg does not renegotiate}}}}
+
+test video-hangup-mid-renegotiation {hanging up with a content-add pending leaves no timer behind} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        set timer [dict get [calls_state] $sid reneg timer]
+        c.calls hangup -sid $sid
+        list [dict exists [calls_state] $sid] [expr {$timer in [after info]}]
+    } -result {0 0}
+
+# -- The SDP helpers -------------------------------------------------------
+
+test video-sdp-align-order {the answer follows the offer's order, a missing mid rejected, BUNDLE live} \
+    {*}$video_env -body {
+        set offer [vsdp [concat [vhead "0 1 2" 3] $::AUDIO_SECTION [video_section 1] [video_section 2]]]
+        set base [vsdp [concat [vhead "2 0"] [video_section 2] $::AUDIO_SECTION]]
+        set out [calls_sdp_align $base $offer {} 9]
+        list [v_mlines $out] [v_line $out {^a=group:BUNDLE.*$}] [v_line $out {^o=.*$}]
+    } -result {{{audio 9 0} {video 0 1} {video 9 2}} {a=group:BUNDLE 0 2} {o=- 4611731400430051336 9 IN IP4 127.0.0.1}}
+
+test video-sdp-align-reject {a mid named rejected keeps its place at port zero} \
+    {*}$video_env -body {
+        set base [vsdp [concat [vhead "0 1"] $::AUDIO_SECTION [video_section 1]]]
+        set out [calls_sdp_align $base $base {1}]
+        list [v_mlines $out] [v_line $out {^a=group:BUNDLE.*$}] \
+            [llength [v_lines $out {^a=mid:1$}]] [regexp {a=rtpmap:96} $out]
+    } -result {{{audio 9 0} {video 0 1}} {a=group:BUNDLE 0} 1 0}
+
+test video-sdp-from-sdp-skips-rejected {a rejected m-section is no content} \
+    {*}$video_env -body {
+        set jn [::jinglesdp::from_sdp $::STOPPED_OFFER]
+        list [xsearch $jn content -gather @name] [xsearch $jn group content -gather @name]
+    } -result {0 0}
+
+test video-offer-changes {what an offer adds and removes against the session} \
+    {*}$video_env -body {
+        set contents {0 {media audio removed 0} 1 {media video removed 0} 2 {media video removed 1}}
+        set sdp [vsdp [concat [vhead "0 2 3" 3] $::AUDIO_SECTION \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "a=mid:1"] [video_section 2] [video_section 3]]]
+        calls_offer_changes $contents $sdp
+    } -result {{2 3} 1}
+
+cleanupTests
