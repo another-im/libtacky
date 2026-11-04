@@ -622,11 +622,12 @@ snit::type tacky_message {
     }
 
     # Whether what an archived row would have this client say about
-    # $chatJid waits: a sync covering the chat runs, or there is no stream
-    # to say it on. A module holding such a send flushes it at
-    # message:<Settled>, asking again then.
+    # $chatJid waits: a sync covering the chat runs (a room in line for its
+    # walk counts, its peek's page being part of the same sync), or there
+    # is no stream to say it on. A module holding such a send flushes it
+    # at message:<Settled>, asking again then.
     method Quiet {chatJid} {
-        expr {!$Live || [$self Syncing $chatJid]}
+        expr {!$Live || [$self Syncing $chatJid] || [$self RoomSyncing $chatJid]}
     }
 
     # Whether a send an archived row sets off now waits for the settle: the
