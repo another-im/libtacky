@@ -2629,17 +2629,17 @@ snit::type tacky_messagestore {
 
     # The placeholders still sealed, oldest first: of $chatJid, or of every
     # chat when it is "" -- what a walk's settle classifies. A list of
-    # dicts {chat_jid timestamp server_id origin_id from_jid raw_xml}.
+    # dicts {chat_jid timestamp server_id origin_id own_id from_jid raw_xml}.
     method sealedRows {{chatJid ""}} {
         set out {}
-        Hinted eval $db {SELECT chat_jid, timestamp, server_id, origin_id, from_jid, raw_xml
+        Hinted eval $db {SELECT chat_jid, timestamp, server_id, origin_id, own_id, from_jid, raw_xml
             FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account AND ($chatJid = '' OR chat_jid=$chatJid)
               AND kind='message' AND unreadable != '' AND unreadable='sealed'
             ORDER BY timestamp} r {
             lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) \
-                server_id $r(server_id) origin_id $r(origin_id) from_jid $r(from_jid) \
-                raw_xml $r(raw_xml)]
+                server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
+                from_jid $r(from_jid) raw_xml $r(raw_xml)]
         }
         return $out
     }
