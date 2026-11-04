@@ -46,8 +46,8 @@
 # Matches below; a host that holds the chat rows applies the same one to
 # them itself (the client's own matcher), and `match` answers it over
 # every signed-in account's `chatlist get` as the reference. A host's
-# mirror (the app's ui/src/state/tag-filter.ts) follows it key for key:
-# a key added here is added there in the same release.
+# mirror follows it key for key: a key added here is added there in the
+# same release.
 #
 # With `bot` and `channel` a host's tag editor offers four kinds of chat
 # (anotherim-js #84): People {kind chat bot 0}, Bots {kind chat bot 1},
@@ -388,8 +388,8 @@ snit::type tacky_tags {
     }
 
     # Whether one chat row (a chatlist entry of account $acc) satisfies every
-    # criterion of $filter. The one rule, mirrored by the hosts (the app's
-    # ui/src/state/tag-filter.ts tagMatches, which must stay in step).
+    # criterion of $filter. The one rule, mirrored by the hosts' own
+    # matchers, which must stay in step with it.
     proc Matches {filter acc entry} {
         regsub {\?join$} [dict get $entry jid] {} bare
         set bare [string tolower $bare]
