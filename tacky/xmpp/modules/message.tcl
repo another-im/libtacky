@@ -1088,14 +1088,17 @@ snit::type tacky_message {
 
         set sweepFloor ""
         if {[dict exists $acc sweepFloor]} { set sweepFloor [dict get $acc sweepFloor] }
-        set acc [$self MergeCatchupPage $acc \
-            [$self CatchupPage $mamResult "" $sweepFloor]]
-        if {[dict exists $acc run]} { set RunCounts [dict get $acc counts] }
-        # A page stored moves the frontier past it (WalkFrontier).
-        if {$mode eq "forward" && [dict exists $acc peekFloor] && $last ne ""
-                && [dict get $acc top] ne ""} {
-            $self WalkFrontier set "" $last [dict get $acc top]
+        # A page stored moves the frontier past it (WalkFrontier), in the
+        # page's own commit.
+        $messagestore transaction {
+            set acc [$self MergeCatchupPage $acc \
+                [$self CatchupPage $mamResult "" $sweepFloor]]
+            if {$mode eq "forward" && [dict exists $acc peekFloor] && $last ne ""
+                    && [dict get $acc top] ne ""} {
+                $self WalkFrontier set "" $last [dict get $acc top]
+            }
         }
+        if {[dict exists $acc run]} { set RunCounts [dict get $acc counts] }
 
         if {$mode eq "forward"} {
             if {$ahead} {
@@ -1204,7 +1207,7 @@ snit::type tacky_message {
                 && [$self CatchupCurrent "" [dict get $acc run]]} {
             set WalkComplete 1
         }
-        $self SealedSettle $complete
+        $self SettleSealed $complete
         # Before the chats' <CatchupDone>: a front end reconciling on that
         # finds the rows' ticks already told.
         $self FlushSyncMarkers
@@ -1591,7 +1594,7 @@ snit::type tacky_message {
                     opened {
                         # The walk's copy of a row the peek kept sealed,
                         # opened in order: patched in place.
-                        $self SealedOpened $chatJid $r
+                        $self ApplyOpened $chatJid $r
                     }
                 }
             }
@@ -1645,14 +1648,14 @@ snit::type tacky_message {
     # {timestamp T stored_ts S msg M}. The row's content is replaced in
     # place and the host told, so what it showed as a placeholder reads
     # as the message (omemo.tcl says how a sealed row is opened).
-    method SealedOpened {chatJid verdict} {
+    method ApplyOpened {chatJid verdict} {
     }
 
     # The run settled: $complete 1 when the archive is read through to now.
     # Rows still sealed are then what this device cannot read, classified
     # as any unreadable row is; a run that stopped short leaves them for
     # the next connect's walk (omemo.tcl says how).
-    method SealedSettle {complete} {
+    method SettleSealed {complete} {
     }
 
     method walkComplete {} { return $WalkComplete }
