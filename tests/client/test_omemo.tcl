@@ -1472,6 +1472,50 @@ test omemo-peek-heartbeat-held-to-the-settle-once {the heartbeat the peek's newe
         list $during $walked $settled [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]]
     } -result {0 0 1 1}
 
+test omemo-peek-then-walk-across-a-restart {what the peek moved is in the store: a client started on the same store opens the older messages from the kept keys} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        set msgs [::test::omemo::romeoBacklog 5]
+        set peek [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 4] "" peek]]
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
+        c2 ready
+        ::test::omemo::settle c2
+        set walk {}
+        foreach m [lrange $msgs 0 3] {
+            lappend walk [::test::omemo::bodyOf [c2 omemo decryptForwarded $m]]
+        }
+        set again [::test::omemo::bodyOf [c2 omemo decryptForwarded [lindex $msgs 4]]]
+        c2 destroy
+        list $peek $walk $again
+    } -result {m5 {m1 m2 m3 m4} bodyless}
+
+test omemo-own-devices-take-the-peers-profile {to a peer on 0.3 alone, our other device listed under both profiles is written in 0.3 beside the peer: one element for everyone, not a second one in :2 that only our device reads} \
+    {*}$common -body {
+        ::test::omemo::up
+        set ::J2 [omemo_peer $::test::omemo::JBARE 999]
+        set dev [c omemo device_id]
+        foreach p {legacy v2} {
+            srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode $p] current \
+                [::xmpp::client::omemo::deviceListToNode $p [list $dev 999]]
+            srv put $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode $p 999] [expr {$p eq "v2" ? 999 : "current"}] \
+                [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
+        }
+        ::test::omemo::romeoOffers legacy
+        c disconnect
+        ::test::omemo::up
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
+        ::test::omemo::settle
+        set els [c omemo encrypt_message $::test::omemo::ROMEO "to both, once"]
+        set el [lindex $els 0]
+        set d [$::J2 decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $el]]
+        list [llength $els] [dict get $el ns] [lsort -integer [xsearch $el header key -gather @rid]] \
+            [dict get $d status] [encoding convertfrom utf-8 [dict get $d plaintext]]
+    } -result {1 eu.siacs.conversations.axolotl {999 4242} ok {to both, once}}
+
 # The empty messages client $cl wrote to $jid.
 proc ::test::omemo::emptiesOf {cl jid} {
     set n 0

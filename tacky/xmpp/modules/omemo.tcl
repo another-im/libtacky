@@ -3311,13 +3311,27 @@ snit::type tacky_omemo {
                     }
                 }
             }
+            # Our own devices take a profile the peers' devices are written
+            # in when they are listed under it (the peers come first): one
+            # element for everyone, rather than a second one, the payload
+            # sealed again, that only our own devices read -- a message to
+            # a peer on 0.3 alone from an account with another device on
+            # both lists went out twice over (2026-11-05: 515 bytes of 0.3
+            # beside 818 of :2 for 76 bytes of text). A device of ours listed
+            # under :2 alone is still written in :2.
+            set order $ps
+            if {$jid eq $accountJid} {
+                set used [lsort -unique [lmap t $targets { lindex $t 2 }]]
+                set order [concat [lmap q $ps { if {$q ni $used} continue; set q }] \
+                    [lmap q $ps { if {$q in $used} continue; set q }]]
+            }
             foreach dev $devs {
                 if {$jid eq $accountJid && $dev == $Device} continue
                 # The best profile it is listed under; past :2 to 0.3 only for
                 # a device not proven to speak :2 whose :2 bundle could not be
                 # had.
                 set p ""
-                foreach q $ps {
+                foreach q $order {
                     if {$dev ni [dict get $Lists [list $jid $q]]} continue
                     set p $q
                     if {$q ne "v2" || [$self Session $jid $dev v2] ne ""
