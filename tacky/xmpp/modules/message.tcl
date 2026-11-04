@@ -1212,7 +1212,7 @@ snit::type tacky_message {
         $messagestore transaction {
             set acc [$self MergeCatchupPage $acc \
                 [$self CatchupPage $mamResult "" $sweepFloor]]
-            if {$mode eq "forward" && [dict exists $acc peekFloor] && $last ne ""
+            if {$mode eq "forward" && [dict getdef $acc anchorTs ""] ne "" && $last ne ""
                     && [dict get $acc top] ne ""} {
                 $self WalkFrontier set "" $last [dict get $acc top]
             }
@@ -1330,7 +1330,7 @@ snit::type tacky_message {
                     $messagestore hole removeBetween $jid $from 9223372036854775807
                 }
             }
-            if {[dict exists $acc peekFloor]} { $self WalkFrontier clear }
+            if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
         }
         if {$complete && [dict exists $acc run]
                 && [$self CatchupCurrent "" [dict get $acc run]]} {
