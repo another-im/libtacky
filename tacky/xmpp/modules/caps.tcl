@@ -66,6 +66,23 @@ if 0 {
         $client caps callable $bareJid
                                     - peerHas with CALL_FEATURES: the chat
                                       list's `callable`
+        $client caps bot $bareJid   - 1 when the contact is known to be a bot
+                                      (the chat list's `bot`, below)
+
+    A contact who is a bot (since 1.2.0-beta5): an identity of category
+    client and type bot, as a gateway gives its bots (and client/pc its
+    people), or any bot on any server. Learnt from what a device online
+    resolved to (the presence module's resources, on each presence
+    <Changed>, which a resolved hash raises too) and from a disco#info
+    answer the host asked of the contact (disco:<Info>); only a client
+    identity decides, so a bare JID's account/registered says nothing.
+    One device online that is client/bot makes the contact a bot, devices
+    resolved to other client identities and none a bot make it a person.
+    Kept in the account's store (module state caps_bot, a row per bot) so
+    the row says it across restarts before any presence; a later answer
+    that says otherwise changes it. Never for a room, a room's occupant
+    (their presence is the muc module's) or our own account. A change is
+    told on the bus as caps:<Bot> -jid BARE.
 
     Tacky API:
         tacky caps software_version -acc $acc -to $fullJid -command $cb ?-onerror $ecb?
@@ -185,6 +202,10 @@ snit::type tacky_caps {
             # a module can check a feature without a round trip of its own.
             $client bus subscribe $self <Ready> [mymethod OnReady]
             $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+            # What a contact's devices and their disco#info say they are
+            # (a bot or a person; the header).
+            $client bus subscribe $self presence:<Changed> [mymethod BotFromPresence]
+            $client bus subscribe $self disco:<Info> [mymethod BotFromDisco]
         }
         $client bus subscribe $self <DiscoReady> [mymethod OnDiscoReady]
         $client bus subscribe $self <DiscoChanged> [mymethod OnDiscoChanged]
@@ -394,6 +415,84 @@ snit::type tacky_caps {
     # Whether a bare JID can be rung; a call to a peer that is not rings
     # out unanswered.
     method callable {bareJid} { $self peerHas $bareJid $CALL_FEATURES }
+
+    # -- a contact who is a bot (the header) --------------------------------
+
+    # bare JID -> 1|0 as the store has it, read once.
+    variable Bots -array {}
+
+    method bot {bareJid} {
+        if {[catch {jid norm [jid bare $bareJid]} bare]} { return 0 }
+        if {![info exists Bots($bare)]} {
+            set v ""
+            catch {set v [[$client store] module_get_text [$client account_id] caps_bot [list $bare]]}
+            set Bots($bare) [expr {$v eq "1"}]
+        }
+        return $Bots($bare)
+    }
+
+    # Whether $bare may be judged at all: a contact's (or a stranger's)
+    # bare JID, not a room's (one we are in, subscribed to or bookmarked),
+    # nor a server's or our own.
+    method BotJudged {bare} {
+        if {[string first @ $bare] < 0} { return 0 }
+        if {[jid matches-bare $bare [$client cget -jid]]} { return 0 }
+        if {![catch {$client muc IsKnown $bare} known] && $known} { return 0 }
+        if {![catch {$client muc Subscribed $bare} sub] && $sub} { return 0 }
+        if {![catch {$client bookmarks get} marks]} {
+            foreach item $marks {
+                if {[dict getdef $item jid ""] eq $bare} { return 0 }
+            }
+        }
+        return 1
+    }
+
+    # 1 for a bot, 0 for a person, "" when no identity is a client's.
+    proc BotVerdict {identities} {
+        set verdict ""
+        foreach identity $identities {
+            if {[dict getdef $identity category ""] ne "client"} continue
+            if {[dict getdef $identity type ""] eq "bot"} { return 1 }
+            set verdict 0
+        }
+        return $verdict
+    }
+
+    # presence <Changed> -jid BARE: the identities its devices online
+    # resolved to (one each, the client one: discoFor).
+    method BotFromPresence {args} {
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} bare]} return
+        if {[string first @ $bare] < 0} return
+        set identities {}
+        dict for {res entry} [$client presence resources -jid $bare] {
+            set info [dict get $entry client]
+            if {$info ne ""} { lappend identities $info }
+        }
+        $self NoteBot $bare [BotVerdict $identities]
+    }
+
+    # disco:<Info> -jid J -identities {...}: the host asked J's disco#info
+    # (its own node, not a node of it).
+    method BotFromDisco {args} {
+        if {[dict getdef $args -node ""] ne ""} return
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} bare]} return
+        $self NoteBot $bare [BotVerdict [dict getdef $args -identities {}]]
+    }
+
+    method NoteBot {bare verdict} {
+        if {$verdict eq "" || $verdict == [$self bot $bare]} return
+        if {![$self BotJudged $bare]} return
+        set Bots($bare) $verdict
+        catch {
+            set acct [$client account_id]
+            [$client store] commit [list [expr {$verdict
+                ? [::tacky::core::storage::op_module_put_text $acct caps_bot [list $bare] 1]
+                : [::tacky::core::storage::op_module_delete $acct caps_bot [list $bare]]}]]
+        }
+        $client bus publish caps:<Bot> -jid $bare
+    }
 
     # software_version -to jid -command cmd ?-onerror ecmd?
     # Queries XEP-0092 Software Version of a target entity. -command hears

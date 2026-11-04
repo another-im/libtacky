@@ -1267,3 +1267,30 @@ test caps2-cached-hash-asks-nothing {a second presence naming a cached caps 2.0 
     caps2_present $set
 } -result {}
 
+
+# -- a contact who is a bot (since 1.2.0-beta5) --------------------------------
+
+test caps-bot-from-a-disco-answer-of-anyone {a client/bot identity in a disco#info answer the host asked makes any bare JID a bot (a stranger's too), told once on the bus; client/pc makes it a person again} {*}$caps_common -body {
+    set ::told {}
+    c bus subscribe ::bot_probe caps:<Bot> [list apply {{args} { lappend ::told [dict get $args -jid] }}]
+    set bot {{category client type bot name Echo}}
+    c bus publish disco:<Info> -jid echo@bots.example/x -node "" -identities $bot
+    set a [c.caps bot echo@bots.example]
+    c bus publish disco:<Info> -jid echo@bots.example -node "" -identities $bot
+    c bus publish disco:<Info> -jid echo@bots.example -node "" \
+        -identities {{category client type pc name Echo}}
+    c bus unsubscribe ::bot_probe
+    list $a [c.caps bot echo@bots.example] $::told
+} -result {1 0 {echo@bots.example echo@bots.example}}
+
+test caps-bot-only-a-client-identity-decides {a node's answer, an account identity, our own account and a server say nothing about anyone being a bot} {*}$caps_common -body {
+    set bot {{category client type bot name Echo}}
+    c bus publish disco:<Info> -jid a@example.com -node commands -identities $bot
+    c bus publish disco:<Info> -jid b@example.com -node "" \
+        -identities {{category account type registered name ""}}
+    c bus publish disco:<Info> -jid [jid bare [c cget -jid]] -node "" -identities $bot
+    c bus publish disco:<Info> -jid gw.example.com -node "" -identities $bot
+    list [c.caps bot a@example.com] [c.caps bot b@example.com] \
+        [c.caps bot [jid bare [c cget -jid]]] [c.caps bot gw.example.com] \
+        [[c store] module_prefix [c account_id] caps_bot]
+} -result {0 0 0 0 {}}

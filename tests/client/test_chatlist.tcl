@@ -913,6 +913,96 @@ test chatlist-json-callable-typed {callable goes over the wire as a boolean} \
             jid a@b unread 0 last_activity 0 callable 1]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"callable":true}}}
 
+# --- bot: a contact whose identity is client/bot (caps.tcl bot) -------------
+
+proc bot_disco {} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type bot -name Weather
+        j feature -var urn:xmpp:receipts
+    }
+}
+
+# The memory of caps' bots forgotten, as a restart forgets it: what is
+# left is the store's.
+proc forget_bots {} {
+    foreach v [c.caps info vars Bots] { array unset $v * }
+}
+
+test chatlist-bot-from-caps {a contact whose device resolved to client/bot is a bot, a client/pc one a person, one with nothing online not (yet) known} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert weather@gw.example.com name Weather
+        roster_insert alice@example.com name Alice
+        roster_insert quiet@example.com name Quiet
+        presence_with_caps weather@gw.example.com/bot [bot_disco]
+        presence_with_caps alice@example.com/pc [textonly_disco]
+        by_jid [c chatlist get] bot
+    } -result {alice@example.com 0 quiet@example.com 0 weather@gw.example.com 1}
+
+test chatlist-bot-kept-across-a-restart {a bot is kept in the account's store: offline, and with the module's memory gone, its row still says bot} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert weather@gw.example.com name Weather
+        presence_with_caps weather@gw.example.com/bot [bot_disco]
+        c.conn feed [j presence -from weather@gw.example.com/bot -type unavailable]
+        c.conn fire_disconnect gone
+        forget_bots
+        list [[c store] module_get_text [c account_id] caps_bot {weather@gw.example.com}] \
+            [by_jid [c chatlist get] bot]
+    } -result {1 {weather@gw.example.com 1}}
+
+test chatlist-bot-change-reemits-the-row {the caps answer that shows a bot re-emits its row with bot 1; a person's device later makes it 0 and forgets the store's row} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert weather@gw.example.com name Weather
+        set ::evs {}
+        tacky listen chatlist <Item> \
+            {apply {{ev} { lappend ::evs [dict get [dict get $ev -item] bot] }}}
+        presence_with_caps weather@gw.example.com/bot [bot_disco]
+        set first [lindex $::evs end]
+        c.conn feed [j presence -from weather@gw.example.com/bot -type unavailable]
+        presence_with_caps weather@gw.example.com/pc [textonly_disco]
+        list $first [lindex $::evs end] \
+            [[c store] module_get_text [c account_id] caps_bot {weather@gw.example.com}] \
+            [by_jid [c chatlist get] bot]
+    } -result {1 0 {} {weather@gw.example.com 0}}
+
+test chatlist-bot-from-a-disco-answer {a disco#info answer the host asked of a contact, client/bot, makes the row a bot; a bare account/registered says nothing} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert weather@gw.example.com name Weather
+        roster_insert alice@example.com name Alice
+        foreach {who query} [list weather@gw.example.com [bot_disco] alice@example.com \
+                [j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category account -type registered
+                }]] {
+            c disco info -jid $who -command {apply {{r} {}}}
+            set asked [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type result -from $who -id [xsearch $asked -get @id] {
+                j #as-is $query
+            }]
+        }
+        list [by_jid [c chatlist get] bot] \
+            [[c store] module_get_text [c account_id] caps_bot {alice@example.com}]
+    } -result {{alice@example.com 0 weather@gw.example.com 1} {}}
+
+test chatlist-bot-never-a-room-nor-a-pm {a room's and a room PM's rows are never bots, whatever an occupant's caps say, and no room is kept as one} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name Room
+        chatlist_chat_insert room@muc.example.com/robot
+        presence_with_caps room@muc.example.com/robot [bot_disco]
+        list [by_jid [c chatlist get] bot] \
+            [[c store] module_get_text [c account_id] caps_bot {room@muc.example.com}]
+    } -result {{room@muc.example.com?join 0 room@muc.example.com/robot 0} {}}
+
+test chatlist-json-bot-and-channel-typed {bot and channel go over the wire as booleans} \
+    -setup {package require tacky::core::wire} \
+    -body {
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+            jid a@b unread 0 last_activity 0 bot 1 channel 0]]
+    } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"bot":true,"channel":false}}}
+
 # --- kind and encrypted_possible ---------------------------------------------
 
 test chatlist-kind-chat-and-muc {a contact is kind chat, a bookmarked room kind muc; both may encrypt} \

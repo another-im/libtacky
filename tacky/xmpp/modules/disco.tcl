@@ -218,10 +218,14 @@ snit::type tacky_disco {
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
         $client iq request -type get -to [dict get $args -jid] \
             -payload [j query -ns $NS_INFO {*}$nodeAttr] \
-            -command [mymethod OnInfoAnswer $opts(-command) $opts(-onerror)]
+            -command [mymethod OnInfoAnswer $opts(-command) $opts(-onerror) \
+                [dict get $args -jid] $opts(-node)]
     }
 
-    method OnInfoAnswer {command onerror stanza} {
+    # The answer goes to the host, and on the bus as disco:<Info> -jid J
+    # -node N -identities {...} for a module that learns from what the
+    # host asked (caps: whether a contact is a bot).
+    method OnInfoAnswer {command onerror jid node stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             $self Fail $onerror $stanza "The entity did not describe itself"
             return
@@ -243,6 +247,7 @@ snit::type tacky_disco {
                 lappend forms [::tacky::forms::parse $x]
             }
         }
+        $client bus publish disco:<Info> -jid $jid -node $node -identities $identities
         if {$command ne ""} {
             {*}$command [dict create identities $identities features $features forms $forms]
         }
