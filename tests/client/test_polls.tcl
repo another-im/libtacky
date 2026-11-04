@@ -608,4 +608,98 @@ test polls-feature-is-fluux-only \
             [dict get [lindex $rows 0] content type]
     } -result {1 0 1 text}
 
+# --- quiet while syncing --------------------------------------------------------
+
+# The MAM queries asking for a poll by id ({urn:xmpp:mam:2}ids) written so far.
+proc pl_id_fetches {} {
+    set n 0
+    foreach st [pl_written iq] {
+        foreach f [xsearch $st query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+            if {[xsearch $f -get @var] eq "{urn:xmpp:mam:2}ids"} { incr n }
+        }
+    }
+    return $n
+}
+
+# A room archive page of the <result/> nodes $results, answering the room's
+# catch-up query (among $::pl_join_written, what pl_join wrote), complete.
+proc pl_room_page {results} {
+    foreach st $::pl_join_written {
+        if {[xsearch $st -get @to] eq $::ROOM && [xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set q $st }
+    }
+    set qid [xsearch $q query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach r $results {
+        dict set r attrs queryid $qid
+        $::_client conn feed [j message -from $::ROOM { j #as-is $r }]
+    }
+    $::_client conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j fin -ns urn:xmpp:mam:2 -complete true
+    }]
+}
+
+# The account's catch-up (pl_join's <Ready> opened it) answered empty and
+# complete: no sync covers the room but its own.
+proc pl_account_done {} {
+    foreach st $::pl_join_written {
+        if {[xsearch $st -get @to] eq "" && [xsearch $st query -ns urn:xmpp:mam:2] ne ""} { set q $st }
+    }
+    $::_client conn feed [j iq -type result -id [xsearch $q -get @id] {
+        j fin -ns urn:xmpp:mam:2 -complete true
+    }]
+}
+
+proc pl_archived {sid stamp msg} {
+    j result -ns urn:xmpp:mam:2 -id $sid {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j #as-is $msg
+        }
+    }
+}
+
+proc pl_close_node {id} {
+    j message -type groupchat -id c-$id -from $::ROOM/alice {
+        j body -body "📊 Poll closed: Lunch?"
+        j poll-closed -ns $::NS -message-id $id {
+            j title -body Lunch?
+            j tally -emoji 1️⃣ -label Pizza -count 3
+        }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
+    }
+}
+
+proc pl_poll_node {id} {
+    j message -type groupchat -id $id -from $::ROOM/alice {
+        j body -body "📊 Poll: Lunch?"
+        j poll -ns $::NS { j title -body Lunch?; j option -emoji 1️⃣ -body Pizza
+            j option -emoji 2️⃣ -body Sushi }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
+    }
+}
+
+test polls-quiet-archived-close-asks-the-archive-after-the-room-sync \
+    {a close the room's catch-up page brings, its poll not stored, asks the archive for the poll only once no sync covers the room (its own and the account's)} \
+    {*}$common -body {
+        pl_join
+        set ::pl_join_written [pl_written iq]
+        $::_client conn clear
+        pl_room_page [list [pl_archived c1 2026-11-01T11:00:00Z [pl_close_node f1]]]
+        set during [pl_id_fetches]
+        pl_account_done
+        list $during [pl_id_fetches]
+    } -result {0 1}
+
+test polls-quiet-close-whose-poll-the-walk-brings-asks-nothing \
+    {a close and then its poll on the same catch-up page: the poll checks the close, and no archive question goes out at the settle} \
+    {*}$common -body {
+        pl_join
+        set ::pl_join_written [pl_written iq]
+        $::_client conn clear
+        pl_room_page [list [pl_archived c1 2026-11-01T11:00:00Z [pl_close_node f1]] \
+            [pl_archived s1 2026-11-01T10:00:00Z [pl_poll_node f1]]]
+        pl_account_done
+        set p [dict get [lindex [pl_rows $CHAT] 0] content poll]
+        list [pl_id_fetches] [dict get $p closed]
+    } -result {0 1}
+
 cleanupTests
