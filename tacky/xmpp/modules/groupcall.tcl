@@ -1735,6 +1735,13 @@ snit::type tacky_groupcall {
         if {[info exists Live($room)]} { return $Live($room) }
         if {[info exists NotHosted($room)]} { return "" }
         if {$chat ne "" && ![$self MayAsk $chat $room]} { return "" }
+        # A question an archived row raised stays held until the sync
+        # settles (OnSettled), however often the row is read meanwhile; a
+        # live invite during a sync is asked about at once.
+        if {[info exists HeldAsk($room)]
+                && ![catch {$client message Quiet $chat} quiet] && $quiet} {
+            return ""
+        }
         if {![catch {$client message HoldsForArchived $chat} hold] && $hold} {
             set HeldAsk($room) $chat
             return ""

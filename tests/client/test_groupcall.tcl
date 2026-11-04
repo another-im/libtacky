@@ -1585,6 +1585,17 @@ proc gc_room_walk_invite {} {
             j set -ns http://jabber.org/protocol/rsm { j first -body r1; j last -body r2 }
         }
     }]
+    # The room's walk waits in line behind the account's run: the account
+    # archive answers empty and complete, and the room's walk starts.
+    set aq ""
+    foreach w [c.conn get_written] {
+        if {[xsearch $w -get @to] eq "" && [xsearch $w query -ns urn:xmpp:mam:2] ne ""} { set aq $w }
+    }
+    if {$aq ne ""} {
+        c.conn feed [j iq -type result -id [xsearch $aq -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+    }
 }
 
 # The room's walk, its page asked ahead answered empty and complete.
