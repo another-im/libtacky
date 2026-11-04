@@ -77,6 +77,21 @@ USERS=(
   "search5b:search5bpass"
   "search6a:search6apass"
   "search6b:search6bpass"
+  # test_catchup_history.tcl and test_catchup_rooms.tcl: the recipients
+  # (catchupa, catchupb) and their senders, no other suite's, so each
+  # archive holds only what those suites send.
+  "catchupa:catchupapass"
+  "catchupb:catchupbpass"
+  "catchup0:catchup0pass"
+  "catchup1:catchup1pass"
+  "catchup2:catchup2pass"
+  "catchup3:catchup3pass"
+  "catchup4:catchup4pass"
+  "catchup5:catchup5pass"
+  "catchup6:catchup6pass"
+  "catchup7:catchup7pass"
+  "catchup8:catchup8pass"
+  "catchup9:catchup9pass"
   # test_message.tcl's mam-complete-removes-hole: a pair no other suite
   # writes to, so their archive holds only what that case sends.
   "mamholea:mamholeapass"
