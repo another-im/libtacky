@@ -878,11 +878,29 @@ snit::type tacky_message {
             $self StartWalk $acc
             return
         }
-        set PeekLive 1
-        try {
-            lassign [$self CatchupPage $mamResult "" "" 1] counts floor mins top
-        } finally {
-            set PeekLive 0
+        set ids [dict create]
+        foreach resultNode [dict get $mamResult messages] {
+            dict set ids [xsearch $resultNode -get @id] 1
+        }
+        set anchorSid [dict get $acc anchorSid]
+        # The page, the holes under it and the frontier go to disk in one
+        # commit: the page's rows are the newest citizens the moment they
+        # are in, and a client killed between that and the frontier's
+        # write would anchor its next walk above the archive still to
+        # read, with no hole to say so.
+        $messagestore transaction {
+            set PeekLive 1
+            try {
+                lassign [$self CatchupPage $mamResult "" "" 1] counts floor mins top
+            } finally {
+                set PeekLive 0
+            }
+            set closed [expr {[dict exists $acc after] && $anchorSid ne ""
+                && ([dict get $mamResult complete] || [dict exists $ids $anchorSid])}]
+            if {!$closed} {
+                dict set acc peekHoles [$self PlacePeekHoles [dict get $acc newest] $floor $mins]
+                $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs]
+            }
         }
         $self FlushSyncMarkers
         set RunCounts {}
@@ -891,20 +909,12 @@ snit::type tacky_message {
         }
         dict set acc peekCounts $counts
         dict set acc peekFloor $floor
-        set ids [dict create]
-        foreach resultNode [dict get $mamResult messages] {
-            dict set ids [xsearch $resultNode -get @id] 1
-        }
-        set anchorSid [dict get $acc anchorSid]
-        if {[dict exists $acc after] && $anchorSid ne ""
-                && ([dict get $mamResult complete] || [dict exists $ids $anchorSid])} {
+        if {$closed} {
             dict set acc mode forward
             dict set acc floor $floor
             $self SettleCatchup $acc 1
             return
         }
-        dict set acc peekHoles [$self PlacePeekHoles [dict get $acc newest] $floor $mins]
-        $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs]
         $self StartWalk $acc
     }
 
