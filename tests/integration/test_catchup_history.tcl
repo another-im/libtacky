@@ -120,7 +120,7 @@ namespace eval ::test::catchup_hist {
     # continues after, then signed out. $omemo: the senders that write
     # OMEMO, each with a session to the recipient's device by the time this
     # returns. $profile: tacky_init options (a persistent store).
-    proc start {n {omemo {}} {proxied 0} {profile {}}} {
+    proc start {n {omemo {}} {proxied 0} {profile {}} {exchange 0}} {
         variable HOST
         variable ME
         variable POOL
@@ -146,14 +146,14 @@ namespace eval ::test::catchup_hist {
             set via [list -port [$Proxy port]]
         }
         tacky account add -acc $ME -password [pass catchupa] -domain $HOST -username catchupa {*}$via
-        anchorAndLeave $senders $omemo
+        anchorAndLeave $senders $omemo $exchange
         return $senders
     }
 
     # The anchor: one message of the first sender, stored by the
     # recipient's walk; then the OMEMO senders' sessions to its device, and
     # the recipient signed out.
-    proc anchorAndLeave {senders omemo} {
+    proc anchorAndLeave {senders omemo {exchange 0}} {
         variable HOST
         variable ME
         variable TIMEOUT
@@ -169,14 +169,44 @@ namespace eval ::test::catchup_hist {
             set me [tacky client $ME]
             waitUntil {[$me omemo device_id] != 0}
             foreach u $omemo {
-                set ::test::catchup_hist::prep 0
-                [tacky client $u@$HOST] omemo prepare_chat -jid $ME \
-                    -command {apply {args { set ::test::catchup_hist::prep 1 }}}
-                wait_value ::test::catchup_hist::prep 1 $TIMEOUT
+                # The recipient's device id is there before its device list
+                # is published: asked too early, the sender finds no device
+                # and writes in the clear. Asked again until it would encrypt.
+                set c [tacky client $u@$HOST]
+                set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+                while 1 {
+                    set ::test::catchup_hist::prep 0
+                    $c omemo prepare_chat -jid $ME \
+                        -command {apply {args { set ::test::catchup_hist::prep 1 }}}
+                    wait_value ::test::catchup_hist::prep 1 $TIMEOUT
+                    if {[dict get [$c omemo chat_state -jid $ME] enabled]} break
+                    if {[clock milliseconds] > $deadline} { error "$u never saw $ME's OMEMO device" }
+                    settle 200
+                }
+                if {$exchange} { converse $u }
             }
         }
         tacky account disable -acc $ME
     }
+
+    # One OMEMO message from sender $u, read by the recipient while
+    # online: the recipient then holds the session it opened, and what the
+    # sender writes next is on that session's chain, under the same base
+    # key, rather than a key exchange from a device it has no session for.
+    proc converse {u} {
+        variable HOST
+        variable ME
+        variable Tag
+        [tacky client $u@$HOST] message send -chat $ME -body "hello $Tag"
+        waitUntil {"hello $Tag" in [::test::catchup_hist::texts $ME $u@$HOST]}
+    }
+
+    proc texts {acc chat} {
+        lmap m [dict get [[tacky client $acc] message messagestore get latest $chat 5] messages] {
+            ::test::helpers::msgText $m
+        }
+    }
+
 
     # The backlog: $plan is {user count mode ...}, mode `plain` (a stanza
     # as a plain client writes it, asking a receipt and markable) or
@@ -300,8 +330,13 @@ namespace eval ::test::catchup_hist {
         if {$chat eq ""} return
         lappend Wire [list done $chat]
         if {![info exists Run(firstChatDone)]} {
-            set Run(firstChatDone) [dict create pages $Run(pages) chat $chat \
-                bounded [dict get [store get latest $chat 50] bounded]]
+            set Run(firstChatDone) [dict create pages [answered] chat $chat bounded ""]
+            # The chat's newest page as a host asking for it on this event
+            # reads it: in a later turn, once the page's holes are placed.
+            after 0 [list apply {{chat} {
+                dict set ::test::catchup_hist::Run(firstChatDone) bounded \
+                    [dict get [::test::catchup_hist::store get latest $chat 50] bounded]
+            }} $chat]
         }
     }
 
@@ -339,7 +374,7 @@ namespace eval ::test::catchup_hist {
             if {[llength $mine]} { set newest [::test::helpers::msgText [lindex $mine end]] }
         }
         set want [expr {[info exists Sent($chat)] ? [lindex $Sent($chat) end] : ""}]
-        set Run(firstTail) [dict create pages $Run(pages) chat $chat \
+        set Run(firstTail) [dict create pages [answered] chat $chat \
             newest [expr {$want ne "" && $newest eq $want}] rows [snapshot]]
         if {$OnFirstTail ne ""} {
             set script $OnFirstTail
@@ -387,6 +422,14 @@ namespace eval ::test::catchup_hist {
         } elseif {$dir eq "in" && [string match *<fin* $xml]} {
             lappend Wire r
         }
+    }
+
+    # How many archive answers (a <fin/>) the wire has brought so far: a
+    # page's mam <QueryEnd> comes only after the page is processed, so an
+    # event inside the first page's processing sees 0 of them, 1 of these.
+    proc answered {} {
+        variable Wire
+        llength [lsearch -all -exact $Wire r]
     }
 
     # The account archive's queries in the wire log: {index after} each.
@@ -513,6 +556,9 @@ namespace eval ::test::catchup_hist {
                     if {$h > $first} { lappend holes $h }
                 }
                 if {[llength $holes]} { lappend problems "$chat: [llength $holes] holes in known history" }
+            }
+            if {![catch {store sealedRows $chat} sealed] && [llength $sealed]} {
+                lappend problems "$chat: [llength $sealed] rows still sealed"
             }
             if {[lindex [split $chat @] 0] in $omemo} {
                 set plain [llength [lsearch -all -inline -not -exact \
@@ -812,7 +858,10 @@ namespace eval ::test::catchup_hist {
             verify {catchup0}
         } -result {}
 
-    # Past the ratchet's bound (the keys a decrypt would keep for the
+    # The recipient read the sender's first message before it went away,
+    # so the gap is one chain of a session it holds (a key exchange from a
+    # device with no session the peek takes whatever its cost: there is
+    # nothing to lose). Past the ratchet's bound (the keys a decrypt would keep for the
     # messages before it must fit MAX_SKIPPED_KEYS, 1000: omemo.tcl
     # PeekRefuses), the peek does not open the newest messages: they show
     # as sealed placeholders at the first draw, and the walk, opening the
@@ -822,14 +871,13 @@ namespace eval ::test::catchup_hist {
         {an OMEMO gap from one device past the skip bound: the first draw shows the newest as sealed placeholders, and after the walk every message has its text, none unreadable} \
         {*}$common -constraints {withServer lane_F2} -body {
             variable BEYOND
-            start 1 {catchup0}
+            start 1 {catchup0} 0 {} 1
             fill [list catchup0 $BEYOND omemo]
             arm
             set ::test::catchup_hist::sealedAtFirst 0
             set OnFirstTail {
-                set newest [lindex [::test::catchup_hist::tagged catchup0@example.local] end]
                 set ::test::catchup_hist::sealedAtFirst \
-                    [expr {$newest ne "" && [::test::catchup_hist::sealedPending $newest]}]
+                    [expr {[llength [::test::catchup_hist::store sealedRows catchup0@example.local]] > 0}]
             }
             comeBack
             list $::test::catchup_hist::sealedAtFirst [verify {catchup0}]

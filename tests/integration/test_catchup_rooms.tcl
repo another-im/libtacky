@@ -267,6 +267,7 @@ namespace eval ::test::catchup_rooms {
         set c [tacky client $ME]
         set Wire {}
         array unset ::test::catchup_rooms::roomDone
+        array unset ::test::catchup_rooms::roomStarted
         $c conn configure -onconsole ::test::catchup_rooms::OnWire
         $c conn console 1
         # A room's events name it as the chat list does (room?join) or
@@ -287,7 +288,13 @@ namespace eval ::test::catchup_rooms {
             set room [lindex [split $jid ?] 0]
             if {$room in $::test::catchup_rooms::Rooms} {
                 lappend ::test::catchup_rooms::Wire [list done $room]
-                set ::test::catchup_rooms::roomDone($room) 1
+                incr ::test::catchup_rooms::roomDone($room)
+            }
+        }}}]
+        lappend Listeners [tacky listen message <CatchupStarted> -acc $ME {apply {{ev} {
+            set room [lindex [split [dict get $ev -jid] ?] 0]
+            if {$room in $::test::catchup_rooms::Rooms} {
+                incr ::test::catchup_rooms::roomStarted($room)
             }
         }}}]
         $c bus subscribe catchup_rooms <Ready> ::test::catchup_rooms::OnStream
@@ -307,6 +314,7 @@ namespace eval ::test::catchup_rooms {
             set ResetAtStream 0
             set ::test::catchup_rooms::accDone 0
             array unset ::test::catchup_rooms::roomDone
+            array unset ::test::catchup_rooms::roomStarted
         }
     }
 
@@ -333,14 +341,33 @@ namespace eval ::test::catchup_rooms {
         catch {[tacky client $ME] conn console 0}
     }
 
-    # Until the account's run and every room's have ended.
+    # Until the account's run and every room's have ended: each room's
+    # brackets closed (a room whose walk waits in line closes its peek's
+    # bracket and opens another for the walk), and, with the room
+    # scheduler in the build, none in its line or walking.
     proc await {} {
         variable Rooms
         variable TIMEOUT
         wait_value ::test::catchup_rooms::accDone 1 $TIMEOUT
+        waitUntil {[::test::catchup_rooms::roomsSettled]} $TIMEOUT
+    }
+
+    proc roomsSettled {} {
+        variable Rooms
+        variable ME
         foreach room $Rooms {
-            wait_value ::test::catchup_rooms::roomDone($room) 1 $TIMEOUT
+            set s [expr {[info exists ::test::catchup_rooms::roomStarted($room)]
+                ? $::test::catchup_rooms::roomStarted($room) : 0}]
+            set d [expr {[info exists ::test::catchup_rooms::roomDone($room)]
+                ? $::test::catchup_rooms::roomDone($room) : 0}]
+            if {!$d || $s > $d} { return 0 }
         }
+        set m [tacky client $ME]
+        foreach v {RoomWalkQueue RoomWalking} {
+            set name [lindex [$m message info vars $v] 0]
+            if {$name ne "" && [dict size [set $name]]} { return 0 }
+        }
+        return 1
     }
 
     proc comeBack {} {
