@@ -8556,7 +8556,8 @@ snit::type tacky_message {
             duplicate {
                 return [dict create verdict duplicate timestamp $ts \
                     stored_ts [dict get $v stored_ts] clock $clock \
-                    sid_filled [dict getdef $v sid_filled 0]]
+                    sid_filled [dict getdef $v sid_filled 0] \
+                    sealed [dict getdef $v sealed 0]]
             }
         }
         # A scheduled message of ours that its scheduler released (a carbon,

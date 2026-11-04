@@ -1,6 +1,7 @@
 # The archive's copy of a row stored already, as a catch-up page meets it:
 # a duplicate by its archive id alone, told before anything of its payload
-# is read (ParseResultNode's fast path).
+# is read (ParseResultNode's fast path), unless the row is a sealed
+# placeholder, whose copy is read to open it.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -72,6 +73,26 @@ test message-dedup-row-stored-live \
         set n [dd_classified { dd_page [list [dd_result a1 2024-01-01T00:00:01Z alice@example.com/phone "archived words"]] }]
         list $n [dd_bodies alice@example.com]
     } -result {0 {{live words}}}
+
+# A sealed placeholder (the newest page could not open it) is read again
+# when its copy comes: the walk opens it in order.
+test message-dedup-sealed-is-read \
+    {the copy of a sealed placeholder goes to Classify, which says it is sealed} \
+    {*}$dd_common \
+    -body {
+        $::_client message messagestore store [list [dict create timestamp 1704067201000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body "" \
+            server_id a1 unreadable sealed encryption omemo]]
+        set ::_dd_verdicts {}
+        set probe {apply {{cmd code result op} { lappend ::_dd_verdicts [dict get $result verdict] [dict getdef $result sealed ""] }}}
+        trace add execution ::tacky_message::Snit_methodParseResultNode leave $probe
+        try {
+            set n [dd_classified { dd_page [list [dd_result a1 2024-01-01T00:00:01Z alice@example.com/phone words]] }]
+        } finally {
+            trace remove execution ::tacky_message::Snit_methodParseResultNode leave $probe
+        }
+        list $n $::_dd_verdicts
+    } -result {1 {duplicate 1}}
 
 # A room's archive: the fast path keys on the room's id, after the check
 # that the result speaks for the room. One from someone else under a

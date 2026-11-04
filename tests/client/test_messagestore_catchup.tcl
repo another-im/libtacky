@@ -3,8 +3,9 @@ namespace import ::tcltest::*
 package require tacky::xmpp::client
 
 # The store under a catch-up that peeks first: the newest page stored
-# above the anchor, the walk coming to those rows again from below, and
-# the holes between them.
+# above the anchor, the walk coming to those rows again from below, the
+# holes between them, and the placeholders the newest page could not open
+# (unreadable `sealed`), opened in place when the walk reaches them.
 set mc_common {
     -setup {
         tacky_store create mc_store
@@ -170,5 +171,108 @@ test messagestore-catchup-known-archive-id-citizens-only \
         store hole add alice@example.com older 5000
         list [store knownArchiveId alice@example.com o1] [store hole list alice@example.com]
     } -result {{} 4999}
+
+test messagestore-catchup-reconcile-sealed {reconcile's duplicate says whether the row is a sealed placeholder} \
+    {*}$mc_common \
+    -body {
+        store store [mc_run 1 1]
+        store store [list [mc_sealed 9000 s9]]
+        list [dict get [store reconcile alice@example.com s1 "" "" 1000] sealed] \
+            [dict get [store reconcile alice@example.com s9 "" "" 9000] sealed] \
+            [dict get [store reconcile alice@example.com s9 "" "" 9000] stored_ts]
+    } -result {0 1 9000}
+
+# =============================================================================
+# Sealed placeholders
+# =============================================================================
+
+# A placeholder is no unread message, no preview and no activity, and
+# dates the chat as an unreadable row does.
+test messagestore-catchup-sealed-is-a-placeholder \
+    {a sealed row is served as a placeholder: not unread, not the preview, not a run} \
+    {*}$mc_common \
+    -body {
+        store store [list [mc_msg timestamp 1000 server_id s1 own_id me1 body mine]]
+        store store [list [mc_sealed 9000 s9]]
+        list [dict get [store unreadTally alice@example.com] unread] \
+            [dict get [store lastMessage alice@example.com] timestamp] \
+            [store activity] [store lastUnreadable alice@example.com] \
+            [store isAbsorbed alice@example.com s9] \
+            [mc_ts [store get latest alice@example.com]]
+    } -result {0 1000 {alice@example.com 1000} 9000 0 {1000 9000}}
+
+# Opened in place: the row keeps its key and ids, takes what the message
+# says, and is a message like any other from then on.
+test messagestore-catchup-sealed-opened-in-place \
+    {sealedOpened patches the placeholder in place, its stamp and ids kept} \
+    {*}$mc_common \
+    -body {
+        store store [list [mc_sealed 9000 s9]]
+        set first [store sealedOpened alice@example.com 9000 [mc_msg timestamp 1 \
+            server_id s9 origin_id o9 body "the secret words" encryption omemo \
+            sender_fp abcd raw_xml "<message id='s9'/>" reply_id r1 \
+            reply_to alice@example.com/phone]]
+        set again [store sealedOpened alice@example.com 9000 [mc_msg body other]]
+        set row [store rowAt alice@example.com 9000]
+        list $first $again [store count alice@example.com message] \
+            [dict get $row body] [dict get $row server_id] [dict get $row origin_id] \
+            [dict get $row sender_fp] [dict get $row reply_id] [dict get $row unreadable] \
+            [dict get [store unreadTally alice@example.com] unread] \
+            [dict get [store lastMessage alice@example.com] timestamp] \
+            [store lastUnreadable alice@example.com] \
+            [lmap m [store search alice@example.com secret] { dict get $m timestamp }] \
+            [store knownArchiveId alice@example.com s9]
+    } -result {9000 {} 1 {the secret words} s9 o9 abcd r1 {} 1 9000 {} 9000 {timestamp 9000 sealed 0}}
+
+test messagestore-catchup-sealed-opened-only-sealed \
+    {sealedOpened leaves an open row and a missing one alone} \
+    {*}$mc_common \
+    -body {
+        store store [mc_run 1 1]
+        list [store sealedOpened alice@example.com 1000 [mc_msg body changed]] \
+            [store sealedOpened alice@example.com 77 [mc_msg body changed]] \
+            [dict get [store rowAt alice@example.com 1000] body]
+    } -result {{} {} {line 1}}
+
+# Opened to no row of its own: off the chat, still its copy's duplicate.
+test messagestore-catchup-sealed-hide \
+    {sealedHide takes the placeholder off every page and keeps it findable by its id} \
+    {*}$mc_common \
+    -body {
+        store store [mc_run 1 1]
+        store store [list [mc_sealed 9000 s9]]
+        list [store sealedHide alice@example.com 9000] [store sealedHide alice@example.com 9000] \
+            [mc_ts [store get latest alice@example.com]] \
+            [store lastUnreadable alice@example.com] \
+            [dict get [store knownArchiveId alice@example.com s9] timestamp] \
+            [store sealedRows alice@example.com]
+    } -result {9000 {} 1000 {} 9000 {}}
+
+test messagestore-catchup-sealed-rows \
+    {sealedRows lists what is still sealed, of one chat or of every chat, oldest first} \
+    {*}$mc_common \
+    -body {
+        store store [list [mc_sealed 7000 s7] [mc_sealed 9000 s9]]
+        store store [list [mc_sealed 8000 b8 bob@example.com]]
+        store sealedOpened alice@example.com 7000 [mc_msg body opened]
+        list [lmap r [store sealedRows alice@example.com] { dict get $r timestamp }] \
+            [lmap r [store sealedRows] { list [dict get $r chat_jid] [dict get $r server_id] }] \
+            [dict get [lindex [store sealedRows alice@example.com] 0] raw_xml]
+    } -result {9000 {{bob@example.com b8} {alice@example.com s9}} {<message id='s9'><encrypted/></message>}}
+
+test messagestore-catchup-sealed-classify \
+    {sealedClassify settles a placeholder as one this device cannot read} \
+    {*}$mc_common \
+    -body {
+        store store [list [mc_sealed 9000 s9] [mc_sealed 9500 s95]]
+        list [store sealedClassify alice@example.com 9000 not_for_us "not for this device"] \
+            [store sealedClassify alice@example.com 9000 crypto] \
+            [store sealedClassify alice@example.com 9500 crypto] \
+            [dict get [store rowAt alice@example.com 9000] unreadable] \
+            [dict get [store rowAt alice@example.com 9000] body] \
+            [dict get [store rowAt alice@example.com 9500] body] \
+            [store sealedRows] \
+            [catch {store sealedClassify alice@example.com 9000 bogus}]
+    } -result {9000 {} 9500 not_for_us {not for this device} {} {} 1}
 
 cleanupTests
