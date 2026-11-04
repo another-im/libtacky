@@ -9,6 +9,31 @@ package require tacky::omemov2standin
 package require tacky::mockconn
 package require tacky::testwait
 
+# OTR's long-term DSA key, from a pool: a process makes its first eight for
+# real and hands out a fresh import of them in turn after that, so any eight
+# calls in a row are eight different keys (a test's own account, its peer,
+# a man in the middle), each its own handle to free. A key is a search for
+# two primes, about half a second, and every fixture's OTR module makes one
+# (otr.tcl EnsureKey, its store being new): test_otr's 59 tests made 93 of
+# them, 45 s of its 100 (2026-11-04).
+namespace eval ::tacky_test_dsa {
+    variable Pool {}
+    variable Next 0
+    variable Size 8
+}
+rename ::tacky::crypto::otr::dsa_generate ::tacky_test_dsa::generate
+proc ::tacky::crypto::otr::dsa_generate {} {
+    namespace upvar ::tacky_test_dsa Pool Pool Next Next Size Size
+    if {[llength $Pool] < $Size} {
+        set k [::tacky_test_dsa::generate]
+        lappend Pool [::tacky::crypto::otr::dsa_export $k]
+        return $k
+    }
+    set k [::tacky::crypto::otr::dsa_import [lindex $Pool $Next]]
+    set Next [expr {($Next + 1) % $Size}]
+    return $k
+}
+
 # The libwebrtc implementation of the media header a webrtc build made:
 # $TACKY_WEBRTC_LIB (deps.mk's test-tacky sets it to WEBRTC_SO), else
 # dist/'s, where `make webrtc` puts it.
