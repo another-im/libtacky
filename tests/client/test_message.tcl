@@ -4984,7 +4984,7 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
-test message-muc-catchup-unknown-id-after-a-peek-settles {a room id the archive does not know, after the room's peek, settles the walk without asking the newest page again} \
+test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from its time (a start bound) rather than the newest page asked again} \
     {*}$msg_common \
     -body {
         msg_store [list \
@@ -4998,10 +4998,12 @@ test message-muc-catchup-unknown-id-after-a-peek-settles {a room id the archive 
                 type groupchat body new stamp 2024-01-01T10:00:00Z]]
         set asked [msg_mam_query_count]
         msg_mam_fail [msg_room_walk_iq room@muc.example.com] item-not-found
+        set again [msg_last_mam_iq]
         list [expr {[msg_mam_query_count] - $asked}] \
-            [$::_client message CatchupRun room@muc.example.com?join] \
-            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
-    } -result {0 {} 1}
+            [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]] \
+            [mam_iq_has_rsm $again before] [mam_iq_has_rsm $again after] [expr {[mam_iq_field $again start] ne ""}]
+    } -result {1 1 1 0 0 1}
 
 # The room's newest page (its peek at the join, an empty <before/>) is the
 # archive's tail: nothing newer was archived when it answered. So the `newer` hole an involuntary
@@ -11068,3 +11070,120 @@ test message-room-peek-seals-and-its-walk-opens-and-counts \
         }
         list $peeked $::_events [lsort $rows] [llength [$::_client message messagestore sealedRows]]
     } -result {{r1@muc.example.com?join:1 {{sealed {}} {{} plain}} 1} {r1@muc.example.com?join:1 r1@muc.example.com?join:1} {{{} old} {{} plain} {{} {opened text}}} 0}
+
+# The room's walk frontier: a drop or a restart between a room's peek and
+# its walk's end continues the walk where it got to, not above the peek.
+
+# Helper: the room's frontier record as stored, "" for none.
+proc msg_room_frontier {room} {
+    $::_client message RoomFrontier $room?join get
+}
+
+# Helper: the most recent MAM query IQ to $room -- its peek ($before 1)
+# or its walk ($before 0) -- where mam_iq_to and msg_room_walk_iq return
+# the first, a join's earlier queries answered already.
+proc msg_room_last_iq {room before} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && [xsearch $stanza -get @to] eq $room
+            && [mam_iq_has_rsm $stanza before] == $before} { set found $stanza }
+    }
+    return $found
+}
+
+# Helper: answer $room's most recent peek with $rows (mam_result nodes, the
+# query id filled in), short of the archive's start.
+proc msg_room_last_peek {room rows} {
+    set iq [msg_room_last_iq $room 1]
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    msg_mam_finish $iq [lmap rn $rows {
+        dict set rn attrs queryid $qid
+        set rn
+    }] false
+}
+
+test message-room-drop-mid-walk-resumes-from-the-frontier \
+    {a room walk cut by a drop after one stored page continues after that page's last id at the next join, its peek's rows notwithstanding; the complete end clears the frontier and the peek's hole} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set peeked [msg_room_frontier r1@muc.example.com]
+        set walk [msg_room_walk_iq r1@muc.example.com]
+        set cursor1 [mam_iq_rsm $walk after]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [list \
+            [mam_result id w1 queryid $qid from r1@muc.example.com/bob type groupchat body one stamp 2024-01-01T10:10:00Z] \
+            [mam_result id w2 queryid $qid from r1@muc.example.com/bob type groupchat body two stamp 2024-01-01T10:20:00Z]] false
+        set moved [msg_room_frontier r1@muc.example.com]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_mam_finish [msg_last_account_iq] {} true
+        msg_muc_join r1@muc.example.com me
+        msg_room_last_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk2 [msg_room_last_iq r1@muc.example.com 0]
+        set cursor2 [mam_iq_rsm $walk2 after]
+        set qid [xsearch $walk2 query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk2 [list \
+            [mam_result id p-new queryid $qid from r1@muc.example.com/bob type groupchat body new stamp 2024-01-01T11:00:00Z]] true
+        list $cursor1 [dict get $peeked value] [dict get $moved value] $cursor2 \
+            [msg_room_frontier r1@muc.example.com] \
+            [llength [$::_client message messagestore hole list r1@muc.example.com?join]] \
+            [lsort [lmap m [msg_store_latest r1@muc.example.com?join 10] {dict get $m content body}]]
+    } -result {c1 c1 w2 w2 {} 0 {new old one two}}
+
+test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
+    {a room whose walk waited in line when the link dropped (the account's run in flight) walks from the stored cursor at the next join, not from the peek's rows it stored} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set queued [msg_room_walks]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_mam_finish [msg_last_account_iq] {} true
+        msg_muc_join r1@muc.example.com me
+        msg_room_last_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_last_iq r1@muc.example.com 0]
+        list $queued [expr {$walk ne ""}] [mam_iq_rsm $walk after]
+    } -result {{} 1 c1}
+
+test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
+    {item-not-found on the id a room's walk continues after falls back to a start bound at the frontier's time, as the account's walk does} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_walk_iq r1@muc.example.com]
+        msg_mam_fail $walk item-not-found
+        set again [msg_last_mam_iq]
+        list [xsearch $again -get @to] [mam_iq_has_rsm $again after] \
+            [expr {[mam_iq_field $again start] ne ""}] \
+            [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}]
+    } -result {r1@muc.example.com 0 1 1}
+
+test message-room-left-forgets-the-walk-frontier \
+    {a voluntary leave forgets the room's walk frontier, a kick keeps it for the rejoin} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set before [expr {[msg_room_frontier r1@muc.example.com] ne ""}]
+        $::_client emit muc <Left> -jid r1@muc.example.com -involuntary 1
+        set kicked [expr {[msg_room_frontier r1@muc.example.com] ne ""}]
+        $::_client emit muc <Left> -jid r1@muc.example.com
+        list $before $kicked [msg_room_frontier r1@muc.example.com]
+    } -result {1 1 {}}
