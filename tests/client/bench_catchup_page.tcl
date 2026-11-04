@@ -20,6 +20,9 @@
 # BENCH_SHAPES=1 xsearch's calls by their arguments. BENCH_SORT=incl
 # sorts BENCH_PROF's methods by their inclusive time. BENCH_KEYED=1 runs
 # on an encrypted store on disk (below), as a real account does.
+# BENCH_DUP=1 walks each round's account results a second time after it,
+# every one then a duplicate of a stored row (what the walk meets where the
+# catch-up's newest page stored rows first), and prints their cost.
 # BENCH_MIX=dump has the account archive mirror the console dump of
 # 2026-10-30 instead, OMEMO really encrypted to this device by in-process
 # peers (omemo_harness.tcl) and its keys answered by the PEP stand-in: per
@@ -713,6 +716,19 @@ test bench-catchup-page {the account and its rooms catch up a night's archive, t
                     $rep $N [expr {$c1 - $c0}] [expr {($c1 - $c0) * 1000.0 / $N}] \
                     [expr {$NR * $RN}] [expr {$c2 - $c1}] [expr {($c2 - $c1) * 1000.0 / max(1, $NR * $RN)}] \
                     [expr {($t1 - $t0) / 1000.0}] [expr {($t2 - $t1) / 1000.0}]]
+                if {[env BENCH_DUP 0]} {
+                    # The same results walked again: every one a row
+                    # stored already, as the walk finds the rows the
+                    # newest page stored.
+                    $::_client conn fire_disconnect bench
+                    set c3 [cpu]
+                    $::_client conn configure -bound-jid $ME/res
+                    $::_client conn fire_ready 0
+                    walk "" $acct
+                    set c4 [cpu]
+                    say [format "round %d: account %d duplicates %.0f ms cpu (%.1f us each)" \
+                        $rep $N [expr {$c4 - $c3}] [expr {($c4 - $c3) * 1000.0 / $N}]]
+                }
             }
             set rec 0
             if {$DUMP} {
