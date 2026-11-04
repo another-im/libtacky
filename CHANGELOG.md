@@ -1,5 +1,37 @@
 # Changes
 
+## 1.2.0-beta4 — 2026-11-04
+
+Built on 1.2.0-beta3 (2b531cc6), with the same toolchain.
+
+Calls
+- Video joins a running audio call: `calls set_video -on 1` on the webrtc
+  backend (desktop and Android) adds the camera, and the page (remote
+  backend) adds video by a new offer of its own; `<Renegotiated>` says how it
+  ended, and a refused add leaves the call going on as audio.
+- The peer's video added to our call is accepted with our camera off (we
+  send `<mute/>` for it, as Conversations does); `set_video -on 1` turns the
+  camera on. When no video is left, `<VideoEnded>`.
+- Screen share on desktop Linux: `calls set_video -on 1 -source screen`
+  captures the screen through the desktop portal and PipeWire, loaded at run
+  time (no new link dependency); `-source camera` goes back. `calls status`
+  has a `screen` field (1 where a screen can be captured; 0 on Android,
+  Windows and macOS so far). A screen that ends by itself mutes our video and
+  reports `<ScreenShare>` enabled 0 with a `<Warning>`. Going back with the
+  camera off (`set_video -on 0 -source camera`) lets the screen go, so the
+  portal session and the system's "sharing" indicator end with it.
+- `set_screen_share` marks the added content as a screen (slides), and a
+  peer's content-add that carries slides is reported as `<ScreenShare>`.
+- Media ABI 1.4: the capabilities `renegotiate` and `screenCapture`, and
+  the video device "screen"; a removed or refused video releases its camera
+  and streams.
+
+Wire
+- Jingle content-add, content-accept, content-reject and content-remove for
+  video in a running call; a new content's transport takes the session's
+  verified fingerprint, and the stanzas are sealed as the descriptions are.
+  One renegotiation runs at a time; a crossing content-add is refused.
+
 ## 1.2.0-beta3 — 2026-11-03
 
 Built on 1.2.0-beta2 (2f42a2f2), with the same toolchain.
