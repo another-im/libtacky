@@ -668,6 +668,66 @@ test omemo-muc-untrusted-member-is-left-out {a member whose every device is untr
             [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
     } -result [list {11 12} secret [list $::t::MERC] [list [list jid $::t::MERC reason no_usable_device]]]
 
+# The rule of a room send (issue 12), as Conversations keeps it under BTBV:
+# a key never verified nor refused is encrypted to under blind trust, a
+# refused, compromised or (past a verification) undecided one is not, and a
+# member left with no usable device is left out while the others get it.
+test omemo-muc-undecided-member-gets-the-send-under-blind-trust {under blind trust a member whose keys were never verified nor refused is encrypted to, and no one is left out} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set s [::t::say "blind"]
+        ::t::learnJuliet $::t::H($::t::MERC,21) $::t::P
+        list [c omemo trustOf $::t::MERC 21] [::t::keyed $s] \
+            [lindex [::t::readAs $::t::H($::t::MERC,21) $s] 0] \
+            [dict get [lindex [::t::rows] end] omemo_left_out] [::t::events <MembersUnreachable>]
+    } -result [list undecided {11 12 21} blind {} {}]
+
+test omemo-muc-strict-trust-leaves-an-undecided-member-out {blind trust off, a member with only undecided keys is left out and named, and the members with trusted keys get the send} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c omemo set_blind_trust -value 0
+        c omemo trust -jid $::t::ROMEO -device 11 -state trusted
+        c omemo trust -jid $::t::ROMEO -device 12 -state trusted
+        set s [::t::say "strict"]
+        set row [lindex [::t::rows] end]
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        list [::t::keyed $s] [lindex [::t::readAs $::t::H($::t::ROMEO,11) $s] 0] \
+            [dict get $row server_status] [dict get $row omemo_left_out] \
+            [::t::events <MembersUnreachable>]
+    } -result [list {11 12} strict pending [list $::t::MERC] \
+        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_usable_device]] -sent 1]]]
+
+test omemo-muc-new-device-of-a-verified-member-is-skipped {a member who verified a device has his undecided one skipped, and is not left out: the verified device gets the send} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c omemo trust -jid $::t::ROMEO -device 11 -state trusted
+        set s [::t::say "verified"]
+        list [::t::keyed $s] [dict get [lindex [::t::rows] end] omemo_left_out] \
+            [::t::events <MembersUnreachable>]
+    } -result [list {11 21} {} {}]
+
+test omemo-muc-member-whose-key-changed-is-left-out {a member whose only device came back under another key while unverified (compromised) gets no key, blind trust or not, and the send goes to the others, naming him} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::say "first"
+        # Strict while the key changes, so it is recorded, not taken
+        # (AutoAcceptKey); blind trust back on does not undo that.
+        c omemo set_blind_trust -value 0
+        set h [omemo_peer $::t::MERC 21]
+        srv put $::t::MERC [::xmpp::client::omemo::bundlesNode $::t::P 21] \
+            [expr {$::t::P eq "v2" ? 21 : "current"}] \
+            [::xmpp::client::omemo::bundleToNode [$h bundle $::t::P]]
+        c omemo FetchBundle $::t::MERC 21 $::t::P [list apply {args {}}]
+        ::t::settle
+        c omemo set_blind_trust -value 1
+        set ::_emitted {}
+        set s [::t::say "second"]
+        list [c omemo trustOf $::t::MERC 21] [::t::keyed $s] \
+            [dict get [lindex [::t::rows] end] omemo_left_out] \
+            [::t::events <MembersUnreachable>]
+    } -result [list compromised {11 12} [list $::t::MERC] \
+        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_usable_device]] -sent 1]]]
+
 test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a member's device whose bundle was not there when its list was read, and is published just after, is fetched again by the send that finds the member unreachable, and the send goes out to it} \
     {*}$::t::common -body {
         ::t::up
