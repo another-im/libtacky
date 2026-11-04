@@ -563,17 +563,28 @@ snit::type tacky_message {
     }
 
     # Bracket what a run that stopped short of now leaves unknown: a
-    # `newer` hole after each 1:1 chat's newest citizen (the rooms are
-    # their own archives and bracket themselves), the chats $except names
-    # left alone. Pagination reaches the rest; the next connect's walk
-    # sweeps what it proves contiguous.
-    method PlaceReconnectHoles {{except {}}} {
+    # `newer` hole in each 1:1 chat above the run's top $top, or above the
+    # chat's newest citizen when that is higher (the rooms are their own
+    # archives and bracket themselves), the chats $except names left
+    # alone, and so is a chat whose newest is at or above $provenFrom (the
+    # peek's floor: above its rows the archive is proven to now). The
+    # bracket sits at the top rather than at the chat's own newest because
+    # the run's pages proved the account's archive up to the top for every
+    # chat, those with no row on them included; a bracket below the top
+    # would be inside proven history, where no later walk, anchored at the
+    # top or above, sweeps. One bracket per chat: an earlier one above
+    # the chat's newest goes first. Pagination reaches the rest; the next
+    # connect's walk sweeps what it proves contiguous.
+    method PlaceReconnectHoles {{except {}} {top ""} {provenFrom ""}} {
         # Collected before any insert: `hole add` writes to the table this
         # cursor is reading.
         set newest [$messagestore newestArchived]
         foreach {jid newestTs} $newest {
             if {[string match {*\?join} $jid]} continue
             if {$jid in $except} continue
+            if {$provenFrom ne "" && $newestTs >= $provenFrom} continue
+            $messagestore hole remove $jid newer $newestTs
+            if {$top ne "" && $top > $newestTs} { set newestTs $top }
             $messagestore hole add $jid newer $newestTs
         }
     }
@@ -1288,26 +1299,36 @@ snit::type tacky_message {
         }
         if {!$complete} {
             if {$forward} {
-                # Stopped short of now: what follows each chat's newest is
+                # Stopped short of now: what follows the run's top is
                 # unknown until the next connect walks again. Not for a
                 # chat the peek bracketed: above its rows the archive is
                 # proven to now, and below them its hole stands.
-                $self PlaceReconnectHoles [dict keys $peekHoles]
+                $self PlaceReconnectHoles [dict keys $peekHoles] \
+                    [dict getdef $acc top ""] [dict getdef $acc peekFloor ""]
             } else {
                 $self PlaceCatchupFloorHoles [dict get $acc mins]
             }
         } elseif {$forward} {
-            if {[dict getdef $acc anchorJid ""] ne ""} {
-                # Everything after the anchor is in: a bracket an earlier run
-                # left right after it is a proven false positive even when
-                # nothing new arrived for that chat (no page swept it then).
-                $messagestore hole remove [dict get $acc anchorJid] newer [dict get $acc anchorTs]
-            }
-            # So is what the peek bracketed, now that the walk has read
-            # through to its rows (a sweep stops short of a hole right at
-            # its floor).
-            dict for {jid minTs} $peekHoles {
-                $messagestore hole remove $jid older $minTs
+            # The run's pages returned every archived row from where it
+            # started (the anchor, or the start bound) to its top, and the
+            # peek's page from its floor to now: a hole of any 1:1 chat
+            # above the start is a proven false positive. The bracket an
+            # earlier run left right after the anchor, even when nothing
+            # new arrived for that chat (no page swept it then); one a run
+            # that stopped short placed above its top for a chat whose own
+            # rows no page of this run brought (a page sweeps only the
+            # chats it has rows for, so no sweep reached it); and what the
+            # peek bracketed below its rows (a sweep stops short of a hole
+            # right at its floor). The rooms bracket themselves. Collected
+            # before any delete: the removal writes to the table this
+            # cursor is reading.
+            set from [dict getdef $acc sweepFloor ""]
+            if {$from eq ""} { set from [dict get $acc floor] }
+            if {$from ne ""} {
+                foreach {jid _} [$messagestore newestArchived] {
+                    if {[string match {*\?join} $jid]} continue
+                    $messagestore hole removeBetween $jid $from 9223372036854775807
+                }
             }
             if {[dict exists $acc peekFloor]} { $self WalkFrontier clear }
         }
