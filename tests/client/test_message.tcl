@@ -8561,6 +8561,44 @@ test message-forward-order-behind-reupload \
         list $early $bodies
     } -result {0 {https://dl.example/GET/fresh.png two comment}}
 
+# Issue 13 as it was reported: the app sends the comment first, then the
+# forwards oldest first, into an OMEMO room; the keys come in before the
+# last forward, which before 1.1.19 went at once, ahead of the three parked
+# (the room saw the last forward, then the comment, then the rest). The
+# room gets them in the order they were made.
+test message-forward-order-room-comment-first \
+    {a comment and three forwards into an OMEMO room leave in the order the app made them when the keys come in before the last} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 3000000 body one] \
+            [msg_msg timestamp 4000000 body two] \
+            [msg_msg timestamp 5000000 body three]]
+        # The room is an OMEMO one (members-only, non-anonymous, not
+        # switched off): what omemo's own room tests cover, taken as given.
+        rename ::tacky_omemo::Snit_methodIsEnabled ::tacky_omemo::Snit_methodIsEnabled.real
+        proc ::tacky_omemo::Snit_methodIsEnabled {type selfns win self peerJid} {
+            expr {[string match room@conf.example.com* $peerJid]
+                || [::tacky_omemo::Snit_methodIsEnabled.real $type $selfns $win $self $peerJid]}
+        }
+        fwd_order_stub
+        try {
+            $::_client conn clear
+            tacky message send -acc $acc -chat room@conf.example.com?join -body comment
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to room@conf.example.com?join
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 4000000 -to room@conf.example.com?join
+            set ::_fwd_ready 1
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 5000000 -to room@conf.example.com?join
+            set tos [lsort -unique [lmap s [$::_client conn get_written] {
+                if {[dict get $s tag] ne "message"} continue
+                dict get $s attrs to
+            }]]
+            list $::_fwd_sealed [fwd_messages_written] $tos
+        } finally {
+            fwd_order_unstub
+            rename ::tacky_omemo::Snit_methodIsEnabled {}
+            rename ::tacky_omemo::Snit_methodIsEnabled.real ::tacky_omemo::Snit_methodIsEnabled
+        }
+    } -result {{comment one two three} 4 room@conf.example.com}
+
 # Audit S33: the file module saying there is no plaintext copy after all
 # (the download gone from disk) fails the forward's row rather than leave it
 # `uploading` for good.
