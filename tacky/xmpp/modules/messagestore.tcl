@@ -2957,10 +2957,16 @@ snit::type tacky_messagestore {
         return $found
     }
 
-    # Whether $chatJid holds a group chat invite not yet turned down.
+    # Whether $chatJid holds a group chat invite not yet turned down. Read
+    # off the account's invites (chat_message_invite_room: a room invite
+    # always names its room) rather than the chat's every row: the chat
+    # list asks it for each room it lists that is not joined, and a room
+    # with a long history took milliseconds each time (12 ms at 50,000
+    # rows).
     method pendingInvite {chatJid} {
-        foreach inv [$db eval {SELECT invite FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid
+        foreach inv [Hinted eval $db {SELECT invite FROM chat_message
+                INDEXED BY chat_message_invite_room
+                WHERE account_id=$account AND invite_room != '' AND chat_jid=$chatJid
                   AND kind='message' AND invite != '' AND invite_state = ''}] {
             if {[dict getdef $inv kind ""] eq "room"} { return 1 }
         }
