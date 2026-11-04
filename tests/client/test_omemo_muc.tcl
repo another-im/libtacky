@@ -637,10 +637,11 @@ test omemo-muc-no-member-reachable-fails-closed {a send that reaches no member b
         set row [lindex [::t::rows] end]
         list $s [dict get $row server_status] [dict get $row fail_reason] \
             [dict get $row omemo_left_out] [::t::events <MembersUnreachable>] \
-            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable_sent]
     } -result [list {} failed encrypt {} \
         [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_devices]] -sent 0]] \
-        [list [list jid $::t::MERC reason no_devices]]]
+        [list [list jid $::t::MERC reason no_devices]] 0]
 
 test omemo-muc-everyone-reached-leaves-no-one-out {a send that reaches every member names no one on its row, and clears what the last one left out} \
     {*}$::t::common -body {
@@ -652,8 +653,9 @@ test omemo-muc-everyone-reached-leaves-no-one-out {a send that reaches every mem
         set s [::t::say "second"]
         set msg [c message messagestore lastMessage $::t::ROOM?join]
         list $before [expr {21 in [::t::keyed $s]}] [dict get [lindex [::t::rows] end] omemo_left_out] \
-            [dict exists $msg omemo_left_out] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result [list [list [list jid $::t::MERC reason no_usable_device]] 1 {} 0 {}]
+            [dict exists $msg omemo_left_out] [dict get [c omemo room_status -jid $::t::ROOM] unreachable] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable_sent]
+    } -result [list [list [list jid $::t::MERC reason no_usable_device]] 1 {} 0 {} 0]
 
 
 
@@ -693,9 +695,10 @@ test omemo-muc-strict-trust-leaves-an-undecided-member-out {blind trust off, a m
         ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
         list [::t::keyed $s] [lindex [::t::readAs $::t::H($::t::ROMEO,11) $s] 0] \
             [dict get $row server_status] [dict get $row omemo_left_out] \
-            [::t::events <MembersUnreachable>]
+            [::t::events <MembersUnreachable>] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable_sent]
     } -result [list {11 12} strict pending [list $::t::MERC] \
-        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_usable_device]] -sent 1]]]
+        [list [list -jid $::t::ROOM -members [list [list jid $::t::MERC reason no_usable_device]] -sent 1]] 1]
 
 test omemo-muc-new-device-of-a-verified-member-is-skipped {a member who verified a device has his undecided one skipped, and is not left out: the verified device gets the send} \
     {*}$::t::common -body {
