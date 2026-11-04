@@ -92,8 +92,11 @@ snit::type tacky_message {
     variable CatchupInFlight
     variable CatchupSeq 0
     # 1 while the account run's peek page (the archive's newest, read
-    # before the walk brings what came before it) is filed: its OMEMO rows
-    # are read ahead of their turn (DecryptPhase).
+    # before the walk brings what came before it) is filed: its rows are
+    # the newest and come before the older ones the walk brings, so an
+    # OMEMO row may be opened out of order within the ratchet's skip, or
+    # kept sealed (unreadable `sealed`) for the walk to open in order
+    # (DecryptPhase, omemo.tcl).
     variable PeekLive 0
     # 1 while a page paged back into (IngestMamBatch) is filed: ahead of
     # its turn too while the account's run is in flight.
@@ -303,11 +306,6 @@ snit::type tacky_message {
     # else, with no session repair (Classify, omemo decryptForwarded's
     # skipUnreadable).
     variable FirstWalkLive 0
-    # 1 while the peek's page is filed (OnPeek): its rows are the newest
-    # and come before the older ones the walk brings, so an OMEMO row may
-    # be opened out of order within the ratchet's skip, or kept sealed
-    # (unreadable `sealed`) for the walk to open in order (omemo.tcl).
-    variable PeekLive 0
     # 1 while ingestLive classifies a stanza that arrived undelayed (a
     # WebXDC app's realtime data is told then only, webxdc.tcl Observe, and
     # a meeting invitation rings then only, meetings.tcl Observe).
