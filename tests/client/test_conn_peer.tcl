@@ -83,6 +83,38 @@ test connpeer-bound-jid-live-then-cleared {against the peer: bound_jid and conn 
         }]
     } -result {me@127.0.0.1/desk {} {me@127.0.0.1/desk {}}}
 
+# The -features the conn reported, each conn <Features> in order.
+proc features_said {} {
+    set out {}
+    foreach ev $::_temitted {
+        if {[lindex $ev 1] eq "<Features>"} { lappend out [lsort [lindex $ev 3]] }
+    }
+    return $out
+}
+
+test connpeer-bind2-preauth-features-are-the-sessions {ejabberd's shape: pre-approval and roster versioning offered before a SASL2 + Bind 2 sign-in, nothing after it: conn features names both from the ready on, beside the inline list} \
+    {*}$common \
+    -body {
+        peer configure -offer-sasl2 1 \
+            -features "<sub xmlns='urn:xmpp:features:pre-approval'/><ver xmlns='urn:xmpp:features:rosterver'/>"
+        c connect
+        until {[llength $::_tready] > 0}
+        set f [c features]
+        list [expr {"urn:xmpp:features:pre-approval" in $f}] [expr {"urn:xmpp:features:rosterver" in $f}] \
+            [expr {"urn:xmpp:sasl:2" in $f}] [dict get [c status] link bind2]
+    } -result {1 1 0 1}
+
+test connpeer-bind2-own-features-after-ready-reach-the-conn {Prosody's shape: the server's own features right behind the Bind 2 <success/> come after the ready, and conn features and a second conn <Features> name them} \
+    {*}$common \
+    -body {
+        peer configure -offer-sasl2 1 -features-after-bound 1 \
+            -post-features "<sub xmlns='urn:xmpp:features:pre-approval'/>"
+        c connect
+        until {[llength $::_tready] > 0}
+        until {"urn:xmpp:features:pre-approval" in [c features]} 2000
+        list [lsort [c features]] [llength [features_said]] [lindex [features_said] end]
+    } -result {{urn:xmpp:features:pre-approval urn:xmpp:features:rosterver} 2 {urn:xmpp:features:pre-approval urn:xmpp:features:rosterver}}
+
 test connpeer-stanzas-both-ways {a written stanza reaches the peer, the peer's reaches -onstanza, and the ack comes back} \
     {*}$common \
     -body {
