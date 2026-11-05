@@ -1,5 +1,21 @@
 # Changes
 
+## Unreleased
+
+Connection
+- A SASL2 + Bind 2 session keeps what the server offered before
+  authentication, since nothing restarts the stream: roster versioning and
+  pre-approval, which ejabberd and anotherim-server advertise only there,
+  are in `conn features` and `conn <Features>` from the ready on, and the
+  server's own features after the bind (Prosody's right behind the
+  `<success/>`) replace the inline list as they come, with `conn
+  <Features>` said again (interop 2026-11-05, RFC 6121, XEP-0386).
+- Roster versioning on Bind 2: every roster get of such a session carries
+  `ver`, `""` on a fresh store and the last push's version after, where
+  none did on Prosody, ejabberd or anotherim-server; `roster preapprove`
+  works where the server advertised pre-approval (interop 2026-11-05,
+  XEP-0237, RFC 6121 2.6 and 3.4).
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
