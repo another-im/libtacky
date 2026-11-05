@@ -372,7 +372,7 @@ snit::type tacky_file {
             -encrypted [dict get $t encrypted] \
             -error [dict get $t error] -verified [dict get $t verified] \
             -transport [dict get $t transport] -peer [dict get $t peer] \
-            -message [dict get $t message]
+            -message [dict get $t message] -message_id [dict getdef $t message_id ""]
     }
 
     # Throttled to whole-percent steps so large transfers don't flood the bus.
@@ -526,16 +526,19 @@ snit::type tacky_file {
 
     # A direct transfer's registry entry, under the caller's id (the row
     # timestamp of a send) or a fresh one (an offer). -message is the row
-    # the host keys it by.
+    # the host keys it by, at its stamp in -chat, whose id (Message.id) the
+    # events carry as well.
     method p2p_open {args} {
         array set opts {-id "" -direction download -transport p2p -peer "" \
-            -total 0 -path "" -sid "" -message 0}
+            -total 0 -path "" -sid "" -message 0 -chat ""}
         array set opts $args
         set id [$self NewTransfer $opts(-direction) "" $opts(-id)]
         dict set Transfers($id) total $opts(-total)
         dict set Transfers($id) transport $opts(-transport)
         dict set Transfers($id) peer $opts(-peer)
         dict set Transfers($id) message $opts(-message)
+        dict set Transfers($id) message_id [expr {$opts(-chat) eq "" ? ""
+            : [$client message messagestore idAt $opts(-chat) $opts(-message)]}]
         dict set Transfers($id) sid $opts(-sid)
         dict set Transfers($id) localpath $opts(-path)
         dict set Transfers($id) cancelcb [list $client jinglefile cancel -sid $opts(-sid)]

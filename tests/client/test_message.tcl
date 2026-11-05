@@ -7619,6 +7619,10 @@ test message-bounce-of-a-message-not-ours-changes-nothing \
 
 set msg_emit_common [tacky_env -mock conn -account $acc -capture-emit 1]
 
+# An event's args without the row's id (Message.id, random), for a result
+# that spells the rest out.
+proc msg_without_id {ev} { dict remove $ev -id }
+
 proc msg_emitted {module event} {
     set out {}
     foreach e $::_emitted {
@@ -8064,7 +8068,7 @@ test message-mds-event-advances-own-read {a sibling device's displayed item move
             }
         }]
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
-            [msg_emitted message <OwnRead>]
+            [lmap e [msg_emitted message <OwnRead>] { msg_without_id $e }]
     } -result {5300000 {{-jid alice@example.com -timestamp 5300000}}}
 
 test message-mds-event-from-a-stranger-is-dropped {only our own PEP service may move our read point} \
@@ -8119,7 +8123,7 @@ test message-catchup-own-row-advances-own-read {a message of ours in the archive
             [mam_result id ca2 from alice@example.com to $acc stamp 2024-01-01T00:00:20Z body two]]]
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com] \
-            [msg_emitted message <OwnRead>]
+            [lmap e [msg_emitted message <OwnRead>] { msg_without_id $e }]
     } -result {1704067210000000 1 {{-jid alice@example.com -timestamp 1704067210000000}}}
 
 test message-catchup-own-row-never-moves-the-read-point-back {paging back through old history of ours leaves a later read point where it is} \

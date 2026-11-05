@@ -3264,7 +3264,8 @@ snit::type tacky_message {
                 if {$before eq ""} {
                     $client emit message <New> -jid $chatJid -message $row
                 } elseif {$before != $ts} {
-                    $client emit message <Removed> -jid $chatJid -timestamp $before
+                    $client emit message <Removed> -jid $chatJid -timestamp $before \
+                        -id [dict get $row id]
                     $client emit message <New> -jid $chatJid -message $row
                 } else {
                     $client emit message <Edited> -jid $chatJid -message $row
@@ -3305,9 +3306,10 @@ snit::type tacky_message {
                 return
             }
             if {$fold == 2} {
+                set gone [$messagestore idAt $chatJid $tailTs]
                 set r [$messagestore foldPlaceholder $chatJid $tailTs]
                 if {$r ne ""} {
-                    $client emit message <Removed> -jid $chatJid -timestamp $tailTs
+                    $client emit message <Removed> -jid $chatJid -timestamp $tailTs -id $gone
                     $self NoteRun $chatJid $r
                 }
             }
@@ -3660,7 +3662,8 @@ snit::type tacky_message {
         if {$storedTs < $SuspectFromUs || $storedTs > $SuspectUntilUs} return
         set newTs [$messagestore relocate $chatJid $storedTs $ts]
         if {$newTs eq "" || $newTs == $storedTs} return
-        $client emit message <Removed> -jid $chatJid -timestamp $storedTs
+        $client emit message <Removed> -jid $chatJid -timestamp $storedTs \
+            -id [$messagestore idAt $chatJid $newTs]
         set row [lindex [$messagestore get ids $chatJid [list $newTs]] 0]
         if {$row ne ""} { $client emit message <New> -jid $chatJid -message $row }
         $self EmitTail $chatJid

@@ -5160,6 +5160,7 @@
             "loaded": {"type": "int"},
             "localpath": {"type": "string"},
             "message": {"type": "int"},
+            "message_id": {"type": "string", "doc": "Since 1.2.0-rc5. On a direct transfer, the id (Message.id) of the message row it belongs to, the row `message` names by its stamp; '' for an HTTP transfer."},
             "peer": {"type": "string"},
             "state": {"type": "string"},
             "total": {"type": "int"},
@@ -5505,6 +5506,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The chat the invite is stored in (`room?join` for a group chat)."},
             "from": {"type": "jid", "required": true, "doc": "The inviter's bare JID, `\"\"` when the room hides it."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The invite message's id (Message.id) in `chat`, what `groupcall join -message_id` and `decline -id` take."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The invite message's timestamp."},
             "video": {"type": "bool", "required": true, "doc": "Whether it is a video call."}
@@ -7163,6 +7165,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The confirmed row's id (Message.id): the same before and after, whatever the stamps; with it `newtimestamp` is not needed (deprecated, removed in 1.3)."},
             "jid": {"type": "jid"},
             "newtimestamp": {"type": "int"},
             "server_status": {"type": "string"},
@@ -7185,6 +7188,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string", "doc": "The expired message's id: its server_id, else its origin_id, else our own_id."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
+            "message_id": {"type": "string", "doc": "Since 1.2.0-rc5. The expired row's own id (Message.id); `id` is the message's wire id, as before."},
             "timestamp": {"type": "timestamp_us", "doc": "The expired row's stamp, its key within the chat (since 1.1.9)."}
           }
         },
@@ -7216,6 +7220,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The id (Message.id) of the message the read point is at, when one is stored there."},
             "jid": {"type": "jid"},
             "timestamp": {"type": "int"}
           }
@@ -7225,6 +7230,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "reactions": {"type": "map<Reaction>"},
             "timestamp": {"type": "int"}
@@ -7235,6 +7241,7 @@
           "since": "1.1.14",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The id (Message.id) of the message they read up to, when it is stored here."},
             "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join)."},
             "nick": {"type": "string", "doc": "Their nick when they marked it."},
             "reader": {"type": "string", "doc": "The reader's key, as `MessageReader.reader`."},
@@ -7247,6 +7254,7 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The id (Message.id) of the row that went. A row that moved (to the archive's stamp, a day's run growing) is told as `<Removed>` of its old stamp and `<New>` at its new one, both with its one id."},
             "jid": {"type": "jid", "required": true, "doc": "The chat."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row that went."}
           }
@@ -7256,6 +7264,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "moderated_by": {"type": "string", "doc": "For a room's moderation (XEP-0425), the moderator as the room names them (usually room@service/nick); \"\" otherwise, or when the room does not say."},
             "reason": {"type": "string", "doc": "For a room's moderation, the moderator's reason; \"\" for none."},
@@ -7270,6 +7279,7 @@
             "encryption": {"type": "string"},
             "error": {"type": "string", "doc": "Since 1.1. When it fails: why, in the words of whatever refused it (the upload's, the server's error text, the encryption's), as the row's `error` (Message) from then on; absent when nothing said."},
             "fail_reason": {"type": "string", "doc": "The row's new fail_reason (Message), when it changed: set when it fails, '' when an upload starts again."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. The row's new `omemo_left_out` (Message), with `omemo_profiles`, when a retry built it anew; empty when it now leaves out no one."},
             "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
@@ -7283,6 +7293,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The newest row's id (Message.id); absent when the chat has none."},
             "jid": {"type": "jid"},
             "thread": {"type": "string"},
             "timestamp": {"type": "int"}
@@ -7294,6 +7305,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid"},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "path": {"type": "string"},
             "timestamp": {"type": "int"}
@@ -9149,6 +9161,7 @@
             "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none: with `server_id`, what a host that also shows pushes matches mod_apush's summary (`id`, `archive_id`) against, so one message is told of once."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
+            "message_id": {"type": "string", "doc": "Since 1.2.0-rc5. The stored message's own id (Message.id), for opening it; `id` stays the wire id push summaries are matched by."},
             "nick": {"type": "string"},
             "server_id": {"type": "string", "doc": "Since 1.1.12. The message's archive id (the <stanza-id/> of our account's archive, or the room's), \"\" for none."},
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
@@ -9995,6 +10008,7 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc5. The poll row's id (Message.id)."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
             "poll": {"type": "Poll", "doc": "The whole poll as it now stands."},
             "timestamp": {"type": "timestamp_us", "doc": "Since 1.1.5. The poll row's stamp."}

@@ -580,7 +580,8 @@ snit::type tacky_jinglefile {
         if {!$jet} { $self KeepSent $sid }
         $client file p2p_open -id $opts(-id) -direction upload \
             -transport [$self TransportName [dict get $Sessions $sid transport]] \
-            -peer $full -total $size -path $path -sid $sid -message $opts(-id)
+            -peer $full -total $size -path $path -sid $sid -message $opts(-id) \
+            -chat $opts(-chat)
         $self ArmConnectTimer $sid
         switch -- [dict get $Sessions $sid transport] {
             datachannel {
@@ -1053,7 +1054,7 @@ snit::type tacky_jinglefile {
         }
         set id [$client file p2p_open -direction download \
             -transport [$self TransportName [dict get $s transport]] \
-            -peer $from -total $size -sid $sid -message $ts]
+            -peer $from -total $size -sid $sid -message $ts -chat [dict get $s chat]]
         dict set Sessions $sid transfer_id $id
         if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]
                 && [$self MayAutoAccept $s]} {
@@ -1414,7 +1415,7 @@ snit::type tacky_jinglefile {
         }
         set id [$client file p2p_open -direction download \
             -transport [$self TransportName [dict get $s transport]] \
-            -peer $peer -total $size -sid $sid -message $ts]
+            -peer $peer -total $size -sid $sid -message $ts -chat $chat]
         dict set Sessions $sid transfer_id $id
         catch {$client message MarkP2pRetry -chat $chat -timestamp $ts -sid $sid}
         $self ArmConnectTimer $sid
@@ -1513,7 +1514,7 @@ snit::type tacky_jinglefile {
         set id [$client file p2p_open -direction upload \
             -transport [$self TransportName [dict get $s transport]] \
             -peer $from -total [dict get $s size] -path [dict get $s path] -sid $sid \
-            -message [dict get $s row_ts]]
+            -message [dict get $s row_ts] -chat [dict get $s chat]]
         dict set Sessions $sid transfer_id $id
         jlog inform "direct transfer $sid: $from asked again for [dict get $s name]; sending it"
         dict set Sessions $sid state connecting

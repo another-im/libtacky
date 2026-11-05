@@ -562,7 +562,8 @@ snit::type tacky_ephemeral {
                 continue
             }
             catch {$client message UncacheUrls [dict get $gone urls]}
-            $client emit message <Expired> -jid $chat -id $id -timestamp $ts
+            $client emit message <Expired> -jid $chat -id $id -timestamp $ts \
+                -message_id [dict getdef [dict get $gone row] id ""]
         }
         $self Arm
     }

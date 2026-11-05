@@ -332,3 +332,82 @@ foreach meth {send send_file send_album} {
                 -path /nonexistent -files {} -reply_to_id nope} err] $err
         }} $meth] -result {1 {no message nope in alice@example.com}}
 }
+
+# =============================================================================
+# Events naming a message carry its id
+# =============================================================================
+
+# Record every $module $event while $script runs; their args dicts.
+proc mx_heard {module event script} {
+    set ::mx_heard {}
+    set tag [tacky listen $module $event {apply {{ev} { lappend ::mx_heard $ev }}}]
+    try { uplevel 1 $script } finally { tacky unlisten $tag }
+    return $::mx_heard
+}
+
+test message-id-on-row-events {an event naming a row by its chat and stamp has the row's id added; one with no row there has none} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set ev [mx_heard message <Status> {
+            $::_client emit message <Status> -jid alice@example.com \
+                -timestamp [dict get $row timestamp] -server_status ""
+            $::_client emit message <Status> -jid alice@example.com -timestamp 1 -server_status ""
+        }]
+        list [expr {[dict get [lindex $ev 0] -id] eq [dict get $row id]}] [dict exists [lindex $ev 1] -id]
+    } -result {1 0}
+
+test message-id-on-reactions-retracted-tail {react and retract by id tell <Reactions>, <Retracted> and <Tail> with the row's id} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set id [dict get $row id]
+        set r [mx_heard message <Reactions> {
+            tacky message react -acc $acc -chat alice@example.com -id $id -emoji 👍
+        }]
+        set t [mx_heard message <Retracted> {
+            tacky message retract -acc $acc -chat alice@example.com -id $id
+        }]
+        set tail [mx_heard message <Tail> {
+            tacky message pull -acc $acc -event <Tail> -jid alice@example.com
+        }]
+        list [expr {[dict get [lindex $r end] -id] eq $id}] [expr {[dict get [lindex $t end] -id] eq $id}] \
+            [expr {[dict get [lindex $tail end] -id] eq $id}]
+    } -result {1 1 1}
+
+test message-id-on-confirmed {a confirmed send's <Confirmed> names the row by the id it had before the stamp moved} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set res [$::_client message messagestore store [list [dict create timestamp [expr {[dict get $row timestamp] - 5000000}] \
+            chat_jid alice@example.com from_jid $acc body hi server_id s1 \
+            own_id [dict get $row own_id] raw_xml ""]]]
+        set ev [mx_heard message <Confirmed> {
+            $::_client message HandleConfirmation alice@example.com [dict get $res confirmed]
+        }]
+        set e [lindex $ev end]
+        list [expr {[dict get $e -newtimestamp] != [dict get $e -timestamp]}] \
+            [expr {[dict get $e -id] eq [dict get $row id]}]
+    } -result {1 1}
+
+test message-id-on-expired {with preserve_history off <Expired> carries the deleted row's id as message_id, its wire id as id} \
+    {*}$mx_common -body {
+        tacky setting set -key preserve_history -value 0
+        set row [mx_sent hi]
+        set db [[$::_client store] db]
+        set id [dict get $row id]
+        $db eval {UPDATE chat_message SET eph_ttl = 60, eph_expires = 1 WHERE id = $id}
+        set ev [mx_heard message <Expired> { $::_client ephemeral Sweep }]
+        set e [lindex $ev end]
+        list [expr {[dict get $e -message_id] eq $id}] [expr {[dict get $e -id] eq [dict get $row own_id]}] \
+            [$::_client message messagestore stampOf alice@example.com $id]
+    } -result {1 1 {}}
+
+test message-id-on-a-direct-transfer {file <Update> of a direct transfer carries its row's id as message_id} \
+    {*}$mx_common -body {
+        $::_client message messagestore store [list [dict create timestamp 2000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body "" server_id s1 own_id "" raw_xml ""]]
+        set row [lindex [mx_latest] end]
+        set ev [mx_heard file <Update> {
+            $::_client file p2p_open -direction download -peer alice@example.com/phone -total 4 \
+                -sid sid1 -message 2000000 -chat alice@example.com
+        }]
+        expr {[dict get [lindex $ev end] -message_id] eq [dict get $row id]}
+    } -result 1
