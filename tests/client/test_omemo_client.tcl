@@ -1801,6 +1801,74 @@ test omemo-client-ephemeral-envelope-only-on-the-archive-path \
             [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
     } -result {{new 180 180} new 420 420}
 
+# Our sends under a timer: XEP-0466 section 5 puts the timer in the wrapper
+# when there is one, so an OMEMO 2 message carries it inside its envelope
+# alone, out of the server's sight; a 0.3 element's reader (alone or in a
+# double envelope) has no envelope and still finds it beside the ciphertext.
+
+# The <ephemeral/> timers among $nodes' children, in order.
+proc ::test::omemoclient::timersIn {node} {
+    lmap c [dict get $node children] {
+        if {[dict get $c tag] ne "ephemeral" || [dict get $c ns] ne "urn:xmpp:ephemeral:0"} continue
+        dict get $c attrs timer
+    }
+}
+# The OMEMO versions of a stanza's elements, best first (message.tcl
+# StanzaProfiles).
+proc ::test::omemoclient::StanzaProfilesOf {s} {
+    set ps [lmap n [xsearch $s encrypted] {::xmpp::client::omemo::profileOf $n}]
+    lmap p {v2 legacy} { if {$p ni $ps} continue; set p }
+}
+# Juliet's chat with romeo set to OMEMO and warmed, its timer $seconds.
+proc ::test::omemoclient::timedChat {seconds} {
+    variable ROMEO
+    c omemo set_enabled -jid $ROMEO -value 1
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    c conn clear
+    c ephemeral set_timer -jid $ROMEO -seconds $seconds
+    settleClient
+}
+
+test omemo-client-ephemeral-our-v2-send-has-the-timer-inside-alone \
+    {a message we send under a timer to a peer whose devices are all on :2 carries <ephemeral/> inside its envelope and nothing of it beside the ciphertext; its row keeps the ttl} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::timedChat 600
+        set s [::test::omemoclient::sendRomeo "sealed timer"]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::timersIn $s] \
+            [::test::omemoclient::timersIn $content] [xsearch $content body -get body] \
+            [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] end] ttl]
+    } -result {v2 {} 600 {sealed timer} 600}
+
+test omemo-client-ephemeral-our-legacy-send-has-the-timer-beside \
+    {a message we send under a timer to a peer on OMEMO 0.3 alone carries <ephemeral/> beside the ciphertext, which has no envelope} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::timedChat 600
+        set s [::test::omemoclient::sendRomeo "legacy timer"]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::timersIn $s] \
+            [::test::omemoclient::readsAs $::R $s legacy]
+    } -result {legacy 600 {legacy timer}}
+
+test omemo-client-ephemeral-our-double-envelope-has-it-both-sides \
+    {a double envelope (a device of romeo's on the 0.3 list alone) carries the timer inside the :2 envelope and beside the ciphertext for the 0.3 reader} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::timedChat 600
+        set s [::test::omemoclient::sendRomeo "both ways"]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::timersIn $s] \
+            [::test::omemoclient::timersIn $content]
+    } -result {{v2 legacy} 600 600}
+
 test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session built by one live message of romeo's that juliet never answered, then romeo's key-exchange repeats past the ratchet's bound in the archive, a chat state beside each as a sender writes it: the peek's reading of the newest is a sealed placeholder, stored as a row, not dropped as a bodyless chat state} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up

@@ -12,14 +12,17 @@ if 0 {
 
     The wire (no namespace of ours):
       * a content message sent while the chat's timer is N > 0 carries
-        <ephemeral xmlns='urn:xmpp:ephemeral:0' timer='N'/> as a direct
-        child of <message/>, outside any OMEMO <encrypted/>: OMEMO 0.3 has
-        no envelope to put it in, so both versions carry it in the clear,
-        where the server and a gateway read it too (the XEP's SHOULD for the
-        wrapper, section 5, is not followed on send; the timer is not
-        secret, the words are). Read, it is taken from either side: from
-        inside an OMEMO 2 envelope first, as section 5 has it, else from
-        beside the ciphertext (omemo.tcl EITHER_SIDE, audit H1 2026-10-27);
+        <ephemeral xmlns='urn:xmpp:ephemeral:0' timer='N'/>. Under OMEMO 2
+        it is content inside the XEP-0420 envelope, as section 5 has it
+        (message.tcl BuildMessageStanza), and nothing of it stands beside the
+        ciphertext. OMEMO 0.3 has no envelope: where a 0.3 element goes
+        (alone, or in a double envelope for a device on the 0.3 list alone)
+        and on a message in the clear the element is a direct child of
+        <message/> (WriteOrFail), where the server and a gateway read the
+        timer -- the exposure left, the words still sealed. Read, it is
+        taken from either side: from inside an OMEMO 2 envelope first, else
+        from beside the ciphertext (omemo.tcl EITHER_SIDE, audit H1
+        2026-10-27);
       * `set_timer` sends the implicit negotiation of section 3.2: a
         message with that element, an origin-id, XEP-0334's <store/> and no
         body, to the contact (type chat) or the room (groupchat); timer='0'
