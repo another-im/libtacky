@@ -40,7 +40,7 @@ puts "-- package and command surface"
 check "package version" {[package present tacky::omemo] eq "0.2"}
 check "tacky::omemo::ratchet is an ensemble of six" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint identity_convert payload session store verify}}
 check "store has ten subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
-check "session has thirteen" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate prekey_identity profile remote_identity restart restart_pending to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
+check "session has fifteen" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate lookahead prekey_identity prekey_lookahead profile remote_identity restart restart_pending to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
 check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
 check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
 
