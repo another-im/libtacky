@@ -317,7 +317,13 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # a room's private message (`pm`, the room's bare JID and the nick), a
 # room's message (`groupchat`), an OTR body (`secret`, the sender's full
 # JID: the secret chat's, since 1.2.0). Never a copy of our own send, a receipt, a
-# marker, a chat state, a pubsub event, an error or a headline.
+# marker, a chat state, a pubsub event, an error or a headline; nor what
+# changes a message already there rather than bringing one -- a correction
+# (XEP-0308), a retraction or a moderation (XEP-0424, XEP-0425, also the
+# fastened form), a reaction (XEP-0444), whose bodies are only fallbacks --
+# nor a room's discussion history (a <delay/> by the room), sent again at a
+# join: the full tier alerts for none of these (notify.tcl takes only a new
+# row), and each told here was one more "new message" on a locked host.
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
     set type [xsearch $stanza -get @type]
@@ -325,6 +331,22 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     set from [xsearch $stanza -get @from]
     if {$from eq "" || ![jid valid $from]} { return "" }
     if {[jid norm [jid bare $from]] eq [jid norm [jid bare $ownJid]]} { return "" }
+    foreach {tag ns} {
+        replace   urn:xmpp:message-correct:0
+        retract   urn:xmpp:message-retract:1
+        retract   urn:xmpp:message-retract:0
+        apply-to  urn:xmpp:fasten:0
+        reactions urn:xmpp:reactions:0
+    } {
+        if {[xsearch $stanza $tag -ns $ns -get node] ne ""} { return "" }
+    }
+    if {$type eq "groupchat"} {
+        set room [jid norm [jid bare $from]]
+        foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
+            set by [xsearch $d -get @from]
+            if {$by ne "" && [jid valid $by] && [jid norm $by] eq $room} { return "" }
+        }
+    }
     set body [xsearch $stanza body -get body]
     set encrypted 0
     foreach ns {eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {

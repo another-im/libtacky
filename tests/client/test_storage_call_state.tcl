@@ -804,6 +804,55 @@ test closemain-what-a-sealed-message-tells \
         {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
+test closemain-what-changes-a-message-tells-nothing \
+    {notify <Sealed> tells nothing of what changes a message already there -- a correction, a retraction (also moderated, also fastened), a reaction, each with a fallback body -- nor of a room's discussion history (a delay by the room); a room message delayed by anyone else is told, and a MUC/Sub event's wrapper tells nothing, so a room message is never counted twice} \
+    -body {
+        set own alice@example.com/res
+        set room room@muc.example.com
+        set cases [list \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body "fixed"
+                j replace -ns urn:xmpp:message-correct:0 -id m1
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "Ann retracted a message"
+                j retract -ns urn:xmpp:message-retract:1 -id s1
+            }] \
+            [j message -from $room -type groupchat {
+                j body -body "moderated"
+                j retract -ns urn:xmpp:message-retract:1 -id s1 { j moderated -ns urn:xmpp:message-moderate:1 }
+            }] \
+            [j message -from $room -type groupchat {
+                j body -body "moderated"
+                j apply-to -ns urn:xmpp:fasten:0 -id s1 {
+                    j moderated -ns urn:xmpp:message-moderate:0 { j retract -ns urn:xmpp:message-retract:0 }
+                }
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "+1"
+                j reactions -ns urn:xmpp:reactions:0 -id s1 { j reaction -body "+1" }
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "old news"
+                j delay -ns urn:xmpp:delay -from Room@muc.example.com -stamp 2026-11-04T10:00:00Z
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "bridged"
+                j delay -ns urn:xmpp:delay -from bridge.example.com -stamp 2026-11-04T10:00:00Z
+            }] \
+            [j message -from $room -to alice@example.com {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:mucsub:nodes:messages {
+                        j item -id s2 {
+                            j message -from $room/Ann -type groupchat { j body -body "via MUC/Sub" }
+                        }
+                    }
+                }
+            }]]
+        lmap m $cases { ::tacky::callinbox::notice $m $own "" }
+    } -result [list {} {} {} {} {} {} \
+        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0 id {} server_id {}} {}]
+
 test closemain-a-sealed-otr-message-is-a-secret-notice \
     {notify <Sealed> tells of an OTR body (a Data Message or a query) as kind secret under the secret chat's JID, the sender's full JID, so a locked host shows "Secret chat" and names no one (audit 2026-11-02 UI2-2); a room's OTR-looking body stays the room's} \
     -body {
