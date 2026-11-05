@@ -229,7 +229,7 @@ def generate(schema):
     w('- `-> type` marks a request and its reply. A notify has no arrow and never replies.')
     w('- `arg?` is optional.')
     w('- `[T]` is a list, `{string: T}` a map, `A|B` either.')
-    w('- `jid` is a bare JID unless the doc says full. `base64` is bytes.')
+    w('- `jid` is a bare JID unless the doc says full. Every `jid` and `list<jid>` argument is normalised on entry as RFC 7622 compares JIDs: the localpart and the domain lowercased, a resource (and a room\'s `?join`) as given; accounts and chats are stored and emitted in that one spelling, so `account list` is the source of truth for an account\'s JID. `base64` is bytes.')
     w('- A named type is spelled out under the first module that uses it.')
     w('')
     shown = set()
