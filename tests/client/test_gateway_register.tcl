@@ -306,6 +306,22 @@ test gateway-register-adds-the-gateway-and-expects-its-subscribe {once registere
         gwreg_written
     } -result {{presence subscribed tg.example.com} {roster tg.example.com {}} {presence subscribe tg.example.com}}
 
+test gateway-register-with-pre-approval-still-approves-a-subscribe-that-beat-it {with pre-approval the gateway's subscribe may reach the server before our pre-approving subscribed does (it asks as soon as it answers the register), and the server then delivers it: approved on arrival, no question to the host} \
+    {*}$gwreg_common \
+    -body {
+        $_client.conn set_features {urn:xmpp:features:pre-approval}
+        set form {type form fields {{var FORM_TYPE type hidden label "" required 0 desc "" value jabber:iq:register}}}
+        $_client gateway register -jid $::GW -form $form -command {apply {{r} {}}}
+        gwreg_answer {}
+        gwreg_answer_disco [list $::GW]
+        set ::evs {}
+        tacky listen roster <Subscribe> {apply {{ev} { lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth]] }}}
+        $_client.conn clear
+        $_client.conn feed [j presence -type subscribe -from $::GW]
+        update idletasks
+        list [gwreg_written] $::evs
+    } -result {{{presence subscribed tg.example.com}} {{tg.example.com 1}}}
+
 test gateway-register-without-pre-approval-approves-the-gateway-on-arrival {without pre-approval the gateway's own subscribe is approved when it comes, and a stranger's is still asked} \
     {*}$gwreg_common \
     -body {
