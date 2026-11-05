@@ -1,6 +1,38 @@
 # Changes
 
-## Unreleased
+## 1.2.0-rc3 — 2026-11-05
+
+Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
+
+Catch-up
+- Peek, then walk: at every `<Ready>` and `<Resumed>` the account's
+  archive is read newest page first (250, and up to two pages more while
+  a page holds only our own devices' rows), filed and told at once, then
+  walked forward from the anchor in order as before. On a day's backlog of
+  the user's mix the newest message from a peer draws in 188 ms after one
+  archive answer, against 3.7 s after 23 pages; the account's
+  `<CatchupDone>` stays where the walk ends.
+- An OMEMO message the peek cannot open out of order is stored as a
+  placeholder (`Message.unreadable` `sealed`) and opened in place
+  (`<Edited>`) when the walk reaches it in order; it counts and alerts
+  then, once. The ratchet is asked what an unwrap would cost before any
+  key is derived, so reading ahead never spends the keys of the messages
+  still to come.
+- Holes go below the peek's rows where the archive is unknown, so paging
+  back fills before the walk arrives; a complete walk takes them back. The
+  walk's frontier is stored with the page it follows (one commit), so a
+  drop, a kill or a restart mid-walk continues where it stopped.
+- Rooms: a joined room's newest page is read at the join and drawn under
+  the same rule; its walk waits in line behind the account's instead of
+  starting beside it, and keeps its own frontier across drops.
+- Quiet while syncing: markers, XEP-0490 publishes, vCard, disco, poll,
+  gateway, thumbnail and group-call liveness asks that an archived row
+  sets off wait for the walk's settle and go once. A host's
+  `mark_displayed` still goes at once.
+- A row stored already is a duplicate by its archive id, told before its
+  payload is read.
+- An OMEMO heartbeat is no longer stored in the archive (1202 → 2 a day
+  on the measured backlog); the answer to a key exchange still is.
 
 Calls
 - `calls_from_strangers` drops a stranger's call before any answer;
@@ -11,11 +43,13 @@ Calls
   `<ringing/>`, `<reject/>`, `<Incoming>` or call record, only message
   `<Blocked>` with reason `stranger`.
 
-Link previews
-- No page is fetched for a send that cannot carry the preview, OMEMO 0.3
-  above all (issue 18): under OMEMO a send fetches its link only when its
-  recipients would get an OMEMO 2 envelope, and not while the chat's keys
-  are still to come.
+Call tier / notices
+- At each `<Ready>` the call tier asks where the chats were read
+  (XEP-0490) and tells notify `<SealedRead>` for a chat read elsewhere
+  while it had no session, so a room read on the desktop withdraws the
+  locked phone's notice.
+- A correction, a retraction, a reaction or a room's history sent again
+  at a join is no new message for notify `<Sealed>`.
 
 Certificates
 - An "ignore for seven days" exception is bound to the certificate the
@@ -35,14 +69,38 @@ Certificates
   again, so the last event is always the one an answer binds to;
   `untrust_certificate` and account removal forget the refusals shown.
 
-OMEMO
-- Disappearing messages: a message's timer travels inside the OMEMO 2
-  envelope, so the server no longer sees it on a message; OMEMO 0.3 and
-  clear chats carry it beside the message as before (issue 17). The
-  timer's negotiation (`set_timer`) still goes in the clear: sealed, it
-  is an empty message to every reader before this one, and a room
-  admin's change would be lost there. A sealed negotiation from a peer
-  is read, so sealing it can follow once readers are out there.
+Disappearing messages
+- A message's timer travels inside the OMEMO 2 envelope, so the server
+  no longer sees it on a message; OMEMO 0.3 and clear chats carry it
+  beside the message as before (issue 17). The timer's negotiation
+  (`set_timer`) still goes in the clear: sealed, it is an empty message
+  to every reader before this one, and a room admin's change would be
+  lost there. A sealed negotiation from a peer is read, so sealing it
+  can follow once readers are out there.
+
+Link previews
+- No page is fetched for a send that cannot carry the preview, OMEMO 0.3
+  above all (issue 18): under OMEMO a send fetches its link only when its
+  recipients would get an OMEMO 2 envelope, and not while the chat's keys
+  are still to come.
+
+Internals
+- omemo: our own devices are written in the profile the peers' devices
+  take where they are listed under it, so a message to an OMEMO 0.3 peer
+  is one element, not two.
+- messagestore: a room's pending invite reads the account's invites, not
+  the chat's every row.
+
+Tests
+- The catch-up against a real archive on both rigs:
+  test_catchup_history.tcl (history whole, in order, once, across drops,
+  resumes and restarts) and test_catchup_rooms.tcl (five rooms beside a
+  1:1 backlog); twelve catch-up accounts on the rigs.
+- bench_catchup measures when the newest peer row and an open chat draw,
+  and what the archive holds.
+- Issues 15 to 18: unit cases each; on the ejabberd rig a message's
+  disappearing timer sealed under OMEMO 2 and its negotiation in the
+  clear.
 
 ## 1.2.0-rc2 — 2026-11-04
 
