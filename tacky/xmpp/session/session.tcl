@@ -644,7 +644,11 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     Set $S last_error $reason
     set what [expr {$kind eq "auth" ? "authentication" : "transport"}]
     set ended "connection ended ($what): $reason"
-    set next [liveness::Ended $S $kind]
+    # The server's stream error condition when that is what ended it.
+    set serr [Get $S serr ""]
+    Set $S serr ""
+    set next [liveness::Ended $S $kind $serr]
+    Set $S last_serr $serr
     switch -- [lindex $next 0] {
         auth {
             Emit $S [dict create type auth_error reason $reason condition $condition \

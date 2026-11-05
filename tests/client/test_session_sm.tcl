@@ -1073,6 +1073,34 @@ test sm-serr-other-conditions-keep-the-queue {a stream error that says nothing o
     lappend out [regexp {id='m1'.*id='m2'} $w]
 } -result {{} 1}
 
+test sm-serr-the-backoff-grows-across-the-same-stream-error {the same stream error again soon after each bind: the waits climb the backoff instead of starting over at every bind, and the instant-failure cap does not shorten them; a stream that outlived the settle time, or another condition, starts over} -body {
+    set S [ready -autoreconnect 1 -backoff {100 200 6000 9000} -ping-interval 0]
+    set out {}
+    serr policy-violation
+    set evs [rig::notable]
+    lappend out [retry_of $evs] [rig::st attempt]
+    redial_fresh 100
+    rig::events
+    serr policy-violation
+    lappend out [retry_of [rig::notable]] [rig::st attempt]
+    redial_fresh 200
+    rig::events
+    serr policy-violation
+    lappend out [retry_of [rig::notable]] [rig::st attempt]
+    redial_fresh 6000
+    rig::events
+    # Another condition: no streak.
+    serr not-well-formed
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 100
+    rig::events
+    # The same one again, but after the stream stood for a minute.
+    rig::advance 60000
+    rig::events
+    serr not-well-formed
+    lappend out [retry_of [rig::notable]]
+} -result {100 1 200 2 6000 3 100 100}
+
 # -- elements that are no stanza ------------------------------------------------------
 
 test sm-serr-a-console-element-is-no-stanza {a top-level element that is no stanza (a console's own) is written but not counted, not kept and not replayed: the server's h counts the message alone} -body {

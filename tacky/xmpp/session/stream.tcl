@@ -519,10 +519,12 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
     set reason "stream error: $condition"
     if {$text ne ""} { append reason ": $text" }
     # Over a stanza of ours: what it was is not written again on the next
-    # stream (sm.tcl StreamError).
+    # stream (sm.tcl StreamError), and the redial backs off when the next
+    # stream ends the same way soon after its bind (liveness.tcl Ended).
     if {[Get $S ready] && [sm::StanzaCondition $condition]} {
         session::Offending $S $condition $reason
     }
+    Set $S serr $condition
     # <conflict/> is the server closing this stream because another bound
     # the same resource: redialled with the same resource it kicks the
     # other, which kicks back, for ever. The host hears the condition and
