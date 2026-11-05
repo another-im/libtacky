@@ -63,6 +63,8 @@ snit::type tacky_client {
     # The walk's page: smaller than message.tcl's forward pages, as each
     # is one sealed row, opened whole at the replay.
     typevariable CALL_WALK_PAGE 100
+    # The archive ids of told messages kept per chat (CallTold).
+    typevariable CALL_TOLD_MAX 50
     # Pages of one walk at most; the next session goes on from the cursor.
     typevariable CALL_WALK_PAGES 50
     # A walk from a stamp alone (a cursor with no archive id) starts this
@@ -262,6 +264,13 @@ snit::type tacky_client {
     # sealed so far.
     variable WalkRun 0
     variable WalkSealed 0
+    # The call tier's word of a chat read on another device across a fresh
+    # session (CallReadPoints): the XEP-0490 read point it last knew per
+    # item (callinbox read_points' key -> stanza-id), and per chat the
+    # archive ids of the messages it told of (notify <Sealed> -server_id),
+    # the newest CALL_TOLD_MAX.
+    variable CallReadPoints {}
+    variable CallTold {}
 
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
@@ -740,6 +749,7 @@ snit::type tacky_client {
         # <SealedRead> (callinbox.tcl read_by_us).
         if {$options(-tier) eq "call"} {
             $self caps addFeature urn:xmpp:mds:displayed:0+notify
+            $bus subscribe $self <Ready> [mymethod CallReadPointsAsk]
         }
     }
 
@@ -1474,6 +1484,11 @@ snit::type tacky_client {
             $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
                 -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
                 -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id]
+            if {[dict get $n server_id] ne ""} {
+                set told [dict getdef $CallTold [dict get $n chat] {}]
+                lappend told [dict get $n server_id]
+                dict set CallTold [dict get $n chat] [lrange $told end-[expr {$CALL_TOLD_MAX - 1}] end]
+            }
         }
         # The person read or wrote a chat on another device of theirs (our
         # own send's carbon, a <displayed/> marker's, a XEP-0490 read
@@ -1481,7 +1496,48 @@ snit::type tacky_client {
         foreach chat [::tacky::callinbox::read_by_us $stanza $options(-jid) $CarbonKind] {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
+        dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
+            if {[dict get $point sid] ne ""} { dict set CallReadPoints $key [dict get $point sid] }
+        }
         return ""
+    }
+
+    # A fresh session hears no XEP-0490 event published while there was
+    # none: a chat read on another device in that gap stayed told on a
+    # locked host until the unlock. So at each <Ready> of the call tier the
+    # node is asked whole, as the full tier asks it (message.tcl OnReady),
+    # and notify <SealedRead> told for each chat whose read point is known
+    # to have moved: another than the one this client last knew, or, where
+    # it knew none, the very message it told of. A point it cannot place
+    # (none known, a message it never told of) says nothing either way:
+    # what it told stays, and the unlock's full tier reads the node again.
+    method CallReadPointsAsk {args} {
+        $iq request -type get \
+            -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0
+            }] -command [mymethod OnCallReadPoints]
+    }
+
+    method OnCallReadPoints {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        set items [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
+        set read {}
+        dict for {key point} [::tacky::callinbox::read_points $items $options(-jid)] {
+            set sid [dict get $point sid]
+            if {$sid eq ""} continue
+            set chat [dict get $point chat]
+            if {[dict exists $CallReadPoints $key]} {
+                set moved [expr {[dict get $CallReadPoints $key] ne $sid}]
+            } else {
+                set moved [expr {$sid in [dict getdef $CallTold $chat {}]}]
+            }
+            dict set CallReadPoints $key $sid
+            if {$moved && $chat ni $read} { lappend read $chat }
+        }
+        set at [clock microseconds]
+        foreach chat $read {
+            $self emit notify <SealedRead> -chat $chat -timestamp $at
+        }
     }
 
     # -- the call tier's archive walk (callinbox.tcl) -------------------

@@ -669,6 +669,111 @@ test closemain-what-says-a-chat-was-read \
     } -result [list bob@example.com room@muc.example.com bob@example.com {} {} {} {} \
         {bob@example.com room@muc.example.com} {} {} {}]
 
+# The call tier's last fetch of the XEP-0490 node (CallReadPointsAsk), or "".
+proc readpts_ask {c} {
+    set found ""
+    foreach st [$c conn get_written] {
+        if {[xsearch $st -get tag] eq "iq" && [xsearch $st pubsub -ns http://jabber.org/protocol/pubsub \
+                items @node urn:xmpp:mds:displayed:0 -get node] ne ""} {
+            set found $st
+        }
+    }
+    return $found
+}
+
+# The node's answer to IQ: POINTS a list of {item stanza-id by}.
+proc readpts_answer {c iq points} {
+    $c conn feed [j iq -type result -id [dict get $iq attrs id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:mds:displayed:0 {
+                foreach {item sid by} $points {
+                    j item -id $item {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $by
+                        }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+proc readpts_session {c} {
+    $c conn clear
+    callstate_ready [jid bare [$c cget -jid]]
+    readpts_ask $c
+}
+
+test closemain-a-fresh-session-asks-where-the-chats-were-read \
+    {at each <Ready> the call tier asks the XEP-0490 node, as the full tier does, and tells notify <SealedRead> for a chat whose read point moved since it last knew it, or, knowing none, names a message it told of (a room read on the desktop while this phone had no session); a point it cannot place, one unchanged, and a refused fetch tell nothing} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        set c [t client alice@example.com]
+        set room room@muc.example.com
+        set out {}
+        # The first session: nothing known yet, nothing told.
+        closetest_capture
+        set iq [readpts_session $c]
+        lappend out [expr {$iq ne ""}]
+        readpts_answer $c $iq [list bob@example.com b1 alice@example.com]
+        lappend out [closetest_events notify <SealedRead>]
+        # A room message, told of; then the link goes and a fresh session comes.
+        $c conn feed [j message -from $room/Ann -to alice@example.com/res -type groupchat -id g1 {
+            j body -body "news"
+            j stanza-id -ns urn:xmpp:sid:0 -id r1 -by $room
+        }]
+        lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -server_id }]
+        closetest_capture
+        readpts_answer $c [readpts_session $c] [list Room@muc.example.com r1 $room \
+            bob@example.com b1 alice@example.com carol@example.com c1 alice@example.com]
+        lappend out [lmap e [closetest_events notify <SealedRead>] { dict get $e -chat }]
+        # Again: bob read further, the rest as it was.
+        closetest_capture
+        readpts_answer $c [readpts_session $c] [list $room r1 $room \
+            bob@example.com b2 alice@example.com carol@example.com c1 alice@example.com]
+        lappend out [lmap e [closetest_events notify <SealedRead>] { dict get $e -chat }]
+        # A live event moves carol's point: the next answer naming it is no news.
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id carol@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -id c2 -by alice@example.com
+                        }
+                    }
+                }
+            }
+        }]
+        closetest_capture
+        readpts_answer $c [readpts_session $c] [list $room r1 $room \
+            bob@example.com b2 alice@example.com carol@example.com c2 alice@example.com]
+        lappend out [closetest_events notify <SealedRead>]
+        # A refused fetch.
+        set iq [readpts_session $c]
+        $c conn feed [j iq -type error -id [dict get $iq attrs id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        lappend out [closetest_events notify <SealedRead>]
+    } -result {1 {} r1 room@muc.example.com bob@example.com {} {}}
+
+test closemain-the-read-points-a-node-names \
+    {read_points: each item by its JID, a room's private chat keeping its resource, named by its bare chat, with the stanza-id it holds or none; our own account's item and an item that is no JID are left out} \
+    -body {
+        set items [list \
+            [j item -id Bob@Example.com {
+                j displayed -ns urn:xmpp:mds:displayed:0 { j stanza-id -ns urn:xmpp:sid:0 -id b1 -by alice@example.com }
+            }] \
+            [j item -id room@muc.example.com/Eve {
+                j displayed -ns urn:xmpp:mds:displayed:0 { j stanza-id -ns urn:xmpp:sid:0 -id p1 -by alice@example.com }
+            }] \
+            [j item -id room@muc.example.com] \
+            [j item -id alice@example.com] \
+            [j item -id "not a jid@@"]]
+        ::tacky::callinbox::read_points $items alice@example.com/res
+    } -result {bob@example.com {chat bob@example.com sid b1} room@muc.example.com/Eve {chat room@muc.example.com sid p1} room@muc.example.com {chat room@muc.example.com sid {}}}
+
 test closemain-close-and-open-again-and-again \
     {close_main and unlock -mainKey cycle: each spell's message is kept and filed, in order} \
     {*}$tiers_env -body {
