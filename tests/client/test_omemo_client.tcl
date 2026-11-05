@@ -1805,6 +1805,8 @@ test omemo-client-ephemeral-envelope-only-on-the-archive-path \
 # when there is one, so an OMEMO 2 message carries it inside its envelope
 # alone, out of the server's sight; a 0.3 element's reader (alone or in a
 # double envelope) has no envelope and still finds it beside the ciphertext.
+# The negotiation of a chat whose devices are all on :2 is sealed too: an
+# envelope holding the timer and no body.
 
 # The <ephemeral/> timers among $nodes' children, in order.
 proc ::test::omemoclient::timersIn {node} {
@@ -1830,6 +1832,30 @@ proc ::test::omemoclient::timedChat {seconds} {
     c conn clear
     c ephemeral set_timer -jid $ROMEO -seconds $seconds
     settleClient
+}
+# A bodiless negotiation from romeo under :2, the timer inside its envelope
+# alone (what timedChat sends, as romeo writes it). Romeo is made a contact
+# first: a stranger's negotiation is ignored (ephemeral.tcl).
+proc ::test::omemoclient::romeoNegotiates {seconds} {
+    variable JFULL; variable JBARE; variable ROMEO
+    c roster StoreItem [j item -jid $ROMEO -subscription both]
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { j ephemeral -ns urn:xmpp:ephemeral:0 -timer $seconds }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $JBARE
+        j from -jid $ROMEO
+    }]]
+    set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
+    set n [incr ::test::omemoclient::seq]
+    return [j message -from $ROMEO/garden -to $JFULL -type chat -id e$n {
+        j origin-id -ns urn:xmpp:sid:0 -id e$n
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j store -ns urn:xmpp:hints
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-e$n -by $JBARE
+    }]
 }
 
 test omemo-client-ephemeral-our-v2-send-has-the-timer-inside-alone \
@@ -1868,6 +1894,77 @@ test omemo-client-ephemeral-our-double-envelope-has-it-both-sides \
         list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::timersIn $s] \
             [::test::omemoclient::timersIn $content]
     } -result {{v2 legacy} 600 600}
+
+test omemo-client-ephemeral-our-negotiation-is-sealed-under-v2 \
+    {set_timer in a chat whose devices are all on :2 sends one message: no body, no <ephemeral/> beside, the <store/> hint and the :2 marker, its envelope holding the timer and no body} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::timedChat 600
+        set out [::test::omemoclient::toRomeo]
+        set s [lindex $out 0]
+        set content [::test::omemoclient::v2Content $s]
+        list [llength $out] [::test::omemoclient::StanzaProfilesOf $s] \
+            [::test::omemoclient::timersIn $s] [llength [xsearch $s body]] \
+            [llength [xsearch $s store -ns urn:xmpp:hints]] \
+            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [expr {[xsearch $s origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $s -get @id]}] \
+            [::test::omemoclient::timersIn $content] [llength [xsearch $content body]] \
+            [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
+    } -result {1 v2 {} 0 1 urn:xmpp:omemo:2 1 600 0 600}
+
+test omemo-client-ephemeral-our-negotiation-waits-for-the-keys \
+    {set_timer before romeo's keys are fetched sends nothing at once, and the sealed negotiation once they come} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
+        c conn clear
+        c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 300
+        set before [llength [::test::omemoclient::toRomeo]]
+        ::test::omemoclient::settleClient
+        set out [::test::omemoclient::toRomeo]
+        set s [lindex $out 0]
+        list $before [llength $out] [::test::omemoclient::StanzaProfilesOf $s] \
+            [::test::omemoclient::timersIn $s] \
+            [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]]
+    } -result {0 1 v2 {} 300}
+
+test omemo-client-ephemeral-negotiation-in-the-clear-for-a-legacy-peer \
+    {set_timer in an OMEMO chat with a device on 0.3 sends the negotiation as before: the timer beside, nothing encrypted} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::timedChat 600
+        set s [lindex [::test::omemoclient::toRomeo] 0]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::timersIn $s] \
+            [llength [xsearch $s body]]
+    } -result {{} 600 0}
+
+test omemo-client-ephemeral-a-sealed-negotiation-is-applied \
+    {romeo's negotiation under :2, the timer in a bodiless envelope, sets the chat's timer with its notice, and stores no message} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        c conn feed [::test::omemoclient::romeoNegotiates 900]
+        ::test::omemoclient::settleClient
+        list [c ephemeral get_timer -jid $::test::omemoclient::ROMEO] \
+            [llength [::test::omemoclient::romeoRows]] \
+            [lmap m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
+                dict getdef $m content type ""}]
+    } -result {900 0 ephemeral_timer}
+
+test omemo-client-ephemeral-a-sealed-negotiation-from-the-archive-is-applied \
+    {the same negotiation handed to Classify as the wire form (an archive page) sets the timer and is dropped, not stored} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set v [c message Classify $::test::omemoclient::ROMEO [::test::omemoclient::romeoNegotiates 450] \
+            [expr {[clock microseconds] - 1000000}] {mam-e1 "" ""}]
+        list [dict get $v verdict] [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
+    } -result {drop 450}
 
 test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session built by one live message of romeo's that juliet never answered, then romeo's key-exchange repeats past the ratchet's bound in the archive, a chat state beside each as a sender writes it: the peek's reading of the newest is a sealed placeholder, stored as a row, not dropped as a bodyless chat state} \
     {*}$::test::omemoclient::common -body {

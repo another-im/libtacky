@@ -27,7 +27,14 @@ if 0 {
         message with that element, an origin-id, XEP-0334's <store/> and no
         body, to the contact (type chat) or the room (groupchat); timer='0'
         turns it off (the opt-out <i-want-out/> of section 3.3 has no
-        namespace in the spec and is neither sent nor read);
+        namespace in the spec and is neither sent nor read). In a chat whose
+        sends are OMEMO (message OutgoingEncMode) and reach only devices
+        under OMEMO 2, the element is instead the one content of an OMEMO 2
+        envelope with no body (omemo encrypt_bodiless), which a receiver of
+        ours reads bodiless as the clear one (omemo PlainOf). One waiting for
+        the chat's keys goes once they come (Unhold); one nothing can be
+        encrypted for is not sent, the chat's next message naming the timer
+        instead; with a device under 0.3 it goes in the clear;
       * any message of a 1:1 chat carrying <ephemeral/>, from the peer or
         our own other device (a carbon, the archive), sets the chat's timer
         to its value when it is newer than the last one seen (its stamp)
@@ -245,6 +252,9 @@ snit::type tacky_ephemeral {
     # sent}, entry the chat's timer before it, to the bare JID it went to,
     # sent its time in microseconds (Bounced). The newest 32.
     variable Pending {}
+    # Our negotiations waiting for the chat's OMEMO keys: chat -> {to msgType
+    # id seconds} (SendNegotiation, Unhold).
+    variable Unsent {}
 
     constructor args {
         $self configurelist $args
@@ -260,6 +270,9 @@ snit::type tacky_ephemeral {
         $client bus subscribe $self messagestore:<Inserted> [mymethod Arm]
         $client bus subscribe $self messagestore:<EphemeralStarted> [mymethod OnStarted]
         $client bus subscribe $self message:<Settled> [mymethod OnSettled]
+        foreach ev {<SessionReady> <DevicelistResolved> <SelfReady>} {
+            $client bus subscribe $self omemo:$ev [mymethod Unhold]
+        }
         # The rows whose time ran out while the client was not running go
         # once every module is in (message's UncacheUrls, file's uncache).
         set Timer [after idle [mymethod Sweep]]
@@ -302,18 +315,67 @@ snit::type tacky_ephemeral {
             set id [format %08x%08x [expr {int(rand() * 0xffffffff)}] [clock clicks]]
         }
         set id eph-$id
-        set stanza [j message -to $to -type $type -id $id {
-            j origin-id -ns urn:xmpp:sid:0 -id $id
-            j #as-is [ephemeral::node $seconds]
-            j store -ns urn:xmpp:hints
-        }]
         set prev [expr {[dict exists $Chats $chat] ? [dict get $Chats $chat]
             : [dict create seconds 0 stamp 0 by "" own 0]}]
         dict set Pending $id [list $chat $prev [jid norm [jid bare $to]] [clock microseconds]]
         if {[dict size $Pending] > 32} { set Pending [dict remove $Pending [lindex [dict keys $Pending] 0]] }
-        $client write $stanza
+        dict unset Unsent $chat
+        $self SendNegotiation $chat $to $type $id $seconds
         $self Apply $chat $seconds [clock microseconds] [jid bare [$client cget -jid]] 1
         return $id
+    }
+
+    # Write the negotiation $id of $seconds to $to (type $msgType): in the
+    # clear, or sealed where the chat's sends are OMEMO 2's alone (the
+    # header). One whose keys are still being fetched waits in Unsent for
+    # them (Unhold); one nothing can be encrypted for is not sent, and the
+    # chat's next message names the timer instead.
+    method SendNegotiation {chat to msgType id seconds} {
+        set enc ""
+        if {[$client has omemo]
+                && [$client message OutgoingEncMode $chat $msgType] eq "omemo"} {
+            try {
+                set enc [$client omemo encrypt_bodiless $chat [list [ephemeral::node $seconds]]]
+            } trap TACKY_OMEMO_NOT_READY {} {
+                dict set Unsent $chat [list $to $msgType $id $seconds]
+                return
+            } trap TACKY_OMEMO_TERMINAL {emsg} {
+                jlog inform "ephemeral: the timer of $chat not sent on its own ($emsg)"
+                dict unset Pending $id
+                return
+            }
+        }
+        if {$enc ne ""} {
+            set stanza [j message -to $to -type $msgType -id $id {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j #as-is $enc
+                j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace urn:xmpp:omemo:2
+                j store -ns urn:xmpp:hints
+            }]
+        } else {
+            set stanza [j message -to $to -type $msgType -id $id {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j #as-is [ephemeral::node $seconds]
+                j store -ns urn:xmpp:hints
+            }]
+        }
+        $client write $stanza
+    }
+
+    # Keys came (omemo <SessionReady>, <DevicelistResolved>, <SelfReady>):
+    # the negotiations waiting for them go, each while the chat's timer is
+    # still the one it names and ours.
+    method Unhold {args} {
+        dict for {chat held} $Unsent {
+            lassign $held to msgType id seconds
+            if {![dict exists $Chats $chat] || ![dict get $Chats $chat own]
+                    || [dict get $Chats $chat seconds] != $seconds} {
+                dict unset Unsent $chat
+                continue
+            }
+            dict unset Unsent $chat
+            $self SendNegotiation $chat $to $msgType $id $seconds
+        }
     }
 
     tackymethod get_timer {args} {

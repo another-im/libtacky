@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+OMEMO
+- Disappearing messages: the timer travels inside the OMEMO 2 envelope,
+  the negotiation too, so the server no longer sees it; OMEMO 0.3 and
+  clear chats carry it beside the message as before (issue 17).
+
 ## 1.2.0-rc2 — 2026-11-04
 
 Built on 1.2.0-rc1 (9c847b7c), with the same toolchain.

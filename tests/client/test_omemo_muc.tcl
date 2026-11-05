@@ -1735,3 +1735,88 @@ test omemo-muc-people-anonymous {an occupant the room shows no JID for is listed
             [lmap p [dict get [c muc people -jid $::t::ROOM] people] { dict get $p keys }]
     } -result [list [list [list $::t::JBARE juliet $::t::JBARE 1 participant owner] \
         [list nick:romeo romeo {} 1 participant none]] none {{} {}}]
+
+# -- XEP-0466's timer under OMEMO 2 ------------------------------------------
+#
+# Section 5 puts the timer in the wrapper when there is one: a room written in
+# :2 has its negotiation sealed (an envelope holding the timer and no body)
+# and every message under the timer carries it inside its envelope alone. A
+# sealed negotiation from the room's moderator sets the room's timer as one
+# in the clear does; a member's does not.
+
+# The <content/> of a message Juliet sent, as device $h reads it.
+proc ::t::contentAs {h stanza} {
+    variable JBARE
+    set enc [lindex [xsearch $stanza encrypted] 0]
+    set d [$h decrypt $JBARE [::xmpp::client::omemo::encFromNode $enc]]
+    if {[dict get $d status] ne "ok"} { return [dict get $d status] }
+    lindex [xsearch [::tacky::core::xml::parse \
+        [encoding convertfrom utf-8 [dict get $d plaintext]]] content] 0
+}
+proc ::t::timersIn {node} {
+    lmap c [dict get $node children] {
+        if {[dict get $c tag] ne "ephemeral" || [dict get $c ns] ne "urn:xmpp:ephemeral:0"} continue
+        dict get $c attrs timer
+    }
+}
+# A sealed negotiation of $seconds from device $h (of $real, occupant $nick):
+# a :2 envelope holding the timer alone, nothing beside the ciphertext but the
+# marker, the hint and the room's ids.
+proc ::t::sealedTimer {h real nick occ seconds} {
+    variable ROOM; variable JBARE; variable JFULL
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { j ephemeral -ns urn:xmpp:ephemeral:0 -timer $seconds }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $ROOM
+        j from -jid $real
+    }]]
+    set r [$h encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
+    set n [incr ::t::seq]
+    return [j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j store -ns urn:xmpp:hints
+        j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
+        if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+    }]
+}
+
+test omemo-muc-ephemeral-timer-sealed-in-a-v2-room \
+    {in a room written in :2, set_timer sends a bodiless message whose envelope holds the timer, and a message under it carries the timer inside its envelope; neither has <ephemeral/> beside the ciphertext} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c conn clear
+        c ephemeral set_timer -jid $::t::ROOM?join -seconds 600
+        ::t::settle
+        set neg [lindex [::t::sent] end]
+        set msg [::t::say "under the timer"]
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set c1 [::t::contentAs $h $neg]
+        set c2 [::t::contentAs $h $msg]
+        list [llength [::t::sent]] \
+            [dict get [lindex [xsearch $neg encrypted] 0] ns] [::t::timersIn $neg] \
+            [llength [xsearch $neg body]] [::t::timersIn $c1] [llength [xsearch $c1 body]] \
+            [::t::timersIn $msg] [::t::timersIn $c2] [xsearch $c2 body -get body] \
+            [c ephemeral get_timer -jid $::t::ROOM?join]
+    } -result {2 urn:xmpp:omemo:2 {} 0 600 0 {} 600 {under the timer} 600}
+
+test omemo-muc-ephemeral-sealed-negotiation-from-an-admin-sets-the-room-timer \
+    {a sealed negotiation from an occupant who administers the room sets the room's timer and stores no message; the same from a member does not} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c conn feed [::t::presence mercutio $::t::MERC/den admin occ-merc]
+        ::t::settle
+        set m $::t::H($::t::MERC,21)
+        set r $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $m v2
+        ::t::learnJuliet $r v2
+        c conn feed [::t::sealedTimer $r $::t::ROMEO romeo occ-romeo 120]
+        ::t::settle
+        set byMember [c ephemeral get_timer -jid $::t::ROOM?join]
+        c conn feed [::t::sealedTimer $m $::t::MERC mercutio occ-merc 900]
+        ::t::settle
+        list $byMember [c ephemeral get_timer -jid $::t::ROOM?join] [::t::bodies]
+    } -result {0 900 {}}
