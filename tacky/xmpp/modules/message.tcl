@@ -2356,6 +2356,24 @@ snit::type tacky_message {
         # and so no rule; with one, an unset value reads as "0".
         if {[catch {[$client cget -owner] setting get -key messages_from_strangers} v]} { return 0 }
         if {$v ne "" && $v ne "0"} { return 0 }
+        $self IsStranger $fromBare $stanza
+    }
+
+    # The stranger rule for a call propose (calls.tcl HandleJmiPropose): the
+    # installation setting `calls_from_strangers` where it is set, and
+    # `messages_from_strangers` where it is not, so a host that never writes
+    # the call key keeps one door for both. Who is a stranger is the message
+    # rule's own judgement (IsStranger), so the two never disagree on that.
+    method CallStrangerBlocked {fromBare stanza} {
+        if {[catch {[$client cget -owner] setting get -key calls_from_strangers} v]} { return 0 }
+        if {$v eq ""} { return [$self StrangerBlocked $fromBare $stanza] }
+        if {$v ne "0"} { return 0 }
+        $self IsStranger $fromBare $stanza
+    }
+
+    # Whether $fromBare is a stranger to this account for $stanza, whatever
+    # the settings say: what mod_block_strangers would not admit.
+    method IsStranger {fromBare stanza} {
         # Every type but an error (the bounce of a stanza of ours, which
         # OnMessage handles before this): a headline or a groupchat from a
         # stranger is as unasked-for as a chat.

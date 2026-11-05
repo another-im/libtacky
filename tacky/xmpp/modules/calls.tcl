@@ -91,6 +91,8 @@
 #
 # Callee:
 #   <- <message><propose sid/></message>
+#     -> from a stranger with the rule closed: dropped, nothing sent,
+#        message <Blocked> -reason stranger (below)
 #     -> state=ringing, peer=msg @from
 #     -> send <message><ringing sid/></message> (XEP-0353 §4 alerting)
 #     -> emit <Incoming>
@@ -108,6 +110,17 @@
 #
 #   reject while ringing:  send <message><reject/></message>
 #   hangup after proceed:  pc + media teardown + <jingle action=session-terminate>
+#
+# Calls from strangers. The installation setting `calls_from_strangers`
+# (`0` or `1`, since 1.2.0-rc3) is the stranger rule (message.tcl
+# StrangerBlocked) for a propose; unset, it follows `messages_from_strangers`.
+# At 0 a propose from a stranger -- who is one is the message rule's own
+# judgement: not a roster item at to, from or both, not a user of a gateway
+# we are subscribed to, not a server or component, not a room of ours -- is
+# dropped before anything goes back: no <ringing/>, which would tell the
+# caller this device is online and its full JID, no <reject/>, no <Incoming>,
+# no missed-call row; it is told as message <Blocked> -from $bare -reason
+# stranger, as a message is. The setting is read at each propose.
 #
 # Both sides:
 #   <- <jingle action=session-terminate> -> destroy media + pc
@@ -280,7 +293,8 @@
 #     the sessions that open it are in the store that is shut. DTLS still
 #     encrypts the media, and <Security> says encryption none beside the
 #     SAS, which the two can read to each other.
-#   - The stranger rule rings whoever calls. It reads the roster, which is
+#   - The stranger rule rings whoever calls, whatever calls_from_strangers
+#     or messages_from_strangers says. It reads the roster, which is
 #     in the store (message StrangerBlocked is not there to ask, and an
 #     absent rule is no block), and the platform's push that woke the app
 #     has rung the phone already. A room's occupant is still turned away:
@@ -2367,11 +2381,16 @@ snit::type tacky_calls {
             jlog debug "call propose from $from dropped: an occupant of a room, not an account"
             return
         }
-        # The call tier has no rule to ask (the file header, "The call
-        # tier"): the roster it reads is in the store that is shut.
+        # The rule is the call's own setting, calls_from_strangers, where
+        # the host wrote it (message CallStrangerBlocked): a host that lets
+        # strangers write but not ring must be able to say so here, before
+        # <ringing/> answers, not after <Incoming> -- the caller would have
+        # learnt this device is online and its full JID by then. The call
+        # tier has no rule to ask (the file header, "The call tier"): the
+        # roster it reads is in the store that is shut.
         if {[$client has message]
-                && ![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
-            jlog debug "call propose from $bare dropped: no subscription and messages_from_strangers is off"
+                && ![catch {$client message CallStrangerBlocked $bare $stanza} blocked] && $blocked} {
+            jlog debug "call propose from $bare dropped: no subscription and calls from strangers are off"
             $client emit message <Blocked> -from $bare -reason stranger
             return
         }
