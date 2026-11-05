@@ -140,6 +140,12 @@ Rooms
   session's fetch when the notification was missed, renames us in the room
   (XEP-0045 §7.6); a room we are not in is joined under it as before.
 
+Messages
+- Forwarding a forwarded message keeps the original author, chat and
+  date, as the first forward did: one `<forwarded/>` names the original's
+  author (or the name alone a gateway gave), its stamp and its ids, and the
+  stand-in line names them too, not whoever forwarded it last.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

@@ -7574,6 +7574,9 @@ snit::type tacky_message {
             date [expr {[dict get $row timestamp] / 1000000}] peer "" id "" \
             orig_id $origId orig_sid $origSid orig_by $origBy \
             src_chat $opts(-chat) src_ts [dict get $row timestamp]]
+        # A forward of a forward names the original's author, date and ids,
+        # not whoever forwarded it last (ForwardOfForward).
+        set header [$self ForwardOfForward $row $header]
         set share [ForwardShare $row]
         set oid [clock microseconds]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
@@ -7886,6 +7889,37 @@ snit::type tacky_message {
         # its word, for a gateway that forwards natively.
         set origId [string range [xsearch $inner -get @id] 0 255]
         dict create name $name from $from date $date peer $peer id "" orig_id $origId
+    }
+
+    # The header a forward of $row goes out with when $row is itself a
+    # forward: the one it came with, so the original's author, its date, the
+    # chat it went to and its ids travel on, as they do between Telegram
+    # chats, and one <forwarded/> carries them -- a reader shows one level.
+    # Its `src_chat` and `src_ts` are where the original is here when the
+    # earlier forward was ours, else the forward's row itself. A row with no
+    # header keeps $header, the one naming the row's own sender.
+    method ForwardOfForward {row header} {
+        set fw [dict getdef $row forward ""]
+        if {$fw eq "" || [catch {dict size $fw}]} { return $header }
+        set from [dict getdef $fw from ""]
+        set name [dict getdef $fw name ""]
+        if {$from eq "" && $name eq ""} { return $header }
+        if {$name eq "" && $from ne "" && ![string match */* $from]} {
+            catch {set name [$client roster nameOf $from]}
+        }
+        set date [dict getdef $fw date 0]
+        if {![string is entier -strict $date] || $date <= 0} { set date [dict get $header date] }
+        set srcChat [dict getdef $fw src_chat ""]
+        set srcTs [dict getdef $fw src_ts 0]
+        if {$srcChat eq ""} {
+            set srcChat [dict get $header src_chat]
+            set srcTs [dict get $header src_ts]
+        }
+        dict create name $name from $from date $date \
+            peer [dict getdef $fw peer ""] id "" \
+            orig_id [dict getdef $fw orig_id ""] orig_sid [dict getdef $fw orig_sid ""] \
+            orig_by [dict getdef $fw orig_by ""] \
+            src_chat $srcChat src_ts $srcTs
     }
 
     # The name a forward header shows for the original's author: a room
