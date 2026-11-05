@@ -645,6 +645,8 @@ snit::type tacky_bookmarks {
         }
 
         # One group: the old list goes and the new one lands together.
+        set before [dict create]
+        foreach row [$self Rows] { dict set before [dict get $row jid] $row }
         set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
         xsearch $stanza pubsub items item -script itemNode {
             set jid [ItemJid $itemNode]
@@ -654,6 +656,7 @@ snit::type tacky_bookmarks {
         [$self S] commit $ops
 
         $client emit bookmarks <Changed> -action clear
+        dict for {jid old} $before { $self FollowNick $jid $old }
         $self AutojoinAll
         if {$command ne ""} { {*}$command "" }
     }
@@ -696,6 +699,7 @@ snit::type tacky_bookmarks {
             $self StoreItem $jid $itemNode
             if {$old ne ""} {
                 $client emit bookmarks <Changed> -action update -jid $jid
+                $self FollowNick $jid $old
                 # Another device turned autojoin on or off (XEP-0402: join, or
                 # leave, at once). Our own change comes back with the row
                 # already saying so, and is no toggle.
@@ -723,6 +727,24 @@ snit::type tacky_bookmarks {
             $client emit bookmarks <Changed> -action remove -jid $jid
             $self LeaveIfJoined $jid
         }
+    }
+
+    # Another device of ours changed our nick in a room through its
+    # bookmark (`nick` here, Conversations' rename): in the room under the
+    # bookmark's old nick, we take the new one too (XEP-0045 §7.6), so the
+    # account's devices stay one name there. OLD is the row before the
+    # change; our own change comes back with the row already saying so, and
+    # a nick the service gave us instead (status 210) is left alone unless
+    # the bookmark changes again. A room we are not in is joined under the
+    # bookmark's nick when it is (Join).
+    method FollowNick {jid old} {
+        set row [$self Row $jid]
+        if {$row eq ""} return
+        set nick [dict get $row nick]
+        if {$nick eq "" || $nick eq [dict get $old nick]} return
+        if {[catch {$client muc is_joined -jid $jid} in] || !$in} return
+        if {[$client muc my_nick -jid $jid] eq $nick} return
+        $client muc nick -jid $jid -nick $nick
     }
 
     method LeaveIfJoined {jid} {

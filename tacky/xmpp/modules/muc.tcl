@@ -2132,9 +2132,10 @@ snit::type tacky_muc {
     }
 
     # Our own XEP-0421 occupant-id in the room, captured from self-presence.
-    # Non-empty iff the room advertises urn:xmpp:occupant-id:0 (TrustsOccupantId)
-    # and stamped one on our presence; "" otherwise -- in a room that does
-    # not, an occupant-id is whatever the sender wrote.
+    # Non-empty iff the room vouches for occupant ids (TrustsOccupantId: it
+    # advertises urn:xmpp:occupant-id:0, or has not answered yet) and
+    # stamped one on our presence; "" otherwise -- in a room that does not,
+    # an occupant-id is whatever the sender wrote.
     tackymethod my_occupant_id {args} {
         set jid [jid norm [dict get $args -jid]]
         if {![$self TrustsOccupantId $jid]} {return ""}
@@ -2148,12 +2149,22 @@ snit::type tacky_muc {
     # without the feature, or one whose disco#info has not answered -- an
     # <occupant-id/> is the sender's own word, and taking it would let one
     # occupant pass for another (an edit, a reaction, our own message).
+    # Until the room's disco#info has answered (still on its way, lost to a
+    # timeout, an error), our own self-presence speaks for it: we never put
+    # an <occupant-id/> in a presence of ours, so one on it is the room's
+    # stamp. Without that, what came between our join and the answer -- the
+    # join's history among it -- was read by nick alone, and our other
+    # device's messages under a nick of its own were filed as someone
+    # else's, for good.
     method TrustsOccupantId {roomJid} {
         set roomJid [jid norm $roomJid]
         if {![info exists Rooms($roomJid)] && ![info exists SubRooms($roomJid)]} { return 0 }
         set info [$self InfoOf $roomJid]
-        expr {[dict get $info fetched]
-              && "urn:xmpp:occupant-id:0" in [dict get $info features]}
+        if {[dict get $info fetched]} {
+            return [expr {"urn:xmpp:occupant-id:0" in [dict get $info features]}]
+        }
+        expr {[info exists Rooms($roomJid)]
+              && [dict get $Rooms($roomJid) myOccupantId] ne ""}
     }
 
     # Whether the room shows every occupant's real JID to every occupant:
@@ -2521,17 +2532,29 @@ snit::type tacky_muc {
         set occupant [$self ParseItem $mucX $nick $stanza]
         $self MavStanza $roomJid $stanza
 
+        # Our own occupant-id is stable across nick changes, so capture it
+        # once; a stray self-presence without one must not clobber it. First,
+        # as before the room's disco#info answers it is what vouches for the
+        # room's ids (TrustsOccupantId).
+        set trusted [$self TrustsOccupantId $roomJid]
+        set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        if {$occId ne ""} {
+            dict set Rooms($roomJid) myOccupantId $occId
+        }
+
         # Nick may have been rewritten by service (status 210)
         dict set Rooms($roomJid) nick $nick
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
         $self NoteOccupant $roomJid $occupant
 
-        # Our own occupant-id is stable across nick changes, so capture it
-        # once; a stray self-presence without one must not clobber it.
-        set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
-        if {$occId ne ""} {
-            dict set Rooms($roomJid) myOccupantId $occId
+        # The occupants' ids were withheld until the room vouched for them,
+        # as OnRoomInfo takes them once it answers.
+        if {!$trusted && [$self TrustsOccupantId $roomJid]} {
+            dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+                if {$onick eq $nick} continue
+                $self LearnOccupant $roomJid $occ
+            }
         }
 
         if {![dict get $Rooms($roomJid) joined]} {
@@ -3129,13 +3152,36 @@ snit::type tacky_muc {
         # message from it is ours; the history replayed on join (delayed)
         # may be whoever held the nick before us, and is ours only when it
         # names a send of ours (message NickIsOurs).
-        if {$occ ne ""} {
-            set isOwn [expr {$myOcc ne "" && $occ eq $myOcc}]
+        # Between the two, a live message from an occupant whose real JID
+        # the room shows is ours when that JID is: our other device under a
+        # nick of its own, in a room that stamps no ids or before ours is
+        # known (OwnByRealJid).
+        set byJid [$self OwnByRealJid $roomJid $nick $stanza]
+        if {$occ ne "" && $myOcc ne ""} {
+            set isOwn [expr {$occ eq $myOcc}]
+        } elseif {$byJid ne ""} {
+            set isOwn $byJid
+        } elseif {$occ ne ""} {
+            set isOwn 0
         } else {
             set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]
                 && [$client message NickIsOurs ${roomJid}?join $stanza]}]
         }
         $client message ingestLive ${roomJid}?join $stanza $isOwn
+    }
+
+    # Whether a room's message from $nick is ours by the real JID the room
+    # shows for the occupant under that nick now (its presence's <item
+    # jid/>, the room's word, never the sender's): 1 when that JID's bare is
+    # our account's, 0 when it is another's, "" when the room shows none
+    # or the message is history -- a join's replay (<delay/>) or the
+    # archive's, which may be from whoever held the nick before.
+    method OwnByRealJid {roomJid nick stanza} {
+        if {[dict getdef $stanza archived 0]
+                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} { return "" }
+        set real [$self RealJid $roomJid $nick]
+        if {$real eq ""} { return "" }
+        expr {[jid norm [jid bare $real]] eq [jid norm [jid bare [$client cget -jid]]]}
     }
 
     method OnPrivateMessage {roomJid nick stanza} {
