@@ -351,6 +351,25 @@ namespace eval ::bench::obs {
             set $v $n
         }
         say "draw: account archive answers before the newest row drew $rtNewest, before the newest peer row $rtPeer"
+        # The evidence behind the draw figures: the account pages' sizes in
+        # the order asked, the stamps the 1:1 chats ended with and their
+        # <Tail> events up to the end of the second page.
+        set sizes {}
+        foreach qid [lsort -command {apply {{a b} {
+                expr {[dict get $::bench::obs::pages($a) send] - [dict get $::bench::obs::pages($b) send]}
+            }}} [array names pages]] {
+            if {[dict get $pages($qid) archive] ne ""} continue
+            lappend sizes "[dict get $pages($qid) n]@[expr {[dict get $pages($qid) fin] - $t0}]"
+        }
+        say "draw: account pages (results@ms of <fin>) [lrange $sizes 0 5][expr {[llength $sizes] > 6 ? " ... [lrange $sizes end-1 end]" : ""}]"
+        foreach chat $chats {
+            set ts {}
+            foreach t $::bench::obs::tails {
+                lassign $t ms c stamp
+                if {$c eq $chat} { lappend ts "$stamp@[expr {$ms - $t0}]" }
+            }
+            say "draw: $chat newest [dict get $newest $chat] newest-peer [expr {[dict exists $peerNewest $chat] ? [dict get $peerNewest $chat] : "?"}]; <Tail> stamps@ms [lrange $ts 0 3][expr {[llength $ts] > 4 ? " ... [lrange $ts end-1 end]" : ""}]"
+        }
         say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone peer=$peerAt rtnewest=$rtNewest rtpeer=$rtPeer"
     }
 
