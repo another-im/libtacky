@@ -8589,6 +8589,10 @@ snit::type tacky_message {
             }
         } else {
             $self PlaceFarEdgeHole $chatJid $parsed $direction
+            # The page answered stops at that hole: read before it was
+            # placed, it ran on past the archive still to fetch, and the
+            # caller, paging on from its far end, never came back for it.
+            set local [$self GetLocal $chatJid $before $after $limit $scope]
         }
 
         if {$cancelled} return
