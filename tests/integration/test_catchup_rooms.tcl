@@ -1,0 +1,516 @@
+# The rooms' catch-up against a real archive: five joined rooms, each with
+# history that piled up while the account was away, beside a 1:1 backlog
+# in the account archive. Every room comes back whole and in order; and,
+# once the room walks are scheduled (lane O2, briefs/CONTRACT.md), the
+# account's walk goes first, each room's newest page draws before its
+# walk, and no more than two room walks run at once.
+#
+# What the client asked and when is read off its own wire (the live XML
+# console, connection.tcl -onconsole): an archive query to a room's JID
+# with an RSM <after> is a room walk's page, one with an empty <before/>
+# a room's newest page (its peek), one with no `to` the account's.
+#
+# The recipient, catchupb, and the room owner, catchup9, are accounts no
+# other suite uses this way; catchup8 writes the 1:1 backlog. ejabberd
+# only: the Prosody rig's MUC keeps no archive (no mod_muc_mam), so a room
+# there has nothing to walk.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::catchup_rooms {
+
+    variable HOST example.local
+    variable MUC conference.example.local
+    variable TIMEOUT 60000
+    variable ME catchupb@example.local
+    variable OWNER catchup9@example.local
+    variable PEER catchup8@example.local
+    variable NROOMS 5
+    variable Rooms {}
+    variable Tag ""
+    variable Sent
+    array set Sent {}
+    variable Wire {}
+
+    proc pass {user} { return ${user}pass }
+
+    # The recipient's message store.
+    proc store {args} {
+        variable ME
+        [tacky client $ME] message messagestore {*}$args
+    }
+
+    proc landed {lane} {
+        if {[info exists ::env(CATCHUP_LANES)]} {
+            set want [split $::env(CATCHUP_LANES) ", "]
+            if {"all" in $want || $lane in $want} { return 1 }
+        }
+        switch -- $lane {
+            O2 { return [info exists ::tacky_message::MaxRoomWalks] }
+        }
+        return 0
+    }
+    ::tcltest::testConstraint lane_O2 [landed O2]
+
+    proc pageSize {} {
+        expr {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "prosody" ? 50 : 250}
+    }
+
+    proc settle {ms} {
+        set v ::test::catchup_rooms::_settle[incr ::test::catchup_rooms::_sn]
+        after $ms [list set $v 1]
+        vwait $v
+        unset $v
+    }
+
+    proc waitUntil {body {timeout 60000}} {
+        set deadline [expr {[clock milliseconds] + $timeout}]
+        while {![uplevel 1 [list expr $body]]} {
+            if {[clock milliseconds] > $deadline} { error "waitUntil timeout: $body" }
+            settle 50
+        }
+    }
+
+    proc flush {accs} {
+        variable HOST
+        variable TIMEOUT
+        set ::test::catchup_rooms::pinged 0
+        foreach acc $accs {
+            [tacky client $acc] iq request -type get -to $HOST \
+                -payload [j ping -ns urn:xmpp:ping] \
+                -command {apply {{args} { incr ::test::catchup_rooms::pinged }}}
+        }
+        wait_value ::test::catchup_rooms::pinged [llength $accs] $TIMEOUT
+    }
+
+    proc OnWire {dir xml args} {
+        variable Wire
+        lappend Wire [list $dir $xml]
+    }
+
+    # The owner's rooms made, the recipient in each (bookmarked to
+    # autojoin, so it rejoins and walks them when it comes back) and its
+    # 1:1 anchor stored; then signed out while $lines lines go to every
+    # room and $direct messages to the 1:1.
+    proc setup {lines direct {proxied 0}} {
+        variable HOST
+        variable MUC
+        variable ME
+        variable OWNER
+        variable PEER
+        variable NROOMS
+        variable TIMEOUT
+        variable Rooms
+        variable Tag
+        variable Sent
+        variable Proxy
+        array unset Sent
+        array set Sent {}
+        set Tag r[clock microseconds]
+        server_tacky
+        set waits {}
+        foreach acc [list $OWNER $PEER $ME] {
+            set u [lindex [split $acc @] 0]
+            set via {}
+            if {$proxied && $acc eq $ME} {
+                set Proxy [TcpProxy [namespace current]::proxy [server_address] $::test::server::PORT]
+                set via [list -port [$Proxy port]]
+            }
+            tacky account add -acc $acc -password [pass $u] -domain $HOST -username $u {*}$via
+            tacky account enable -acc $acc
+            lappend waits [list message <CatchupDone> -acc $acc -jid ""]
+        }
+        wait_events $waits $TIMEOUT
+        set owner [tacky client $OWNER]
+        set me [tacky client $ME]
+        set Rooms {}
+        for {set r 0} {$r < $NROOMS} {incr r} {
+            set room [string tolower $Tag]-$r@$MUC
+            lappend Rooms $room
+            set ::test::catchup_rooms::j 0
+            set l [tacky listen muc <Joined> -acc $OWNER -jid $room {apply {args { set ::test::catchup_rooms::j 1 }}}]
+            $owner muc join -jid $room -nick owner
+            wait_value ::test::catchup_rooms::j 1 $TIMEOUT
+            tacky unlisten $l
+            set ::test::catchup_rooms::made 0
+            $owner muc create_instant -jid $room \
+                -command {apply {args { set ::test::catchup_rooms::made 1 }}}
+            wait_value ::test::catchup_rooms::made 1 $TIMEOUT
+            set ::test::catchup_rooms::j 0
+            set l [tacky listen muc <Joined> -acc $ME -jid $room {apply {args { set ::test::catchup_rooms::j 1 }}}]
+            $me bookmarks item -jid $room -autojoin 1 -nick me
+            wait_value ::test::catchup_rooms::j 1 $TIMEOUT
+            tacky unlisten $l
+            $owner muc say -jid $room -body "anchor $Tag $r"
+        }
+        [tacky client $PEER] conn writeImmediate [j message -type chat -to $ME {
+            j body -body "anchor $Tag"
+        }]
+        flush [list $OWNER $PEER]
+        # The rooms' anchors in the recipient's store, as their cursors.
+        foreach room $Rooms {
+            waitUntil {[llength [::test::catchup_rooms::roomRows $room]] > 0}
+        }
+        waitUntil {[llength [dict get [$me message messagestore get latest $PEER 1] messages]] > 0}
+        tacky account disable -acc $ME
+        # $lines: one count for every room, or one per room.
+        if {[llength $lines] == 1} { set lines [lrepeat [llength $Rooms] $lines] }
+        set most [tcl::mathfunc::max $direct {*}$lines]
+        for {set i 0} {$i < $most} {incr i} {
+            foreach room $Rooms n $lines {
+                if {$i >= $n} continue
+                set body "$Tag [lsearch $Rooms $room] $i"
+                $owner muc say -jid $room -body $body
+                lappend Sent($room) $body
+            }
+            if {$i < $direct} {
+                set body "$Tag direct $i"
+                [tacky client $PEER] conn writeImmediate [j message -type chat -to $ME {
+                    j body -body $body
+                }]
+                lappend Sent($PEER) $body
+            }
+            if {$i % 50 == 49} { flush [list $OWNER $PEER] }
+        }
+        flush [list $OWNER $PEER]
+    }
+
+    variable Proxy ""
+    proc cleanup {} {
+        variable Proxy
+        catch {server_tacky_destroy}
+        if {$Proxy ne ""} {
+            catch {$Proxy drain}
+            catch {$Proxy destroy}
+            set Proxy ""
+        }
+    }
+
+    # The store key of a room's rows: the chat-list form (?join) when the
+    # store has rows under it, else the bare JID.
+    proc roomKey {room} {
+        variable ME
+        if {[llength [dict get [store get latest $room?join 1] messages]]} { return $room?join }
+        return $room
+    }
+
+    proc roomRows {room} {
+        variable ME
+        dict get [[tacky client $ME] message messagestore get latest [roomKey $room] 1] messages
+    }
+
+    # Every row of $chat across holes, oldest first.
+    proc allRows {chat} {
+        variable ME
+        set out {}
+        set cursor 0
+        while 1 {
+            set page [dict get [store get after $chat $cursor 1000] messages]
+            if {[llength $page]} {
+                lappend out {*}$page
+                set cursor [dict get [lindex $page end] timestamp]
+                continue
+            }
+            set next ""
+            foreach h [store hole list $chat] {
+                if {$h > $cursor} { set next $h; break }
+            }
+            if {$next eq ""} break
+            set cursor $next
+        }
+        return $out
+    }
+
+    # What the store holds against what was sent, per room and for the 1:1.
+    proc verify {} {
+        variable Sent
+        variable Tag
+        variable PEER
+        set problems {}
+        foreach chat [lsort [array names Sent]] {
+            set key [expr {$chat eq $PEER ? $chat : [roomKey $chat]}]
+            set bodies {}
+            foreach m [allRows $key] {
+                set text [::test::helpers::msgText $m]
+                if {[string match "$Tag *" $text]} { lappend bodies $text }
+            }
+            set first ""
+            foreach m [allRows $key] {
+                if {[string match "$Tag *" [::test::helpers::msgText $m]]} { set first [dict get $m timestamp]; break }
+            }
+            if {$first ne ""} {
+                set holes 0
+                foreach h [store hole list $key] { if {$h > $first} { incr holes } }
+                if {$holes} { lappend problems "$chat: $holes holes in known history" }
+            }
+            if {$bodies ne $Sent($chat)} {
+                set want $Sent($chat)
+                set i 0
+                while {$i < [llength $want] && [lindex $bodies $i] eq [lindex $want $i]} { incr i }
+                lappend problems "$chat: [llength $bodies] rows for [llength $want] sent,\
+                    first difference at $i: got \"[lindex $bodies $i]\""
+            }
+        }
+        return $problems
+    }
+
+    # The console on and the run's marks in the wire log: `tail room`,
+    # `done room`, `accdone` (the account's "" <CatchupDone>), `stream`.
+    variable Listeners {}
+    proc arm {} {
+        variable ME
+        variable Wire
+        variable Listeners
+        set c [tacky client $ME]
+        set Wire {}
+        array unset ::test::catchup_rooms::roomDone
+        array unset ::test::catchup_rooms::roomStarted
+        $c conn configure -onconsole ::test::catchup_rooms::OnWire
+        $c conn console 1
+        # A room's events name it as the chat list does (room?join) or
+        # bare; either is the room.
+        lappend Listeners [tacky listen message <Tail> -acc $ME {apply {{ev} {
+            set room [lindex [split [dict get $ev -jid] ?] 0]
+            if {$room in $::test::catchup_rooms::Rooms} {
+                lappend ::test::catchup_rooms::Wire [list tail $room]
+            }
+        }}}]
+        lappend Listeners [tacky listen message <CatchupDone> -acc $ME {apply {{ev} {
+            set jid [dict get $ev -jid]
+            if {$jid eq ""} {
+                lappend ::test::catchup_rooms::Wire accdone
+                incr ::test::catchup_rooms::accDone
+                return
+            }
+            set room [lindex [split $jid ?] 0]
+            if {$room in $::test::catchup_rooms::Rooms} {
+                lappend ::test::catchup_rooms::Wire [list done $room]
+                incr ::test::catchup_rooms::roomDone($room)
+            }
+        }}}]
+        lappend Listeners [tacky listen message <CatchupStarted> -acc $ME {apply {{ev} {
+            set room [lindex [split [dict get $ev -jid] ?] 0]
+            if {$room in $::test::catchup_rooms::Rooms} {
+                incr ::test::catchup_rooms::roomStarted($room)
+            }
+        }}}]
+        $c bus subscribe catchup_rooms <Ready> ::test::catchup_rooms::OnStream
+        $c bus subscribe catchup_rooms <Resumed> ::test::catchup_rooms::OnStream
+        set ::test::catchup_rooms::accDone 0
+    }
+
+    # A stream up: its mark, and when a case asked for it (ResetAtStream),
+    # the waits restarted in the same turn, so only this stream's runs end
+    # them.
+    variable ResetAtStream 0
+    proc OnStream {args} {
+        variable Wire
+        variable ResetAtStream
+        lappend Wire stream
+        if {$ResetAtStream} {
+            set ResetAtStream 0
+            set ::test::catchup_rooms::accDone 0
+            array unset ::test::catchup_rooms::roomDone
+            array unset ::test::catchup_rooms::roomStarted
+        }
+    }
+
+    # The recipient's session ended on the server (mod_http_api
+    # kick_session from the loopback), so the next stream is a fresh one
+    # that joins every room again rather than resuming.
+    proc kick {resource} {
+        variable HOST
+        package require http
+        set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
+            ? $::env(XMPP_HTTP_PORT) : 5280}]
+        set body [format {{"user":"catchupb","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
+        set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
+            -type application/json -query $body -timeout 10000]
+        ::http::cleanup $tok
+    }
+
+    proc disarm {} {
+        variable ME
+        variable Listeners
+        foreach l $Listeners { catch {tacky unlisten $l} }
+        set Listeners {}
+        catch {[tacky client $ME] bus unsubscribe catchup_rooms}
+        catch {[tacky client $ME] conn console 0}
+    }
+
+    # Until the account's run and every room's have ended: each room's
+    # brackets closed (a room whose walk waits in line closes its peek's
+    # bracket and opens another for the walk), and, with the room
+    # scheduler in the build, none in its line or walking.
+    proc await {} {
+        variable Rooms
+        variable TIMEOUT
+        wait_value ::test::catchup_rooms::accDone 1 $TIMEOUT
+        waitUntil {[::test::catchup_rooms::roomsSettled]} $TIMEOUT
+    }
+
+    proc roomsSettled {} {
+        variable Rooms
+        variable ME
+        foreach room $Rooms {
+            set s [expr {[info exists ::test::catchup_rooms::roomStarted($room)]
+                ? $::test::catchup_rooms::roomStarted($room) : 0}]
+            set d [expr {[info exists ::test::catchup_rooms::roomDone($room)]
+                ? $::test::catchup_rooms::roomDone($room) : 0}]
+            if {!$d || $s > $d} { return 0 }
+        }
+        # With the room scheduler: none whose archive is still to be read
+        # (in line for its walk, or walking).
+        set m [tacky client $ME]
+        foreach room $Rooms {
+            if {![catch {$m message RoomSyncing $room?join} busy] && $busy} { return 0 }
+        }
+        foreach v {RoomWalkQueue RoomWalking} {
+            set name [lindex [$m message info vars $v] 0]
+            if {$name ne "" && [dict size [set $name]]} { return 0 }
+        }
+        return 1
+    }
+
+    proc comeBack {} {
+        variable ME
+        arm
+        tacky account enable -acc $ME
+        try { await } finally { disarm }
+    }
+
+    # The archive queries on the wire, in order: {kind room id} per query
+    # (kind account, peek or walk; room "" for the account's) and {result id}
+    # per answer.
+    proc queries {} {
+        variable Wire
+        variable ME
+        set out {}
+        foreach e $Wire {
+            lassign $e dir xml
+            if {$dir in {tail done accdone stream}} { lappend out $e; continue }
+            if {![regexp {^<iq\M} $xml]} continue
+            regexp {\sid=['"]([^'"]+)['"]} $xml -> id
+            if {$dir eq "out" && [string match *urn:xmpp:mam:2* $xml] && [string match *<query* $xml]} {
+                set to ""
+                regexp {\sto=['"]([^'"/]+)} $xml -> to
+                if {$to eq "" || $to eq $ME} {
+                    lappend out [list account "" $id]
+                } elseif {[regexp {<after\M} $xml]} {
+                    lappend out [list walk $to $id]
+                } else {
+                    lappend out [list peek $to $id]
+                }
+            } elseif {$dir eq "in" && [regexp {\stype=['"](result|error)['"]} $xml]} {
+                lappend out [list result $id]
+            }
+        }
+        return $out
+    }
+
+    set common {
+        -cleanup { ::test::catchup_rooms::cleanup }
+    }
+
+    test catchup-rooms-every-room-whole \
+        {five rooms with 120 lines each and a 1:1 backlog, all missed while away: every room and the 1:1 come back whole, in order, once each} \
+        {*}$common -constraints {withServer notProsody} -body {
+            setup 120 300
+            comeBack
+            verify
+        } -result {}
+
+    # Rooms 0, 2 and 4 get more new lines than a room's newest page holds,
+    # 1 and 3 fewer; the last line of all goes to room 4, so by activity the
+    # walks go 4, 2, 0.
+    test catchup-rooms-walks-scheduled \
+        {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
+        {*}$common -constraints {withServer notProsody lane_O2} -body {
+            variable Rooms
+            setup {120 20 120 20 120} [expr {[pageSize] * 3}]
+            comeBack
+            set q [queries]
+            set of {}
+            foreach e $q {
+                if {[lindex $e 0] in {account peek walk}} { dict set of [lindex $e 2] $e }
+            }
+            set i 0
+            set accDoneAt -1
+            set firstWalk ""
+            set lastPeekAnswer -1
+            set walkOrder {}
+            set live {}
+            set most 0
+            foreach e $q {
+                lassign $e kind a b
+                switch -- $kind {
+                    accdone { if {$accDoneAt < 0} { set accDoneAt $i } }
+                    walk {
+                        if {$firstWalk eq ""} { set firstWalk $i }
+                        if {$a ni $walkOrder} { lappend walkOrder $a }
+                        dict set live $a 1
+                        set most [expr {max($most, [dict size $live])}]
+                    }
+                    result {
+                        if {[dict exists $of $a] && [lindex [dict get $of $a] 0] eq "peek"} {
+                            set lastPeekAnswer $i
+                        }
+                    }
+                    done { dict unset live $a }
+                }
+                incr i
+            }
+            set big [list [lindex $Rooms 4] [lindex $Rooms 2] [lindex $Rooms 0]]
+            list [expr {$firstWalk ne "" && $lastPeekAnswer < $firstWalk}] \
+                [expr {$firstWalk ne "" && $accDoneAt >= 0 && $accDoneAt < $firstWalk}] \
+                [expr {$most <= 2}] [expr {$walkOrder eq $big}] [verify]
+        } -result {1 1 1 1 {}}
+
+    # The link killed while room walks run and others wait: the next
+    # stream brings every room to its end, each message once, in order.
+    # Waits for lane O2's per-room walk frontier: without it the walk the
+    # next stream starts continues after the room's newest stored row,
+    # which the join's history (the newest lines, filed live at the join)
+    # has moved past the lines the cut walk never brought.
+    test catchup-rooms-drop-while-walking \
+        {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
+        {*}$common -constraints {withServer notProsody lane_O2} -body {
+            variable Proxy
+            variable ME
+            setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1
+            arm
+            set ::test::catchup_rooms::walks 0
+            # The drop at the second room walk query on the wire.
+            trace add variable ::test::catchup_rooms::Wire write {apply {args {
+                set e [lindex $::test::catchup_rooms::Wire end]
+                if {[lindex $e 0] ne "out" || ![string match *urn:xmpp:mam:2* [lindex $e 1]]
+                        || ![regexp {<after\M} [lindex $e 1]]
+                        || ![regexp {\sto=['"][^'"]*@conference} [lindex $e 1]]} return
+                if {[incr ::test::catchup_rooms::walks] == 2} {
+                    after 0 {
+                        set res [jid resource [[tacky client catchupb@example.local] cget -jid]]
+                        set ::test::catchup_rooms::ResetAtStream 1
+                        $::test::catchup_rooms::Proxy kill
+                        ::test::catchup_rooms::kick $res
+                        set ::test::catchup_rooms::cut 1
+                    }
+                }
+            }}}
+            set ::test::catchup_rooms::cut 0
+            tacky account enable -acc $ME
+            try {
+                wait_value ::test::catchup_rooms::cut 1 $TIMEOUT
+                # Every room's end after the next stream (OnStream restarts
+                # the waits).
+                waitUntil {!$::test::catchup_rooms::ResetAtStream}
+                await
+            } finally {
+                trace remove variable ::test::catchup_rooms::Wire write [lindex [trace info variable ::test::catchup_rooms::Wire] 0 1]
+                disarm
+            }
+            verify
+        } -result {}
+}
