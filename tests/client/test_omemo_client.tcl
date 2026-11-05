@@ -1805,8 +1805,10 @@ test omemo-client-ephemeral-envelope-only-on-the-archive-path \
 # when there is one, so an OMEMO 2 message carries it inside its envelope
 # alone, out of the server's sight; a 0.3 element's reader (alone or in a
 # double envelope) has no envelope and still finds it beside the ciphertext.
-# The negotiation of a chat whose devices are all on :2 is sealed too: an
-# envelope holding the timer and no body.
+# The negotiation still goes in the clear under :2 (a reader without omemo
+# PlainOf's rule would make an empty message of a sealed one); its sealed form
+# (omemo encrypt_bodiless, an envelope holding the timer and no body) is read
+# when a peer sends it.
 
 # The <ephemeral/> timers among $nodes' children, in order.
 proc ::test::omemoclient::timersIn {node} {
@@ -1895,40 +1897,58 @@ test omemo-client-ephemeral-our-double-envelope-has-it-both-sides \
             [::test::omemoclient::timersIn $content]
     } -result {{v2 legacy} 600 600}
 
-test omemo-client-ephemeral-our-negotiation-is-sealed-under-v2 \
-    {set_timer in a chat whose devices are all on :2 sends one message: no body, no <ephemeral/> beside, the <store/> hint and the :2 marker, its envelope holding the timer and no body} \
+test omemo-client-ephemeral-our-negotiation-goes-in-the-clear-under-v2 \
+    {set_timer in a chat whose devices are all on :2 sends one message as before: the timer beside, the <store/> hint, the origin-id, no body and no <encrypted/>} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::timedChat 600
         set out [::test::omemoclient::toRomeo]
         set s [lindex $out 0]
-        set content [::test::omemoclient::v2Content $s]
-        list [llength $out] [::test::omemoclient::StanzaProfilesOf $s] \
+        list [llength $out] [llength [xsearch $s encrypted]] \
             [::test::omemoclient::timersIn $s] [llength [xsearch $s body]] \
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
-            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [llength [xsearch $s encryption -ns urn:xmpp:eme:0]] \
             [expr {[xsearch $s origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $s -get @id]}] \
-            [::test::omemoclient::timersIn $content] [llength [xsearch $content body]] \
             [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
-    } -result {1 v2 {} 0 1 urn:xmpp:omemo:2 1 600 0 600}
+    } -result {1 0 600 0 1 0 1 600}
 
-test omemo-client-ephemeral-our-negotiation-waits-for-the-keys \
-    {set_timer before romeo's keys are fetched sends nothing at once, and the sealed negotiation once they come} \
+test omemo-client-encrypt-bodiless-seals-the-timer-alone \
+    {omemo encrypt_bodiless for a chat whose devices are all on :2 gives a :2 element whose envelope holds the timer and no body} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::timedChat 0
+        set e [c omemo encrypt_bodiless $::test::omemoclient::ROMEO [list [::ephemeral::node 600]]]
+        set s [j message -to $::test::omemoclient::ROMEO { j #as-is $e }]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::StanzaProfilesOf $s] \
+            [::test::omemoclient::timersIn $content] [llength [xsearch $content body]]
+    } -result {v2 600 0}
+
+test omemo-client-encrypt-bodiless-waits-for-the-keys \
+    {omemo encrypt_bodiless before romeo's keys are fetched raises not-ready, and seals once they come} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
-        c conn clear
-        c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 300
-        set before [llength [::test::omemoclient::toRomeo]]
+        set node [::ephemeral::node 300]
+        catch {c omemo encrypt_bodiless $::test::omemoclient::ROMEO [list $node]} - opts
         ::test::omemoclient::settleClient
-        set out [::test::omemoclient::toRomeo]
-        set s [lindex $out 0]
-        list $before [llength $out] [::test::omemoclient::StanzaProfilesOf $s] \
-            [::test::omemoclient::timersIn $s] \
+        set e [c omemo encrypt_bodiless $::test::omemoclient::ROMEO [list $node]]
+        set s [j message -to $::test::omemoclient::ROMEO { j #as-is $e }]
+        list [lindex [dict getdef $opts -errorcode {}] 0] \
             [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]]
-    } -result {0 1 v2 {} 300}
+    } -result {TACKY_OMEMO_NOT_READY 300}
+
+test omemo-client-encrypt-bodiless-is-empty-for-a-legacy-peer \
+    {omemo encrypt_bodiless for a chat with a device on 0.3 gives nothing: that device has no envelope to read it from} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::timedChat 0
+        c omemo encrypt_bodiless $::test::omemoclient::ROMEO [list [::ephemeral::node 600]]
+    } -result {}
 
 test omemo-client-ephemeral-negotiation-in-the-clear-for-a-legacy-peer \
     {set_timer in an OMEMO chat with a device on 0.3 sends the negotiation as before: the timer beside, nothing encrypted} \

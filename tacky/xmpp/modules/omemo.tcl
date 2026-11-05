@@ -4058,9 +4058,11 @@ snit::type tacky_omemo {
     }
 
     # The OMEMO 2 element of a message to $chatJid whose envelope holds
-    # $content and no <body/> (a XEP-0466 negotiation, ephemeral.tcl), or ""
-    # when the plan reaches a device under 0.3, which has no envelope to read
-    # it from. Planned as encrypt_message plans; raises as it does.
+    # $content and no <body/> (the sealed form of a XEP-0466 negotiation,
+    # which PlainOf reads; ephemeral.tcl still sends the clear one until
+    # readers of the sealed form are out there), or "" when the plan reaches
+    # a device under 0.3, which has no envelope to read it from. Planned as
+    # encrypt_message plans; raises as it does.
     method encrypt_bodiless {chatJid content} {
         if {[string match {*\?join} $chatJid]} {
             set to [roomOf $chatJid]

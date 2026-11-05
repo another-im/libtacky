@@ -30,9 +30,13 @@ Certificates
   `ignore_sha256_hex` (connect's `ignore_sha256`, tls `-ignore-sha256`).
 
 OMEMO
-- Disappearing messages: the timer travels inside the OMEMO 2 envelope,
-  the negotiation too, so the server no longer sees it; OMEMO 0.3 and
-  clear chats carry it beside the message as before (issue 17).
+- Disappearing messages: a message's timer travels inside the OMEMO 2
+  envelope, so the server no longer sees it on a message; OMEMO 0.3 and
+  clear chats carry it beside the message as before (issue 17). The
+  timer's negotiation (`set_timer`) still goes in the clear: sealed, it
+  is an empty message to every reader before this one, and a room
+  admin's change would be lost there. A sealed negotiation from a peer
+  is read, so sealing it can follow once readers are out there.
 
 ## 1.2.0-rc2 — 2026-11-04
 
