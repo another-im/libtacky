@@ -9,6 +9,11 @@ Connection
   `0`. Both are read again at every `account enable` and handed to the
   clients already built when either changes, so a setting changed while an
   account is enabled counts from its next connect (interop 2026-11-05).
+- XEP-0478: a result over the server's `<max-bytes/>` (a disco#info answer
+  to a server advertising a small limit) is answered `policy-violation`
+  with its size instead of being dropped, so the requester is told rather
+  than left to time out; a stanza refused over the limit is named by tag,
+  type and id in the refusal's words (interop 2026-11-05).
 
 ## 1.2.0-rc3 — 2026-11-05
 
