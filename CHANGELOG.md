@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+Sign-in
+- SCRAM over a WebSocket (RFC 7395) offered no -PLUS says gs2 `n`, no
+  longer `y`: that TLS is the HTTP server's, and the XMPP server behind it
+  is handed no binding, so `y` claimed a downgrade that was none, and
+  ejabberd (anotherim-server with it) refused every sign-in over wss://
+  with "Invalid channel binding". A TCP stream that could bind and is
+  offered no -PLUS still says `y` (RFC 5802 §6) (interop 2026-11-05).
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

@@ -12,7 +12,8 @@
 #   3. SCRAM-SHA-256-PLUS, then SCRAM-SHA-1-PLUS: bound to this TLS channel,
 #      so a proxy holding a valid certificate still cannot relay the login;
 #   4. SCRAM-SHA-256, then SCRAM-SHA-1, with gs2 `y` when this stream could
-#      bind but was not offered -PLUS (RFC 5802 §6), `n` otherwise;
+#      bind but was not offered -PLUS (RFC 5802 §6), `n` otherwise, and `n`
+#      on every WebSocket stream (below);
 #   5. PLAIN, only under TLS.
 #
 # Channel binding (XEP-0440). A server naming its types gets -PLUS bound to
@@ -29,6 +30,17 @@
 # is the browser's TLS, which gives the page no binding and names no version,
 # so there the stream binds to nothing and says `n` (ejabberd behind a TLS
 # proxy refuses `y` with "Invalid channel binding").
+#
+# A WebSocket stream (RFC 7395) says `n` when it is not offered -PLUS, even
+# where this client runs the TLS itself: that TLS is the HTTP server's, and
+# the XMPP server behind it is handed no binding of it (ejabberd's
+# WebSocket listener, a TLS proxy in front of any server). A server that
+# offers no -PLUS there is not one an attacker took -PLUS away from, it is
+# one that never could bind; `y` would claim a downgrade, and ejabberd
+# refuses it so ("Invalid channel binding"), every login over wss:// with
+# it. Offered -PLUS there, the stream binds as anywhere else. `y` stays the
+# word of a TCP stream (STARTTLS or direct TLS), whose TLS ends at the XMPP
+# server, so a missing -PLUS there is the downgrade RFC 5802 means it for.
 #
 # The exception rule (R3). A certificate accepted only by the user's
 # time-limited exception (`exception` in the link, a pin not counting) may be
@@ -198,11 +210,13 @@ proc ::tacky::xmpp::session::sasl::Condition {node} {
 
 # -- the policy ----------------------------------------------------------------
 
-# What this stream can bind: {exporter BYTES end-point BYTES own-tls 0|1},
-# the bytes either "". The TLS 1.2 exporter is not among them: SCRAM never
-# binds to it.
+# What this stream can bind: {exporter BYTES end-point BYTES own-tls 0|1
+# websocket 0|1}, the bytes either "". The TLS 1.2 exporter is not among
+# them: SCRAM never binds to it. websocket: an RFC 7395 stream, whose
+# server is not taken to see its TLS (the header).
 proc ::tacky::xmpp::session::sasl::Bindable {S} {
-    return [dict create exporter [Binding $S exporter] end-point [Binding $S end-point] own-tls [OwnTls $S]]
+    return [dict create exporter [Binding $S exporter] end-point [Binding $S end-point] own-tls [OwnTls $S] \
+        websocket [expr {[Get $S framed] eq "1"}]]
 }
 
 # Whether this client runs the stream's TLS itself, and so could bind to it
@@ -263,6 +277,7 @@ proc ::tacky::xmpp::session::sasl::SelectWith {offered creds encrypted bindable 
     # binding for): -PLUS under a list naming no type it has is refused
     # there too, not answered with `n`.
     set ownTls [expr {[dict exists $bindable own-tls] ? [dict get $bindable own-tls] : $encrypted}]
+    set websocket [expr {[dict exists $bindable websocket] && [dict get $bindable websocket]}]
     set bindable [expr {$ours ne "" || $endPoint ne "" || ($encrypted && $ownTls)}]
     set plusOffered [expr {"SCRAM-SHA-256-PLUS" in $offered || "SCRAM-SHA-1-PLUS" in $offered}]
     set named [expr {$cbtypes ne "absent"}]
@@ -300,7 +315,9 @@ proc ::tacky::xmpp::session::sasl::SelectWith {offered creds encrypted bindable 
             }
         }
     }
-    set gs2 [expr {$bindable && !$plusOffered ? "y" : "n"}]
+    # `y` claims a server that could bind took -PLUS away; a WebSocket
+    # server never could (the header).
+    set gs2 [expr {$bindable && !$plusOffered && !$websocket ? "y" : "n"}]
     foreach m {SCRAM-SHA-256 SCRAM-SHA-1} {
         if {$m in $offered} {
             return [dict create mech $m kind scram gs2 $gs2 cbtype "" cb ""]
