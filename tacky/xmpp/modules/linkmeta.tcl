@@ -32,8 +32,16 @@ if 0 {
     preview is there or the wait is over, without one then. The previews
     made are kept CACHE_MS (CACHE_MAX of them), so the composer's `preview`
     and the send that follows fetch once. Under OMEMO 2 the description is
-    content inside the envelope; the legacy profile carries no extras, so
-    there the message goes without it. Never beside a ciphertext.
+    content inside the envelope; the legacy profile carries no extras.
+    Never beside a ciphertext. No page is fetched for a send that could not
+    carry the preview, since the fetch alone tells the site our address:
+    under OMEMO a send fetches only when its recipients would get an OMEMO
+    2 envelope (a double envelope's :2 part counts), as the chat's lists
+    are known then (omemo CarriesContent), so nothing under a chat set to
+    0.3 or whose recipients speak only 0.3, and nothing while the keys are
+    still to come (the row goes without a preview once they are). An OTR or
+    Telegram secret chat and an encrypted Matrix chat send no preview and
+    fetch none. `linkmeta preview` names no chat, so it fetches as asked.
 
     Receiving: only what the sender attached is shown; Tacky never fetches
     a URL a sender named. A description counts when its rdf:about is an

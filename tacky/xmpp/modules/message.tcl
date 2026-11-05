@@ -4608,11 +4608,18 @@ snit::type tacky_message {
         # OMEMO 2 envelope with the body. One still being fetched holds the
         # stanza (LinkPreviewReady, SEND_WAIT_MS at most) unless the send is
         # scheduled or a reply (whose quote a rebuild would lose): those go
-        # with what is at hand.
+        # with what is at hand. Nothing is fetched for a send that could not
+        # carry it -- fetching tells the site our address -- so under OMEMO
+        # only when the recipients would get an OMEMO 2 envelope (omemo
+        # CarriesContent): not under 0.3 alone, nor while the chat's keys
+        # are still to come. A secret chat or an encrypted Matrix one went
+        # its own way above, with no preview.
         set linkMeta ""
         set linkLater ""
         if {$linkPreview && $sticker eq "" && $location eq "" && $contentOpt eq ""
-                && $attachTs eq "" && [$client has linkmeta]} {
+                && $attachTs eq "" && [$client has linkmeta]
+                && ($encMode eq ""
+                    || (![catch {$client omemo CarriesContent $opts(-chat)} c] && $c))} {
             set fs {}
             catch {set fs [$client linkmeta ForSend $opts(-body)]}
             switch -- [lindex $fs 0] {
