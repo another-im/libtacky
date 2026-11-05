@@ -276,3 +276,17 @@ test messagestore-catchup-sealed-classify \
     } -result {9000 {} 9500 not_for_us {not for this device} {} {} 1}
 
 cleanupTests
+
+test messagestore-catchup-older-row-goes-under-the-row-at-its-stamp \
+    {a row stored with before_stored (older than the row at its stamp, the caller's archive order) takes the first free microsecond below it; without the word it is bumped above, as a newer one} \
+    {*}$mc_common -body {
+        store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+            from_jid alice@example.com/phone body newer server_id n1 own_id "" raw_xml ""]]
+        store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+            from_jid alice@example.com/phone body older server_id o1 own_id "" raw_xml "" before_stored 1]]
+        store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+            from_jid alice@example.com/phone body newest server_id n2 own_id "" raw_xml ""]]
+        lmap m [dict get [store get latest alice@example.com 10] messages] {
+            list [dict get $m content body] [dict get $m timestamp]
+        }
+    } -result {{older 499999} {newer 500000} {newest 500001}}

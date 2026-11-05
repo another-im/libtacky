@@ -11187,3 +11187,28 @@ test message-room-left-forgets-the-walk-frontier \
         $::_client emit muc <Left> -jid r1@muc.example.com
         list $before $kicked [msg_room_frontier r1@muc.example.com]
     } -result {1 1 {}}
+
+test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
+    {two archived rows at one microsecond, the newer stored first by the peek's page and the older brought by the walk: the older is stored below it and the chat reads in the archive's order} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s2 alice@example.com 2024-01-01T11:05:00Z newer}}] false
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:05:00Z older}
+            {s2 alice@example.com 2024-01-01T11:05:00Z newer}}] true
+        set rows [msg_store_latest alice@example.com 10]
+        set t [ParseTimestamp 2024-01-01T11:05:00Z]
+        # The older row takes the first free microsecond under the peek's
+        # row: the peek's `older` hole stood at the one right below it,
+        # so it is two under (the walk's page then sweeps the hole).
+        list [lmap m $rows {dict get $m content body}] \
+            [lmap m $rows {expr {[dict get $m timestamp] - $t}}] \
+            [lmap m $rows {dict get $m server_id}] [$::_client message CatchupRun ""] \
+            [$::_client message messagestore hole list alice@example.com]
+    } -result {{anchor older newer} {-7500000000 -2 0} {s0 s1 s2} {} {}}
