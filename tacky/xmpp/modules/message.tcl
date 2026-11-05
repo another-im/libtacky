@@ -1514,6 +1514,12 @@ snit::type tacky_message {
             return
         }
         dict set RoomWalkStart $roomChatJid $start
+        # Kept before anything lands: the join's history, or a peek a drop
+        # cuts off, stores rows above the start, and the next stream's
+        # MucWalkStart would read those as where the room was read to.
+        if {[$self RoomFrontier $roomChatJid get] eq ""} {
+            $self RoomFrontier $roomChatJid set $start
+        }
         $client mam queryChat $roomChatJid -before {} -max 50 \
             -command [mymethod OnMucPeek $roomChatJid $run]
     }
@@ -1618,11 +1624,22 @@ snit::type tacky_message {
             } finally {
                 set PeekLive 0
             }
-            set gap [expr {![dict get $mamResult complete] && $floor ne ""
-                && $floor > [dict get $start sweepFloor]}]
+            # From a stored id the page closes the gap by holding it: a
+            # live row's stamp is our clock's, and the page's floor the
+            # server's, so the two say nothing of order between them.
+            if {[dict get $start mode] eq "after"} {
+                set gap [expr {![dict get $mamResult complete]
+                    && [lsearch -exact [lmap r [dict get $mamResult messages] {
+                        xsearch $r -get @id}] [dict get $start value]] < 0}]
+            } else {
+                set gap [expr {![dict get $mamResult complete] && $floor ne ""
+                    && $floor > [dict get $start sweepFloor]}]
+            }
             if {$gap} {
                 $self PlaceCatchupFloorHoles $mins
                 $self RoomFrontier $roomChatJid set $start
+            } else {
+                $self RoomFrontier $roomChatJid clear
             }
         }
         set n [dict getdef $perChatCount $roomChatJid 0]
