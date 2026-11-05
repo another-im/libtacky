@@ -139,6 +139,10 @@ snit::type tacky_register {
     variable Held -array {}
     # domain -> the report keys asked about, so a retry does not ask again.
     variable Asked -array {}
+    # domain -> {host sha256 ...}: the certificate the last report per host
+    # showed, what an ignore_certificate_errors there is bound to.
+    variable Shown -array {}
+    typevariable SHOWN_MAX 64
     # domain -> {token T username U}: the XEP-0445 invitation an
     # `account add_from_uri` link held for the next registration there.
     variable Preauth -array {}
@@ -273,6 +277,14 @@ snit::type tacky_register {
 
     method HeldRecords {jid} { return [$self HeldFor [DomainOf $jid]] }
 
+    # {host sha256 ...} of the reports emitted for the JID's domain
+    # (certtrust.tcl shown).
+    method ShownRecords {jid} {
+        set domain [DomainOf $jid]
+        if {[info exists Shown($domain)]} { return $Shown($domain) }
+        return {}
+    }
+
     # Hold an answer (a certtrust.tcl record) for the host, and dial every
     # session of the domain again with what is held now.
     method Hold {jid host rec} {
@@ -306,7 +318,7 @@ snit::type tacky_register {
     method TakeHeld {jid} {
         set domain [DomainOf $jid]
         set out [$self HeldFor $domain]
-        unset -nocomplain Held($domain) Asked($domain)
+        unset -nocomplain Held($domain) Asked($domain) Shown($domain)
         return $out
     }
 
@@ -317,6 +329,7 @@ snit::type tacky_register {
         set key [::tacky_cert::key xmpp $report]
         if {[info exists Asked($domain)] && $key in $Asked($domain)} return
         lappend Asked($domain) $key
+        set Shown($domain) [::tacky_cert::remember [$self ShownRecords $domain] $report $SHOWN_MAX]
         $options(-owner) emit account <CertificateUntrusted> -acc $domain \
             -registration 1 -token $token \
             {*}[::tacky_cert::judge [$self HeldFor $domain] xmpp $report]

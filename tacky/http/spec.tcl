@@ -21,10 +21,11 @@
 #                    none, and a memory answer is bounded anyway
 #                    (MEMORY_BOUND)
 #   ca_file          a PEM bundle trusted beside the platform's roots
-#   tls_overrides    {{host H ?sha256 S? ?ignore_until EPOCH?} ...}: the
-#                    certificates a user accepted although they do not
-#                    verify, the entry of the host being dialled handed to
-#                    the TLS plug as -pin and -ignore-until (connect.tcl)
+#   tls_overrides    {{host H ?sha256 S? ?ignore_until EPOCH?
+#                    ?ignore_sha256 S?} ...}: the certificates a user
+#                    accepted although they do not verify, the entry of the
+#                    host being dialled handed to the TLS plug as -pin,
+#                    -ignore-until and -ignore-sha256 (connect.tcl)
 #   redirect_allowed a command prefix asked `{*}CMD URL` before each
 #                    redirect is followed; false, or an error, refuses it;
 #                    `public` follows it and makes the transfer public-only

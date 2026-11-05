@@ -191,18 +191,24 @@
 # `account <CertificateUntrusted>` says so, with what a user needs to decide:
 # the host (the name the certificate was checked against: the XMPP domain,
 # or an HTTPS transfer's host), the reason, the leaf's SHA-256 (AB:CD:...),
-# subject, issuer and validity, and `changed` when a pin for that host
-# existed and the certificate is another one (the case to warn loudly
-# about: it is what an attacker in the middle looks like). The user has two
-# answers:
+# subject, issuer and validity, and `changed` when a pin for that host, or
+# an exception there that has not ended, held another certificate (the case
+# to warn loudly about: it is what an attacker in the middle looks like).
+# The user has two answers:
 #
 #   trust_certificate           pin that exact certificate for that host,
 #                               until removed; only it is accepted, whatever
 #                               the verification said of it
 #   ignore_certificate_errors   for CERT_IGNORE_SECONDS (seven days), accept
-#                               any certificate on that host that fails
-#                               verification; after that the next connect
-#                               fails and reports again
+#                               the certificate the last report for that host
+#                               showed; another one there is refused and
+#                               reported with `changed`, and after the week
+#                               the next connect fails and reports again
+#
+# An exception names its certificate because one for any certificate on the
+# host would accept an attacker's in the middle as readily as the user's,
+# without a word, and the connection would go on to authenticate. One
+# stored by a build that did not name it has ended (certtrust.tcl decode).
 #
 # Either way the TLS handshake's signature is still checked (the stream
 # core's certtrust.rs), so a pin cannot be satisfied by a copied certificate. Both
@@ -271,6 +277,11 @@ snit::type tacky_account {
     # server, its upload and proxy services), and the oldest forgotten is at
     # worst asked about once more.
     typevariable LAST_CERT_MAX 64
+    # Per account: {host sha256 ...} of the certificates the reports emitted
+    # showed, the newest per host, at most LAST_CERT_MAX hosts: what
+    # ignore_certificate_errors binds its exception to (certtrust.tcl shown).
+    # Kept across enables and answers: the user answers the last one shown.
+    variable CertShown -array {}
 
     constructor args {
         $self configurelist $args
@@ -2085,22 +2096,27 @@ snit::type tacky_account {
         return [dict create host $host sha256 $fp]
     }
 
-    # Accept any certificate on the host that fails verification for seven
-    # days; a pin held there stays, so a changed certificate is flagged
-    # again once the week is over. Answers the end, seconds since the epoch.
-    # Reconnects an enabled account, or dials the registration again.
+    # Accept, for seven days, the certificate the last <CertificateUntrusted>
+    # for the host showed (and no other); a pin held there stays, so a
+    # changed certificate is flagged again once the week is over. Answers
+    # the end, seconds since the epoch. Reconnects an enabled account, or
+    # dials the registration again.
     tackymethod ignore_certificate_errors {args} {
         set jid [dict get $args -acc]
         set reg [$self ForRegistration $jid]
         if {!$reg} { $self Require $jid }
         set host [::tacky_cert::host {*}$args]
         if {$reg} {
-            set rec [::tacky_cert::ignored [$options(-owner) register HeldRecords $jid] $host]
+            set fp [::tacky_cert::shown [$options(-owner) register ShownRecords $jid] $host]
+            set rec [::tacky_cert::ignored [$options(-owner) register HeldRecords $jid] $host $fp]
             $options(-owner) register Hold $jid $host $rec
         } else {
-            set rec [::tacky_cert::ignored [$self CertRecords $jid] $host]
+            set seen {}
+            if {[info exists CertShown($jid)]} { set seen $CertShown($jid) }
+            set fp [::tacky_cert::shown $seen $host]
+            set rec [::tacky_cert::ignored [$self CertRecords $jid] $host $fp]
             $self PutCert $jid $host $rec
-            jlog inform "certificate errors ignored for $host until [clock format [dict get $rec ignore_until] -gmt 1]" -acc $jid
+            jlog inform "certificate $fp accepted for $host until [clock format [dict get $rec ignore_until] -gmt 1]" -acc $jid
             $self CertAnswered $jid
         }
         return [dict get $rec ignore_until]
@@ -2152,6 +2168,9 @@ snit::type tacky_account {
         if {[llength $LastCert($jid)] > $LAST_CERT_MAX} {
             set LastCert($jid) [lrange $LastCert($jid) end-[expr {$LAST_CERT_MAX - 1}] end]
         }
+        set seen {}
+        if {[info exists CertShown($jid)]} { set seen $CertShown($jid) }
+        set CertShown($jid) [::tacky_cert::remember $seen $report $LAST_CERT_MAX]
         $options(-owner) emit account <CertificateUntrusted> -acc $jid \
             {*}[::tacky_cert::judge [$self CertRecords $jid] $source $report -acc $jid]
     }

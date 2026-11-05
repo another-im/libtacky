@@ -142,9 +142,10 @@
 #                          bareconn takes it too.
 #   -tls-overrides list    conn and bareconn: the certificates the user accepted
 #                          although they do not verify (CERTPIN), a list of
-#                          dicts {host H ?sha256 S? ?ignore_until SECONDS?}:
-#                          the pin of one exact leaf, and/or an exception
-#                          until a moment (account.tcl keeps them per
+#                          dicts {host H ?sha256 S? ?ignore_until SECONDS?
+#                          ?ignore_sha256 S?}: the pin of one exact leaf,
+#                          and/or an exception for one exact leaf until a
+#                          moment (account.tcl keeps them per
 #                          account). Consulted by the session only after the
 #                          normal verification refused; the handshake
 #                          signature is always checked. Read at each connect.

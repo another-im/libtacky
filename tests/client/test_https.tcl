@@ -1433,25 +1433,30 @@ test https-refused-certificate-reported {a refused certificate's report rides on
     list [status $d] [dict get $c host] [dict get $c reason] [regexp {^([0-9A-F]{2}:){31}[0-9A-F]{2}$} [dict get $c sha256]]
 } -result {0 localhost self_signed 1}
 
-test https-pin-lets-it-through {the tls_overrides entry of the dialled host pins its certificate} -constraints tlsServer -setup reset -body {
+test https-pin-lets-it-through {the tls_overrides entry of the dialled host pins its certificate, or excepts it until the end; an exception for another certificate, or for none, does not} -constraints tlsServer -setup reset -body {
     set sha [dict get [run [list url [surl /hello]]] certificate sha256]
+    set other [join [lrepeat 32 00] :]
+    set later [expr {[clock seconds] + 60}]
     set d1 [run [list url [surl /hello] tls_overrides [list [dict create host LOCALHOST sha256 $sha]]]]
     set d2 [run [list url [surl /hello] tls_overrides [list [dict create host elsewhere.test sha256 $sha]]]]
-    set d3 [run [list url [surl /hello] tls_overrides [list [dict create host localhost ignore_until [expr {[clock seconds] + 60}]]]]]
-    set d4 [run [list url [surl /hello] tls_overrides [list [dict create host localhost ignore_until [expr {[clock seconds] - 60}]]]]]
-    list [status $d1] [dict get $d1 body] [dict exists $d1 certificate] [status $d2] [status $d3] [status $d4] [dict exists $d4 certificate]
-} -result {200 {hello over tls} 0 0 200 0 1}
+    set d3 [run [list url [surl /hello] tls_overrides [list [dict create host localhost ignore_until $later ignore_sha256 $sha]]]]
+    set d4 [run [list url [surl /hello] tls_overrides [list [dict create host localhost ignore_until [expr {[clock seconds] - 60}] ignore_sha256 $sha]]]]
+    set d5 [run [list url [surl /hello] tls_overrides [list [dict create host localhost ignore_until $later ignore_sha256 $other]]]]
+    set d6 [run [list url [surl /hello] tls_overrides [list [dict create host localhost ignore_until $later]]]]
+    list [status $d1] [dict get $d1 body] [dict exists $d1 certificate] [status $d2] [status $d3] [status $d4] [dict exists $d4 certificate] \
+        [status $d5] [expr {[dict get $d5 certificate sha256] eq $sha}] [status $d6]
+} -result {200 {hello over tls} 0 0 200 0 1 0 1 0}
 
-# The exception rule (S2 of the alpha7 core audit): an exception accepts any
-# certificate for its host, an attacker's included, so a request carrying a
+# The exception rule (S2 of the alpha7 core audit): an exception accepts a
+# certificate on the user's word, not a vouching for it, so a request carrying a
 # credential is refused over a certificate only an exception let through, as
 # the XMPP session keeps to channel-bound mechanisms on such a stream. A
 # request without one goes ahead, and so does one whose certificate a pin
 # accepted or that verified on its own.
 test https-exception-keeps-credentials-home {over a certificate only an exception let through, an Authorization or Cookie header or an OAuth secret in the body ends the transfer; other requests, a pin and a certificate that verifies go ahead} -constraints tlsServer -setup reset -body {
     set sha [dict get [run [list url [surl /hello]]] certificate sha256]
-    set exc [list [dict create host localhost ignore_until [expr {[clock seconds] + 60}]]]
-    set both [list [dict create host localhost sha256 $sha ignore_until [expr {[clock seconds] + 60}]]]
+    set exc [list [dict create host localhost ignore_until [expr {[clock seconds] + 60}] ignore_sha256 $sha]]
+    set both [list [dict create host localhost sha256 $sha ignore_until [expr {[clock seconds] + 60}] ignore_sha256 $sha]]
     set pin [list [dict create host localhost sha256 $sha]]
     set form "grant_type=authorization_code&code=abc&code_verifier=xyz"
     set d1 [run [list url [surl /headers] tls_overrides $exc headers {Authorization {Bearer x}}]]
@@ -1485,11 +1490,11 @@ test https-peer-without-tls-fails-the-handshake {an https peer that closes on th
         [srv_accepts $closes] [status $d2] [err $d2] [dict exists $d2 certificate]
 } -result {0 1 0 1 0 timeout 0}
 
-test http-trust-options-of-the-dialled-host {the tls_overrides entry for the host, matched without case, gives its -pin and -ignore-until; empty fields and other hosts give nothing} -body {
+test http-trust-options-of-the-dialled-host {the tls_overrides entry for the host, matched without case, gives its -pin, -ignore-until and -ignore-sha256; empty fields and other hosts give nothing} -body {
     set o [list \
         [dict create sha256 AA:BB] \
         [dict create host other.test sha256 11:22 ignore_until 5] \
-        [dict create host Up.Example sha256 AA:BB ignore_until 1700000000] \
+        [dict create host Up.Example sha256 AA:BB ignore_until 1700000000 ignore_sha256 CC:DD] \
         [dict create host up.example sha256 CC:DD] \
         [dict create host pinonly.test sha256 EE:FF ignore_until ""] \
         [dict create host exception.test sha256 "" ignore_until 42] \
@@ -1497,7 +1502,7 @@ test http-trust-options-of-the-dialled-host {the tls_overrides entry for the hos
     lmap h {UP.EXAMPLE pinonly.test exception.test bare.test nowhere.test} {
         ::tacky::http::TrustOptions $o $h
     }
-} -result {{-pin AA:BB -ignore-until 1700000000} {-pin EE:FF} {-ignore-until 42} {} {}}
+} -result {{-pin AA:BB -ignore-until 1700000000 -ignore-sha256 CC:DD} {-pin EE:FF} {-ignore-until 42} {} {}}
 
 if {[info exists tlsPipe]} { catch {close $tlsPipe} }
 file delete $tlsCert

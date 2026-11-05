@@ -1218,7 +1218,7 @@ test relay-tls12-plain-scram-and-an-endp-token {over the relay speaking TLS 1.2:
 
 test relay-exception-gets-only-plus {over the relay with its certificate untrusted and an exception for it: the core reports the exception, a server offering only PLAIN is refused for it, one offering -PLUS is signed in bound (tls.rs, the exception cases over the real stream)} -constraints relay -body {
     set until [expr {[clock seconds] + 3600}]
-    set over [list -tls-ca-pem "" -tls-overrides [list [list host example.test ignore_until $until] [list host 127.0.0.1 ignore_until $until]]]
+    set over [list -tls-ca-pem "" -tls-overrides [list [list host example.test ignore_until $until ignore_sha256 @SHA256@] [list host 127.0.0.1 ignore_until $until ignore_sha256 @SHA256@]]]
     set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1 \
         -password-mechanisms PLAIN]
     arig::relayed $p direct {} $over
@@ -1233,6 +1233,28 @@ test relay-exception-gets-only-plus {over the relay with its certificate untrust
     arig::unrelay
     catch {::arig::rpeer destroy}
 } -result {1 -1 1 tls-exporter}
+
+test relay-exception-for-another-certificate-sends-nothing {over the relay, an exception for a certificate other than the one it presents (an attacker's in the middle of the user's exception), the server offering -PLUS: the certificate is refused and reported, the session disconnects, and no authentication reaches the server, on either TLS path} -constraints relay -body {
+    set until [expr {[clock seconds] + 3600}]
+    set other [join [lrepeat 32 00] :]
+    set over [list -tls-ca-pem "" -tls-overrides [list [list host example.test ignore_until $until ignore_sha256 $other] [list host 127.0.0.1 ignore_until $until ignore_sha256 $other]]]
+    set out {}
+    foreach mode {direct starttls} {
+        set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test -relay 1]
+        arig::relayed $p $mode {} $over
+        set c [wait certificate_untrusted 10000]
+        set fail [wait disconnected 10000]
+        lappend out $mode [expr {$c ne "" && [dict get $c sha256] ne $other}] [expr {$fail ne ""}] \
+            [st ready] [lsearch -index 0 [$p events] auth] [lsearch -index 0 [$p events] scram] \
+            [lsearch -index 0 [$p events] sasl2]
+        arig::unrelay
+        $p destroy
+    }
+    set out
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {direct 1 1 0 -1 -1 -1 starttls 1 1 0 -1 -1 -1}
 
 # -- the review of 2026-10-07 ------------------------------------------------------------
 

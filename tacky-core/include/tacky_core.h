@@ -189,17 +189,21 @@ typedef struct {
 
 /* A certificate the user accepted although it does not verify, for the
  * server name `host`: the pin of one exact leaf (`sha256_hex`, 64 hex digits,
- * colons and spaces ignored; "" for none), an exception for any certificate
- * until `ignore_until` (seconds since the epoch; 0 or less for none), or
- * both. Consulted only after normal verification refused; the handshake's
- * signature is checked as always. An entry with no host, or a sha256_hex
- * that is not 32 bytes of hex, is TACKY_STREAM_E_ARG (TACKY_NET_TLS_E_ARG in
+ * colons and spaces ignored; "" for none), an exception for one exact leaf
+ * (`ignore_sha256_hex`, the same way) until `ignore_until` (seconds since the
+ * epoch; 0 or less for none), or both. An exception with no
+ * ignore_sha256_hex accepts nothing: one for any certificate would take an
+ * attacker's as readily as the one the user was shown. Consulted only after
+ * normal verification refused; the handshake's signature is checked as
+ * always. An entry with no host, or a sha256_hex or ignore_sha256_hex that
+ * is not 32 bytes of hex, is TACKY_STREAM_E_ARG (TACKY_NET_TLS_E_ARG in
  * tacky_net_tls_*): a pin that pinned nothing would fail for a reason nothing
  * names. */
 typedef struct {
     tacky_str_t host;
     tacky_str_t sha256_hex;
     int64_t ignore_until;
+    tacky_str_t ignore_sha256_hex;
 } tacky_trust_override_t;
 
 /* What a tacky_net_tls_* connection negotiated (tacky_ffi.h), filled by its

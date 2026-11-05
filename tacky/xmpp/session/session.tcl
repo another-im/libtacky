@@ -225,10 +225,12 @@ proc ::tacky::xmpp::session::Settings {args} {
                     if {[catch {dict size $o}] || ![dict exists $o host] || [dict get $o host] eq ""} {
                         Arg "-tls-overrides: an entry names no host"
                     }
-                    if {[dict exists $o sha256] && [dict get $o sha256] ne ""} {
-                        set hex [string map {: "" " " ""} [dict get $o sha256]]
-                        if {[string length $hex] != 64 || ![string is xdigit -strict $hex]} {
-                            Arg "-tls-overrides: \"[dict get $o sha256]\" is not a SHA-256 fingerprint"
+                    foreach k {sha256 ignore_sha256} {
+                        if {[dict exists $o $k] && [dict get $o $k] ne ""} {
+                            set hex [string map {: "" " " ""} [dict get $o $k]]
+                            if {[string length $hex] != 64 || ![string is xdigit -strict $hex]} {
+                                Arg "-tls-overrides: \"[dict get $o $k]\" is not a SHA-256 fingerprint"
+                            }
                         }
                     }
                     if {[dict exists $o ignore_until] && [dict get $o ignore_until] ne ""} {

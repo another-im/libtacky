@@ -21,13 +21,13 @@
 #
 # The wrap. The handle's -tls command prefix (http.tcl documents the
 # contract) is called with the dialled channel and -servername, -cafile,
-# -pin and -ignore-until; what it answers is the channel from then on. A
-# tacky::core::net::tls channel then has its handshake driven here, one
-# flight per readable event, so a refused certificate ends the transfer
-# with the verifier's reason and its report in the done's `certificate`.
-# Any other plug's channel is taken as ready: its library does its
-# handshake inside the first reads and writes, and a failure there is a
-# sending or receiving error.
+# -pin, -ignore-until and -ignore-sha256; what it answers is the channel
+# from then on. A tacky::core::net::tls channel then has its handshake
+# driven here, one flight per readable event, so a refused certificate
+# ends the transfer with the verifier's reason and its report in the
+# done's `certificate`. Any other plug's channel is taken as ready: its
+# library does its handshake inside the first reads and writes, and a
+# failure there is a sending or receiving error.
 #
 # The exception rule. A certificate accepted only by the user's
 # time-limited exception (the status's `exception`, a pin not counting)
@@ -162,8 +162,8 @@ proc ::tacky::http::Handshake {t} {
     }
 }
 
-# The -pin and -ignore-until of the OVERRIDES entry for HOST (matched
-# without case), if there is one; nothing for any other host.
+# The -pin, -ignore-until and -ignore-sha256 of the OVERRIDES entry for
+# HOST (matched without case), if there is one; nothing for any other host.
 proc ::tacky::http::TrustOptions {overrides host} {
     set host [string tolower $host]
     foreach entry $overrides {
@@ -174,6 +174,9 @@ proc ::tacky::http::TrustOptions {overrides host} {
         }
         if {[dict exists $entry ignore_until] && [dict get $entry ignore_until] ne ""} {
             lappend options -ignore-until [dict get $entry ignore_until]
+        }
+        if {[dict exists $entry ignore_sha256] && [dict get $entry ignore_sha256] ne ""} {
+            lappend options -ignore-sha256 [dict get $entry ignore_sha256]
         }
         return $options
     }

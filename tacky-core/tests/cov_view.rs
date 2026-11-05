@@ -177,15 +177,21 @@ fn trust_overrides_are_read_from_the_array_and_refused_by_name() {
         host: tacky_str_t::of(host),
         sha256_hex: tacky_str_t::of(sha),
         ignore_until: until,
+        ignore_sha256_hex: tacky_str_t::EMPTY,
     };
     let host = String::from("example.org");
-    let arr = [ov(&host, &hex, 0), ov(&host, "", 99), ov(&host, "", -5)];
+    let cd = "CD".repeat(32);
+    let bound = tacky_trust_override_t { ignore_sha256_hex: tacky_str_t::of(&cd), ..ov(&host, "", 99) };
+    let arr = [ov(&host, &hex, 0), bound, ov(&host, "", -5)];
     let got = unsafe { trust_overrides(arr.as_ptr(), arr.len()) }.unwrap();
     assert_eq!(got.len(), 3);
     assert_eq!(got[0].sha256, Some([0xab; 32]));
-    assert_eq!(got[0].ignore_until, None);
-    assert_eq!((got[1].sha256, got[1].ignore_until), (None, Some(99)));
+    assert_eq!((got[0].ignore_until, got[0].ignore_sha256), (None, None));
+    assert_eq!((got[1].sha256, got[1].ignore_until, got[1].ignore_sha256), (None, Some(99), Some([0xcd; 32])));
     assert_eq!(got[2].ignore_until, None, "a negative is no exception");
+    let bad = tacky_trust_override_t { ignore_sha256_hex: tacky_str_t::of("zz"), ..ov(&host, "", 99) };
+    let e = unsafe { trust_overrides([bad].as_ptr(), 1) }.unwrap_err();
+    assert!(e.contains("is not a SHA-256 fingerprint"), "{e}");
     assert!(unsafe { trust_overrides(ptr::null(), 0) }.unwrap().is_empty());
     assert!(unsafe { trust_overrides(ptr::null(), 1) }.unwrap_err().contains("NULL"));
     let e = unsafe { trust_overrides([ov("", &hex, 0)].as_ptr(), 1) }.unwrap_err();

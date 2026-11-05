@@ -836,7 +836,8 @@ proc ::tacky_backup::ModuleStateKept {module key} {
 
 # An installation certificate record (setting.tcl, certtrust.tcl) as an
 # import may restore it: the pin as given, an ignore_certificate_errors
-# exception ending at most the seven days the method gives from now (rule 6's
+# exception for the certificate it names ending at most the seven days the
+# method gives from now (rule 6's
 # bound; a document is anyone's text, and an exception years ahead would
 # accept any certificate on the host until then). A record that is no record
 # is left out (""). The audit of 2026-10-08, S8.
@@ -846,7 +847,7 @@ proc ::tacky_backup::CertOnImport {value} {
         return ""
     }
     set rec [dict merge [::tacky_cert::blank] [dict filter $text key \
-        sha256 trusted_at ignore_until ignored_at]]
+        sha256 trusted_at ignore_until ignored_at ignore_sha256]]
     set until [dict get $rec ignore_until]
     if {$until ne ""} {
         set now [clock seconds]
@@ -859,6 +860,9 @@ proc ::tacky_backup::CertOnImport {value} {
             dict set rec ignored_at $now
         }
     }
+    # An exception names the one certificate it accepts; one that names
+    # none (or a document's garbage) has ended.
+    set rec [::tacky_cert::complete $rec]
     if {[dict get $rec sha256] eq "" && [dict get $rec ignore_until] eq ""} { return "" }
     return [encoding convertto utf-8 $rec]
 }

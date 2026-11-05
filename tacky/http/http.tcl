@@ -77,7 +77,7 @@
 #
 # The TLS plug. For an https URL the dialled socket is handed to the
 # handle's -tls command as `{*}CMD CHAN -servername HOST ?-cafile PEM? ?-pin
-# SHA256? ?-ignore-until EPOCH?` (-pin and -ignore-until from the
+# SHA256? ?-ignore-until EPOCH? ?-ignore-sha256 SHA256?` (from the
 # tls_overrides entry of the host being dialled), which answers the channel
 # to speak HTTP/1.1 over from then on: CHAN itself, with TLS stacked in
 # place, as tacky::core::net::tls::import does, or a new channel. A channel

@@ -287,6 +287,7 @@
       "fields": {
         "expired": {"type": "bool", "required": true, "doc": "The exception has ended."},
         "host": {"type": "string", "required": true},
+        "ignore_sha256": {"type": "string", "required": true, "doc": "Since 1.2.0-rc3: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired."},
         "ignore_until": {"type": "timestamp_s", "required": true, "doc": "The end of the exception, 0 when there is none."},
         "ignored_at": {"type": "timestamp_s", "required": true, "doc": "When the exception was taken, 0 when there is none."},
         "sha256": {"type": "string", "required": true, "doc": "The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned."},
@@ -2586,14 +2587,14 @@
         },
         "ignore_certificate_errors": {
           "kind": "request",
-          "doc": "Accept any certificate on the host that fails verification for seven days, answering the end (seconds since the epoch); an enabled account reconnects.",
+          "doc": "Accept the certificate the last `<CertificateUntrusted>` for the host named, and no other, for seven days, answering the end (seconds since the epoch); an enabled account reconnects.",
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID, or the domain an in-band registration is dialling while no account has it (what `<CertificateUntrusted>` gave with `registration`): the answer is then held for the registration, which dials again with it, and copied into the account `add` makes on that domain."},
             "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `<CertificateUntrusted>` named it (the XMPP domain, or an HTTPS transfer's host); ASCII case does not count."}
           },
           "reply": "timestamp_s",
-          "notes": "A pin held for the host stays, so a changed certificate is flagged again once the week is over. After the end the next connect fails and `<CertificateUntrusted>` comes again with exception_ended. The browser build cannot honour it."
+          "notes": "Since 1.2.0-rc3 the exception is bound to that certificate (before, it accepted any certificate on the host): another one there is refused before anything of the stream or the transfer goes over it, and `<CertificateUntrusted>` comes with changed and previous_sha256 naming the accepted one. An error when no `<CertificateUntrusted>` for the host was emitted since the backend started. A pin held for the host stays, so a changed certificate is flagged again once the week is over. After the end the next connect fails and `<CertificateUntrusted>` comes again with exception_ended. The browser build cannot honour it."
         },
         "invalidate_fast_token": {
           "kind": "request",
@@ -2815,14 +2816,14 @@
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about; with `registration`, the domain the registration is dialling (the certificate comes before the form that names the user)."},
-            "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed and this is another certificate: what an attacker in the middle looks like, so the UI warns strongly."},
+            "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed, or (since 1.2.0-rc3) an exception there that has not ended, and this is another certificate: what an attacker in the middle looks like, so the UI warns strongly."},
             "detail": {"type": "string", "doc": "The TLS library's own words for the failure."},
             "exception_ended": {"type": "bool", "doc": "An ignore_certificate_errors exception for this host existed and has ended."},
             "host": {"type": "string", "required": true, "doc": "The name the certificate was checked against: what trust_certificate and ignore_certificate_errors take."},
             "issuer": {"type": "string", "doc": "The leaf's issuer, the same way."},
             "not_after": {"type": "timestamp_s", "doc": "notAfter, seconds since the epoch (0 when unknown)."},
             "not_before": {"type": "timestamp_s", "doc": "notBefore, seconds since the epoch (0 when unknown)."},
-            "previous_sha256": {"type": "string", "doc": "The pinned fingerprint when `changed`, else empty."},
+            "previous_sha256": {"type": "string", "doc": "With `changed`: the pinned fingerprint, or the one the exception accepts; else empty."},
             "reason": {"type": "string", "required": true, "doc": "`self_signed`, `unknown_issuer`, `expired`, `not_yet_valid`, `hostname_mismatch`, `revoked` or `other`."},
             "registration": {"type": "bool", "doc": "The connection is an in-band registration's (register connect), not an account's: no account exists yet, `acc` is the domain, and the answer (the same methods, with that `acc`) retries the registration."},
             "sha256": {"type": "string", "required": true, "doc": "The leaf certificate's SHA-256, upper-case hex, colon-separated."},
@@ -10896,13 +10897,13 @@
         },
         "ignore_certificate_errors": {
           "kind": "request",
-          "doc": "Accept any certificate on the host that fails verification for seven days in the requests of no account, answering the end (seconds since the epoch).",
+          "doc": "Accept the certificate the last `setting <CertificateUntrusted>` for the host named, and no other, for seven days in the requests of no account, answering the end (seconds since the epoch).",
           "since": "0.19.0-alpha1",
           "args": {
             "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `setting <CertificateUntrusted>` named it; ASCII case does not count."}
           },
           "reply": "timestamp_s",
-          "notes": "A pin held for the host stays. Nothing is retried: the host repeats the request it made."
+          "notes": "As `account ignore_certificate_errors`: since 1.2.0-rc3 bound to that certificate, another one there refused and reported as changed, and an error when none was reported for the host. A pin held for the host stays. Nothing is retried: the host repeats the request it made."
         },
         "list": {
           "kind": "request",
@@ -10957,14 +10958,14 @@
           "doc": "A request of no account (`http request`: the SSO broker; the directory lookup) refused the server's certificate; the request failed as before, and `setting trust_certificate` or `setting ignore_certificate_errors` is the user's answer.",
           "since": "0.19.0-alpha1",
           "args": {
-            "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed and this is another certificate: the UI warns strongly."},
+            "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed, or (since 1.2.0-rc3) an exception there that has not ended, and this is another certificate: the UI warns strongly."},
             "detail": {"type": "string", "doc": "The TLS library's own words for the failure."},
             "exception_ended": {"type": "bool", "doc": "An ignore_certificate_errors exception for this host existed and has ended."},
             "host": {"type": "string", "required": true, "doc": "The name the certificate was checked against: what the answers take."},
             "issuer": {"type": "string", "doc": "The leaf's issuer."},
             "not_after": {"type": "timestamp_s", "doc": "notAfter, seconds since the epoch (0 when unknown)."},
             "not_before": {"type": "timestamp_s", "doc": "notBefore, seconds since the epoch (0 when unknown)."},
-            "previous_sha256": {"type": "string", "doc": "The pinned fingerprint when `changed`, else empty."},
+            "previous_sha256": {"type": "string", "doc": "With `changed`: the pinned fingerprint, or the one the exception accepts; else empty."},
             "reason": {"type": "string", "required": true, "doc": "`self_signed`, `unknown_issuer`, `expired`, `not_yet_valid`, `hostname_mismatch`, `revoked` or `other`."},
             "sha256": {"type": "string", "required": true, "doc": "The leaf certificate's SHA-256, upper-case hex, colon-separated."},
             "source": {"type": "string", "required": true, "doc": "`https`, the one kind of request of no account."},

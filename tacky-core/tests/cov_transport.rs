@@ -159,7 +159,7 @@ fn fresh_rejections_keep_the_roots_and_overrides_but_not_the_slot() {
     let mut t = TlsTrust::native();
     assert!(t.is_native_only());
     t.extra_roots.push(vec![1, 2, 3]);
-    t.overrides.push(tacky_core::stream::certtrust::CertOverride { host: "h".into(), sha256: None, ignore_until: Some(1) });
+    t.overrides.push(tacky_core::stream::certtrust::CertOverride { host: "h".into(), sha256: None, ignore_until: Some(1), ignore_sha256: None });
     let f = t.with_fresh_rejections();
     assert!(!f.is_native_only());
     assert_eq!((f.extra_roots, f.overrides.len()), (t.extra_roots.clone(), 1));

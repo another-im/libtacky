@@ -17,6 +17,18 @@ Link previews
   recipients would get an OMEMO 2 envelope, and not while the chat's keys
   are still to come.
 
+Certificates
+- An "ignore for seven days" exception is bound to the certificate the
+  user was shown; another one on that host is refused and reported as
+  changed before any authentication starts (issue 16).
+  `ignore_certificate_errors` takes the fingerprint of the last
+  `<CertificateUntrusted>` for the host (an error when there was none),
+  `changed`/`previous_sha256` cover a live exception as they cover a pin,
+  and `CertificateTrust.ignore_sha256` names the certificate. An exception
+  stored by an older build names none and is read as ended: the next
+  connect asks again. C ABI: `tacky_trust_override_t` gains
+  `ignore_sha256_hex` (connect's `ignore_sha256`, tls `-ignore-sha256`).
+
 ## 1.2.0-rc2 — 2026-11-04
 
 Built on 1.2.0-rc1 (9c847b7c), with the same toolchain.
