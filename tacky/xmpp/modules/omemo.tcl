@@ -6929,6 +6929,30 @@ snit::type tacky_omemo {
         return $out
     }
 
+    # Whether a message to $chatJid would now reach its recipients in an
+    # OMEMO 2 envelope, the one place content beside the body (a link's
+    # preview) can ride: "v2" among ChatProfiles' profiles, or for the chat
+    # with oneself among those of our other usable devices. From the lists
+    # as known, nothing fetched: lists not known yet answer 0, as does a
+    # chat set to OMEMO 0.3 alone or one whose recipients speak only it.
+    method CarriesContent {chatJid} {
+        if {!$HaveExtension || $Keys eq ""} { return 0 }
+        if {![$self IsRoom $chatJid] && ![catch {jid norm [jid bare $chatJid]} bare]
+                && $bare eq [jid norm $accountJid]} {
+            set me $accountJid
+            set ps [$self ModeProfiles $me]
+            set verified [$self AnyVerified $me]
+            set devs [lsort -unique [concat {*}[lmap p $ps {
+                dict getdef $Lists [list $me $p] {} }]]]
+            foreach dev $devs {
+                if {$dev eq $Device || ![$self Usable $me $dev $verified]} continue
+                if {[$self DeviceProfile $me $dev $ps] eq "v2"} { return 1 }
+            }
+            return 0
+        }
+        expr {"v2" in [dict get [$self ChatProfiles $chatJid] profiles]}
+    }
+
     # The profile Plan would write $jid's device $dev in under $ps, "" when it
     # would not write to it (Plan's rule, reading only).
     method DeviceProfile {jid dev ps} {

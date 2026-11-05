@@ -311,44 +311,51 @@ test linkmeta-the-real-path-dials-no-private-address \
 
 # --- under OMEMO -------------------------------------------------------------
 
-# A send under OMEMO with the ratchet stood in for, profile $p: the extras
-# encrypt was handed and the stanza written.
+# A send under OMEMO with the ratchet stood in for, profile $p (whether the
+# recipients get an OMEMO 2 envelope, CarriesContent, stood in for with it):
+# the extras encrypt was handed, the stanza written and the pages fetched.
 proc lm_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
     rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+    rename ::tacky_omemo::Snit_methodCarriesContent ::tacky_omemo::Snit_methodCarriesContent.real
     proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
         set ::_enc_seen $extra
         if {$::_enc_profile eq "legacy"} { set extra {} }
         return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
     }
+    proc ::tacky_omemo::Snit_methodCarriesContent {type selfns win self chatJid} {
+        expr {$::_enc_profile eq "v2"}
+    }
     try {
         lm_setup always
         dict set ::lm_pages https://ex.example/s [list 200 [lm_page Secret]]
-        wait_call tacky linkmeta preview -acc $::acc -url https://ex.example/s
         $::_client omemo set_enabled -jid alice@example.com -value 1
         $::_client conn clear
         tacky message send -acc $::acc -chat alice@example.com -body "https://ex.example/s"
-        return [list [lmap n $::_enc_seen {dict get $n tag}] [lindex [lm_written] end]]
+        until {[llength [lm_written]] > 0}
+        return [list [lmap n $::_enc_seen {dict get $n tag}] [lindex [lm_written] end] $::lm_fetched]
     } finally {
         rename ::tacky_omemo::Snit_methodencrypt_message {}
         rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
+        rename ::tacky_omemo::Snit_methodCarriesContent {}
+        rename ::tacky_omemo::Snit_methodCarriesContent.real ::tacky_omemo::Snit_methodCarriesContent
     }
 }
 
 test linkmeta-under-omemo-2-the-preview-is-inside-the-envelope \
     {an encrypted send hands the description to the envelope and writes none beside the ciphertext} \
     {*}$common -body {
-        lassign [lm_under_omemo v2] tags st
-        list [expr {"Description" in $tags}] [llength [lm_desc $st]]
-    } -result {1 0}
+        lassign [lm_under_omemo v2] tags st fetched
+        list [expr {"Description" in $tags}] [llength [lm_desc $st]] $fetched
+    } -result {1 0 https://ex.example/s}
 
-test linkmeta-under-legacy-omemo-no-preview-goes-beside-the-ciphertext \
-    {under the legacy profile, which carries no extras, the description is nowhere on the wire} \
+test linkmeta-under-legacy-omemo-nothing-is-fetched \
+    {a send that cannot carry a preview, the legacy profile carrying no extras, fetches no page, and the description is nowhere on the wire} \
     {*}$common -body {
-        lassign [lm_under_omemo legacy] tags st
-        llength [lm_desc $st]
-    } -result 0
+        lassign [lm_under_omemo legacy] tags st fetched
+        list [expr {"Description" in $tags}] [llength [lm_desc $st]] $fetched
+    } -result {0 0 {}}
 
 test linkmeta-a-page-declaring-windows-1251-is-read-as-cp1251 \
     {a Cyrillic page in windows-1251 that says so in its <meta> is read in that charset, not as UTF-8 (since 1.2.0: the IANA label mapped to Tcl's cp1251)} \

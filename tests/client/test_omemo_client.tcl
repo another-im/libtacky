@@ -1829,3 +1829,128 @@ test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session bui
             [llength [dict get $stored inserted]] \
             [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
     } -result {new 1 sealed 1 1}
+
+# ---- link previews under OMEMO ------------------------------------------------
+#
+# A preview of ours (linkmeta.tcl, `link_previews` `always`) rides inside an
+# OMEMO 2 envelope and nowhere else, so its page is fetched only for a send
+# whose recipients get one: never under OMEMO 0.3 alone, the chat's mode or
+# the peer's devices making it so, nor while the chat's keys are still to
+# come. Fetching tells the site our address, for a preview that would go
+# nowhere. Every fetch is recorded in ::lp_fetched.
+
+set ::lp_fetched {}
+proc ::test::omemoclient::lpFetch {url max ms path command} {
+    lappend ::lp_fetched $url
+    set ch [open $path wb]
+    puts -nonewline $ch "<html><head><meta property=\"og:title\" content=\"Seen\"></head></html>"
+    close $ch
+    after 0 [list {*}$command [dict create status ok code 200 url $url]]
+}
+
+# The installation setting is the owner's, which the suite's client is
+# given for it (the fixture's `tacky`).
+proc ::test::omemoclient::lpSetup {} {
+    set ::lp_fetched {}
+    c configure -owner tacky
+    tacky setting set -key link_previews -value always
+    c linkmeta configure -fetchcmd ::test::omemoclient::lpFetch
+}
+
+# The titles of the previews romeo's device $dev reads inside the :2
+# element of stanza $s, or "no v2 element".
+proc ::test::omemoclient::lpInside {s dev} {
+    variable JBARE
+    foreach e [xsearch $s encrypted] {
+        if {[::xmpp::client::omemo::profileOf $e] ne "v2"} continue
+        set d [[handleOf $dev] decrypt $JBARE [::xmpp::client::omemo::encFromNode $e]]
+        if {[dict get $d status] ne "ok"} { return [dict get $d status] }
+        set env [::tacky::core::xml::parse [encoding convertfrom utf-8 [dict get $d plaintext]]]
+        return [lmap m [linkmeta::parse [lindex [xsearch $env content] 0]] {dict get $m title}]
+    }
+    return "no v2 element"
+}
+
+foreach {::name ::legacy ::v2 ::mode ::fetched ::inside} {
+    v2-only            {}          {4242}  auto    1 Seen
+    legacy-only        {4242}      {}      auto    0 {no v2 element}
+    mixed              {4242 4343} {4242}  auto    1 Seen
+    mixed-mode-legacy  {4242 4343} {4242}  legacy  0 {no v2 element}
+} {
+    test omemo-client-link-preview-fetched-only-when-it-can-ride-$::name \
+        "under link_previews always a send to a peer whose devices are $::name (mode $::mode) fetches its link only when the :2 envelope reaches the peer, and the preview is inside it" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoDevice 4343
+            ::test::omemoclient::romeoLists $::legacy $::v2
+            ::test::omemoclient::learnJuliet $::R v2
+            ::test::omemoclient::lpSetup
+            c omemo set_mode -jid $::test::omemoclient::ROMEO -mode $::mode
+            set s [::test::omemoclient::sendRomeo "look https://ex.example/p here"]
+            list [llength $::lp_fetched] [expr {$s ne ""}] \
+                [::test::omemoclient::lpInside $s $::test::omemoclient::RDEV] \
+                [llength [xsearch $s Description -ns http://www.w3.org/1999/02/22-rdf-syntax-ns#]]
+        } -result [list $::fetched 1 $::inside 0]
+}
+unset ::name ::legacy ::v2 ::mode ::fetched ::inside
+
+test omemo-client-link-preview-not-fetched-before-the-keys {a send under OMEMO while the peer's lists are still to come fetches no page, then or once they come} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoLists {} [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::lpSetup
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
+        c conn clear
+        c message send -chat $::test::omemoclient::ROMEO -body "look https://ex.example/p"
+        set parked [list [llength [::test::omemoclient::toRomeo]] $::lp_fetched]
+        ::test::omemoclient::settleClient
+        set sent [::test::omemoclient::toRomeo]
+        list $parked [llength $sent] [lmap e [::test::omemoclient::shape [lindex $sent 0]] {lindex $e 0}] \
+            $::lp_fetched
+    } -result {{0 {}} 1 v2 {}}
+
+test omemo-client-link-preview-in-the-clear-is-fetched {a send in the clear under link_previews always fetches its link and carries the preview} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::lpSetup
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 0
+        c conn clear
+        c message send -chat $::test::omemoclient::ROMEO -body "look https://ex.example/p"
+        ::test::omemoclient::settleClient
+        set s [lindex [::test::omemoclient::toRomeo] 0]
+        list $::lp_fetched [lmap m [linkmeta::parse $s] {dict get $m title}]
+    } -result {https://ex.example/p Seen}
+
+# The chat with oneself: our other devices are its recipients.
+foreach {::name ::p ::fetched} {
+    other-device-on-v2      v2      1
+    other-device-on-legacy  legacy  0
+} {
+    test omemo-client-link-preview-note-to-self-$::name \
+        "a note to self under OMEMO fetches its link only when our other device gets the :2 envelope ($::name)" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            set me [c omemo device_id]
+            set J2 [omemo_peer $::test::omemoclient::JBARE 777]
+            foreach q {legacy v2} {
+                set devs [expr {$q eq $::p ? [list $me 777] : [list $me]}]
+                srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode $q] current \
+                    [::xmpp::client::omemo::deviceListToNode $q $devs]
+                c omemo FetchDevicelist $::test::omemoclient::JBARE $q [list apply {args {}}]
+            }
+            srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::bundlesNode $::p 777] \
+                [expr {$::p eq "v2" ? 777 : "current"}] \
+                [::xmpp::client::omemo::bundleToNode [$J2 bundle $::p]]
+            ::test::omemoclient::settleClient
+            ::test::omemoclient::lpSetup
+            c omemo set_enabled -jid $::test::omemoclient::JBARE -value 1
+            catch {c omemo encrypt_message $::test::omemoclient::JBARE warm-up}
+            ::test::omemoclient::settleClient
+            set ::lp_fetched {}
+            c message send -chat $::test::omemoclient::JBARE -body "note https://ex.example/n"
+            ::test::omemoclient::settleClient
+            $J2 destroy
+            llength $::lp_fetched
+        } -result $::fetched
+}
+unset ::name ::p ::fetched

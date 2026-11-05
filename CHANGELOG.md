@@ -11,6 +11,12 @@ Calls
   `<ringing/>`, `<reject/>`, `<Incoming>` or call record, only message
   `<Blocked>` with reason `stranger`.
 
+Link previews
+- No page is fetched for a send that cannot carry the preview, OMEMO 0.3
+  above all (issue 18): under OMEMO a send fetches its link only when its
+  recipients would get an OMEMO 2 envelope, and not while the chat's keys
+  are still to come.
+
 ## 1.2.0-rc2 — 2026-11-04
 
 Built on 1.2.0-rc1 (9c847b7c), with the same toolchain.
