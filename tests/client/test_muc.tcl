@@ -3941,13 +3941,28 @@ test muc-occupant-id-untrusted-in-a-room-without-0421 \
     } -result {{} {} {}}
 
 test muc-occupant-id-untrusted-before-the-room-answers \
-    {while the room's disco#info is not in, an occupant-id is not taken either} \
+    {while the room's disco#info is not in, an occupant-id is not taken until our own self-presence carries one, which only the room can have put there} \
     {*}$muc_common \
     -body {
         c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        set before [list [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [c muc my_occupant_id -jid room@muc.example.com]]
         c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
-        c muc my_occupant_id -jid room@muc.example.com
-    } -result {}
+        list $before [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [c muc my_occupant_id -jid room@muc.example.com]
+    } -result {{{} {}} occ-bob occ-me}
+
+test muc-occupant-id-untrusted-before-the-room-answers-without-one-on-our-presence \
+    {while the room's disco#info is not in and our self-presence carries no occupant-id, none is taken} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        list [dict get [c muc occupant -jid room@muc.example.com -nick bob] occupant_id] \
+            [c muc my_occupant_id -jid room@muc.example.com]
+    } -result {{} {}}
 
 test muc-forged-occupant-id-cannot-edit-in-a-room-without-0421 \
     {where the room does not vouch, an occupant writing another's occupant-id cannot correct their message} \
@@ -4015,12 +4030,26 @@ test muc-occupant-ids-shown-once-the-room-vouches \
     -body {
         c muc join -jid room@muc.example.com -nick me
         c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
-        c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
         set ::got {}
         tacky listen muc <Presence> {apply {{ev} {
             lappend ::got [dict get $ev -nick] [dict get $ev -occupant occupant_id]
         }}}
         muc_info_answer room@muc.example.com $::muc_features
+        list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
+    } -result {{bob occ-bob me {}} {}}
+
+test muc-occupant-ids-shown-once-our-self-presence-vouches \
+    {occupants heard before our self-presence are told again, with their ids, when its occupant-id vouches for the room's before the room has answered} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/bob self 0 occupant occ-bob]
+        set ::got {}
+        tacky listen muc <Presence> {apply {{ev} {
+            lappend ::got [dict get $ev -nick] [dict get $ev -occupant occupant_id]
+        }}}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
         list [lsort -stride 2 $::got] [c muc my_occupant_id -jid room@muc.example.com]
     } -result {{bob occ-bob me occ-me} occ-me}
 

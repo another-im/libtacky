@@ -9637,10 +9637,17 @@ snit::type tacky_message {
         set nick [jid resource $rawFrom]
         # As muc.tcl's OnGroupchatMessage: a stanza with an occupant-id is
         # ours only by that id, and never while ours is unknown (nick
-        # equality would let another occupant take our nick); without one,
-        # by nick.
-        if {$occ ne ""} {
-            set isOwn [expr {$myOcc ne "" && $occ eq $myOcc}]
+        # equality would let another occupant take our nick) unless the
+        # room shows the live sender's real JID (OwnByRealJid); without
+        # one, by that JID, else by nick.
+        set byJid ""
+        catch {set byJid [$client muc OwnByRealJid $roomJid $nick $msgNode]}
+        if {$occ ne "" && $myOcc ne ""} {
+            set isOwn [expr {$occ eq $myOcc}]
+        } elseif {$byJid ne ""} {
+            set isOwn $byJid
+        } elseif {$occ ne ""} {
+            set isOwn 0
         } else {
             set myNick [$self MyNickFor $roomJid]
             set isOwn [expr {$myNick ne "" && $nick eq $myNick
