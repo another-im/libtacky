@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+Messages
+- An encrypted picture forwarded into a chat that is not encrypted (a
+  plain room, say) comes to the host again as `<Edited>` once its fresh
+  url is on the row, as a sent file does: the `<New>` had the share with
+  no url yet and the status after it carries none, so the picture could
+  not be opened until the chat was read again from the store. The row
+  keeps the forward's caption once uploaded instead of the url.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
