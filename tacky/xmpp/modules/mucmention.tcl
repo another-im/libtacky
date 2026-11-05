@@ -64,6 +64,9 @@ proc ::tacky::mucmention::wrap {room to message {stamp ""}} {
     variable NS
     variable NS_FORWARD
     variable NS_DELAY
+    # The forwarded stanza keeps jabber:client (XEP-0297 §3.2), said on it,
+    # or it would be in urn:xmpp:forward:0.
+    if {[dict get $message ns] eq ""} { dict set message ns jabber:client }
     j message -to $to -from $room {
         j mentions -ns $NS {
             j forwarded -ns $NS_FORWARD {

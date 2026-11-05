@@ -486,4 +486,48 @@ namespace eval ::test::message_int {
                 [expr {[dict get $reacted -id] eq $rid}] [dict keys [dict get $reacted -reactions]] \
                 [expr {[dict get $retracted -id] eq $jid}]
         } -result {1 1 {by id, edited} 1 👍 1}
+
+    # -- A forward's inner message keeps jabber:client on the wire ---------
+    #
+    # XEP-0297 §3.2: with no xmlns of its own the forwarded <message/> is
+    # in urn:xmpp:forward:0, which a reader that goes by namespace
+    # (slixmpp, Conversations) takes for no message. The server passes it
+    # as written; the receiver's row keeps the stanza as it came.
+
+    test message-int-forward-inner-message-is-jabber-client \
+        {a forward crosses the server with its inner message in jabber:client} \
+        {*}$common \
+        -body {
+            set romeo [tacky client $ROMEO]
+            $romeo omemo set_enabled -jid $JULIET -value 0
+            set ev [sendAndReceive "to be forwarded"]
+            set ts [dict get $ev -message timestamp]
+            set got [awaitEvent message <New> -acc $JULIET -jid $ROMEO {
+                tacky message forward -acc $ROMEO -chat $JULIET -timestamp $ts -to $JULIET
+            }]
+            set row [ms $JULIET rowAt $ROMEO [dict get $got -message timestamp]]
+            list [dict get $got -message forward_from] \
+                [regexp {<forwarded xmlns=.urn:xmpp:forward:0.>.*<message xmlns=.jabber:client.} \
+                    [dict get $row raw_xml]]
+        } -result [list $JULIET 1]
+
+    # -- A stanza-id by the recipient that the sender wrote is not taken ---
+    #
+    # XEP-0359 §3: the recipient's server strips it, or (Prosody) delivers
+    # it ahead of its own; either way the row's id is the server's.
+
+    test message-int-forged-stanza-id-not-taken \
+        {a stanza-id by Romeo that Juliet wrote is not the row's server_id} \
+        {*}$common \
+        -body {
+            set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+                [tacky client $JULIET] conn writeImmediate [j message \
+                    -type chat -to $ROMEO -id forged-1 {
+                        j body -body "sid forged"
+                        j stanza-id -ns urn:xmpp:sid:0 -id forged-me -by $ROMEO
+                    }]
+            }]
+            set sid [dict get [ms $ROMEO rowAt $JULIET [dict get $ev -message timestamp]] server_id]
+            list [expr {$sid ne ""}] [expr {$sid ne "forged-me"}]
+        } -result {1 1}
 }

@@ -1862,20 +1862,56 @@ snit::type tacky_messagestore {
     # before anything else of the copy is (message.tcl ParseResultNode): a
     # page walked a second time, and the walk coming to the rows the
     # catch-up's newest page stored, are duplicates that need nothing of
-    # the payload. {timestamp T sealed S}, S 1 for a placeholder still to
-    # be opened (sealedOpened), which its copy must be read for; "" when
-    # no row of the chat has the id (then the copy goes the whole way,
-    # reconcile's lookups by its other ids included).
+    # the payload. {timestamp T sealed S origin_id O from_jid F}, S 1 for
+    # a placeholder still to be opened (sealedOpened), which its copy must
+    # be read for, O and F the row's, which say whether it is this copy's
+    # message at all; "" when no row of the chat has the id (then the copy
+    # goes the whole way, reconcile's lookups by its other ids included).
     method knownArchiveId {chatJid serverId} {
         if {$serverId eq ""} { return "" }
         set out ""
-        $db eval {SELECT timestamp, unreadable FROM chat_message
+        $db eval {SELECT timestamp, unreadable, origin_id, from_jid FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId
             ORDER BY +timestamp LIMIT 1} r {
-            set out [list timestamp $r(timestamp) sealed [expr {$r(unreadable) eq "sealed"}]]
+            set out [list timestamp $r(timestamp) sealed [expr {$r(unreadable) eq "sealed"}] \
+                origin_id $r(origin_id) from_jid $r(from_jid)]
         }
         return $out
+    }
+
+    # {origin_id from_jid} of the row of $chatJid holding the stanza-id
+    # $serverId, "" for none: whether a live copy naming that id is that
+    # message (message.tcl Classify).
+    method serverIdAuthor {chatJid serverId} {
+        if {$serverId eq ""} { return "" }
+        $db eval {SELECT origin_id, from_jid FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id != '' AND server_id=$serverId
+            ORDER BY +timestamp LIMIT 1}
+    }
+
+    # The archive's copy of a message a peer sent, whose row holds another
+    # stanza-id by our account: the one the live copy carried, which a
+    # server that keeps a sender's forged element (Prosody) let through.
+    # The archive's result id is its own word, so the row takes it, found
+    # as IsDuplicate finds a copy without the id: by the sender's origin-id
+    # (or @id) from the same author. Only a row with no own id (a message
+    # of ours keeps what the ack and reconcile gave it) and only when no
+    # row of the chat has the archive's id already (message.tcl asks after
+    # knownArchiveId found none). The row's {timestamp old_id}, or "".
+    method adoptArchiveId {chatJid serverId originId fromJid} {
+        if {$serverId eq "" || $originId eq ""} { return "" }
+        set hit [$db eval {SELECT timestamp, server_id FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
+              AND own_id='' AND server_id != '' AND server_id != $serverId
+            ORDER BY +timestamp LIMIT 1}]
+        if {$hit eq ""} { return "" }
+        lassign $hit ts old
+        $db eval {UPDATE chat_message SET server_id=$serverId
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return [list $ts $old]
     }
 
     # --- Corrections (XEP-0308) / retractions (XEP-0424/0425) ------

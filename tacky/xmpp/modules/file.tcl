@@ -2245,6 +2245,12 @@ snit::type tacky_file {
             $self SlotFailed $opts(-onerror) "a slot needs a filename"
             return
         }
+        # Nothing to share, as `upload` says of an empty file: refused before
+        # anything goes out, not left to the service (one grants it).
+        if {$opts(-size) == 0} {
+            $self SlotFailed $opts(-onerror) "file is empty"
+            return
+        }
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self DiscoverService [mymethod OnServiceForSlot \

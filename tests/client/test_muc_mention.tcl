@@ -38,6 +38,13 @@ test mmn-a-known-rooms-notification-is-told \
         told { c.conn feed [notification $ROOM $ROOM/alice m1 "hey user" sid-7] }
     } -result [list [list room@muc.example.com sid-7 alice {hey user} [expr {[clock scan 2026-11-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]]]
 
+test mmn-the-wrapped-message-is-jabber-client \
+    {the builder gives the forwarded message jabber:client when it names none (XEP-0297 §3.2)} \
+    {*}$mmn_env -body {
+        set w [notification $ROOM $ROOM/alice]
+        dict get [lindex [xsearch $w mentions forwarded message] 0] ns
+    } -result jabber:client
+
 test mmn-an-unknown-rooms-notification-is-dropped \
     {a notification from a room we do not know is a stranger's message, not told} \
     {*}$mmn_env -body {

@@ -5931,6 +5931,12 @@ snit::type tacky_message {
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
         set name $opts(-name)
         set size $opts(-size)
+        # Refused here, before the tag below makes an empty file 16 bytes
+        # that `file slot` would ask a slot for.
+        if {$size == 0} {
+            $client file SlotFailed $opts(-onerror) "file is empty"
+            return
+        }
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $name] }
         # The file's type, encrypted or not, as `file upload` asks for it:
@@ -7805,7 +7811,10 @@ snit::type tacky_message {
     # The XEP-0297 wrapper: the original as a <message/> under <forwarded/>,
     # a <delay/> with the time it was written, and the XEP-0428 marker saying
     # what of the body beside it stands in for the wrapper: its first
-    # $fbEnd characters, or all of it when $fbEnd is 0 (a share's url). The inner message carries
+    # $fbEnd characters, or all of it when $fbEnd is 0 (a share's url). The
+    # inner message is in jabber:client, said on it (XEP-0297 §3.2): with
+    # no xmlns of its own it would be in urn:xmpp:forward:0, which a reader
+    # that goes by namespace takes for no message at all. It carries
     # the original text -- or, for a share with no caption, its url -- and
     # its author as `from`; a room participant's `room/nick`, so the reader
     # sees who spoke rather than which room. The share itself sits on the
@@ -7828,7 +7837,7 @@ snit::type tacky_message {
         return [list \
             [j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp $stamp
-                j message {*}$innerAttrs {
+                j message -ns jabber:client {*}$innerAttrs {
                     if {$innerBody ne ""} { j body -body $innerBody }
                     if {$origSid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by $origBy -id $origSid }
                     if {$nameOnly ne ""} { j nick -ns http://jabber.org/protocol/nick -body $nameOnly }
@@ -9231,8 +9240,24 @@ snit::type tacky_message {
         # it would be the same: reconcile finds the row by that id). Not a
         # sealed placeholder's copy, which is read to open it in order; and
         # not a subscribed room's copy, keyed by the room's id inside it.
+        set known ""
         if {!$roomCopy && $serverId ne ""} {
             set known [$messagestore knownArchiveId $chatJid $serverId]
+            # A 1:1 row holding the archive's id that is another message
+            # took it from a live copy that named it (a forged element): the
+            # id leaves that row, and this copy is no duplicate of it.
+            if {$known ne "" && !$gateway && ![IsMucChatJid $chatJid]} {
+                set originId [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
+                if {$originId eq ""} { set originId [xsearch $msgNode -get @id] }
+                set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
+                if {[SidHolderDiffers [dict get $known origin_id] [dict get $known from_jid] \
+                        $fromJid $originId]} {
+                    jlog warn "MAM: $chatJid's row from [dict get $known from_jid] had\
+                        the archive's id '$serverId' of a message from $fromJid; taken off it"
+                    $messagestore demote $chatJid $serverId
+                    set known ""
+                }
+            }
             if {$known ne "" && ![dict get $known sealed]} {
                 return [dict create verdict duplicate timestamp $ts \
                     stored_ts [dict get $known timestamp] clock $tsClock \
@@ -9270,6 +9295,18 @@ snit::type tacky_message {
                 if {$ownId ne ""} { lappend idArgs -own_id $ownId }
             }
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
+            # A peer's 1:1 message whose row took another id by our account
+            # from its live copy: the archive's id wins (adoptArchiveId),
+            # and the copy then reconciles by it as any other does.
+            if {!$gateway && $known eq "" && $serverId ne "" && [lindex $ids 1] eq ""
+                    && ![IsMucChatJid $chatJid]} {
+                set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
+                set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid]
+                if {$moved ne ""} {
+                    jlog warn "MAM: $chatJid's row from $fromJid had stanza-id\
+                        '[lindex $moved 1]', the archive's is '$serverId'; taking the archive's"
+                }
+            }
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
@@ -9450,6 +9487,25 @@ snit::type tacky_message {
             if {$patch ne ""} { return $patch }
         }
         lassign $ids serverId ownId originId
+        # A live 1:1 copy whose stanza-id a row holds already is that row's
+        # duplicate only when it is the same message: the same author and,
+        # where both have one, the same origin-id. Otherwise the id is one
+        # a peer chose (a forged element its server kept) to have its
+        # message dropped as another's copy; it is stored without it, and
+        # its archive copy gives it the archive's (adoptArchiveId).
+        if {$serverId ne "" && ![dict getdef $msgNode archived 0]
+                && ![IsMucChatJid $chatJid]} {
+            set held [$messagestore serverIdAuthor $chatJid $serverId]
+            if {$held ne ""} {
+                set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
+                if {[SidHolderDiffers {*}$held $fromJid $originId]} {
+                    jlog warn "stanza-id: '$serverId' from $fromJid names another\
+                        message in $chatJid; not taken"
+                    set serverId ""
+                    lset ids 0 ""
+                }
+            }
+        }
         # Pass the echo's occupant-id (a room's XEP-0421 id) so confirming our own
         # send backfills it (the original send stored occupant_id empty).
         set occ [$self OccupantIdOf $msgNode]
@@ -10462,14 +10518,21 @@ snit::type tacky_message {
             set owner [$client cget -jid]
             set key ""
         }
-        set id ""
+        # XEP-0359 §3 allows one per `by`. Two are a forged one the server
+        # left in (Prosody keeps a sender's) and its own: the archive
+        # stamps after it strips what it does, so the last is its own.
+        set ids {}
         foreach node [xsearch $msgNode stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $node -get @by]
             if {$by ne "" && [jid matches-bare $by $owner]} {
-                set id [xsearch $node -get @id]
-                break
+                lappend ids [xsearch $node -get @id]
             }
         }
+        if {[llength $ids] > 1} {
+            jlog warn "stanza-id: [llength $ids] by [jid bare $owner] on one message from\
+                '[xsearch $msgNode -get @from]'; taking the last"
+        }
+        set id [lindex $ids end]
         if {$id eq ""} { return "" }
         set trust [$self SidTrust $key]
         if {$trust eq "0"} { return "" }
@@ -12686,6 +12749,17 @@ proc ForwardPlainBody {body shareUrl} {
 # ephemeral client tag with no identity meaning). chat_jid shapes:
 # `room@muc?join` (groupchat) and `room@muc/nick` (PM) are MUC; anything
 # else is 1:1.
+# Whether the row holding a stanza-id (its origin_id and from_jid) is another
+# message than one from $fromJid with origin-id (or @id) $originId: another
+# author, or both origin-ids known and different. A resource on the row's
+# (a row from before authors were stored bare) or a bare JID's case is no
+# difference.
+proc SidHolderDiffers {heldOrigin heldFrom fromJid originId} {
+    if {![catch {jid bare $heldFrom} b]} { set heldFrom $b }
+    expr {![string equal -nocase $heldFrom $fromJid]
+        || ($heldOrigin ne "" && $originId ne "" && $heldOrigin ne $originId)}
+}
+
 proc NormalizeAuthorJid {chatJid fromJid} {
     if {[IsMucChatJid $chatJid]} {
         return $fromJid
