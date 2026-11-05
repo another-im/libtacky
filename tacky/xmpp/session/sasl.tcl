@@ -20,9 +20,11 @@
 # tls-server-end-point when that is -- ejabberd names the end point alone,
 # and a wrong gs2 header there fails every login. A stream that can bind,
 # offered -PLUS under a list naming no type it has, is refused rather than
-# answered with `n`: the list is whoever terminates TLS's to write. A server
-# naming no types is taken at its mechanism list, the exporter being RFC
-# 5802's meaning there; the end point alone (TLS 1.2) is not guessed at. A
+# answered with `n`: the list is whoever terminates TLS's to write. Over
+# SASL2 the list must come with -PLUS and -PLUS with the list (rules 4 and
+# 5, Sasl2Rules); over RFC 6120 SASL a server naming no types is taken at
+# its mechanism list, the exporter being RFC 5802's meaning there; the end
+# point alone (TLS 1.2) is not guessed at. A
 # stream under TLS counts as one that can bind even when its end point cannot
 # be computed (a certificate signed with a hash RFC 5929 gives no binding),
 # but only when this client runs that TLS itself: the browser build's wss://
