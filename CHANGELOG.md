@@ -28,11 +28,21 @@ Certificates
   stored by an older build names none and is read as ended: the next
   connect asks again. C ABI: `tacky_trust_override_t` gains
   `ignore_sha256_hex` (connect's `ignore_sha256`, tls `-ignore-sha256`).
+  `ignore_certificate_errors` (account and setting) takes an optional
+  `sha256`, the event's: a dialog answered after another certificate was
+  refused on the host is an error instead of an exception for one the
+  user never saw. A certificate refused again after another is reported
+  again, so the last event is always the one an answer binds to;
+  `untrust_certificate` and account removal forget the refusals shown.
 
 OMEMO
-- Disappearing messages: the timer travels inside the OMEMO 2 envelope,
-  the negotiation too, so the server no longer sees it; OMEMO 0.3 and
-  clear chats carry it beside the message as before (issue 17).
+- Disappearing messages: a message's timer travels inside the OMEMO 2
+  envelope, so the server no longer sees it on a message; OMEMO 0.3 and
+  clear chats carry it beside the message as before (issue 17). The
+  timer's negotiation (`set_timer`) still goes in the clear: sealed, it
+  is an empty message to every reader before this one, and a room
+  admin's change would be lost there. A sealed negotiation from a peer
+  is read, so sealing it can follow once readers are out there.
 
 ## 1.2.0-rc2 — 2026-11-04
 

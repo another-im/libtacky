@@ -218,7 +218,9 @@
 # reconnects an enabled account. `untrust_certificate` forgets both for the
 # host. A report is emitted once per host, fingerprint and reason until the
 # user answers or the account is enabled again: the session's own retries
-# would otherwise ask every few seconds. The browser build cannot honour
+# would otherwise ask every few seconds. One seen before is emitted again
+# when another certificate was shown for the host since, so the last shown
+# is always the one ignore_certificate_errors binds to. The browser build cannot honour
 # any of this -- the page's TLS is the browser's -- and says so in its UI.
 #
 # The same answers are kept, the same way (certtrust.tcl), in two other
@@ -1892,7 +1894,7 @@ snit::type tacky_account {
         set id [$self Id $jid]
         # A sign-in under way would make the account again at oauth_finish.
         $self OAuthDrop $jid
-        unset -nocomplain Renewed($jid)
+        unset -nocomplain Renewed($jid) LastCert($jid) CertShown($jid)
 
         $options(-owner) emit account <Removed> -acc $jid
 
@@ -2107,13 +2109,13 @@ snit::type tacky_account {
         if {!$reg} { $self Require $jid }
         set host [::tacky_cert::host {*}$args]
         if {$reg} {
-            set fp [::tacky_cert::shown [$options(-owner) register ShownRecords $jid] $host]
+            set fp [::tacky_cert::shown [$options(-owner) register ShownRecords $jid] $host {*}$args]
             set rec [::tacky_cert::ignored [$options(-owner) register HeldRecords $jid] $host $fp]
             $options(-owner) register Hold $jid $host $rec
         } else {
             set seen {}
             if {[info exists CertShown($jid)]} { set seen $CertShown($jid) }
-            set fp [::tacky_cert::shown $seen $host]
+            set fp [::tacky_cert::shown $seen $host {*}$args]
             set rec [::tacky_cert::ignored [$self CertRecords $jid] $host $fp]
             $self PutCert $jid $host $rec
             jlog inform "certificate $fp accepted for $host until [clock format [dict get $rec ignore_until] -gmt 1]" -acc $jid
@@ -2140,6 +2142,7 @@ snit::type tacky_account {
         $options(-store) commit [list [::tacky::core::storage::op_module_delete \
             [$self Id $jid] certificate $host]]
         array unset LastCert $jid
+        if {[info exists CertShown($jid)]} { dict unset CertShown($jid) $host }
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
             $client configure -tls-overrides [$self TlsOverrides $jid]
@@ -2160,16 +2163,19 @@ snit::type tacky_account {
     # A connection of the account (`source` xmpp or https) refused a
     # certificate; `report` is the verifier's (host reason sha256 subject
     # issuer not_before not_after detail). Emits <CertificateUntrusted>
-    # unless the same one was just reported.
+    # unless the same one was just reported and is still the last shown for
+    # its host (certtrust.tcl showing).
     method CertificateRejected {jid source report} {
         set key [::tacky_cert::key $source $report]
-        if {[info exists LastCert($jid)] && $key in $LastCert($jid)} return
-        lappend LastCert($jid) $key
+        set seen {}
+        if {[info exists CertShown($jid)]} { set seen $CertShown($jid) }
+        set last {}
+        if {[info exists LastCert($jid)]} { set last $LastCert($jid) }
+        if {$key in $last && [::tacky_cert::showing $seen $report]} return
+        set LastCert($jid) [list {*}[lsearch -all -inline -exact -not $last $key] $key]
         if {[llength $LastCert($jid)] > $LAST_CERT_MAX} {
             set LastCert($jid) [lrange $LastCert($jid) end-[expr {$LAST_CERT_MAX - 1}] end]
         }
-        set seen {}
-        if {[info exists CertShown($jid)]} { set seen $CertShown($jid) }
         set CertShown($jid) [::tacky_cert::remember $seen $report $LAST_CERT_MAX]
         $options(-owner) emit account <CertificateUntrusted> -acc $jid \
             {*}[::tacky_cert::judge [$self CertRecords $jid] $source $report -acc $jid]

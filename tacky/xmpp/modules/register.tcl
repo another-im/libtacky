@@ -301,6 +301,7 @@ snit::type tacky_register {
             if {[dict size $Held($domain)] == 0} { unset Held($domain) }
         }
         unset -nocomplain Asked($domain)
+        if {[info exists Shown($domain)]} { dict unset Shown($domain) $host }
     }
 
     method Redial {domain} {
@@ -327,8 +328,10 @@ snit::type tacky_register {
         if {![info exists SessionHost($token)]} return
         set domain $SessionHost($token)
         set key [::tacky_cert::key xmpp $report]
-        if {[info exists Asked($domain)] && $key in $Asked($domain)} return
-        lappend Asked($domain) $key
+        set last {}
+        if {[info exists Asked($domain)]} { set last $Asked($domain) }
+        if {$key in $last && [::tacky_cert::showing [$self ShownRecords $domain] $report]} return
+        set Asked($domain) [list {*}[lsearch -all -inline -exact -not $last $key] $key]
         set Shown($domain) [::tacky_cert::remember [$self ShownRecords $domain] $report $SHOWN_MAX]
         $options(-owner) emit account <CertificateUntrusted> -acc $domain \
             -registration 1 -token $token \

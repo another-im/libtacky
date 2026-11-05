@@ -92,12 +92,37 @@ proc ::tacky_cert::pinned {fp} {
 # The fingerprint of the certificate last shown to the user for the host:
 # `seen` is the holder's {host fingerprint ...} of the refusals it emitted.
 # An exception is for that certificate, and with none shown there is
-# nothing to take one for.
-proc ::tacky_cert::shown {seen host} {
+# nothing to take one for. `args` may carry the -sha256 the user answered
+# (the event's): it must be that one, since a dialog answered late may be
+# for a certificate another has followed, and the exception would be bound
+# to one the user never saw.
+proc ::tacky_cert::shown {seen host args} {
     if {![dict exists $seen $host]} {
         error "No certificate of $host was refused: ignore_certificate_errors answers a <CertificateUntrusted>, for the certificate it named"
     }
-    return [dict get $seen $host]
+    set fp [dict get $seen $host]
+    if {[dict exists $args -sha256]} {
+        set asked [fingerprint {*}$args]
+        if {[same $asked $fp]} { return $asked }
+        error "The certificate last refused for $host is $fp, not $asked: ignore_certificate_errors answers the last <CertificateUntrusted> for the host"
+    }
+    return $fp
+}
+
+# Whether two fingerprints name one certificate, whatever their spelling.
+proc ::tacky_cert::same {a b} {
+    set norm {x { string toupper [string map {: "" " " ""} $x] }}
+    expr {[apply $norm $a] eq [apply $norm $b]}
+}
+
+# Whether the refusal `report` names the certificate the last one emitted
+# for its host showed (`seen` as for `shown`): only then is a repeat of it
+# left unasked, so what the user is shown is always what `shown` answers
+# (a refusal seen before, then another, then the first again, shows the
+# first again).
+proc ::tacky_cert::showing {seen report} {
+    set host [string tolower [dict get $report host]]
+    expr {[dict exists $seen $host] && [same [dict get $seen $host] [dict get $report sha256]]}
 }
 
 # `seen` with the refusal `report` the holder just emitted remembered for

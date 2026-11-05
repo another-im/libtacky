@@ -188,7 +188,7 @@ snit::type tacky_setting {
     tackymethod ignore_certificate_errors {args} {
         $self RequireInstallation ignore_certificate_errors
         set host [::tacky_cert::host {*}$args]
-        set fp [::tacky_cert::shown $CertShown $host]
+        set fp [::tacky_cert::shown $CertShown $host {*}$args]
         set rec [::tacky_cert::ignored [$self CertRecords] $host $fp]
         $self PutCert $host $rec
         jlog inform "certificate $fp accepted for $host until [clock format [dict get $rec ignore_until] -gmt 1] (the installation's requests)"
@@ -200,16 +200,18 @@ snit::type tacky_setting {
         set host [::tacky_cert::host {*}$args]
         $options(-store) commit [list [::tacky::core::storage::op_app_delete certificate $host]]
         set CertAsked {}
+        dict unset CertShown $host
         return ""
     }
 
     # A request of no account (`source` https) refused a certificate: emits
     # setting <CertificateUntrusted> unless the same one was asked about in the
-    # last minute.
+    # last minute and is still the last shown for its host.
     method CertificateRejected {source report} {
         set key [::tacky_cert::key $source $report]
         set now [clock seconds]
-        if {[dict exists $CertAsked $key] && $now - [dict get $CertAsked $key] < $CERT_ASK_AGAIN_SECONDS} return
+        if {[dict exists $CertAsked $key] && $now - [dict get $CertAsked $key] < $CERT_ASK_AGAIN_SECONDS
+                && [::tacky_cert::showing $CertShown $report]} return
         # Oldest first: the one asked about again moves to the end.
         dict unset CertAsked $key
         while {[dict size $CertAsked] >= $CERT_ASKED_MAX} {
