@@ -392,4 +392,28 @@ namespace eval ::test::message_int {
 
             llength [ms $ROMEO hole list $JULIET]
         } -result {0}
+
+    # -- A forward's inner message keeps jabber:client on the wire ---------
+    #
+    # XEP-0297 §3.2: with no xmlns of its own the forwarded <message/> is
+    # in urn:xmpp:forward:0, which a reader that goes by namespace
+    # (slixmpp, Conversations) takes for no message. The server passes it
+    # as written; the receiver's row keeps the stanza as it came.
+
+    test message-int-forward-inner-message-is-jabber-client \
+        {a forward crosses the server with its inner message in jabber:client} \
+        {*}$common \
+        -body {
+            set romeo [tacky client $ROMEO]
+            $romeo omemo set_enabled -jid $JULIET -value 0
+            set ev [sendAndReceive "to be forwarded"]
+            set ts [dict get $ev -message timestamp]
+            set got [awaitEvent message <New> -acc $JULIET -jid $ROMEO {
+                tacky message forward -acc $ROMEO -chat $JULIET -timestamp $ts -to $JULIET
+            }]
+            set row [ms $JULIET rowAt $ROMEO [dict get $got -message timestamp]]
+            list [dict get $got -message forward_from] \
+                [regexp {<forwarded xmlns=.urn:xmpp:forward:0.>.*<message xmlns=.jabber:client.} \
+                    [dict get $row raw_xml]]
+        } -result [list $JULIET 1]
 }
