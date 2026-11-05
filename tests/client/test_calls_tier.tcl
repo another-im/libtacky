@@ -315,9 +315,10 @@ test calltier-plain-beside-sealed-is-read-as-plain {a fingerprint sent both plai
 
 # A full client drops the same propose (test_message_strangers.tcl,
 # strangers-call-propose-is-blocked).
-test calltier-stranger-rings {with messages_from_strangers off, a propose from someone not in any roster still rings: the roster is in the store that is shut} \
+test calltier-stranger-rings {with messages_from_strangers and calls_from_strangers off, a propose from someone not in any roster still rings: the roster is in the store that is shut} \
     {*}$tier_env -body {
         tacky setting set -key messages_from_strangers -value 0
+        tacky setting set -key calls_from_strangers -value 0
         c.conn feed [calls_jmi_in propose tk-t6 stranger@example.org/x]
         list [dict get [calls_state] tk-t6 state] [tier_events]
     } -result {ringing <Incoming>}

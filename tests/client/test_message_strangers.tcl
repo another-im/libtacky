@@ -247,6 +247,75 @@ test strangers-call-propose-from-a-contact-rings \
         list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
     } -result {2 2 {}}
 
+# The call's own door (calls.tcl "Calls from strangers"): the installation
+# setting calls_from_strangers where it is set, messages_from_strangers where
+# it is not. Closed, a stranger's propose is dropped before anything is
+# answered -- no <ringing/>, which would tell the caller this device is
+# online and its full JID -- whatever the message door says.
+proc st_calls {v} { tacky setting set -key calls_from_strangers -value $v }
+
+proc st_jmi_sent {} {
+    set n 0
+    foreach w [$::_client conn get_written] {
+        if {[llength [xsearch $w * -ns urn:xmpp:jingle-message:0]]} { incr n }
+    }
+    return $n
+}
+
+test strangers-call-door-closed-while-messages-open \
+    {with calls_from_strangers "0" and messages_from_strangers "1" a stranger's propose sends nothing back, rings nothing, logs no call and is told as <Blocked>; a message from them still passes} \
+    {*}$st_common -body {
+        st_open
+        st_calls 0
+        st_propose stranger@example.org/pc st-k1
+        st_feed stranger@example.org/pc {j body -body hi}
+        list [st_jmi_sent] [st_events <Incoming>] [st_events <Ended>] \
+            [llength [$::_client calls list]] [st_blocked] [st_rows stranger@example.org]
+    } -result {0 0 0 0 stranger@example.org 1}
+
+test strangers-call-door-unset-follows-messages \
+    {calls_from_strangers unset follows messages_from_strangers both ways, and "1" rings a stranger with the message door closed} \
+    {*}$st_common -body {
+        st_calls ""
+        st_closed
+        st_propose stranger@example.org/pc st-k2
+        st_open
+        st_propose stranger@example.org/pc st-k3
+        $::_client calls reject -sid st-k3
+        st_closed
+        st_calls 1
+        st_propose stranger@example.org/pc st-k4
+        list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
+    } -result {2 2 stranger@example.org}
+
+test strangers-call-door-closed-admits-contacts \
+    {with calls_from_strangers "0" a roster contact at to or both still rings, and a stranger after them does not} \
+    {*}$st_common -body {
+        st_open
+        st_calls 0
+        $::_client roster StoreItem [j item -jid both@example.org -subscription both]
+        $::_client roster StoreItem [j item -jid to@example.org -subscription to]
+        st_propose both@example.org/pc st-k5
+        $::_client calls reject -sid st-k5
+        st_propose to@example.org/pc st-k6
+        $::_client calls reject -sid st-k6
+        st_propose stranger@example.org/pc st-k7
+        list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
+    } -result {2 2 stranger@example.org}
+
+test strangers-call-door-closed-admits-transport-users \
+    {with calls_from_strangers "0" a user of a gateway we are subscribed to is no stranger, as the message rule has it; a user of a gateway at from is} \
+    {*}$st_common -body {
+        st_open
+        st_calls 0
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid half.example.org -subscription from]
+        st_propose 111@gw.example.org/bridge st-k8
+        $::_client calls reject -sid st-k8
+        st_propose 222@half.example.org/bridge st-k9
+        list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
+    } -result {1 1 222@half.example.org}
+
 # What the MUC module claims outside a joined room (review 2026-09-29 L22).
 proc st_muc_events {name} {
     llength [lsearch -all -index 1 [lsearch -all -inline -index 0 $::_emitted muc] $name]
