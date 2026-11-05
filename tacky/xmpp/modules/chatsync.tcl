@@ -391,7 +391,8 @@ snit::type tacky_chatsync {
         foreach p [dict getdef $Pins $jid {}] {
             set ts [$client message messagestore resolveTargetTs $jid [dict get $p id]]
             lappend out [dict create id [dict get $p id] at [dict get $p at] \
-                timestamp [expr {$ts eq "" ? 0 : $ts}]]
+                timestamp [expr {$ts eq "" ? 0 : $ts}] \
+                message_id [expr {$ts eq "" ? "" : [$client message messagestore idAt $jid $ts]}]]
         }
         return $out
     }

@@ -1010,7 +1010,8 @@
       "open": true,
       "fields": {
         "actions": {"type": "list<QuickAction>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the actions the message offers, in the order sent (a bot keyboard's rows one after another), for buttons under it; any message's, not only the newest one's, may be pressed (`message select_action`). The fallback lines naming them (XEP-0428 for urn:xmpp:tmp:quick-response) are not in the body. A correction from the sender replaces them, one with none takes them away; one changing only these keeps no revision and leaves the row unmarked as edited. Absent when none, on a tombstone, and in a room's chat."},
-        "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that stamp, or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
+        "caption_id": {"type": "string", "doc": "Since 1.2.0-rc5. Beside `caption_ts`: the id (Message.id) of the caption's own row, what `message edit -id` and `message retract -id` take to change or remove the caption."},
+        "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that row (`caption_id`), or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
@@ -1049,7 +1050,8 @@
         "reply_id": {"type": "string", "doc": "What `message goto_reply` needs to find the target again."},
         "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, since 1.1.5 `album` (two attachments or more that are all pictures or clips), or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
         "reply_to": {"type": "jid"},
-        "reply_to_ts": {"type": "timestamp_us", "required": true},
+        "reply_to_id": {"type": "string", "doc": "Since 1.2.0-rc5. The id (Message.id) of the message this one answers (XEP-0461), when it is stored here; with `reply_to_ts`, its stamp."},
+        "reply_to_ts": {"type": "timestamp_us", "required": true, "doc": "The stamp of the message this one answers (XEP-0461); `reply_to_id` is its id."},
         "responses": {"type": "list<QuickResponse>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the replies the message suggests, in the order sent. XEP-0439 has a client offer them for the chat's most recent received message with text only, which is the host's to pick; choosing one sends its value with `message send`. The fallback lines naming them are not in the body. Replaced by the sender's corrections as `actions` are. Absent when none, on a tombstone, and in a room's chat."},
         "retracted": {"type": "bool", "required": true},
         "schedule_id": {"type": "string", "doc": "Since 1.1.4, on a row of `schedule list` only: the scheduler's id for it, \"\" while it has not been taken."},
@@ -1065,6 +1067,7 @@
         "styled": {"type": "list<StyledBlock>", "doc": "XEP-0393 message styling, parsed once by tacky (`styling.tcl`): present only when the shown text has a directive character and the sender did not send the `<unstyled/>` hint."},
         "thread": {"type": "string", "doc": "XEP-0201: the thread this row is in, `\"\"` (or absent) on the chat's timeline, and the thread that one branched from. A row whose thread has no root here (`thread_root_ts` absent) is on the timeline as well."},
         "thread_parent": {"type": "string"},
+        "thread_root_id": {"type": "string", "doc": "Since 1.2.0-rc5. Beside `thread_root_ts`: the id (Message.id) of the message the thread was opened from."},
         "thread_root_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta7. On a row in a thread: the stamp of the message the thread was opened from, the one of this chat whose stanza-id, origin-id or own id the thread id is. Absent when the chat holds no such message -- a thread another client started under an id of its own, as Cheogram does for every reply it sends in a room -- and such a row is then on the chat's timeline too (`message history -thread \"\"` pages it there, and `message <Tail>` names its scope `\"\"`), since there is no row on the timeline to open its thread from."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds: when it was said, and the chat's order. Not the row's identity (`id` is): the stamp may move while the row lives (a confirmed send of ours takes the server's, the store bumps a row a microsecond off a stamp taken). Until 1.2.0-rc5 also the row's key, as the deprecated `-timestamp` of the methods still is."},
         "ttl": {"type": "int", "doc": "Since 1.1.3, on a row of an MTProto secret chat: the message's self-destruct timer in seconds, absent when it has none; `expires_at` says when it ends once it runs. Since 1.1.9 also on a row sent or received under a XEP-0466 timer (module `ephemeral`): the timer in seconds it came or went with."},
@@ -1711,6 +1714,7 @@
       "fields": {
         "at": {"type": "timestamp_s", "required": true, "doc": "When it was pinned."},
         "id": {"type": "string", "required": true, "doc": "The message's id as pinned: its server stanza-id, else its origin-id, else our send id."},
+        "message_id": {"type": "string", "doc": "Since 1.2.0-rc5. The stored message's own id (Message.id) on this device, '' while the message is not stored here."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp on this device, 0 while the message is not stored here."}
       }
     },

@@ -411,3 +411,39 @@ test message-id-on-a-direct-transfer {file <Update> of a direct transfer carries
         }]
         expr {[dict get [lindex $ev end] -message_id] eq [dict get $row id]}
     } -result 1
+
+# =============================================================================
+# A Message's pointers at other rows carry their ids
+# =============================================================================
+
+test message-id-reply-thread-caption-pointers {a reply names its target's id, a threaded row its root's, a captioned media row its caption's} \
+    {*}$mx_common -body {
+        set ms [list $::_client message messagestore]
+        {*}$ms store [list [dict create timestamp 2000000 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body root server_id s1 origin_id o1 own_id "" raw_xml ""]]
+        set root [lindex [mx_latest] end]
+        {*}$ms store [list [dict create timestamp 3000000 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body reply server_id s2 own_id "" raw_xml "" \
+            reply_id o1 reply_to alice@example.com/phone thread o1]]
+        set reply [lindex [mx_latest] end]
+        {*}$ms store [list [dict create timestamp 4000000 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body https://x.example/p.png server_id s3 own_id "" raw_xml "" \
+            attachments [list [dict create url https://x.example/p.png type image name p.png]]]]
+        {*}$ms store [list [dict create timestamp 4000001 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body words server_id s4 own_id "" raw_xml "" attach_to s3]]
+        set cap [{*}$ms rowAt alice@example.com 4000001]
+        {*}$ms foldCaption alice@example.com 4000001 4000000
+        set media [lindex [{*}$ms get ids alice@example.com {4000000}] 0]
+        list [expr {[dict get $reply reply_to_id] eq [dict get $root id]}] \
+            [expr {[dict get $reply thread_root_id] eq [dict get $root id]}] \
+            [expr {[dict get $media caption_id] eq [dict get $cap id]}]
+    } -result {1 1 1}
+
+test message-id-on-pinned-messages {a pinned message names its row by id as well} \
+    {*}$mx_common -body {
+        $::_client message messagestore store [list [dict create timestamp 2000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body a server_id s1 own_id "" raw_xml ""]]
+        set row [lindex [mx_latest] end]
+        set pins [tacky chats pin_message -acc $acc -jid alice@example.com -id [dict get $row id]]
+        expr {[dict get [lindex $pins 0] message_id] eq [dict get $row id]}
+    } -result 1

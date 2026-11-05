@@ -3436,6 +3436,7 @@ snit::type tacky_messagestore {
         }
         if {$capRow ne ""} {
             dict set d caption_ts [dict get $capRow timestamp]
+            dict set d caption_id [dict get $capRow id]
             if {[dict get $d reply_id] eq "" && [dict get $capRow reply_id] ne ""} {
                 dict set d reply_id [dict get $capRow reply_id]
                 dict set d reply_to [dict get $capRow reply_to]
@@ -3452,6 +3453,7 @@ snit::type tacky_messagestore {
                 # Trust the resolved row's own from_jid over the stanza's
                 # reply-to attribute, which peer clients can get wrong.
                 set target [$self rowAt $chatJid $targetTs]
+                if {$target ne ""} { dict set d reply_to_id [dict get $target id] }
                 set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
                 set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
                 dict set d reply_author_jid [NormalizeAuthorJid $chatJid $targetFrom]
@@ -3476,7 +3478,10 @@ snit::type tacky_messagestore {
         # thread reads it there.
         if {[dict getdef $d thread ""] ne ""} {
             set rootTs [$self threadRoot [dict get $d chat_jid] [dict get $d thread]]
-            if {$rootTs ne ""} { dict set d thread_root_ts $rootTs }
+            if {$rootTs ne ""} {
+                dict set d thread_root_ts $rootTs
+                dict set d thread_root_id [$self idAt [dict get $d chat_jid] $rootTs]
+            }
         }
         # A forward is a message with a header, like a reply: who wrote the
         # original and when. The row keeps a dict {name from date peer id};
