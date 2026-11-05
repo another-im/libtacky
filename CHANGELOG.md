@@ -12,6 +12,17 @@ Profile
   its node was configured no longer lands after the next change and puts
   the nameless card back over the named one.
 
+Backup
+- XEP-0227 (interop 2026-11-05, on anotherim-server, ejabberd and
+  Prosody): our vcard-temp is exported as the `<vCard xmlns='vcard-temp'/>`
+  child of `<user/>` (§4.7), no longer as a PEP node named `vcard-temp`
+  that a server importing the file would have created open to everyone,
+  and an import reads that child back (a photo past the element bound
+  read past, not a failed restore). The vCard4 node is configured at the
+  profile's access, presence for contacts and open for public, instead of
+  open whatever it was; every node but bookmarks (whitelist) at presence,
+  the server's default it was published at.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

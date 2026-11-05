@@ -1065,7 +1065,7 @@ set bf_JULIET {<?xml version='1.0' encoding='UTF-8'?>
 }
 
 test backup-format-document-from-another-program-imports-as-far-as-the-specification-goes \
-    {a XEP-0227 document another program wrote restores its roster, bookmarks, nickname and archive, the conversation and the ids derived from the stanzas' addressing; what the specification has and this client does not is read past} \
+    {a XEP-0227 document another program wrote restores its roster, vCard, bookmarks, nickname and archive, the conversation and the ids derived from the stanzas' addressing; what the specification has and this client does not is read past} \
     -setup {
         lassign [bf_dirs] root cfg data
         set file [file join $root juliet.xml]
@@ -1093,6 +1093,7 @@ test backup-format-document-from-another-program-imports-as-far-as-the-specifica
             lappend results orchard=[dict get $orchard autojoin] [dict get $ext tag] \
                 [dict get [lindex [dict get $ext children] 0] ns] [dict get [lindex [dict get $ext children] 0] attrs]
             lappend results nick=[encoding convertfrom utf-8 [$db onecolumn {SELECT payload FROM pep_items WHERE node = $bf_NS_NICK}]]
+            lappend results vcard=[encoding convertfrom utf-8 [$db onecolumn {SELECT payload FROM pep_items WHERE node = 'vcard-temp'}]]
             lappend results rows=[$db onecolumn {SELECT count(*) FROM chat_message}]
             lappend results first=[$db eval {SELECT chat_jid, from_jid, from_resource, server_id, own_id, timestamp FROM chat_message WHERE server_id = '2a3b'}] \
                 [expr {[$db onecolumn {SELECT timestamp FROM chat_message WHERE server_id = '2a3b'}] == [::tacky_backup::ParseStamp 2010-07-10T23:08:25Z]}]
@@ -1106,7 +1107,7 @@ test backup-format-document-from-another-program-imports-as-far-as-the-specifica
         {roster=romeo@montague.net Romeo both Friends} \
         {play=The Play's the Thing} 1 JC {} \
         orchard=1 extensions http://myclient.example/bookmark/state {minimized true} \
-        nick=Romy rows=3 \
+        nick=Romy "vcard=<vCard xmlns='vcard-temp'><FN>Juliet Capulet</FN></vCard>" rows=3 \
         {first=romeo@montague.lit romeo@montague.lit orchard 2a3b {} 1278803305000000} 1 \
         {own=romeo@montague.lit juliet@capulet.com 8a54s 8a54s 3c4d} \
         {room=theplay@conference.shakespeare.lit?join theplay@conference.shakespeare.lit/Romeo room-1 0e3141cd80894871a68e6cc0b7606b1e e0ffe42b28561960c6b12b944a092794b9683a38} \
@@ -1345,6 +1346,82 @@ test backup-format-bookmarks-travel-as-conferences-and-an-unreadable-one-verbati
     } -result [list text=1 1 conferences=2 count=4 \
         orchard=orchard@muc.capulet.lit {The Orchard} 1 JC s3cret \
         ext=extensions note {bring roses} urn:example:notes tomb=1 crypt=1 gate=0 {} {}]
+
+test backup-format-vcard-temp-is-the-users-vcard-child \
+    {our vcard-temp, which the store keeps beside the PEP items, is XEP-0227's <vCard xmlns='vcard-temp'/> child of <user/> and no PEP node; the vCard4 node is configured at the profile's access (presence for contacts, open for public), the nick at the server's default, and the card comes back on import, a foreign one's photo past the element bound read past} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        set temp [bf_utf8 "<vCard xmlns='vcard-temp'><FN>Juliet</FN><NICKNAME>Jules</NICKNAME></vCard>"]
+        set v4 [bf_utf8 "<vcard xmlns='urn:ietf:params:xml:ns:vcard-4.0'><fn><text>Juliet</text></fn></vcard>"]
+        set contacts [bf_utf8 contacts]
+        set nick [bf_utf8 Jules]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO pep_items(account_id, publisher, node, item_id, payload, at) VALUES
+                (1, 'juliet@capulet.lit', 'vcard-temp', 'current', @temp, 1),
+                (1, 'juliet@capulet.lit', 'urn:xmpp:vcard4', 'current', @v4, 1),
+                (1, 'juliet@capulet.lit', 'urn:xmpp:vcard4', 'access', @contacts, 1),
+                (1, 'juliet@capulet.lit', 'http://jabber.org/protocol/nick', 'current', @nick, 1)}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set results {}
+        set out [file join $root me.xml]
+        set access [list {out} {
+            set u [dict get [bf_parse_users [encoding convertfrom utf-8 [bf_read $out]]] juliet@capulet.lit]
+            set owner [bf_child $u http://jabber.org/protocol/pubsub#owner pubsub]
+            lmap c [dict get $owner children] {
+                set x [::tacky_backup::Child $c jabber:x:data x]
+                set model ""
+                foreach f [dict get $x children] {
+                    if {[::tacky_backup::Attr $f var] eq "pubsub#access_model"} {
+                        set model [::tacky_backup::Text [lindex [dict get $f children] 0]]
+                    }
+                }
+                list [::tacky_backup::Attr $c node] $model
+            }
+        }]
+        tacky_backup export $out "" $files -format plain -passwords 0
+        set u [dict get [bf_parse_users [encoding convertfrom utf-8 [bf_read $out]]] juliet@capulet.lit]
+        set card [bf_child $u vcard-temp vCard]
+        lappend results vcard=[::tacky_backup::Text [::tacky_backup::Child $card vcard-temp FN]] \
+            [::tacky_backup::Text [::tacky_backup::Child $card vcard-temp NICKNAME]]
+        set items [bf_child $u http://jabber.org/protocol/pubsub pubsub]
+        lappend results nodes=[lmap i [dict get $items children] {
+            list [::tacky_backup::Attr $i node] [lmap it [dict get $i children] { ::tacky_backup::Attr $it id }]}]
+        lappend results access=[apply $access $out]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            set public [bf_utf8 public]
+            $db eval {UPDATE pep_items SET payload = @public WHERE node = 'urn:xmpp:vcard4' AND item_id = 'access'}
+        }
+        set pub [file join $root public.xml]
+        tacky_backup export $pub "" $files -format plain -passwords 0
+        lappend results public=[apply $access $pub]
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            lappend results restored=[$db eval {SELECT node, item_id FROM pep_items
+                WHERE node IN ('vcard-temp', 'urn:xmpp:vcard4') ORDER BY node, item_id}] \
+                [encoding convertfrom utf-8 [$db onecolumn {SELECT payload FROM pep_items WHERE node = 'vcard-temp'}]]
+        }
+        set big [file join $root big.xml]
+        bf_write_text $big [bf_doc "<host jid='capulet.lit'><user name='juliet'><vCard xmlns='vcard-temp'><FN>Big</FN><PHOTO><TYPE>image/png</TYPE><BINVAL>[string repeat A [expr {1200 * 1024}]]</BINVAL></PHOTO></vCard></user></host>"]
+        set t [bf_fresh $root big]
+        tacky_backup import $big "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            lappend results big=[encoding convertfrom utf-8 [$db onecolumn {SELECT payload FROM pep_items WHERE node = 'vcard-temp'}]]
+        }
+        set results
+    } -result [list vcard=Juliet Jules \
+        {nodes={http://jabber.org/protocol/nick current} {urn:xmpp:vcard4 current}} \
+        {access={http://jabber.org/protocol/nick presence} {urn:xmpp:vcard4 presence}} \
+        {public={http://jabber.org/protocol/nick presence} {urn:xmpp:vcard4 open}} \
+        {restored=urn:xmpp:vcard4 access urn:xmpp:vcard4 current vcard-temp current} \
+        "<vCard xmlns='vcard-temp'><FN>Juliet</FN><NICKNAME>Jules</NICKNAME></vCard>" \
+        "big=<vCard xmlns='vcard-temp'><FN>Big</FN></vCard>"]
 
 # -- export refusals -----------------------------------------------------------
 

@@ -26,6 +26,7 @@
 #     <host jid='example.org'>
 #       <user name='alice' password='…'>
 #         <query xmlns='jabber:iq:roster'>…</query>            RFC 6121 roster
+#         <vCard xmlns='vcard-temp'>…</vCard>                   XEP-0054, §4.7
 #         <pubsub xmlns='…/pubsub#owner'><configure node=…/></pubsub>
 #         <pubsub xmlns='…/pubsub'><items node=…><item id=…>payload</item></items></pubsub>
 #         <archive xmlns='urn:xmpp:pie:0#mam'>
@@ -50,7 +51,8 @@
 #
 # The PEP nodes are the account's own: bookmarks (XEP-0402, kept as a Tcl
 # dict in the store and written as the <conference/> the node carries on the
-# wire) and the nickname (XEP-0172). OMEMO's nodes are left out on purpose, as
+# wire), the nickname (XEP-0172) and the vCard4 item (XEP-0292); our
+# vcard-temp, which the store keeps beside them, is the <vCard/> above. OMEMO's nodes are left out on purpose, as
 # is everything that belongs to *this device* rather than to the account: the
 # OMEMO identity, pre-keys and ratchet sessions, the XEP-0198 resume state,
 # the XEP-0484 token and its user-agent id, push registrations, and the
@@ -169,6 +171,8 @@ namespace eval ::tacky_backup {
     variable NS_NODE_CONFIG "http://jabber.org/protocol/pubsub#node_config"
     variable NS_BOOKMARKS "urn:xmpp:bookmarks:1"
     variable NS_NICK      "http://jabber.org/protocol/nick"
+    variable NS_VCARD4    "urn:xmpp:vcard4"
+    variable NS_VCARD_TEMP "vcard-temp"
     variable NS_SID       "urn:xmpp:sid:0"
     variable NS_OCCUPANT  "urn:xmpp:occupant-id:0"
     variable NS_XINCLUDE  "http://www.w3.org/2001/XInclude"
@@ -184,6 +188,10 @@ namespace eval ::tacky_backup {
     # PEP nodes that are device state and stay out (the Matrix seeds are
     # sealed to the devices that hold them).
     variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo urn:tacky:matrix-secrets:0}
+    # What of a vcard-temp card is not restored: the binary properties,
+    # which vcard.tcl never stores either (the avatar module keeps the
+    # picture).
+    variable BulkyVCard {PHOTO LOGO SOUND KEY}
 
     # A row of chat_message, every column the document carries.
     variable RowColumns {
@@ -575,13 +583,25 @@ proc ::tacky_backup::ElementToBookmark {jid el} {
         extensions $ext]
 }
 
-# The node configuration form XEP-0227 wants beside each exported node.
-proc ::tacky_backup::NodeConfig {node} {
+# The node configuration form XEP-0227 wants beside each exported node, at
+# the access model the node has: a server importing the document creates
+# the node so, and a wider one would show it to more people than the user
+# chose. Bookmarks are a whitelist, the vCard4 item open or presence as the
+# profile's access says ($vcardAccess, public or contacts), and every other
+# node of ours is published at the server's default, presence.
+proc ::tacky_backup::NodeConfig {node {vcardAccess ""}} {
     variable NS_PUBSUB_OWNER
     variable NS_DATA
     variable NS_NODE_CONFIG
     variable NS_BOOKMARKS
-    set access [expr {$node in [list $NS_BOOKMARKS storage:bookmarks] ? "whitelist" : "open"}]
+    variable NS_VCARD4
+    if {$node in [list $NS_BOOKMARKS storage:bookmarks]} {
+        set access whitelist
+    } elseif {$node eq $NS_VCARD4 && $vcardAccess eq "public"} {
+        set access open
+    } else {
+        set access presence
+    }
     set field [list {var value {type ""}} {
         set attrs [dict create var $var]
         if {$type ne ""} { dict set attrs type $type }
@@ -609,6 +629,8 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     variable NS_DELAY
     variable NS_BOOKMARKS
     variable NS_NICK
+    variable NS_VCARD4
+    variable NS_VCARD_TEMP
     variable RowColumns
     variable PepNodesSkipped
     variable ModulesKept
@@ -665,12 +687,29 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     }
 
     # The account's own PEP nodes, grouped by node (the query orders them).
+    # Our vcard-temp, which vcard.tcl keeps beside them under the node name
+    # "vcard-temp", is no PEP node: XEP-0227 §4.7 has it as the <vCard/>
+    # child of <user/>. The vCard4 node's `access` item is the profile's
+    # choice, not an item of the node.
     set nodes {}
+    set vcardTemp ""
+    set vcardAccess ""
     $db eval {SELECT node, item_id, payload, at FROM pep_items
               WHERE account_id = $acc AND publisher = $me ORDER BY node, item_id} r {
         set skip 0
         foreach p $PepNodesSkipped { if {[string match "$p*" $r(node)]} { set skip 1 } }
         if {$skip} continue
+        if {$r(node) eq $NS_VCARD_TEMP && $r(item_id) eq "current"} {
+            catch {set vcardTemp [::tacky::core::xml::parse [FromUtf8 $r(payload)]]}
+            if {$vcardTemp ne "" && [dict get $vcardTemp tag] eq "vCard"} continue
+            set vcardTemp ""
+        }
+        if {$r(node) eq $NS_VCARD4 && $r(item_id) eq "access"} {
+            set vcardAccess [FromUtf8 $r(payload)]
+            lappend client [Node pep-item $NS_AIM \
+                [dict create node $r(node) id $r(item_id) at $r(at)] [B64 $r(payload)]]
+            continue
+        }
         set converted ""
         if {$r(node) eq $NS_BOOKMARKS} {
             catch {set converted [BookmarkToElement $r(payload)]}
@@ -686,9 +725,12 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
                 [dict create node $r(node) id $r(item_id) at $r(at)] [B64 $r(payload)]]
         }
     }
+    if {$vcardTemp ne ""} {
+        append out [El [dict replace $vcardTemp ns $NS_VCARD_TEMP] "      "]
+    }
     if {[dict size $nodes]} {
         append out "      [OpenTag pubsub $NS_PUBSUB_OWNER {}]\n"
-        foreach node [dict keys $nodes] { append out [El [NodeConfig $node] "        "] }
+        foreach node [dict keys $nodes] { append out [El [NodeConfig $node $vcardAccess] "        "] }
         append out "      </pubsub>\n"
         append out "      [OpenTag pubsub $NS_PUBSUB {}]\n"
         dict for {node list} $nodes {
@@ -1435,6 +1477,8 @@ proc ::tacky_backup::ImportMode {path ns local} {
     variable NS_PUBSUB_OWNER
     variable NS_PIE_MAM
     variable NS_MAM
+    variable NS_VCARD_TEMP
+    variable BulkyVCard
     set depth [llength $path]
     if {$depth == 1} {
         if {$ns ne $NS_PIE || $local ne "server-data"} {
@@ -1464,6 +1508,9 @@ proc ::tacky_backup::ImportMode {path ns local} {
             if {$ns eq $NS_PUBSUB && $local eq "pubsub"} { return descend }
             if {$ns eq $NS_PIE_MAM && $local eq "archive"} { return descend }
             if {$ns eq $NS_AIM && $local eq "client"} { return descend }
+            # The vcard-temp card (§4.7), walked so that a photo past the
+            # element bound is read past rather than failing the restore.
+            if {$ns eq $NS_VCARD_TEMP && $local eq "vCard"} { return descend }
         }
         5 {
             if {$parent eq [list $NS_ROSTER query]} {
@@ -1476,6 +1523,8 @@ proc ::tacky_backup::ImportMode {path ns local} {
                 }
             } elseif {$parent eq [list $NS_AIM client]} {
                 if {$ns eq $NS_AIM} { return capture }
+            } elseif {$parent eq [list $NS_VCARD_TEMP vCard]} {
+                if {$local ni $BulkyVCard} { return capture }
             }
         }
         6 {
@@ -1825,6 +1874,7 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
 proc ::tacky_backup::ImportNode {path event {node ""}} {
     variable st
     variable NS_PIE
+    variable NS_VCARD_TEMP
     variable NS_AIM
     variable NS_ROSTER
     variable NS_PUBSUB
@@ -1844,9 +1894,14 @@ proc ::tacky_backup::ImportNode {path event {node ""}} {
                 $st(db) eval {BEGIN}
             } elseif {$depth == 5 && $here eq [list $NS_PUBSUB items]} {
                 set st(pepnode) [Attr $node node]
+            } elseif {$depth == 4 && $here eq [list $NS_VCARD_TEMP vCard]} {
+                set st(vcard) {}
             }
         }
         end {
+            if {$depth == 4 && $here eq [list $NS_VCARD_TEMP vCard]} {
+                ImportVCard $st(vcard)
+            }
             if {$depth == 3 && $here eq [list $NS_PIE user]} {
                 $st(db) eval {COMMIT}
                 $st(store) destroy
@@ -1863,6 +1918,8 @@ proc ::tacky_backup::ImportNode {path event {node ""}} {
                 ImportPepItem $st(pepnode) $node
             } elseif {$parent eq [list $NS_AIM client]} {
                 ImportClientChild $node
+            } elseif {$parent eq [list $NS_VCARD_TEMP vCard]} {
+                lappend st(vcard) $node
             } else {
                 ImportArchived $node
             }
@@ -1888,6 +1945,22 @@ proc ::tacky_backup::ImportRosterItem {item} {
     set acc $st(acc)
     $st(db) eval {INSERT OR REPLACE INTO roster(account_id, bare_jid, name, subscription, ask, groups, approved)
         VALUES ($acc, $bare, NULLIF($name, ''), $subscription, NULLIF($ask, ''), $groups, $approved)}
+}
+
+# The account's vcard-temp, its children as read (the binary ones left out,
+# as vcard.tcl stores it), kept where vcard.tcl keeps it: pep_items under
+# the node name "vcard-temp", item `current`. An empty card is none.
+proc ::tacky_backup::ImportVCard {children} {
+    variable st
+    variable NS_VCARD_TEMP
+    if {![llength $children]} return
+    set card [Node vCard $NS_VCARD_TEMP {} "" $children]
+    if {[catch {::tacky::core::xml::write $card} xml]} { Format "cannot serialise a vCard: $xml" }
+    set payload [Utf8 $xml]
+    set acc $st(acc); set me $st(me)
+    set at [clock milliseconds]
+    $st(db) eval {INSERT OR REPLACE INTO pep_items(account_id, publisher, node, item_id, payload, at)
+        VALUES ($acc, $me, $NS_VCARD_TEMP, 'current', @payload, $at)}
 }
 
 proc ::tacky_backup::ImportPepItem {node item} {
