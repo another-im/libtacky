@@ -257,6 +257,7 @@ proc ::tacky::xmpp::session::stream::Restart {S} {
     Set $S authenticated 1
     Set $S features {}
     Set $S provisional 0
+    Set $S carried {}
     Phase $S header
     Open $S
 }
@@ -481,6 +482,9 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
         Limits $S $node
         csi::Learn $S
         if {[info commands ::tacky::xmpp::session::bind::Features] ne ""} { bind::Features $S $node }
+        # The ready event carried what stood in for them; the host hears
+        # the server's own as they come.
+        session::Emit $S [dict create type features features [session::Features $S]]
         return
     }
     if {[sm::Handle $S $node]} return
