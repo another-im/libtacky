@@ -175,6 +175,20 @@ test iq-feed-response-own-bare-matches-no-to "own bare jid answers server-direct
     set received
 } -result {got}
 
+test iq-feed-response-own-full-jid-answers-server-directed "this session's own full JID answers a request with no to, and one to our bare JID, as ejabberd answers <remove/>; another of our resources answers neither" {*}$common -body {
+    set ::received {}
+    foreach to {"" user@server.example.org} {
+        foreach from {user@server.example.org/other user@SERVER.example.org/res} {
+            set args [expr {$to eq "" ? {} : [list -to $to]}]
+            .iq request {*}$args -payload [j query -ns urn:test] \
+                -command [list apply {{from stanza} { lappend ::received $from }} $from]
+            set sentId [xsearch [lindex $iq_test_sent end] -get @id]
+            .iq feed [j iq -type result -id $sentId -from $from]
+        }
+    }
+    set ::received
+} -result {user@SERVER.example.org/res user@SERVER.example.org/res}
+
 test iq-feed-response-no-from-matches-own-bare "no-from response answers own-bare-directed request" {*}$common -body {
     set received {}
     .iq request -to user@server.example.org -payload [j query -ns urn:test] \

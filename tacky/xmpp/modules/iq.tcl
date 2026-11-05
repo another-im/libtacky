@@ -150,19 +150,29 @@ snit::type iq {
                 # RFC 6120 8.1.2.1: a response only counts when it comes
                 # from the entity the request was addressed to.  Requests
                 # with no -to (stored at ",$id") are answered by our own
-                # server with no from, our bare JID, or the bare domain;
-                # conversely a request to our own bare JID may be answered
-                # with no from.
+                # server with no from, our bare JID, the bare domain, or
+                # this session's own full JID; conversely a request to our
+                # own bare JID may be answered with no from.
                 set own ""
                 if {$options(-own-jid-command) ne ""} {
                     set own [{*}$options(-own-jid-command)]
                 }
                 set fromSelf [jid fromMe $from $own]
                 if {!$fromSelf && $own ne "" && [jid valid $from]} {
-                    # The bare domain, compared prepared (an IDN domain
-                    # may be written either way).
-                    set fromSelf [expr {[jid resource $from] eq ""
-                        && [jid matches-bare $from [jid domain $own]]}]
+                    if {[jid resource $from] eq ""} {
+                        # The bare domain, compared prepared (an IDN domain
+                        # may be written either way).
+                        set fromSelf [jid matches-bare $from [jid domain $own]]
+                    } elseif {[jid resource $own] ne ""} {
+                        # This session's full JID: ejabberd answers the
+                        # XEP-0077 <remove/> from it. Nobody but the server
+                        # can write it (it stamps every other session's
+                        # from with that session's own resource, and the
+                        # resource is bound to this stream alone), so it
+                        # admits nothing the bare JID did not. Another of
+                        # our resources stays out: that is a client.
+                        set fromSelf [expr {[jid compared $from] eq [jid compared $own]}]
+                    }
                 }
                 set keys [list [Key $from $id]]
                 if {$fromSelf} {
