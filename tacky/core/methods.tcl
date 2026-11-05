@@ -1065,7 +1065,6 @@ namespace eval ::tacky::core::wire {
         clients/list {acc jid}
         clients/revoke {acc jid}
         clients/supported {acc jid}
-        color/batch {jids list}
         conn/bound_jid {acc jid}
         conn/network_changed {acc jid}
         conn/pull {acc jid}

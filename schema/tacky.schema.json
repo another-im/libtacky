@@ -4454,7 +4454,7 @@
           "doc": "Colours for many texts, JIDs and nicks at once, keyed by the text as given.",
           "since": "0.18.0-alpha1",
           "args": {
-            "jids": {"type": "list<jid>", "required": false, "doc": "JIDs, normalised first."},
+            "jids": {"type": "list<string>", "required": false, "doc": "JIDs, normalised for the colour; typed string so that, unlike a jid argument, each reaches the method as given, the key its colour is answered under."},
             "lightness": {"type": "double", "required": false, "doc": "HSLuv lightness, 0-100."},
             "nicks": {"type": "list<string>", "required": false, "doc": "Nicks."},
             "saturation": {"type": "double", "required": false, "doc": "HSLuv saturation, 0-100."},
