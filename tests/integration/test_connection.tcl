@@ -257,7 +257,7 @@ namespace eval ::test::conn {
 # A stream error over a stanza of ours (RFC 6120 4.9.3.9 <invalid-from/>,
 # which ejabberd answers a forged 'from' with): the stream ends, the resume
 # after it is refused, and the stanza must not be written again on the new
-# stream -- until 1.2.0-rc5 the replay drew the same error on every stream,
+# stream -- until 1.2.0-rc4 the replay drew the same error on every stream,
 # a reconnect a second for ever (the interop runs of 2026-11-04). A server
 # that rewrites the 'from' instead (Prosody) ends nothing; either way the
 # stanza goes out once and the account settles.

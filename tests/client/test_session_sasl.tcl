@@ -260,6 +260,24 @@ test policy-gs2-flags {the gs2 flag: p=tls-exporter for -PLUS, y for a bindable 
     set out
 } -result {p=tls-exporter y n y n}
 
+test policy-gs2-websocket-says-n {RFC 7395: a WebSocket stream not offered -PLUS says n though this client runs its TLS and has the exporter, since the XMPP server behind the HTTP layer is handed no binding (ejabberd refuses y there with Invalid channel binding); offered -PLUS it binds as a TCP stream does; the same offer over TCP, STARTTLS or direct TLS, says y} -body {
+    set ex [dict create exporter $::arig::EX end-point $::arig::EP]
+    set out {}
+    set ws {-url wss://example.test/xmpp-websocket}
+    foreach {offer cfg link} [list [mechs SCRAM-SHA-512 SCRAM-SHA-256 PLAIN] $ws {transport websocket} \
+                                   [mechs SCRAM-SHA-1 PLAIN] $ws {transport websocket} \
+                                   [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256] $ws {transport websocket} \
+                                   [mechs SCRAM-SHA-256 PLAIN] {} {transport tcp} \
+                                   [mechs SCRAM-SHA-256 PLAIN] {-tls direct} {transport tcp direct_tls 1}] {
+        arig::new {*}$cfg
+        arig::open $link $ex
+        feats $offer
+        set a [lindex [out] 0]
+        lappend out [list [attr $a mechanism] [lindex [split [encoding convertfrom utf-8 [initial $a]] ,] 0]]
+    }
+    set out
+} -result {{SCRAM-SHA-256 n} {SCRAM-SHA-1 n} {SCRAM-SHA-256-PLUS p=tls-exporter} {SCRAM-SHA-256 y} {SCRAM-SHA-256 y}}
+
 test policy-plus-only-for-a-named-type {XEP-0440: -PLUS for the exporter when named; tls-server-end-point alone (ejabberd) binds -PLUS to the certificate's hash, signed into c=; that list without the hash, or naming only tls-unique, is refused before anything is sent; no types named takes the list at its word (spec_stream.rs plus_is_taken_only_for_a_channel_binding_type_the_server_named)} -body {
     set plus [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256]
     set both [dict create exporter $::arig::EX end-point $::arig::EP]

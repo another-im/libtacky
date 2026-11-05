@@ -295,17 +295,19 @@ snit::type tacky_client {
         # An account enabled again is a client with a life ahead: the next
         # disable's shutdown must run in full (the flag it set is cleared),
         # and a disable still waiting on the server's push answers is called
-        # off (DisableClose).
+        # off (DisableClose). An account the server removed and the user
+        # enables again is theirs to dial (registered anew, say).
         if {$options($opt)} {
             set Closed 0
             set Disabling 0
+            set Removed 0
         }
     }
 
     # A disabled account does not dial. A client that adopted its
     # predecessor's stream (-adopt) takes it over instead, once.
     method connect {} {
-        if {!$options(-enabled)} return
+        if {!$options(-enabled) || $Removed} return
         if {$KeepStream} {
             set KeepStream 0
             $self TakeOver
@@ -575,7 +577,7 @@ snit::type tacky_client {
         if {$Closed || $Disabling} return
         set run [incr DisableSeq]
         set Disabling $run
-        if {[$self has push] && ![catch {
+        if {!$Removed && [$self has push] && ![catch {
             $self push Unregister $DISABLE_PUSH_MS [mymethod DisableClose $run $reason]
         }]} {
             return
@@ -1089,6 +1091,7 @@ snit::type tacky_client {
     }
 
     method OnDisconnect {msg} {
+        $self UnregisterEnded $msg
         $iq live 0
         $bus publish <Disconnect>
     }
@@ -1100,6 +1103,7 @@ snit::type tacky_client {
     # not time out meanwhile -- and the modules settle what cannot wait
     # (message.tcl's catch-up brackets).
     method OnInterrupted {msg} {
+        $self UnregisterEnded $msg
         $iq live 0
         $bus publish <Interrupted>
     }
@@ -1121,6 +1125,7 @@ snit::type tacky_client {
     }
 
     method OnAuthError {msg} {
+        $self UnregisterEnded $msg
     }
 
     # XEP-0484: the server issued this device a FAST token, or rotated the
@@ -1168,6 +1173,13 @@ snit::type tacky_client {
     # Server rejected the bind with <conflict/> (our resource is already in
     # use): mint a fresh one, persist it, and reconnect with it.
     method OnResourceConflict {} {
+        # A <conflict/> while the removal is out is the server ending the
+        # stream of an account it has just forgotten (unregister).
+        if {[llength $Unregistering]} {
+            $self Unregistered
+            return
+        }
+        if {$Removed} return
         set acc [jid bare $options(-jid)]
         set new [$options(-owner) account reroll_resource -acc $acc]
         $conn configure -resource $new
@@ -1235,28 +1247,87 @@ snit::type tacky_client {
     }
 
     # XEP-0077 §3.2 account removal: the server forgets the account. Only
-    # the server side -- the caller takes the local account away afterwards
-    # (`account remove`), so a refusal leaves everything as it was and a
-    # success is reported before anything local is touched.
+    # the server side and the account disabled -- the caller takes the
+    # local account away afterwards (`account remove`), so a refusal leaves
+    # everything as it was and a success touches nothing local but the
+    # enabled flag.
+    #
+    # The <remove/> goes with no `to` (3.2: none for the entity's own
+    # server). Two answers mean success: the result (ejabberd sends it from
+    # this session's full JID, which iq.tcl takes as the server's), or the
+    # server ending the stream while the removal is out, as 3.2 says it
+    # SHOULD and as ejabberd does with <conflict/> "User removed" -- read
+    # as a resource conflict that would mint a resource and redial into
+    # not-authorized for ever. Either way the account is disabled first
+    # (it has nothing left to sign in to; the row and its data are the
+    # caller's to remove) and then the callers hear success. A second call
+    # while one is out waits for the same answer.
+    variable Unregistering {}
+    variable Removed 0
+
     method unregister {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        $iq request -type set -to [$conn cget -host] \
+        set first [expr {![llength $Unregistering]}]
+        lappend Unregistering [list $opts(-command) $opts(-onerror)]
+        if {!$first} return
+        $iq request -type set \
             -payload [j query -ns jabber:iq:register { j remove }] \
-            -command [mymethod OnUnregistered $opts(-command) $opts(-onerror)]
+            -command [mymethod OnUnregistered]
     }
 
-    method OnUnregistered {command onerror stanza} {
+    method OnUnregistered {stanza} {
+        # Answered already: the stream ended first, or a disable answered
+        # the request after it.
+        if {![llength $Unregistering]} return
         if {[xsearch $stanza -get @type] ne "result"} {
             set errText [xsearch $stanza error text -get body]
             if {$errText eq ""} {
                 set errChild [xsearch $stanza error 0 -get node]
                 set errText [expr {$errChild ne "" ? [dict get $errChild tag] : "Account removal failed"}]
             }
-            if {$onerror ne ""} { {*}$onerror $errText }
+            set callers $Unregistering
+            set Unregistering {}
+            foreach c $callers {
+                set onerror [lindex $c 1]
+                if {$onerror ne ""} { {*}$onerror $errText }
+            }
             return
         }
-        if {$command ne ""} { {*}$command "" }
+        $self Unregistered
+    }
+
+    # The server has forgotten the account: no dial from here on, the
+    # account disabled (no push targets to take down on a server that
+    # dropped them with it), then every caller told.
+    method Unregistered {} {
+        set callers $Unregistering
+        set Unregistering {}
+        set Removed 1
+        set acc [jid bare $options(-jid)]
+        jlog inform "the server removed the account (XEP-0077); disabling it" -obj $self
+        if {[catch {$options(-owner) account disable -acc $acc} err]} {
+            jlog warn "the removed account was not disabled: $err" -obj $self
+            catch {$self shutdown "account removed"}
+        }
+        foreach c $callers {
+            set command [lindex $c 0]
+            if {$command ne ""} { {*}$command "" }
+        }
+    }
+
+    # Whether a connection's end, by its reason, is the server's: a stream
+    # error or its footer (stream.tcl's words), not a link that dropped.
+    # While a removal is out that is the server's answer to it.
+    method ServerEnded {msg} {
+        return [expr {[string match "stream error: *" $msg]
+            || $msg eq "stream closed by the server"}]
+    }
+
+    method UnregisterEnded {msg} {
+        if {[llength $Unregistering] && [$self ServerEnded $msg]} {
+            $self Unregistered
+        }
     }
 
     # RFC 6121 §8.1.1.2: an inbound stanza with no 'to' is addressed

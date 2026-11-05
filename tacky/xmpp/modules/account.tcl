@@ -2003,7 +2003,8 @@ snit::type tacky_account {
     }
 
     # XEP-0077 removal of the account at the server, delegated to the
-    # client. The row stays until the caller says `remove`.
+    # client, which disables the account once the server has forgotten it.
+    # The row stays until the caller says `remove`.
     # tacky account unregister -acc $jid ?-command $cb? ?-onerror $ecb?
     method unregister {args} {
         set jid [dict get $args -acc]

@@ -131,4 +131,76 @@ namespace eval ::test::register_int {
             set err [waitFor <Error>]
             expr {[dict get $err -message] ne ""}
         } -result 1
+
+    # A fresh account on the rig, registered with the proof of work: its
+    # JID, its password the one given.
+    proc registered {pass} {
+        variable DOMAIN
+        set user [newUser]
+        tacky register connect -domain $DOMAIN
+        waitFor <Form>
+        tacky register submit -values [list username $user password $pass]
+        waitFor <Success>
+        catch {tacky register cancel}
+        return $user@$DOMAIN
+    }
+
+    # Every conn <State> of $jid as its state, in order, from now.
+    proc states {jid} {
+        set ::_states {}
+        tacky listen conn <State> [list apply {{jid ev} {
+            if {[dict get $ev -acc] eq $jid} { lappend ::_states [dict get $ev -state] }
+        }} $jid]
+    }
+
+    proc settle {ms} {
+        after $ms {set ::_settle 1}
+        vwait ::_settle
+    }
+
+    test register-int-unregister-answers-and-never-redials \
+        {XEP-0077 3.2 on ejabberd: account unregister of a signed-in account answers success (ejabberd's result comes from the session's full JID, then <conflict/> "User removed"), the account is disabled and dials no more, and the server no longer takes its password} \
+        -constraints {withServer notProsody notMongoose} \
+        -setup { server_tacky; record } \
+        -cleanup { ::test::register_int::cleanup } \
+        -body {
+            variable TIMEOUT
+            set jid [registered pw-gone]
+            tacky account add -acc $jid -password pw-gone
+            tacky account enable -acc $jid
+            wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
+            set ::_unreg pending
+            tacky account unregister -acc $jid \
+                -command {apply {{r} { set ::_unreg [list ok $r] }}} \
+                -onerror {apply {{e} { set ::_unreg [list error $e] }}}
+            set t0 [clock milliseconds]
+            while {$::_unreg eq "pending" && [clock milliseconds] - $t0 < $TIMEOUT} { settle 50 }
+            states $jid
+            # A redial would have come within its first backoff.
+            settle 3000
+            set after $::_states
+            set enabled [tacky account get -acc $jid -field enabled]
+            # Its password signs in no more.
+            tacky account enable -acc $jid
+            wait_events [list [list conn <AuthError> -acc $jid]] $TIMEOUT
+            list $::_unreg [expr {[clock milliseconds] - $t0 < 5000}] \
+                $enabled [expr {"connecting" in $after || "connected" in $after}]
+        } -result {{ok {}} 1 0 0}
+
+    test register-int-scram-over-websocket \
+        {RFC 7395 on ejabberd: an account with a wss:// endpoint signs in with SCRAM, gs2 n (ejabberd offers no -PLUS there and refuses y with "Invalid channel binding")} \
+        -constraints {withServer notProsody notMongoose} \
+        -setup { server_tacky; record } \
+        -cleanup { ::test::register_int::cleanup } \
+        -body {
+            variable TIMEOUT
+            set jid [registered pw-ws]
+            tacky account add -acc $jid -password pw-ws \
+                -websocket_url wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws
+            tacky account enable -acc $jid
+            wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
+            set link [dict get [[tacky client $jid] conn status] link]
+            list [dict get $link transport] [string match SCRAM-* [dict get $link sasl_mechanism]] \
+                [dict get $link channel_binding]
+        } -result {websocket 1 {}}
 }

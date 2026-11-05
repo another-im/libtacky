@@ -2772,7 +2772,7 @@
         },
         "unregister": {
           "kind": "request",
-          "doc": "Remove the account at the server (XEP-0077).",
+          "doc": "Remove the account at the server (XEP-0077 3.2, a <remove/> with no `to`). Answers \"\" on the server's result, from whichever of the server, the bare JID or this session's full JID sends it, or when the server ends the stream while the removal is out (a stream error or its footer, as 3.2 says a server SHOULD, ejabberd's <conflict/> \"User removed\" among them). The account is disabled before that answer (`<Disabled>`) and dials no more until it is enabled again; its row and data stay until `remove`. A refusal is an error reply with the server's words; a link that drops meanwhile is no answer.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
