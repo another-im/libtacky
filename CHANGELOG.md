@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+Calls
+- `calls_from_strangers` drops a stranger's call before any answer;
+  nothing tells them the device is online (issue 15). The installation
+  setting (`0` or `1`) is the stranger rule for a call propose alone, so
+  a host can let strangers write but not ring; unset, it follows
+  `messages_from_strangers`, as every call did before. At 0 no
+  `<ringing/>`, `<reject/>`, `<Incoming>` or call record, only message
+  `<Blocked>` with reason `stranger`.
+
 ## 1.2.0-rc2 — 2026-11-04
 
 Built on 1.2.0-rc1 (9c847b7c), with the same toolchain.
