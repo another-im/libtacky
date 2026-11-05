@@ -30,6 +30,22 @@ Messages
   `PinnedMessage.message_id` beside their stamps. `newtimestamp` is
   deprecated.
 
+Connection
+- A stanza the server ends the stream over (a stream error naming what a
+  stanza said: `invalid-from`, `policy-violation`, ...) is not written
+  again on every new stream: the element written last before the error
+  is taken off stream management's queue and its row fails with the
+  condition as `fail_reason` (sm `<Refused>` `-condition`), the rest is
+  replayed once. One forged `from` through the XML console made a
+  reconnect a second for ever on ejabberd (interop 2026-11-05, RFC 6120).
+- The redial backs off across the same stream error: a stream ended with
+  the same condition within a minute of its bind counts on from the
+  attempts before it, so the waits climb `-backoff` instead of starting
+  over at every bind (interop 2026-11-05, RFC 6120 3.3).
+- Stream management counts and keeps stanzas only: a console's top-level
+  element of another kind is written, not counted toward `h` and not
+  replayed (interop 2026-11-05, XEP-0198).
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

@@ -524,6 +524,27 @@ test ds-a-refusal-not-over-the-limit-leaves-the-row-pending {a refusal at the fl
         dict get [c message messagestore rowAt bob@example.com $ts] server_status
     } -result pending
 
+# A message the server ended the stream over (its stream error names what
+# a stanza said: invalid-from, policy-violation): the session takes it off
+# the replay and says so with the condition (session.tcl Offending). The
+# row fails with the condition, as a bounce does with its stanza error's,
+# and no retry writes it again into the same error.
+test ds-a-message-a-stream-error-was-over-fails-with-its-condition {a message the server ended the stream over is marked failed with the stream error's condition and its text, and not retried} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        set ts [c message send -chat bob@example.com -body hello]
+        set stanza [lindex [c.conn get_written] end]
+        ds_status_events
+        c.conn clear
+        c emit sm <Refused> -stanzas [list $stanza] -too_large 0 \
+            -error "stream error: invalid-from: Improper 'from' attribute" -condition invalid-from
+        set dsRow [c message messagestore rowAt bob@example.com $ts]
+        c message RetryPending
+        list [dict get $dsRow server_status] [dict get $dsRow fail_reason] [dict get $dsRow fail_text] \
+            $::ds_statuses [llength [c.conn get_written]]
+    } -result {failed invalid-from {stream error: invalid-from: Improper 'from' attribute} {{failed invalid-from}} 0}
+
 test ds-send-under-limit-unaffected {a message under the limit is written and stays pending} \
     {*}$ds_msg_common \
     -body {

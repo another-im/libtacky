@@ -48,7 +48,7 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type ready jid J resumed 0|1 features {..} inline {..}}
       {type stanza h N node NODE}
       {type acked stanzas {NODE ..} ops {..}}
-      {type refused node NODE op OP too_large 0|1 text T}
+      {type refused node NODE op OP too_large 0|1 text T condition C}
       {type conn_error reason R condition C retry_in_ms N}
       {type disconnected reason R condition C}
       {type auth_error reason R condition C relink 0|1}

@@ -24,7 +24,9 @@
 # redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
 # last_wall, last_mono, heard_wall, slept, ping_id, pings, online, timer,
 # timer_at, hold_until (when the server's resumption window of an offline
-# hold ends), hold_n (the hedges of the hold so far).
+# hold ends), hold_n (the hedges of the hold so far), streak {attempt
+# condition until} or "" (Ready after a stream error: what Ended counts on
+# from when the same error comes again before `until`).
 #
 # heard_wall is the wall clock (milliseconds) of the last read that proved
 # the server alive at that moment, and slept whether the process has slept
@@ -76,6 +78,11 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable FAST_FAILURE 2000
     variable FAST_FAILURE_WAIT 5000
     variable FAST_FAILURE_ATTEMPTS 3
+    # A stream that a server ends with the same stream error as the one
+    # before it, within this long of its bind, did not recover: the redial
+    # counts on from the attempts before that bind (RFC 6120 §3.3's back
+    # off), not from the first, and waits the whole entry.
+    variable STREAM_ERROR_SETTLE 60000
     # The states a scheduled redial fires in.
     variable WAITS {waiting connecting offline}
 }
@@ -94,7 +101,7 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
         last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
-        timer "" timer_at "" hold_until "" hold_n 0]
+        timer "" timer_at "" hold_until "" hold_n 0 streak ""]
 }
 
 # The deadlines of one connection, gone with it.
@@ -146,6 +153,13 @@ proc ::tacky::xmpp::session::liveness::JumpedSinceTick {S now} {
 }
 
 proc ::tacky::xmpp::session::liveness::Ready {S} {
+    variable STREAM_ERROR_SETTLE
+    set serr [Get $S last_serr ""]
+    if {$serr ne "" && [Get $S attempt] > 0} {
+        P $S streak [list [Get $S attempt] $serr [expr {[Now] + $STREAM_ERROR_SETTLE}]]
+    } else {
+        P $S streak ""
+    }
     Set $S attempt 0
     HoldOver $S
 }
@@ -335,7 +349,8 @@ proc ::tacky::xmpp::session::liveness::Hedge {S now} {
 # A connection ended (session::End): what comes next. `auth` for an
 # authentication failure (never retried), `offline HEDGE` with no network,
 # `redial DELAY ATONCE ATTEMPT` under -autoreconnect, `stop` otherwise.
-proc ::tacky::xmpp::session::liveness::Ended {S kind} {
+# `serr` is the server's stream error condition when one ended it.
+proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     variable FAST_FAILURE
     variable FAST_FAILURE_WAIT
     variable FAST_FAILURE_ATTEMPTS
@@ -361,9 +376,21 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind} {
     }
     set backoff [dict get $cfg -backoff]
     set attempt [Get $S attempt]
-    set idx [expr {min($attempt, [llength $backoff] - 1)}]
     set t0 [G $S started]
     set fast [expr {$t0 ne "" && $now - $t0 < $FAST_FAILURE}]
+    # The same stream error again soon after the bind the last one was
+    # followed by: the bind recovered nothing, so its attempt count stands
+    # and the wait is no instant failure's either.
+    set streak [G $S streak]
+    P $S streak ""
+    if {$serr ne "" && $streak ne ""} {
+        lassign $streak was cond until
+        if {$cond eq $serr && $now < $until} {
+            set attempt $was
+            set fast 0
+        }
+    }
+    set idx [expr {min($attempt, [llength $backoff] - 1)}]
     if {$atonce} {
         set delay 0
     } else {
@@ -382,6 +409,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind} {
 # The host closed or suspended: no retry pending, none counted.
 proc ::tacky::xmpp::session::liveness::Stop {S} {
     HoldOver $S
+    P $S streak ""
     Set $S attempt 0
     P $S next_attempt ""
     P $S redial_now 0
