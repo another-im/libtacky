@@ -262,7 +262,7 @@ namespace eval ::bench::obs {
     # The first-draw line: Ready, the first <Tail> of a backlog row, the
     # newest row of each chat in $chats drawn, against the account's
     # <CatchupDone> at $done ms.
-    proc drawReport {chats newest done rdone} {
+    proc drawReport {chats newest done rdone {peerNewest {}}} {
         variable t0
         set ready ""
         foreach s $::bench::obs::states {
@@ -290,6 +290,19 @@ namespace eval ::bench::obs {
             lappend per "$chat=$at"
             if {$at eq ""} { set newestAt "" } elseif {$newestAt ne "" && $at > $newestAt} { set newestAt $at }
         }
+        set peerAt 0
+        set pper {}
+        foreach chat $chats {
+            set at ""
+            if {[dict exists $peerNewest $chat]} {
+                foreach t $::bench::obs::tails {
+                    lassign $t ms c ts
+                    if {$c eq $chat && $ts >= [dict get $peerNewest $chat]} { set at [expr {$ms - $t0}]; break }
+                }
+            }
+            lappend pper "$chat=$at"
+            if {$at eq ""} { set peerAt "" } elseif {$peerAt ne "" && $at > $peerAt} { set peerAt $at }
+        }
         # An open chat draws archived rows at its own <CatchupDone> (the
         # host's rule): when every 1:1 chat has had its first one.
         set openAt 0
@@ -303,8 +316,8 @@ namespace eval ::bench::obs {
             lappend operChat "$chat=$at"
             if {$at eq ""} { set openAt "" } elseif {$openAt ne "" && $at > $openAt} { set openAt $at }
         }
-        say "draw: ready (conn connected) $ready ms after enable; first backlog row drawn $first ms ($firstChat); newest row of every 1:1 chat drawn $newestAt ms ($per); every 1:1 chat's first <CatchupDone> (an open chat draws) $openAt ms ($operChat); account <CatchupDone> $done ms; rooms $rdone ms; [llength $::bench::obs::tails] <Tail> events"
-        say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone"
+        say "draw: ready (conn connected) $ready ms after enable; first backlog row drawn $first ms ($firstChat); newest row of every 1:1 chat drawn $newestAt ms ($per); every 1:1 chat's first <CatchupDone> (an open chat draws) $openAt ms ($operChat); newest peer row of every 1:1 chat drawn $peerAt ms ($pper); account <CatchupDone> $done ms; rooms $rdone ms; [llength $::bench::obs::tails] <Tail> events"
+        say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone peer=$peerAt"
     }
 
     proc pageReport {} {
@@ -1318,7 +1331,24 @@ namespace eval ::bench::catchup {
                 lappend chats $chat
                 dict set newest $chat [dict get [::bench::catchup::newestRow $::bench::catchup::ME $chat] timestamp]
             }
-            ::bench::obs::drawReport $chats $newest $::bench::catchup::doneMs $::bench::catchup::rdoneMs
+            # The newest row from a peer in each chat: our own other
+            # device's messages may be the newest and stay sealed until the
+            # walk opens them in order, while what the user waits for is
+            # the peers'.
+            set peerNewest {}
+            foreach chat $chats {
+                set ts 0
+                foreach m [dict get [[tacky client $::bench::catchup::ME] message messagestore get latest $chat 300] messages] {
+                    if {[dict exists $m is_outgoing]} {
+                        set own [dict get $m is_outgoing]
+                    } else {
+                        set own [expr {[jid bare [dict getdef $m from_jid ""]] eq $::bench::catchup::ME}]
+                    }
+                    if {!$own && [dict get $m timestamp] > $ts} { set ts [dict get $m timestamp] }
+                }
+                dict set peerNewest $chat $ts
+            }
+            ::bench::obs::drawReport $chats $newest $::bench::catchup::doneMs $::bench::catchup::rdoneMs $peerNewest
             ::bench::obs::pageReport
             ::bench::obs::composeReport
             ::bench::obs::outReport $::bench::catchup::doneMs $::bench::catchup::rdoneMs
