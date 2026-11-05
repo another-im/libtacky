@@ -7761,7 +7761,10 @@ snit::type tacky_message {
     # The XEP-0297 wrapper: the original as a <message/> under <forwarded/>,
     # a <delay/> with the time it was written, and the XEP-0428 marker saying
     # what of the body beside it stands in for the wrapper: its first
-    # $fbEnd characters, or all of it when $fbEnd is 0 (a share's url). The inner message carries
+    # $fbEnd characters, or all of it when $fbEnd is 0 (a share's url). The
+    # inner message is in jabber:client, said on it (XEP-0297 §3.2): with
+    # no xmlns of its own it would be in urn:xmpp:forward:0, which a reader
+    # that goes by namespace takes for no message at all. It carries
     # the original text -- or, for a share with no caption, its url -- and
     # its author as `from`; a room participant's `room/nick`, so the reader
     # sees who spoke rather than which room. The share itself sits on the
@@ -7784,7 +7787,7 @@ snit::type tacky_message {
         return [list \
             [j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp $stamp
-                j message {*}$innerAttrs {
+                j message -ns jabber:client {*}$innerAttrs {
                     if {$innerBody ne ""} { j body -body $innerBody }
                     if {$origSid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by $origBy -id $origSid }
                     if {$nameOnly ne ""} { j nick -ns http://jabber.org/protocol/nick -body $nameOnly }

@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+Wire (interop 2026-11-05)
+- A forward's inner `<message/>` carries `xmlns='jabber:client'`
+  (XEP-0297 §3.2); without it the stanza was in `urn:xmpp:forward:0`, and
+  slixmpp, Conversations and Gajim found no message in it. Read either
+  way, as before.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

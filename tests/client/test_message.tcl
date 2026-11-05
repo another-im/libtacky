@@ -8256,6 +8256,24 @@ test message-forward-text-plaintext-wire \
              [llength [xsearch $stanza markable -ns urn:xmpp:chat-markers:0]]
     } -result {bob@example.com chat 1 1970-01-01T00:00:01Z alice@example.com {hello there} urn:xmpp:forward:0 0 26 1 1}
 
+# XEP-0297 §3.2: the forwarded stanza keeps its namespace, said on it; the
+# wrapper's would otherwise be its namespace, and a reader that goes by
+# namespace (slixmpp, Conversations) finds no message there.
+test message-forward-inner-message-is-jabber-client \
+    {the forwarded <message/> carries xmlns='jabber:client' on the wire} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        set inner [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0 message] 0]
+        dict set stanza ns jabber:client
+        set xml [tacky::core::xml::write $stanza]
+        list [dict get $inner ns] \
+             [regexp {<forwarded xmlns=.urn:xmpp:forward:0.><delay [^>]*/><message xmlns=.jabber:client.} $xml]
+    } -result {jabber:client 1}
+
 # Only the stand-in line is fallback (anotherim-desktop d571538's form): a
 # reader that strips XEP-0428 ranges, as Dino does, keeps the words.
 test message-forward-text-fallback-covers-only-the-line \
