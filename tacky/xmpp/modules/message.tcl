@@ -8408,6 +8408,17 @@ snit::type tacky_message {
             || ([llength $localMessages] > 0
                 && (!$bounded || !$hasCursor))} {
             {*}$callback $localMessages
+            # A hole above the chat's newest message is no older page to
+            # scroll into, and the catch-up that left it is over: opening
+            # the chat asks the archive for what follows, which the chat's
+            # <Tail> then brings to the view.
+            if {!$hasCursor && [GatewayScope $scope]} {
+                set top [$messagestore hole above $chatJid]
+                if {$top ne ""} {
+                    $self QueryServer $chatJid "" $top $limit \
+                        [list apply {{args} {}}] "" "" 1 0 $scope
+                }
+            }
             return
         }
 
