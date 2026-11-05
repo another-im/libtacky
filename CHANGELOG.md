@@ -33,6 +33,12 @@ Messages
   date, as the first forward did: one `<forwarded/>` names the original's
   author (or the name alone a gateway gave), its stamp and its ids, and the
   stand-in line names them too, not whoever forwarded it last.
+- An encrypted picture forwarded into a chat that is not encrypted (a
+  plain room, say) comes to the host again as `<Edited>` once its fresh
+  url is on the row, as a sent file does: the `<New>` had the share with
+  no url yet and the status after it carries none, so the picture could
+  not be opened until the chat was read again from the store. The row
+  keeps the forward's caption once uploaded instead of the url.
 
 Connection
 - A stanza the server ends the stream over (a stream error naming what a

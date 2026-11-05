@@ -9162,6 +9162,80 @@ test message-forward-omemo-file-into-plain-room-carries-no-key \
         set res
     } -result {-1 -1 https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png {} https://dl.example/GET/fresh/image-42.png -1 https://dl.example/GET/fresh/image-42.png image-42.png 0 0 alice@example.com}
 
+# A picture that went up again for a forward is opened by its fresh url, so
+# the view must be handed the row once the url is on it: the <New> the
+# forward emits carries the share with no url yet, and a view that only got
+# the status afterwards held a picture it could not open until it read the
+# chat again from the store.
+test message-forward-reupload-redraws-the-row-with-the-url \
+    {an OMEMO picture forwarded into a plain room comes again as <Edited> with the fresh url, the row the store answers} \
+    {*}$msg_common -body {
+        msg_muc_join room@muc.example.com me
+        $::_client omemo set_enabled -jid room@muc.example.com -value 0
+        set plain [fwd_plain_scratch]
+        msg_store [list [msg_msg timestamp 2000000 body $fwd_aesgcm encryption omemo \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name image-42.png \
+                size 13 mime image/png kind "" duration 0]]]]
+        fwd_stub_files -plain $plain
+        set ::_fwd_seen {}
+        set ::_fwd_edited {}
+        tacky listen -tag fwdseen message <New> {apply {{ev} {
+            set m [dict get $ev -message]
+            lappend ::_fwd_seen new [dict get [lindex [dict get $m content attachments] 0] url]
+        }}}
+        tacky listen -tag fwdedit message <Edited> {apply {{ev} {
+            set m [dict get $ev -message]
+            lappend ::_fwd_seen edited [dict get [lindex [dict get $m content attachments] 0] url]
+            set ::_fwd_edited $m
+        }}}
+        try {
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 \
+                -to room@muc.example.com?join
+        } finally {
+            tacky unlisten fwdseen
+            tacky unlisten fwdedit
+            fwd_unstub_files
+        }
+        file delete -force [file dirname $plain]
+        set row [fwd_row room@muc.example.com?join]
+        list $::_fwd_seen \
+            [expr {[dict getdef $::_fwd_edited content {}] eq [dict get $row content]}] \
+            [dict getdef $::_fwd_edited forward_from ""]
+    } -result {{new {} edited https://dl.example/GET/fresh/image-42.png} 1 alice@example.com}
+
+test message-forward-reupload-keeps-the-caption \
+    {a captioned OMEMO picture forwarded into a plain chat keeps its caption on the row once its fresh url is on it} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set plain [fwd_plain_scratch]
+        msg_store [list [msg_msg timestamp 2000000 body "a cat on the roof" encryption omemo \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name cat.png \
+                size 13 mime image/png kind "" duration 0]]]]
+        fwd_stub_files -plain $plain
+        set ::_fwd_caps {}
+        tacky listen -tag fwdcap message <New> {apply {{ev} {
+            lappend ::_fwd_caps [dict get $ev -message content caption]
+        }}}
+        tacky listen -tag fwdcap2 message <Edited> {apply {{ev} {
+            lappend ::_fwd_caps [dict get $ev -message content caption]
+        }}}
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        } finally {
+            tacky unlisten fwdcap
+            tacky unlisten fwdcap2
+            fwd_unstub_files
+        }
+        file delete -force [file dirname $plain]
+        set stanza [lindex [$::_client conn get_written] end]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        set row [fwd_row bob@example.com]
+        list $::_fwd_caps [dict get $row content caption] \
+            [dict get [lindex [dict get $row content attachments] 0] url] \
+            [xsearch $fwd message body -get body]
+    } -result {{{a cat on the roof} {a cat on the roof}} {a cat on the roof} https://dl.example/GET/fresh/cat.png {a cat on the roof}}
+
 test message-forward-aesgcm-not-downloaded-fetches-first \
     {encrypted media not on this device yet is downloaded, opened and uploaded in the clear, rather than refused} \
     {*}$msg_common -body {

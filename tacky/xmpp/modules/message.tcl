@@ -7747,10 +7747,17 @@ snit::type tacky_message {
         lassign [$self ForwardWire $header $origBody $share ""] wireBody extra
         set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
             $msgType $toJid "" "" "" 0 "" $url $share $extra]
-        $messagestore markUploaded $target $oid $url \
+        # The row keeps the forward's own words, as a forward whose url is
+        # reused stores them; the url alone stands in only when it has none.
+        $messagestore markUploaded $target $oid \
+            [expr {$origBody ne "" ? $origBody : $url}] \
             [::tacky::core::xml::write [$self BuildMessageStanza readable $target \
                 $wireBody $oid $msgType $toJid "" "" "" 0 "" $url $share $extra]] \
             [ShareAttachments $att $url] ""
+        # The row again, now with the fresh url on its share: the view drew
+        # it from <New> with none, and opens a picture by its url, which a
+        # status alone does not carry.
+        $self EmitMessagePatch $target $ts
         $client emit message <Status> -jid $target \
             -timestamp $ts -server_status pending
         # Behind an earlier send still held, it stays held (pending now,
