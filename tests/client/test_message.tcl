@@ -835,7 +835,7 @@ test message-live-rows-read-at-a-wake-move-to-the-archive-stamp \
         list $startsBefore $noAfter [expr {$stored >= $wake}] \
             [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}] \
             [expr {$::_moves eq [list removed $stored new [ParseTimestamp $stamp]]}] \
-            [llength [$::_client message messagestore rows]]
+            [$::_client message messagestore count "" message]
     } -result {1 1 1 1 1 2}
 
 test message-live-the-flush-copy-moves-a-row-read-at-a-wake \

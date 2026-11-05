@@ -2827,7 +2827,8 @@ snit::type tacky_message {
         # Realtime data of a WebXDC app and a meeting invitation are told
         # only as they arrive, never from a stanza the server held (any
         # <delay/>).
-        set LiveUndelayed [expr {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]}]
+        set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
+        set LiveUndelayed [expr {!$held}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         set LiveUndelayed 0
         # History a room replays on join, or what the server kept while we
@@ -2836,6 +2837,19 @@ snit::type tacky_message {
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed [expr {$trusted ne ""}]
         $self DispatchLive $chatJid $verdict
+        # A message the server held for us (its offline store; any
+        # <delay/>, whatever stamp it carries) is from the past: what the
+        # archive took in after it, sent while another of our devices was
+        # online, is unknown until a catch-up or a page reaches past it.
+        # A hole above it says so; the next stored row bounds it.
+        if {[dict get $verdict verdict] eq "new" && $held
+                && ![IsRoomChatJid $chatJid]} {
+            set sid [dict getdef [dict get $verdict msg] server_id ""]
+            if {$sid ne ""} {
+                set at [$messagestore serverIdTs $chatJid $sid]
+                if {$at ne ""} { $messagestore hole add $chatJid newer $at }
+            }
+        }
     }
 
     # MUC/Sub (ejabberd, urn:xmpp:mucsub:0): a message of a room we are
