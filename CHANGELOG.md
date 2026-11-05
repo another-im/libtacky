@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+Connection
+- The installation settings `happy_eyeballs` (XEP-0495) and `iap`
+  (XEP-0509) reach the connection: they were read through an object that
+  has no settings, so `1` was never passed and every dial went as with
+  `0`. Both are read again at every `account enable` and handed to the
+  clients already built when either changes, so a setting changed while an
+  account is enabled counts from its next connect (interop 2026-11-05).
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

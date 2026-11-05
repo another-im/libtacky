@@ -47,6 +47,10 @@ snit::type mock_conn {
     # CERTPIN: the certificates the user accepted, and who hears of a refusal.
     option -tls-overrides -default {}
     option -proxy -default ""
+    # XEP-0495 and XEP-0509, as the real conn takes them from the
+    # installation settings (backend connSettings).
+    option -happy-eyeballs -default 0
+    option -iap -default 0
     option -oncertificate -default ""
     option -autoreconnect -default 0
     option -connect-timeout -default 20000

@@ -1945,6 +1945,7 @@ snit::type tacky_account {
             -fast-token-invalidate [$self InvalidatePending $jid] \
             -oauth-token [dict get $row oauth_token] \
             -tls-ca [$options(-owner) tlsCaFiles] \
+            {*}[$options(-owner) connSettings] \
             -tls-overrides [$self TlsOverrides $jid]
 
         # A refused certificate is worth one question per connect the user
