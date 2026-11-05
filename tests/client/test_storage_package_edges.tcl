@@ -23,7 +23,7 @@ test tackystorage-db-is-the-sqlite3-command {db hands out the sqlite3 command th
     {*}$store_common -body {
         set db [S db]
         S commit [list [::tacky::core::storage::op_app_put m k v]]
-        list [$db onecolumn {SELECT count(*) FROM app_state}] \
+        list [$db onecolumn {SELECT count(*) FROM app_state WHERE module = 'm'}] \
             [expr {[$db onecolumn {PRAGMA user_version}] == $::tacky::core::storage::SCHEMA_VERSION}]
     } -result {1 1}
 
