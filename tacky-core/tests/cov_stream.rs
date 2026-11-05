@@ -420,14 +420,16 @@ fn the_json_host_meta_names_the_websocket_when_the_xml_one_is_not_there() {
 #[test]
 fn host_meta_under_an_exception_is_not_trusted() {
     let r = relay::spawn(RelayConfig::echo(Mode::Wss));
-    let (hm_port, _) = host_meta_server(&format!("wss://localhost:{}/xmpp-websocket", r.port));
+    let (hm_port, hm_cert) = host_meta_server(&format!("wss://localhost:{}/xmpp-websocket", r.port));
     let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
-    // The WebSocket's certificate verifies; the host-meta server's does not.
+    // The WebSocket's certificate verifies; the host-meta server's does not,
+    // and the exception names it.
     cfg.trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
     cfg.trust.overrides = vec![tacky_core::stream::certtrust::CertOverride {
         host: "localhost".into(),
         sha256: None,
         ignore_until: Some(4_000_000_000),
+        ignore_sha256: Some(tacky_core::stream::certtrust::fingerprint(&hm_cert)),
     }];
     cfg.srv_lookup = Some(srv(vec![record("127.0.0.1", closed_port(), false)]));
     cfg.discover_websocket = true;

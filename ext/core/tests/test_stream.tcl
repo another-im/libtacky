@@ -211,6 +211,7 @@ check "an override with an unknown key is ARG" {[errname {tacky::core::stream co
 check "an override that is not a dict is Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host}}}}] eq "TCL"}
 check "ignore_until is whole seconds" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x ignore_until soon}}}}] eq "TCL"}
 check "the core refuses a fingerprint that is not 32 bytes of hex" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x sha256 AB:CD}}}}] eq "ARG"}
+check "an exception's too" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x ignore_until 5 ignore_sha256 AB:CD}}}}] eq "ARG"}
 check "and an override without a host" {[errname {tacky::core::stream connect $h1 {domain x overrides {{sha256_hex 00}}}}] eq "ARG"}
 check "overrides that are no list are Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x overrides "\{"}}] eq "TCL"}
 check "a proxy that is no dict is Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x proxy {host}}}] eq "TCL"}
@@ -653,13 +654,19 @@ if {$relay eq ""} {
     lassign [relay_stream c4 [dict replace $refused overrides [list [list host localhost sha256 [string repeat 00 32]]]]] h link
     check "a pin of another certificate does not" {$link eq "" && [dict get [wait_kind $h closed] reason] eq "cert"}
     tacky::core::stream destroy $h
-    lassign [relay_stream c5 [dict replace $refused overrides [list [list host localhost ignore_until [expr {[clock seconds] + 3600}]]]]] h link
-    check "an exception opens, and says so" {$link ne "" && [dict get $link exception] && ![dict get $link pinned]}
+    lassign [relay_stream c5 [dict replace $refused overrides [list [list host localhost ignore_until [expr {[clock seconds] + 3600}] ignore_sha256 [dict get $cert sha256]]]]] h link
+    check "an exception for that certificate opens, and says so" {$link ne "" && [dict get $link exception] && ![dict get $link pinned]}
     tacky::core::stream destroy $h
-    lassign [relay_stream c6 [dict replace $refused overrides [list [list host localhost ignore_until [expr {[clock seconds] - 1}]]]]] h link
+    lassign [relay_stream c5b [dict replace $refused overrides [list [list host localhost ignore_until [expr {[clock seconds] + 3600}] ignore_sha256 [string repeat 00 32]]]]] h link
+    check "an exception for another certificate does not, and the refusal is reported" {$link eq "" && [dict get [wait_kind $h cert] sha256] eq [dict get $cert sha256]}
+    tacky::core::stream destroy $h
+    lassign [relay_stream c5c [dict replace $refused overrides [list [list host localhost ignore_until [expr {[clock seconds] + 3600}]]]]] h link
+    check "nor one bound to no certificate" {$link eq "" && [dict get [wait_kind $h closed] reason] eq "cert"}
+    tacky::core::stream destroy $h
+    lassign [relay_stream c6 [dict replace $refused overrides [list [list host localhost ignore_until [expr {[clock seconds] - 1}] ignore_sha256 [dict get $cert sha256]]]]] h link
     check "an exception that has ended does not" {$link eq "" && [dict get [wait_kind $h cert] reason] in {self_signed unknown_issuer}}
     tacky::core::stream destroy $h
-    lassign [relay_stream c7 [dict replace $refused overrides [list [list host elsewhere.test ignore_until [expr {[clock seconds] + 3600}]]]]] h link
+    lassign [relay_stream c7 [dict replace $refused overrides [list [list host elsewhere.test ignore_until [expr {[clock seconds] + 3600}] ignore_sha256 [dict get $cert sha256]]]]] h link
     check "an override for another host is no override here" {$link eq ""}
     tacky::core::stream destroy $h
     set pem2 [file join $tmp expired.pem]

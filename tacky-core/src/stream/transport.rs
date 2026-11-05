@@ -177,7 +177,7 @@ impl TlsTrust {
             .overrides
             .iter()
             .filter(|o| o.sha256.is_some())
-            .map(|o| super::certtrust::CertOverride { ignore_until: None, ..o.clone() })
+            .map(|o| super::certtrust::CertOverride { ignore_until: None, ignore_sha256: None, ..o.clone() })
             .collect();
         Self { extra_roots: self.extra_roots.clone(), overrides, rejected: Default::default() }
     }

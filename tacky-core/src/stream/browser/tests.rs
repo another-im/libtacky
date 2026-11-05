@@ -282,6 +282,7 @@ fn trust_the_native_build_refuses_is_refused_in_the_browser_too() {
         host: tacky_str_t::of(host),
         sha256_hex: tacky_str_t::of(hex),
         ignore_until: 0,
+        ignore_sha256_hex: tacky_str_t::EMPTY,
     };
     assert!(check("", &[]).is_ok());
     assert!(check("", &[ov("example.org", "")]).is_ok());

@@ -805,14 +805,15 @@ int tacky_net_tls_new(const char *server_name,
  [`tacky_net_tls_new`] with the certificates the user accepted although they
  do not verify (CERTPIN): `overrides`, `n_overrides` entries (NULL and 0
  for none), each the pin of one exact leaf (`sha256_hex`), an exception
- until a moment (`ignore_until`, seconds since the epoch, 0 or less for
- none), or both, for the server name `host` (`tacky_trust_override_t` in
- tacky_core.h; `crate::stream::certtrust`). Consulted only after the normal
+ for one exact leaf (`ignore_sha256_hex`) until a moment (`ignore_until`,
+ seconds since the epoch, 0 or less for none), or both, for the server
+ name `host` (`tacky_trust_override_t` in tacky_core.h;
+ `crate::stream::certtrust`). Consulted only after the normal
  verification refused; the handshake signature is checked as always. A
  refusal they do not answer fails the handshake as before, and
  [`tacky_net_tls_info`]'s `certificate` then holds the report. An entry with
- no host, or a `sha256_hex` that is not 32 bytes of hex, is
- [`TACKY_NET_TLS_E_ARG`]; the array is read during the call only.
+ no host, or a `sha256_hex` or `ignore_sha256_hex` that is not 32 bytes of
+ hex, is [`TACKY_NET_TLS_E_ARG`]; the array is read during the call only.
 
  # Safety
 

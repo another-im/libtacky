@@ -175,14 +175,15 @@ pub unsafe extern "C" fn tacky_net_tls_new(server_name: *const c_char, ca_file: 
 /// [`tacky_net_tls_new`] with the certificates the user accepted although they
 /// do not verify (CERTPIN): `overrides`, `n_overrides` entries (NULL and 0
 /// for none), each the pin of one exact leaf (`sha256_hex`), an exception
-/// until a moment (`ignore_until`, seconds since the epoch, 0 or less for
-/// none), or both, for the server name `host` (`tacky_trust_override_t` in
-/// tacky_core.h; `crate::stream::certtrust`). Consulted only after the normal
+/// for one exact leaf (`ignore_sha256_hex`) until a moment (`ignore_until`,
+/// seconds since the epoch, 0 or less for none), or both, for the server
+/// name `host` (`tacky_trust_override_t` in tacky_core.h;
+/// `crate::stream::certtrust`). Consulted only after the normal
 /// verification refused; the handshake signature is checked as always. A
 /// refusal they do not answer fails the handshake as before, and
 /// [`tacky_net_tls_info`]'s `certificate` then holds the report. An entry with
-/// no host, or a `sha256_hex` that is not 32 bytes of hex, is
-/// [`TACKY_NET_TLS_E_ARG`]; the array is read during the call only.
+/// no host, or a `sha256_hex` or `ignore_sha256_hex` that is not 32 bytes of
+/// hex, is [`TACKY_NET_TLS_E_ARG`]; the array is read during the call only.
 ///
 /// # Safety
 ///
@@ -804,14 +805,15 @@ mod tests {
         let _ = p.der;
     }
 
-    fn new_trusting_c(name: &str, overrides: &[(&str, &str, i64)]) -> Result<*mut tacky_net_tls_t, (c_int, String)> {
+    fn new_trusting_c(name: &str, overrides: &[(&str, &str, i64, &str)]) -> Result<*mut tacky_net_tls_t, (c_int, String)> {
         let n = cstr(name);
         let ov: Vec<tacky_trust_override_t> = overrides
             .iter()
-            .map(|(h, s, u)| tacky_trust_override_t {
+            .map(|(h, s, u, e)| tacky_trust_override_t {
                 host: crate::view::tacky_str_t::of(h),
                 sha256_hex: crate::view::tacky_str_t::of(s),
                 ignore_until: *u,
+                ignore_sha256_hex: crate::view::tacky_str_t::of(e),
             })
             .collect();
         let mut t = ptr::null_mut();
@@ -822,7 +824,7 @@ mod tests {
 
     /// The info of a handle trusting `overrides` once it has shaken hands
     /// with `p`.
-    fn shaken_info(p: &Peer, overrides: &[(&str, &str, i64)]) -> Info {
+    fn shaken_info(p: &Peer, overrides: &[(&str, &str, i64, &str)]) -> Info {
         let t = new_trusting_c("localhost", overrides).unwrap();
         assert_eq!(shuttle(t, &mut server(p), usize::MAX), TACKY_NET_TLS_OK, "{}", last_error());
         let i = info_c(t);
@@ -885,7 +887,7 @@ mod tests {
         unsafe { tacky_net_tls_destroy(t) };
         // Pinned by its hash (colons and all), the handshake completes and
         // the struct says what was negotiated.
-        let t = new_trusting_c("localhost", &[("localhost", &sha, 0)]).unwrap();
+        let t = new_trusting_c("localhost", &[("localhost", &sha, 0, "")]).unwrap();
         assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_OK);
         let i = info_c(t);
         assert!(i.cert.is_none());
@@ -894,23 +896,33 @@ mod tests {
         unsafe { tacky_net_tls_destroy(t) };
         // Another host's pin does nothing; an exception does; a negative
         // ignore_until is none.
-        let t = new_trusting_c("localhost", &[("elsewhere", &sha, 0)]).unwrap();
+        let t = new_trusting_c("localhost", &[("elsewhere", &sha, 0, "")]).unwrap();
         assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_E_TLS);
         unsafe { tacky_net_tls_destroy(t) };
-        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999)]).unwrap();
+        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999, &sha)]).unwrap();
         assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_OK);
         unsafe { tacky_net_tls_destroy(t) };
-        let t = new_trusting_c("localhost", &[("localhost", "", -1)]).unwrap();
+        let t = new_trusting_c("localhost", &[("localhost", "", -1, &sha)]).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_E_TLS);
+        unsafe { tacky_net_tls_destroy(t) };
+        // An exception names the leaf the user was shown: another one, or
+        // none, excuses nothing.
+        let other = crate::stream::certtrust::fingerprint_hex(&[7; 32]);
+        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999, &other)]).unwrap();
+        assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_E_TLS);
+        assert_eq!(info_c(t).cert.unwrap().2, fp, "the refusal reports what was presented");
+        unsafe { tacky_net_tls_destroy(t) };
+        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999, "")]).unwrap();
         assert_eq!(shuttle(t, &mut server(&p), usize::MAX), TACKY_NET_TLS_E_TLS);
         unsafe { tacky_net_tls_destroy(t) };
         // S2 of the alpha7 core audit: the info says which of them let the
         // certificate through, as the stream's link does.
-        let i = shaken_info(&p, &[("localhost", "", 99_999_999_999)]);
+        let i = shaken_info(&p, &[("localhost", "", 99_999_999_999, &sha)]);
         assert_eq!((i.exception, i.pinned, i.handshaking), (1, 0, 0));
-        let i = shaken_info(&p, &[("localhost", &sha, 0)]);
+        let i = shaken_info(&p, &[("localhost", &sha, 0, "")]);
         assert_eq!((i.exception, i.pinned), (0, 1));
         // Both given: the pin answers first, and it is no exception.
-        let i = shaken_info(&p, &[("localhost", &sha, 99_999_999_999)]);
+        let i = shaken_info(&p, &[("localhost", &sha, 99_999_999_999, &sha)]);
         assert_eq!((i.exception, i.pinned), (0, 1));
         // A certificate that verifies needs neither, whatever is held.
         let ca = pem_file(&p, "verdicts");
@@ -921,13 +933,13 @@ mod tests {
         unsafe { tacky_net_tls_destroy(t) };
         let _ = std::fs::remove_file(ca);
         // Before any handshake, nothing is said.
-        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999)]).unwrap();
+        let t = new_trusting_c("localhost", &[("localhost", "", 99_999_999_999, &sha)]).unwrap();
         let i = info_c(t);
         assert_eq!((i.exception, i.pinned), (0, 0));
         unsafe { tacky_net_tls_destroy(t) };
         // Refused by name: no host, a hash that is not one.
-        assert_eq!(new_trusting_c("localhost", &[("", &sha, 0)]).unwrap_err().0, TACKY_NET_TLS_E_ARG);
-        let (rc, m) = new_trusting_c("localhost", &[("x", "zz", 0)]).unwrap_err();
+        assert_eq!(new_trusting_c("localhost", &[("", &sha, 0, "")]).unwrap_err().0, TACKY_NET_TLS_E_ARG);
+        let (rc, m) = new_trusting_c("localhost", &[("x", "zz", 0, "")]).unwrap_err();
         assert!(rc == TACKY_NET_TLS_E_ARG && m.contains("SHA-256"), "{rc} {m}");
     }
 

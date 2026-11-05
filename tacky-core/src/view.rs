@@ -775,9 +775,12 @@ pub struct tacky_trust_override_t {
     pub host: tacky_str_t,
     /// The pinned leaf's SHA-256 as hex, "" for none.
     pub sha256_hex: tacky_str_t,
-    /// Seconds since the epoch until which any certificate passes; 0 or
-    /// less for none.
+    /// Seconds since the epoch until which the exception's leaf passes; 0
+    /// or less for none.
     pub ignore_until: i64,
+    /// The SHA-256 as hex of the one leaf the exception accepts, "" for
+    /// none (an exception bound to no leaf accepts nothing).
+    pub ignore_sha256_hex: tacky_str_t,
 }
 
 /// What a `tacky_net_tls_*` connection negotiated, `tacky_net_tls_info_t` in
@@ -900,12 +903,15 @@ pub struct OverrideEntry {
     pub host: String,
     /// The pinned leaf's SHA-256.
     pub sha256: Option<[u8; 32]>,
-    /// Seconds since the epoch until which any certificate passes.
+    /// Seconds since the epoch until which the exception's leaf passes.
     pub ignore_until: Option<u64>,
+    /// The leaf the exception accepts.
+    pub ignore_sha256: Option<[u8; 32]>,
 }
 
 /// The entries of a `tacky_trust_override_t` array. An entry with no host,
-/// or a `sha256_hex` that is not 32 bytes of hex, is refused, not dropped:
+/// or a `sha256_hex` or `ignore_sha256_hex` that is not 32 bytes of hex, is
+/// refused, not dropped:
 /// a pin that pinned nothing would fail the connection for a reason
 /// nothing names. An `ignore_until` of 0 or less is no exception.
 ///
@@ -923,15 +929,18 @@ pub unsafe fn override_entries(p: *const tacky_trust_override_t, n: usize) -> Re
             if host.is_empty() {
                 return Err("tls_overrides: an entry names no host".to_owned());
             }
-            // SAFETY: per contract.
-            let hex = unsafe { o.sha256_hex.as_str("override sha256_hex") }?;
-            let sha256 = if hex.is_empty() {
-                None
-            } else {
-                Some(parse_sha256_hex(hex).ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))?)
+            let fingerprint = |hex: &str| -> Result<Option<[u8; 32]>, String> {
+                if hex.is_empty() {
+                    return Ok(None);
+                }
+                parse_sha256_hex(hex).map(Some).ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))
             };
+            // SAFETY: per contract.
+            let sha256 = fingerprint(unsafe { o.sha256_hex.as_str("override sha256_hex") }?)?;
+            // SAFETY: per contract.
+            let ignore_sha256 = fingerprint(unsafe { o.ignore_sha256_hex.as_str("override ignore_sha256_hex") }?)?;
             let ignore_until = (o.ignore_until > 0).then_some(o.ignore_until as u64);
-            Ok(OverrideEntry { host: host.to_owned(), sha256, ignore_until })
+            Ok(OverrideEntry { host: host.to_owned(), sha256, ignore_until, ignore_sha256 })
         })
         .collect()
 }
@@ -948,6 +957,6 @@ pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Res
     let entries = unsafe { override_entries(p, n) }?;
     Ok(entries
         .into_iter()
-        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until })
+        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until, ignore_sha256: e.ignore_sha256 })
         .collect())
 }

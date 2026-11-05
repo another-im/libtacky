@@ -956,16 +956,23 @@ close $s
 set s [tacky::core::net::tls::socket -pin $sha -servername elsewhere.test localhost $port]
 check "a pin accepts its certificate under a name the certificate does not carry" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
-set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] localhost $port]
+set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] -ignore-sha256 $sha localhost $port]
 check "the status says nothing of an exception before the handshake" {![dict get [tacky::core::net::tls::status $s] exception]}
-check "an exception lets any failing certificate through" {[tacky::core::net::tls::handshake $s] == 1}
+check "an exception lets the certificate it names through" {[tacky::core::net::tls::handshake $s] == 1}
 check "and the status says it was the exception" {[dict get [tacky::core::net::tls::status $s] exception] && ![dict get [tacky::core::net::tls::status $s] pinned]}
 close $s
-set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] - 1}] localhost $port]
+set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] -ignore-sha256 [string repeat 00 32] localhost $port]
+check "an exception for another certificate does not, and the refusal is reported" {[errname {tacky::core::net::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::net::tls::status $s] certificate sha256] eq $sha}
+close $s
+set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] localhost $port]
+check "nor an exception that names no certificate" {[errname {tacky::core::net::tls::handshake $s}] eq "TLS"}
+close $s
+set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] - 1}] -ignore-sha256 $sha localhost $port]
 check "an exception that has ended does not, and the refusal is reported again" {[errname {tacky::core::net::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::net::tls::status $s] certificate reason] eq "self_signed"}
 close $s
 check "-ignore-until wants seconds" {[errname {tacky::core::net::tls::socket -ignore-until soon localhost $port}] eq "ARG" && [errname {tacky::core::net::tls::import stdin -servername x -ignore-until -5}] eq "ARG"}
 check "a pin that is not a fingerprint is ARG" {[errname {tacky::core::net::tls::socket -pin AB:CD localhost $port}] eq "ARG"}
+check "nor an exception's" {[errname {tacky::core::net::tls::socket -ignore-until 5 -ignore-sha256 AB:CD localhost $port}] eq "ARG"}
 # An expired certificate, from a root the client trusts.
 set pem2 [file join $tmp expired.pem]
 set srv2 [open |[list $server --cert $pem2 --expired] r+]

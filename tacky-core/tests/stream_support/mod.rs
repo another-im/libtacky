@@ -134,7 +134,7 @@ pub struct Cfg {
     pub direct_tls: bool,
     pub tls: c_int,
     pub ca_pem: String,
-    pub overrides: Vec<(String, String, i64)>,
+    pub overrides: Vec<(String, String, i64, String)>,
     pub discover_websocket: bool,
     pub step_timeout_ms: u32,
 }
@@ -201,7 +201,7 @@ impl Client {
         let ov: Vec<tacky_trust_override_t> = c
             .overrides
             .iter()
-            .map(|(h, x, u)| tacky_trust_override_t { host: tacky_str_t::of(h), sha256_hex: tacky_str_t::of(x), ignore_until: *u })
+            .map(|(h, x, u, e)| tacky_trust_override_t { host: tacky_str_t::of(h), sha256_hex: tacky_str_t::of(x), ignore_until: *u, ignore_sha256_hex: tacky_str_t::of(e) })
             .collect();
         let cfg = tacky_stream_config_t {
             domain: tacky_str_t::of(&c.domain),

@@ -8,21 +8,22 @@
  * XMPP connection's own roots and anchors, from Tcl.
  *
  *   tacky::core::net::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
- *                           ?-ignore-until SECONDS? ?-close-wait-ms MS?
- *                           ?-handshake-wait-ms MS?                 -> CHAN
+ *                           ?-ignore-until SECONDS? ?-ignore-sha256 SHA256?
+ *                           ?-close-wait-ms MS? ?-handshake-wait-ms MS? -> CHAN
  *   tacky::core::net::tls::socket ?-cafile PATH? ?-servername HOST? ?-pin SHA256?
- *                      ?-ignore-until SECONDS? ?-close-wait-ms MS?
- *                      ?-handshake-wait-ms MS?
+ *                      ?-ignore-until SECONDS? ?-ignore-sha256 SHA256?
+ *                      ?-close-wait-ms MS? ?-handshake-wait-ms MS?
  *                      ?socket options...? HOST PORT                -> CHAN
  *   tacky::core::net::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
  *   tacky::core::net::tls::status CHAN      -> dict {handshake done|pending protocol
  *                                   cipher alpn server_name peer_closed error
  *                                   exception pinned certificate}
  *
- * -pin and -ignore-until are the certificates the user accepted for HOST
- * although they do not verify (CERTPIN; tacky_net_tls_new_trusting): the SHA-256
- * of the one leaf accepted, and/or the moment until which any failing
- * certificate is. They are consulted only after the normal verification
+ * -pin, -ignore-until and -ignore-sha256 are the certificates the user
+ * accepted for HOST although they do not verify (CERTPIN;
+ * tacky_net_tls_new_trusting): the SHA-256 of the one leaf pinned, and/or
+ * the moment until which the one leaf -ignore-sha256 names is accepted (an
+ * -ignore-until without it accepts nothing). They are consulted only after the normal verification
  * refused, and the handshake signature is checked as always. `exception`
  * and `pinned` in the status say which of them let the certificate
  * through, as the stream's link does under the same names (booleans, 0
@@ -992,14 +993,16 @@ find_layer(Tcl_Interp *interp, Tcl_Obj *obj)
 /* Stack a TLS client layer on `ch` for `server` (with `cafile`, or NULL).
  * TCL_OK with the channel's name as the result. */
 /* The options import and socket share: the certificates the user accepted
- * (-pin and -ignore-until) and the close's bound (-close-wait-ms). */
-typedef struct { const char *pin, *until, *close_wait, *hs_wait; } trust_opts;
+ * (-pin, -ignore-until and -ignore-sha256) and the close's bound
+ * (-close-wait-ms). */
+typedef struct { const char *pin, *until, *close_wait, *hs_wait, *ignore_pin; } trust_opts;
 
 static int
 trust_opt(const char *opt, Tcl_Obj *val, trust_opts *t)
 {
     if (strcmp(opt, "-pin") == 0) { t->pin = Tcl_GetString(val); return 1; }
     if (strcmp(opt, "-ignore-until") == 0) { t->until = Tcl_GetString(val); return 1; }
+    if (strcmp(opt, "-ignore-sha256") == 0) { t->ignore_pin = Tcl_GetString(val); return 1; }
     if (strcmp(opt, "-close-wait-ms") == 0) { t->close_wait = Tcl_GetString(val); return 1; }
     if (strcmp(opt, "-handshake-wait-ms") == 0) { t->hs_wait = Tcl_GetString(val); return 1; }
     return 0;
@@ -1054,9 +1057,10 @@ trust_entry(Tcl_Interp *interp, const char *server, const trust_opts *t,
     Tcl_WideInt secs;
     Tcl_Obj *obj;
     int has_pin = t->pin && *t->pin, has_until = t->until && *t->until;
+    int has_ignore_pin = t->ignore_pin && *t->ignore_pin;
     *n = 0;
     memset(o, 0, sizeof *o);
-    if (!has_pin && !has_until) return TCL_OK;
+    if (!has_pin && !has_until && !has_ignore_pin) return TCL_OK;
     o->host.p = server;
     o->host.len = strlen(server);
     if (has_pin) {
@@ -1072,6 +1076,10 @@ trust_entry(Tcl_Interp *interp, const char *server, const trust_opts *t,
         }
         Tcl_DecrRefCount(obj);
         o->ignore_until = (int64_t) secs;
+    }
+    if (has_ignore_pin) {
+        o->ignore_sha256_hex.p = t->ignore_pin;
+        o->ignore_sha256_hex.len = strlen(t->ignore_pin);
     }
     *n = 1;
     return TCL_OK;
@@ -1126,13 +1134,13 @@ static int
 ImportCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const char *server = NULL, *cafile = NULL;
-    trust_opts trust = {NULL, NULL, NULL, NULL};
+    trust_opts trust = {NULL, NULL, NULL, NULL, NULL};
     Tcl_Channel ch;
     int mode;
     Tcl_Size i;
     (void) cd;
     if (objc < 2 || objc % 2 != 0) {
-        Tcl_WrongNumArgs(interp, 1, objv, "channel -servername host ?-cafile path? ?-pin sha256? ?-ignore-until seconds? ?-close-wait-ms ms? ?-handshake-wait-ms ms?");
+        Tcl_WrongNumArgs(interp, 1, objv, "channel -servername host ?-cafile path? ?-pin sha256? ?-ignore-until seconds? ?-ignore-sha256 sha256? ?-close-wait-ms ms? ?-handshake-wait-ms ms?");
         return TCL_ERROR;
     }
     for (i = 2; i < objc; i += 2) {
@@ -1145,7 +1153,7 @@ ImportCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             continue;
         } else {
             char msg[240];
-            snprintf(msg, sizeof msg, "unknown option \"%.100s\": must be -servername, -cafile, -pin, -ignore-until, -close-wait-ms or -handshake-wait-ms", opt);
+            snprintf(msg, sizeof msg, "unknown option \"%.100s\": must be -servername, -cafile, -pin, -ignore-until, -ignore-sha256, -close-wait-ms or -handshake-wait-ms", opt);
             return atcl_error(interp, PKG, TACKY_NET_TLS_E_ARG, "ARG", msg);
         }
     }
@@ -1161,14 +1169,14 @@ static int
 SocketCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const char *server = NULL, *cafile = NULL;
-    trust_opts trust = {NULL, NULL, NULL, NULL};
+    trust_opts trust = {NULL, NULL, NULL, NULL, NULL};
     Tcl_Obj *cmd;
     Tcl_Channel ch;
     Tcl_Size i;
     int mode, code;
     (void) cd;
     if (objc < 3) {
-        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-pin sha256? ?-ignore-until seconds? ?-close-wait-ms ms? ?-handshake-wait-ms ms? ?options...? host port");
+        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-pin sha256? ?-ignore-until seconds? ?-ignore-sha256 sha256? ?-close-wait-ms ms? ?-handshake-wait-ms ms? ?options...? host port");
         return TCL_ERROR;
     }
     cmd = Tcl_NewListObj(0, NULL);

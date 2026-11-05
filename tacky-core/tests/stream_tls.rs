@@ -72,7 +72,7 @@ fn a_pinned_certificate_passes_and_is_said_to_be_pinned() {
     let c = Client::new();
     let mut cfg = Cfg::relay(&r, Mode::Direct, TLS_REQUIRED);
     cfg.ca_pem.clear();
-    cfg.overrides = vec![("localhost".into(), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), 0)];
+    cfg.overrides = vec![("localhost".into(), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), 0, String::new())];
     c.connect(&cfg);
     let link = c.expect_open();
     assert!(link.pinned && !link.exception && link.encrypted);
@@ -88,7 +88,7 @@ fn a_pinned_certificate_that_verifies_anyway_is_not_said_to_be_pinned() {
     let r = relay::spawn(RelayConfig::echo(Mode::Direct));
     let c = Client::new();
     let mut cfg = Cfg::relay(&r, Mode::Direct, TLS_REQUIRED);
-    cfg.overrides = vec![("localhost".into(), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), 0)];
+    cfg.overrides = vec![("localhost".into(), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), 0, String::new())];
     c.connect(&cfg);
     let link = c.expect_open();
     assert!(!link.pinned && !link.exception && link.encrypted, "{link:?}");
@@ -100,10 +100,41 @@ fn an_exception_passes_and_is_said_to_be_one() {
     let c = Client::new();
     let mut cfg = Cfg::relay(&r, Mode::StartTls, TLS_REQUIRED);
     cfg.ca_pem.clear();
-    cfg.overrides = vec![("localhost".into(), String::new(), 4_000_000_000)];
+    let fp = hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der));
+    cfg.overrides = vec![("localhost".into(), String::new(), 4_000_000_000, fp)];
     c.connect(&cfg);
     let link = c.expect_open();
     assert!(link.exception && !link.pinned);
+}
+
+/// An exception names the leaf the user was shown: another certificate on
+/// its host -- what an attacker in the middle presents -- is refused and
+/// reported, the stream closing before anything is said over it.
+#[test]
+fn an_exception_for_another_certificate_is_refused_and_reported() {
+    let r = relay::spawn(RelayConfig::echo(Mode::StartTls));
+    let c = Client::new();
+    let mut cfg = Cfg::relay(&r, Mode::StartTls, TLS_REQUIRED);
+    cfg.ca_pem.clear();
+    let shown = hexs(&tacky_core::stream::certtrust::fingerprint(b"the certificate the user was shown"));
+    cfg.overrides = vec![("localhost".into(), String::new(), 4_000_000_000, shown)];
+    c.connect(&cfg);
+    let (cert, code, _) = closed_with_cert(&c);
+    assert_eq!(code, CLOSED_CERT);
+    assert_eq!(hexs(&cert.sha256), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), "the report is of what was presented");
+}
+
+/// An exception stored before exceptions named their leaf accepts nothing.
+#[test]
+fn an_exception_bound_to_no_leaf_excuses_nothing() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Direct));
+    let c = Client::new();
+    let mut cfg = Cfg::relay(&r, Mode::Direct, TLS_REQUIRED);
+    cfg.ca_pem.clear();
+    cfg.overrides = vec![("localhost".into(), String::new(), 4_000_000_000, String::new())];
+    c.connect(&cfg);
+    let (_, code, _) = closed_with_cert(&c);
+    assert_eq!(code, CLOSED_CERT);
 }
 
 #[test]
@@ -112,7 +143,8 @@ fn an_exception_that_has_ended_excuses_nothing() {
     let c = Client::new();
     let mut cfg = Cfg::relay(&r, Mode::Direct, TLS_REQUIRED);
     cfg.ca_pem.clear();
-    cfg.overrides = vec![("localhost".into(), String::new(), 1_000_000)];
+    let fp = hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der));
+    cfg.overrides = vec![("localhost".into(), String::new(), 1_000_000, fp)];
     c.connect(&cfg);
     let (_, code, _) = closed_with_cert(&c);
     assert_eq!(code, CLOSED_CERT);
@@ -185,9 +217,11 @@ fn a_bad_trust_anchor_or_override_is_refused_by_connect() {
     assert_eq!(c.connect(&cfg), E_ARG);
     assert!(last_error().contains("ca_pem"), "{}", last_error());
     let mut cfg = Cfg::tcp(5222, TLS_REQUIRED);
-    cfg.overrides = vec![("localhost".into(), "abcd".into(), 0)];
+    cfg.overrides = vec![("localhost".into(), "abcd".into(), 0, String::new())];
     assert_eq!(c.connect(&cfg), E_ARG);
-    cfg.overrides = vec![(String::new(), String::new(), 5)];
+    cfg.overrides = vec![("localhost".into(), String::new(), 5, "abcd".into())];
+    assert_eq!(c.connect(&cfg), E_ARG);
+    cfg.overrides = vec![(String::new(), String::new(), 5, String::new())];
     assert_eq!(c.connect(&cfg), E_ARG);
     // Nothing was started: the handle still takes a good config.
     let r = relay::spawn(RelayConfig::echo(Mode::Plain));

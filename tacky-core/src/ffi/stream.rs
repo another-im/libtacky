@@ -386,7 +386,7 @@ pub(crate) unsafe fn trust_of(c: &tacky_stream_config_t) -> Result<crate::stream
     trust.extra_roots = roots;
     trust.overrides = entries
         .into_iter()
-        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until })
+        .map(|e| crate::stream::certtrust::CertOverride { host: e.host, sha256: e.sha256, ignore_until: e.ignore_until, ignore_sha256: e.ignore_sha256 })
         .collect();
     Ok(trust)
 }
@@ -809,7 +809,8 @@ mod tests {
         // Five strings, the hash, two int64s.
         assert_eq!(offset_of!(tacky_cert_report_t, sha256), 80);
         assert_eq!((size_of::<tacky_cert_report_t>(), offset_of!(tacky_cert_report_t, not_after)), (128, 120));
-        assert_eq!((size_of::<tacky_trust_override_t>(), offset_of!(tacky_trust_override_t, ignore_until)), (40, 32));
+        assert_eq!((size_of::<tacky_trust_override_t>(), offset_of!(tacky_trust_override_t, ignore_until)), (56, 32));
+        assert_eq!(offset_of!(tacky_trust_override_t, ignore_sha256_hex), 40);
         assert_eq!((size_of::<tacky_net_tls_info_t>(), offset_of!(tacky_net_tls_info_t, certificate)), (96, 88));
         assert_eq!(offset_of!(tacky_net_tls_info_t, peer_closed), 81);
         // The two verdicts sit in what was the padding before the pointer.

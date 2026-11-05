@@ -10,9 +10,11 @@
 //!   permanent until removed. That certificate is accepted however the
 //!   normal verification judged it (unknown issuer, expired, wrong name);
 //!   any other certificate on that host is judged normally.
-//! - **an exception**: for one host, until a moment (the host sets it seven
-//!   days ahead): any certificate on that host that fails verification is
-//!   accepted until then, and refused again after.
+//! - **an exception**: for one host and one leaf, until a moment (the host
+//!   sets it seven days ahead): the certificate the user was shown is
+//!   accepted until then, and refused again after. Any other certificate on
+//!   that host is judged normally: an exception bound to no leaf would
+//!   accept an attacker's certificate as readily as the user's, unreported.
 //!
 //! Both only replace the verdict on the *certificate*. The handshake's own
 //! signature -- the proof that the peer holds the key of the certificate it
@@ -49,9 +51,13 @@ pub struct CertOverride {
     pub host: String,
     /// The SHA-256 of the one leaf certificate accepted on that host.
     pub sha256: Option<[u8; 32]>,
-    /// Seconds since the epoch until which any failing certificate on that
-    /// host is accepted; at and after it, none is.
+    /// Seconds since the epoch until which the exception's leaf
+    /// (`ignore_sha256`) is accepted on that host; at and after it, it is
+    /// not.
     pub ignore_until: Option<u64>,
+    /// The SHA-256 of the one leaf the exception accepts. An exception
+    /// without it accepts nothing.
+    pub ignore_sha256: Option<[u8; 32]>,
 }
 
 /// Why a certificate was refused, as the facts a user needs to decide on it.
@@ -111,9 +117,10 @@ impl RejectionSlot {
 /// Set by a connection's verifier when the certificate it accepted was
 /// accepted only by a time-limited exception: the stream on that connection
 /// may then authenticate with a mechanism bound to the channel alone
-/// (`Stream::set_certificate_exception`). An exception accepts *any*
-/// certificate for its host, an attacker's own included, so on such a
-/// connection a mechanism that hands over the password or a bearer token
+/// (`Stream::set_certificate_exception`). An exception is the user's
+/// "accept it for now" of a certificate they were shown, not a vouching
+/// for it -- the one they were shown may have been an attacker's already --
+/// so on such a connection a mechanism that hands over the password or a bearer token
 /// (PLAIN, OAUTHBEARER, X-OAUTH2), or an unbound SCRAM proof over a salt
 /// and iteration count the peer chose, would go to whoever is on the path.
 /// One flag per connection, never shared between connections: a stale
@@ -324,10 +331,12 @@ impl ServerCertVerifier for TrustingVerifier {
             self.pinned.set();
             return Ok(ServerCertVerified::assertion());
         }
-        // An exception accepts whatever is presented, an attacker's
-        // certificate as readily as the lapsed one the user saw: the stream
-        // is told, and keeps to mechanisms bound to the channel.
-        if mine().any(|o| o.ignore_until.is_some_and(|until| now.as_secs() < until)) {
+        // An exception accepts the leaf the user was shown and no other:
+        // one that accepted whatever is presented would take an attacker's
+        // certificate as readily as the lapsed one the user saw, and say
+        // nothing. The user's word is not a vouching, so the stream is told,
+        // and keeps to mechanisms bound to the channel.
+        if mine().any(|o| o.ignore_sha256 == Some(digest) && o.ignore_until.is_some_and(|until| now.as_secs() < until)) {
             self.excepted.set();
             return Ok(ServerCertVerified::assertion());
         }
@@ -629,7 +638,7 @@ mod tests {
     }
 
     fn pin(host: &str, der: &[u8]) -> CertOverride {
-        CertOverride { host: host.into(), sha256: Some(fingerprint(der)), ignore_until: None }
+        CertOverride { host: host.into(), sha256: Some(fingerprint(der)), ignore_until: None, ignore_sha256: None }
     }
 
     #[test]
@@ -714,24 +723,48 @@ mod tests {
         assert!(check(&v, &pinned.der, "upload.chat.example", now()).is_err());
     }
 
+    fn exception(host: &str, der: &[u8], until: u64) -> CertOverride {
+        CertOverride { host: host.into(), sha256: None, ignore_until: Some(until), ignore_sha256: Some(fingerprint(der)) }
+    }
+
     #[test]
-    fn an_exception_accepts_any_failing_certificate_on_its_host_until_it_ends() {
+    fn an_exception_accepts_the_leaf_it_names_on_its_host_until_it_ends() {
         let c = self_signed(&["chat.example"], |_| ());
         let t = now();
-        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t + 7 * 86_400) };
-        let (v, slot) = verifier(None, vec![exc]);
+        let (v, slot) = verifier(None, vec![exception("chat.example", &c.der, t + 7 * 86_400)]);
         check(&v, &c.der, "chat.example", t).unwrap();
-        check(&v, &self_signed(&["x"], |_| ()).der, "chat.example", t + 3600).unwrap();
+        check(&v, &c.der, "chat.example", t + 3600).unwrap();
         assert!(slot.peek().is_none());
         assert!(check(&v, &c.der, "elsewhere.example", t).is_err(), "only on its host");
+    }
+
+    /// The substituted certificate an attacker in the middle presents while
+    /// the user's exception for the host runs: refused, and reported.
+    #[test]
+    fn an_exception_refuses_and_reports_another_certificate_on_its_host() {
+        let shown = self_signed(&["chat.example"], |_| ());
+        let rogue = self_signed(&["chat.example"], |_| ());
+        let t = now();
+        let (v, slot) = verifier(None, vec![exception("chat.example", &shown.der, t + 3600)]);
+        assert!(check(&v, &rogue.der, "chat.example", t).is_err());
+        assert_eq!(slot.take().unwrap().sha256, fingerprint(&rogue.der));
+    }
+
+    #[test]
+    fn an_exception_bound_to_no_leaf_accepts_nothing() {
+        let c = self_signed(&["chat.example"], |_| ());
+        let t = now();
+        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t + 3600), ignore_sha256: None };
+        let (v, slot) = verifier(None, vec![exc]);
+        assert!(check(&v, &c.der, "chat.example", t).is_err());
+        assert_eq!(slot.take().unwrap().reason, "self_signed");
     }
 
     #[test]
     fn an_exception_that_has_ended_accepts_nothing_and_the_refusal_is_reported_again() {
         let c = self_signed(&["chat.example"], |_| ());
         let t = now();
-        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t) };
-        let (v, slot) = verifier(None, vec![exc]);
+        let (v, slot) = verifier(None, vec![exception("chat.example", &c.der, t)]);
         assert!(check(&v, &c.der, "chat.example", t).is_err(), "the end itself is outside it");
         assert_eq!(slot.take().unwrap().reason, "self_signed");
     }
@@ -743,7 +776,7 @@ mod tests {
     fn only_an_exception_raises_the_exception_flag_and_a_pin_wins_over_one() {
         let c = self_signed(&["chat.example"], |_| ());
         let t = now();
-        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(t + 3600) };
+        let exc = exception("chat.example", &c.der, t + 3600);
         let flagged = |v: TrustingVerifier, der: &[u8]| {
             let flag = ExceptionFlag::default();
             let v = v.with_exception_flag(flag.clone());
@@ -751,9 +784,10 @@ mod tests {
             flag.get()
         };
         assert!(flagged(verifier(None, vec![exc.clone()]).0, &c.der), "an exception decided it");
-        assert!(!flagged(verifier(None, vec![exc.clone(), pin("chat.example", &c.der)]).0, &c.der), "the pin decided it");
+        assert!(!flagged(verifier(None, vec![exc, pin("chat.example", &c.der)]).0, &c.der), "the pin decided it");
         let other = self_signed(&["chat.example"], |_| ());
-        assert!(flagged(verifier(None, vec![pin("chat.example", &c.der), exc]).0, &other.der), "not the pinned leaf");
+        let other_exc = exception("chat.example", &other.der, t + 3600);
+        assert!(flagged(verifier(None, vec![pin("chat.example", &c.der), other_exc]).0, &other.der), "not the pinned leaf");
         let (ca, leaf) = ca_and_leaf(&["chat.example"], |_| ());
         assert!(!flagged(verifier(Some(&ca), vec![]).0, &leaf.der), "verified normally");
     }
@@ -871,8 +905,7 @@ mod tests {
         let c = self_signed(&["chat.example"], |_| ());
         let impostor = self_signed(&["chat.example"], |_| ());
         let mut server = server_presenting(&c.der, impostor.key);
-        let exc = CertOverride { host: "chat.example".into(), sha256: None, ignore_until: Some(now() + 3600) };
-        let mut client = client_with(vec![exc], RejectionSlot::default());
+        let mut client = client_with(vec![exception("chat.example", &c.der, now() + 3600)], RejectionSlot::default());
         assert!(handshake(&mut client, &mut server).is_err());
     }
 

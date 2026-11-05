@@ -31,7 +31,7 @@
  * One handle is one connection of the stream core (tacky_core.h): CONFIG
  * is tacky_stream_config_t as a dict (domain, endpoint srv|tcp|websocket,
  * host, port, url, direct_tls, tls required|prefer|none, ca_pem, overrides
- * as a list of {host sha256 ignore_until} dicts, discover_websocket,
+ * as a list of {host sha256 ignore_until ignore_sha256} dicts, discover_websocket,
  * happy_eyeballs, step_timeout_ms), ATTRS the header's attribute dict, NODE the
  * {tag ns attrs children body tail} dict, which crosses as the element view
  * (view.c), never as text. Events are delivered as
@@ -488,8 +488,8 @@ ts_str(Tcl_Obj *o)
 }
 
 /* One entry of connect's `overrides`: a dict {host H ?sha256 HEX?
- * ?ignore_until SECONDS?} (the -tls-overrides entries tacky/xmpp/client keeps;
- * sha256_hex is taken for sha256 too). The fingerprint and the host are the
+ * ?ignore_until SECONDS? ?ignore_sha256 HEX?} (the -tls-overrides entries
+ * tacky/xmpp/client keeps; sha256_hex is taken for sha256 too). The fingerprint and the host are the
  * core's to check. */
 static int
 ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
@@ -505,6 +505,8 @@ ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
             o->host = ts_str(v);
         } else if (strcmp(key, "sha256") == 0 || strcmp(key, "sha256_hex") == 0) {
             o->sha256_hex = ts_str(v);
+        } else if (strcmp(key, "ignore_sha256") == 0) {
+            o->ignore_sha256_hex = ts_str(v);
         } else if (strcmp(key, "ignore_until") == 0) {
             Tcl_WideInt w = 0;
             if (Tcl_GetCharLength(v) > 0 && Tcl_GetWideIntFromObj(interp, v, &w) != TCL_OK) {
