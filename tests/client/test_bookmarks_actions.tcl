@@ -345,3 +345,110 @@ test bookmarks-publish-precondition-configures-the-node-privately \
         list [xsearch $iq -get @type] [xsearch $iq pubsub -get ns] \
             [xsearch $iq pubsub configure -get @node]
     } -result {get http://jabber.org/protocol/pubsub#owner urn:xmpp:bookmarks:1}
+
+# -- Another device's nick change through the bookmark -------------------------
+
+# In room@muc.example.com as $nick (our self-presence fed back).
+proc bma_joined {nick} {
+    c muc join -jid room@muc.example.com -nick $nick
+    c.conn feed [j presence -from room@muc.example.com/$nick {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+# Our own bookmarks node's event for the room: nick $nick, name $name.
+proc bma_event {nick {name Room} {autojoin true}} {
+    c.conn feed [j message -from user@test.example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id room@muc.example.com {
+                    j conference -ns urn:xmpp:bookmarks:1 -autojoin $autojoin -name $name {
+                        j nick -body $nick
+                    }
+                }
+            }
+        }
+    }]
+}
+
+# The `to` of every presence written since the last clear.
+proc bma_presence_to {} {
+    lmap p [bma_written presence] { xsearch $p -get @to }
+}
+
+test bookmarks-nick-from-another-device-renames-us-in-the-room \
+    {a bookmark event from another device of ours with a new nick, in the room under the old one: we take the new nick there} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com name Room nick old autojoin 1
+        bma_joined old
+        c.conn clear
+        bma_event new
+        list [bma_presence_to] [dict get [bma_row room@muc.example.com] nick]
+    } -result {room@muc.example.com/new new}
+
+test bookmarks-nick-our-own-echo-renames-nothing \
+    {the event of our own nick change (the row says it already) sends no second presence} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com name Room nick old autojoin 1
+        bma_joined old
+        c bookmarks nick -jid room@muc.example.com -nick new
+        c.conn clear
+        bma_event new
+        bma_presence_to
+    } -result {}
+
+test bookmarks-nick-unchanged-leaves-a-service-given-nick \
+    {an event that changes the bookmark but not its nick leaves the nick the service gave us alone} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com name Room nick me autojoin 1
+        bma_joined me-given
+        c.conn clear
+        bma_event me "Renamed room"
+        bma_presence_to
+    } -result {}
+
+test bookmarks-nick-from-another-device-outside-the-room-joins-under-it-later \
+    {a new nick for a room we are not in sends nothing now, and the room is joined under it} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com name Room nick old autojoin 0
+        c.conn clear
+        bma_event new Room false
+        set now [bma_presence_to]
+        c bookmarks force_join -jid room@muc.example.com
+        list $now [bma_presence_to]
+    } -result {{} room@muc.example.com/new}
+
+test bookmarks-nick-changed-while-away-renames-us-at-the-fetch \
+    {the session's fetch finds a nick another device set while we did not hear its event: in the room under the old one, we take it} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com name Room nick old autojoin 1
+        bma_joined old
+        c bookmarks request
+        set req [lindex [bma_written iq] end]
+        c.conn clear
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin true -name Room {
+                            j nick -body new
+                        }
+                    }
+                }
+            }
+        }]
+        bma_presence_to
+    } -result {room@muc.example.com/new}

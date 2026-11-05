@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased
+
+Rooms
+- Our other device in a room under a nick of its own (the user renamed it
+  there) is us here too: its messages are outgoing, never unread, never an
+  alert. Until the room's disco#info answers (late, or an error) the
+  occupant id on our own self-presence vouches for the room's XEP-0421 ids,
+  so a join's history no longer falls back to the nick alone; and live, an
+  occupant whose real JID the room shows as ours is ours where no id
+  decides.
+- A nick changed through a room's bookmark on another device of ours
+  (`bookmarks nick`) follows here: the bookmark's notification, or the
+  session's fetch when the notification was missed, renames us in the room
+  (XEP-0045 §7.6); a room we are not in is joined under it as before.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
