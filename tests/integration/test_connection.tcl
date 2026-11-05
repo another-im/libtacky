@@ -253,3 +253,68 @@ namespace eval ::test::conn {
         expr {$ready && [c isReady]}
     } -result 1
 }
+
+# A stream error over a stanza of ours (RFC 6120 4.9.3.9 <invalid-from/>,
+# which ejabberd answers a forged 'from' with): the stream ends, the resume
+# after it is refused, and the stanza must not be written again on the new
+# stream -- until 1.2.0-rc5 the replay drew the same error on every stream,
+# a reconnect a second for ever (the interop runs of 2026-11-04). A server
+# that rewrites the 'from' instead (Prosody) ends nothing; either way the
+# stanza goes out once and the account settles.
+namespace eval ::test::StreamErrorReplay {
+    variable HOST "example.local"
+
+    proc reset {} {
+        variable readies 0
+        variable connErrors {}
+        variable refused {}
+        variable forgedOut 0
+    }
+    proc onReady {args} { variable readies; incr readies }
+    proc onEmit {module event args} {
+        variable connErrors
+        variable refused
+        switch -- $module/$event {
+            conn/<ConnError> { lappend connErrors [dict get $args -message] }
+            sm/<Refused>     { lappend refused [dict get $args -condition] }
+        }
+    }
+    proc onDebug {dir stanza} {
+        variable forgedOut
+        if {$dir eq "out" && [dict getdef [dict get $stanza attrs] id ""] eq "serr-forged"} {
+            incr forgedOut
+        }
+    }
+    proc pause {ms} {
+        after $ms [list set [namespace current]::tick 1]
+        vwait [namespace current]::tick
+    }
+
+    test stream-error-no-replay-loop {a stanza with a forged 'from' that draws a stream error is written once: one stream error at most, one reconnect after it, and the account connected again with nothing left to replay} -constraints withServer -setup {
+        reset
+        conn sec {*}[server_args] -host $HOST -username test -password testpass \
+            -resource serr -autoreconnect 1 -backoff {1000 2000 4000} \
+            -onready [namespace code onReady] -emit [namespace code onEmit] \
+            -ondebugstanza [namespace code onDebug]
+    } -cleanup {
+        catch {sec close}
+        catch {sec destroy}
+    } -body {
+        variable readies
+        variable connErrors
+        variable refused
+        variable forgedOut
+        sec connect
+        for {set i 0} {$i < 100 && $readies < 1} {incr i} { pause 200 }
+        set full [sec cget -bound-jid]
+        sec writeStanza [j message -from nobody@$HOST/forged -to $full -id serr-forged -type chat {
+            j body -body forged
+        }]
+        # Long enough for a loop to show: the old one redialled each second.
+        pause 15000
+        set n [llength $connErrors]
+        list [expr {$n <= 1}] $forgedOut [expr {$readies == 1 + $n}] [sec state] \
+            [dict get [sec status] unacked] \
+            [expr {$n == 0 || ([string match "*invalid-from*" [lindex $connErrors 0]] && $refused eq "invalid-from")}]
+    } -result {1 1 1 connected 0 1}
+}
