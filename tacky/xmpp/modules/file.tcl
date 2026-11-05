@@ -652,6 +652,7 @@ snit::type tacky_file {
     # (jinglefile.tcl, Request). Answers the transfer's id: its progress
     # and end are `file <Update>` events like an offer's, -message TS.
     tackymethod request_direct {args} {
+        set args [$client message RowArgs $args]
         array set opts {-chat "" -timestamp ""}
         array set opts $args
         if {$opts(-chat) eq "" || ![string is entier -strict $opts(-timestamp)]} {

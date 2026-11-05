@@ -128,6 +128,7 @@ snit::type tacky_chats {
     }
 
     tackymethod view {args} {
+        set args [$client message RowArgs $args 1 -id -timestamp -jid]
         array set opts $args
         set chatJid $opts(-jid)
         set ts $opts(-timestamp)

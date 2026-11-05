@@ -142,3 +142,193 @@ test message-id-filled-once-on-an-older-store {a store from before the column ge
             [expr {[lrange $second 0 1] eq $first}] [regexp {^[A-Za-z0-9_-]{22}$} [lindex $second 2]] \
             [::tacky::core::storage::FillMessageIds $db]
     } -cleanup { catch {mi_s destroy} } -result {2 {{}} 1 1 0}
+
+# =============================================================================
+# Methods naming a message by its id
+# =============================================================================
+
+set acc user@test.example.com
+set mx_common [tacky_env -mock conn -account $acc]
+
+proc mx_latest {{jid alice@example.com}} {
+    dict get [$::_client message messagestore get latest $jid] messages
+}
+
+# Our send of $body to alice, cleartext: its row.
+proc mx_sent {body} {
+    $::_client omemo set_enabled -jid alice@example.com -value 0
+    tacky message send -acc $::acc -chat alice@example.com -body $body
+    lindex [mx_latest] end
+}
+
+test message-id-edit-by-id {edit takes the message's id, and corrects the row it names} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        tacky message edit -acc $acc -chat alice@example.com -id [dict get $row id] -body "hi there"
+        set now [lindex [mx_latest] end]
+        list [dict get $now content body] [dict get $now edited] \
+            [expr {[dict get $now id] eq [dict get $row id]}]
+    } -result {{hi there} 1 1}
+
+test message-id-edit-by-timestamp-still {the deprecated -timestamp still names the row} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp [dict get $row timestamp] -body "hey"
+        dict get [lindex [mx_latest] end] content body
+    } -result hey
+
+test message-id-edit-both-agree {an id and a stamp naming the same row are accepted} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        tacky message edit -acc $acc -chat alice@example.com -id [dict get $row id] \
+            -timestamp [dict get $row timestamp] -body "both"
+        dict get [lindex [mx_latest] end] content body
+    } -result both
+
+test message-id-edit-both-disagree {an id and a stamp naming two rows are refused, and nothing is sent} \
+    {*}$mx_common -body {
+        set a [mx_sent one]
+        set b [mx_sent two]
+        $::_client conn clear
+        set code [catch {tacky message edit -acc $acc -chat alice@example.com -id [dict get $a id] \
+            -timestamp [dict get $b timestamp] -body "x"} err]
+        list $code [string match "*name two different messages" $err] \
+            [llength [$::_client conn get_written]] [dict get [lindex [mx_latest] 0] content body]
+    } -result {1 1 0 one}
+
+test message-id-unknown {an id no row of the chat has is refused} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        list [catch {tacky message edit -acc $acc -chat alice@example.com -id nope -body x} e1] $e1 \
+            [catch {tacky message edit -acc $acc -chat bob@example.com -id [dict get $row id] -body x} e2] \
+            [string match "no message * in bob@example.com" $e2]
+    } -result {1 {no message nope in alice@example.com} 1 1}
+
+test message-id-neither {a method naming no message, neither by id nor by stamp, is refused} \
+    {*}$mx_common -body {
+        mx_sent hi
+        list [catch {tacky message retract -acc $acc -chat alice@example.com} err] $err
+    } -result {1 {no message named: -id is required}}
+
+test message-id-react-and-retract-by-id {react and retract by id act on the row the id names} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set id [dict get $row id]
+        tacky message react -acc $acc -chat alice@example.com -id $id -emoji 👍
+        set reactions [dict get [lindex [mx_latest] end] reactions]
+        tacky message retract -acc $acc -chat alice@example.com -id $id
+        list $reactions [dict get [lindex [mx_latest] end] retracted]
+    } -result {{👍 {reactors user@test.example.com mine 1}} 1}
+
+test message-id-reads-by-id {raw_xml, revisions, thread_id and readers take the id} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set id [dict get $row id]
+        tacky message edit -acc $acc -chat alice@example.com -id $id -body "hi again"
+        list [expr {[tacky message raw_xml -acc $acc -chat alice@example.com -id $id] ne ""}] \
+            [llength [tacky message revisions -acc $acc -chat alice@example.com -id $id]] \
+            [dict get [tacky message thread_id -acc $acc -chat alice@example.com -id $id] parent] \
+            [tacky message readers -acc $acc -chat alice@example.com -id $id] \
+            [tacky message readers -acc $acc -chat alice@example.com]
+    } -result {1 2 {} {} {}}
+
+test message-id-mark-own-read-by-id {mark_own_read by id moves the read point to the row's stamp} \
+    {*}$mx_common -body {
+        $::_client message messagestore store [list [dict create timestamp 2000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body a server_id s1 own_id "" raw_xml ""]]
+        set row [lindex [mx_latest] end]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [dict get $row id]
+        dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
+    } -result 2000000
+
+test message-id-retry-takes-an-old-stamp-as-its-id {retry -id with the row's stamp, what the clients held before, still finds the row} \
+    {*}$mx_common -body {
+        set row [mx_sent hi]
+        set ts [dict get $row timestamp]
+        $::_client message messagestore markFailed alice@example.com [dict get $row own_id] delivery
+        $::_client conn clear
+        tacky message retry -acc $acc -chat alice@example.com -id $ts
+        set n1 [llength [$::_client conn get_written]]
+        $::_client message messagestore markFailed alice@example.com [dict get $row own_id] delivery
+        $::_client conn clear
+        tacky message retry -acc $acc -chat alice@example.com -id [dict get $row id]
+        list $n1 [llength [$::_client conn get_written]]
+    } -result {1 1}
+
+test message-id-reply-to-id {send -reply_to_id answers the row the id names} \
+    {*}$mx_common -body {
+        $::_client message messagestore store [list [dict create timestamp 2000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body question \
+            server_id s1 origin_id o1 own_id "" raw_xml ""]]
+        set q [lindex [mx_latest] end]
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body answer -reply_to_id [dict get $q id]
+        set a [lindex [mx_latest] end]
+        list [dict get $a reply_to_ts] [dict get $a reply_body]
+    } -result {2000000 question}
+
+test message-id-select-action-by-message-id {select_action names the message by -message_id, -id staying the action's} \
+    {*}$mx_common -body {
+        $::_client message messagestore store [list [dict create timestamp 2000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body pick \
+            server_id s1 own_id "" raw_xml "" \
+            quick [dict create actions [list [dict create id yes label Yes]] responses {} ts 0 clock ""]]]
+        set row [lindex [mx_latest] end]
+        $::_client conn clear
+        tacky message select_action -acc $acc -chat alice@example.com \
+            -message_id [dict get $row id] -id yes
+        xsearch [lindex [$::_client conn get_written] end] action-selected \
+            -ns urn:xmpp:tmp:quick-response -get @id
+    } -result yes
+
+# Every method that names a message goes through the id: one no row has is
+# refused by each, in the words RowArgs uses.
+foreach {mod meth extra} {
+    message clear_reactions {}
+    message edit {-body x}
+    message forward {-to bob@example.com}
+    message mark_displayed {}
+    message mark_own_read {}
+    message mark_p2p_received {-url https://x.example/f}
+    message mark_p2p_state {-state failed}
+    message moderate {}
+    message raw_xml {}
+    message react {-emoji 👍}
+    message readers {}
+    message resend {}
+    message retract {}
+    message retry_upload {}
+    message revisions {}
+    message set_caption {-caption x}
+    message thread_id {}
+    message uploaded {-url https://x.example/f}
+    calls hide {}
+    groupcall decline {}
+    muc accept_invite {}
+    muc decline_invite {}
+    file request_direct {}
+} {
+    test message-id-refused-by-$mod-$meth "$mod $meth names its message by -id" \
+        {*}$mx_common -body [list apply {{mod meth extra} {
+            list [catch {tacky $mod $meth -acc $::acc -chat alice@example.com -id nope {*}$extra} err] $err
+        }} $mod $meth $extra] -result {1 {no message nope in alice@example.com}}
+}
+foreach {mod meth} {chats pin_message chats unpin_message chats view chatsync pin_message chatsync unpin_message} {
+    test message-id-refused-by-$mod-$meth "$mod $meth names its message by -id" \
+        {*}$mx_common -body [list apply {{mod meth} {
+            list [catch {tacky $mod $meth -acc $::acc -jid alice@example.com -id nope} err] $err
+        }} $mod $meth] -result {1 {no message nope in alice@example.com}}
+}
+foreach {mod meth} {message select_action groupcall join} {
+    test message-id-refused-by-$mod-$meth "$mod $meth names its message by -message_id" \
+        {*}$mx_common -body [list apply {{mod meth} {
+            list [catch {tacky $mod $meth -acc $::acc -chat alice@example.com -message_id nope -id a} err] $err
+        }} $mod $meth] -result {1 {no message nope in alice@example.com}}
+}
+foreach meth {send send_file send_album} {
+    test message-id-refused-by-message-$meth-reply "message $meth names its reply's target by -reply_to_id" \
+        {*}$mx_common -body [list apply {{meth} {
+            list [catch {tacky message $meth -acc $::acc -chat alice@example.com -body x \
+                -path /nonexistent -files {} -reply_to_id nope} err] $err
+        }} $meth] -result {1 {no message nope in alice@example.com}}
+}

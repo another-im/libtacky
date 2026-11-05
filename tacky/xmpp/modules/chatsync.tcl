@@ -348,6 +348,7 @@ snit::type tacky_chatsync {
     }
 
     tackymethod pin_message {args} {
+        set args [$client message RowArgs $args 1 -id -timestamp -jid]
         set jid [dict get $args -jid]
         set id [$self PinId $jid [dict get $args -timestamp]]
         set list [dict getdef $Pins $jid {}]
@@ -359,6 +360,7 @@ snit::type tacky_chatsync {
     }
 
     tackymethod unpin_message {args} {
+        set args [$client message RowArgs $args 1 -id -timestamp -jid]
         set jid [dict get $args -jid]
         set ts [dict get $args -timestamp]
         # Every id the message goes by: a pin from another device may name

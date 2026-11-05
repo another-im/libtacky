@@ -329,7 +329,7 @@ namespace eval ::tacky::core::wire {
         calls/data_message {acc b64 sid}
         calls/data_state {acc sid state}
         calls/hangup {acc sid}
-        calls/hide {acc chat timestamp}
+        calls/hide {acc chat}
         calls/history {acc}
         calls/list {acc}
         calls/local_candidate {acc candidate mid sid}
@@ -361,12 +361,12 @@ namespace eval ::tacky::core::wire {
         chats/latest {acc}
         chats/looking {acc jid}
         chats/mute {acc jid}
-        chats/pin_message {acc jid timestamp}
+        chats/pin_message {acc jid}
         chats/pinned_messages {acc jid}
         chats/show {acc jid}
         chats/unmute {acc jid}
-        chats/unpin_message {acc jid timestamp}
-        chats/view {acc jid timestamp}
+        chats/unpin_message {acc jid}
+        chats/view {acc jid}
         clients/list {acc}
         clients/revoke {acc id}
         clients/supported {acc}
@@ -392,7 +392,7 @@ namespace eval ::tacky::core::wire {
         file/keep {acc url}
         file/plain_copy {acc}
         file/read {acc}
-        file/request_direct {acc chat timestamp}
+        file/request_direct {acc chat}
         file/set_thumbnail {acc data}
         file/slot {acc mime name personal size}
         file/uncache {acc}
@@ -410,7 +410,7 @@ namespace eval ::tacky::core::wire {
         geoloc/publish {acc lat lon}
         geoloc/set_allowed {acc jids}
         geoloc/stop {acc}
-        groupcall/decline {acc chat timestamp}
+        groupcall/decline {acc chat}
         groupcall/get {acc}
         groupcall/in_call {acc jid}
         groupcall/invite {acc jid to}
@@ -469,41 +469,41 @@ namespace eval ::tacky::core::wire {
         message/cancel {acc tag}
         message/chat_state {acc chat state}
         message/clear_history {acc}
-        message/clear_reactions {acc chat timestamp}
-        message/edit {acc body chat timestamp}
-        message/forward {acc chat timestamp to}
+        message/clear_reactions {acc chat}
+        message/edit {acc body chat}
+        message/forward {acc chat to}
         message/goto {acc chat date}
         message/goto_reply {acc chat reply_id}
         message/history {acc chat}
-        message/mark_displayed {acc chat timestamp}
-        message/mark_own_read {acc chat timestamp}
+        message/mark_displayed {acc chat}
+        message/mark_own_read {acc chat}
         message/media {acc chat kind}
         message/media_counts {acc chat}
-        message/moderate {acc chat timestamp}
+        message/moderate {acc chat}
         message/own_read {acc chat}
         message/p2p_target {acc chat}
         message/pending_uploads {acc}
         message/pull {acc event jid}
-        message/raw_xml {acc chat timestamp}
-        message/react {acc chat emoji timestamp}
+        message/raw_xml {acc chat}
+        message/react {acc chat emoji}
         message/readers {acc chat}
-        message/resend {acc chat timestamp}
-        message/retract {acc chat timestamp}
-        message/retry {acc chat timestamp}
-        message/retry_upload {acc chat timestamp}
-        message/revisions {acc chat timestamp}
+        message/resend {acc chat}
+        message/retract {acc chat}
+        message/retry {acc chat}
+        message/retry_upload {acc chat}
+        message/revisions {acc chat}
         message/search {acc query}
-        message/select_action {acc chat id timestamp}
+        message/select_action {acc chat id}
         message/send {acc body chat}
         message/send_album {acc chat files}
         message/send_contact {acc jid}
         message/send_file {acc chat}
         message/send_location {acc jid lat lon}
-        message/set_caption {acc caption chat timestamp}
-        message/thread_id {acc chat timestamp}
+        message/set_caption {acc caption chat}
+        message/thread_id {acc chat}
         message/threads {acc chat}
         message/upload_slot {acc chat name size}
-        message/uploaded {acc chat timestamp url}
+        message/uploaded {acc chat url}
         microblog/attachments {acc id}
         microblog/comment {acc content id jid}
         microblog/comments {acc id jid}
@@ -550,7 +550,7 @@ namespace eval ::tacky::core::wire {
         mtproto/start {acc jid}
         mtproto/state {acc chat}
         mtproto/verify {acc chat verified}
-        muc/accept_invite {acc chat timestamp}
+        muc/accept_invite {acc chat}
         muc/affiliation {acc affiliation jid target}
         muc/answer_voice_request {acc allow jid nick}
         muc/assign_hat {acc jid uri user}
@@ -560,7 +560,7 @@ namespace eval ::tacky::core::wire {
         muc/create_instant {acc jid}
         muc/create_invite_link {acc jid}
         muc/decline {acc jid to}
-        muc/decline_invite {acc chat timestamp}
+        muc/decline_invite {acc chat}
         muc/destroy_hat {acc jid uri}
         muc/destroy_room {acc jid}
         muc/direct_invite {acc jid to}
