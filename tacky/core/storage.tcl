@@ -966,6 +966,338 @@ set ::tacky::core::storage::MIGRATIONS [dict create \
     } $::tacky::core::storage::UNREADABLE_SQL] \
     4 $::tacky::core::storage::REVISION_SQL]
 
+# ---- JIDs in one spelling ----------------------------------------------------
+#
+# Bare JIDs are compared without case (RFC 7622 3.2, 3.3: the localpart
+# under UsernameCaseMapped, the domain case-insensitive; the resource as
+# given), and every key is now the form `jid norm` writes (the API's door,
+# tacky_call, prepares every JID argument). A store written before kept the
+# host's spelling wherever a host named an account or a chat: an account
+# added as Ivan@x, a chat sent to as Bob@x beside the bob@x its replies were
+# filed under. MigrateJids rewrites such a file once, in the transaction of
+# its open, and marks it done (app_state JID_MARK), so a later open reads
+# one row and nothing more. Idempotent all the same: a key already in its
+# form is left as it is.
+#
+# Where two spellings meet, they are merged and nothing that is a message is
+# lost:
+#   accounts        rows of one JID: the oldest (lowest id) is kept and
+#                   every row of the others is moved to it (a row the kept
+#                   one already has, the same key, stays the kept one's)
+#   messages        chat_message and message_archive: a row the other
+#                   spelling holds too (the same origin-id, stanza id or
+#                   own id) is kept once, the earlier; a different message
+#                   at the same instant moves one microsecond on until free
+#   singletons      per chat, one row (chat_own_read, chat_archive_mark):
+#                   the newer read point or mark; with nothing to say which
+#                   is newer (chat_notify, mtproto_chat, webxdc_instance),
+#                   the row already under the prepared JID, where the
+#                   chat's incoming traffic was
+#   everything else rows of one key are one item (a reaction, an alias, a
+#                   revision, a webxdc update, a reader, a roster item, a
+#                   PEP item, a module's state): the row already under the
+#                   prepared key is kept; a draft, the newer of the two
+#   lists and dicts of chat JIDs in module state (pins, mutes, closed
+#                   chats): merged, an entry already under the prepared JID
+#                   winning
+
+namespace eval ::tacky::core::storage {
+    variable JID_MARK {storage jids_prepared}
+}
+
+# The key $s as JIDs are prepared, or $s when it is no JID (an occupant id,
+# a nick, a Matrix id): `jid norm`, the localpart and the domain without
+# case, the resource and a room's ?join as written.
+proc ::tacky::core::storage::JidKey {s} {
+    if {$s eq "" || ![jid valid $s] || [catch {jid norm $s} n]} { return $s }
+    return $n
+}
+
+proc ::tacky::core::storage::HasColumn {db table col} {
+    $db exists {SELECT 1 FROM pragma_table_info($table) WHERE name = $col}
+}
+
+proc ::tacky::core::storage::MigrateJids {db} {
+    variable JID_MARK
+    lassign $JID_MARK mm mk
+    if {[$db exists {SELECT 1 FROM app_state WHERE module = $mm AND key = $mk}]} return
+    # The `jid` command (tacky::xmpp's jid.tcl): what prepares a JID is
+    # the protocol's, not the store's.
+    if {[info commands ::jid] eq ""} { package require tacky::xmpp }
+    MergeAccounts $db
+    # Plain columns: no key, rewritten where they differ.
+    foreach {t c} {
+        chat_message from_jid  chat_message invite_room  chat_unreadable_msg from_jid
+        message_archive from_jid  mtproto_chat peer  chat_reader real_jid
+    } {
+        if {[HasColumn $db $t $c]} { RekeyColumn $db $t $c plain }
+    }
+    # Keys: chat keys first, the rows of a chat merged by the table's rule.
+    foreach {t c rule} {
+        chat_message        chat_jid    message
+        message_archive     chat_jid    message
+        chat_own_read       chat_jid    {newer read_ts}
+        chat_archive_mark   chat_jid    {newer ts}
+        chat_notify         chat_jid    kept
+        mtproto_chat        chat_jid    kept
+        webxdc_instance     chat_jid    kept
+        message_reaction    chat_jid    kept
+        message_patch       chat_jid    kept
+        message_alias       chat_jid    kept
+        webxdc_update       chat_jid    kept
+        scheduled_message   chat_jid    kept
+        chat_unreadable_msg chat_jid    kept
+        message_revision    chat_jid    kept
+        mtproto_file        chat_jid    kept
+        chat_reader         chat_jid    kept
+        roster              bare_jid    kept
+        pep_items           publisher   kept
+        otr_fingerprint     peer_bare   kept
+    } {
+        if {[HasColumn $db $t $c]} { RekeyColumn $db $t $c $rule }
+    }
+    # A bookmark's item id is the room's JID (XEP-0402).
+    set ids {}
+    $db eval {SELECT rowid AS r, item_id FROM pep_items WHERE node = 'urn:xmpp:bookmarks:1'} {
+        set n [JidKey $item_id]
+        if {$n ne $item_id} { lappend ids $r $n }
+    }
+    foreach {r n} $ids { RekeyRow $db pep_items item_id $r $n kept }
+    # A reader `jid:<bare>` of a chat (message.tcl's chat_reader).
+    if {[HasColumn $db chat_reader reader]} {
+        set ids {}
+        $db eval {SELECT rowid AS r, reader FROM chat_reader WHERE reader LIKE 'jid:%'} {
+            set n jid:[JidKey [string range $reader 4 end]]
+            if {$n ne $reader} { lappend ids $r $n }
+        }
+        foreach {r n} $ids { RekeyRow $db chat_reader reader $r $n kept }
+    }
+    MigrateModuleState $db
+    $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
+}
+
+# Accounts whose JIDs prepare to one: the oldest kept, the others' rows
+# moved to it, then the kept one's JID prepared.
+proc ::tacky::core::storage::MergeAccounts {db} {
+    set groups {}
+    $db eval {SELECT id, bare_jid FROM accounts ORDER BY id} {
+        dict lappend groups [JidKey $bare_jid] $id
+    }
+    set tables {}
+    foreach t [$db eval {SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'}] {
+        if {$t ne "accounts" && [HasColumn $db $t account_id]} { lappend tables $t }
+    }
+    dict for {n ids} $groups {
+        set keep [lindex $ids 0]
+        foreach drop [lrange $ids 1 end] {
+            foreach t $tables {
+                $db eval "UPDATE OR IGNORE \"$t\" SET account_id = \$keep WHERE account_id = \$drop"
+                $db eval "DELETE FROM \"$t\" WHERE account_id = \$drop"
+            }
+            $db eval {DELETE FROM accounts WHERE id = $drop}
+        }
+        $db eval {UPDATE accounts SET bare_jid = $n WHERE id = $keep AND bare_jid != $n}
+    }
+}
+
+# Every row of $table whose $col is not in its prepared form, moved to it
+# under $rule (see the section's header).
+proc ::tacky::core::storage::RekeyColumn {db table col rule} {
+    set moves {}
+    $db eval "SELECT rowid AS r, \"$col\" AS v FROM \"$table\"" {
+        set n [JidKey $v]
+        if {$n ne $v} { lappend moves $r $n }
+    }
+    foreach {r n} $moves { RekeyRow $db $table $col $r $n $rule }
+}
+
+proc ::tacky::core::storage::RekeyRow {db table col r n rule} {
+    if {$rule eq "message"} {
+        if {![MoveMessage $db $table $r $n]} return
+    }
+    $db eval "UPDATE OR IGNORE \"$table\" SET \"$col\" = \$n WHERE rowid = \$r"
+    if {[$db changes] || $rule eq "plain"} return
+    # Never a message: MoveMessage has made its key free.
+    if {$rule eq "message"} return
+    # The prepared key has a row already: the two are one item, and the
+    # moving row goes unless the rule says it is the newer.
+    if {[lindex $rule 0] eq "newer"} {
+        set tc [lindex $rule 1]
+        set where [ConflictWhere $db $table $col $r $n]
+        set mine [$db onecolumn "SELECT \"$tc\" FROM \"$table\" WHERE rowid = \$r"]
+        set theirs [$db onecolumn "SELECT \"$tc\" FROM \"$table\" WHERE $where"]
+        if {$mine > $theirs} {
+            $db eval "DELETE FROM \"$table\" WHERE $where"
+            $db eval "UPDATE \"$table\" SET \"$col\" = \$n WHERE rowid = \$r"
+            return
+        }
+    }
+    $db eval "DELETE FROM \"$table\" WHERE rowid = \$r"
+}
+
+# The WHERE clause naming the row that row $r of $table would meet with $col
+# set to $n: equal on every other column of the primary key.
+proc ::tacky::core::storage::ConflictWhere {db table col r n} {
+    set parts {}
+    foreach k [$db eval {SELECT name FROM pragma_table_info($table) WHERE pk > 0 ORDER BY pk}] {
+        if {$k eq $col} {
+            lappend parts "\"$k\" = [Quote $n]"
+        } else {
+            set v [$db onecolumn "SELECT \"$k\" FROM \"$table\" WHERE rowid = \$r"]
+            lappend parts "\"$k\" = [Quote $v]"
+        }
+    }
+    join $parts " AND "
+}
+
+proc ::tacky::core::storage::Quote {v} {
+    if {[string is entier -strict $v]} { return $v }
+    return '[string map {' ''} $v]'
+}
+
+# Before a message row (chat_message, message_archive) moves to the chat $n:
+# a row of $n that is the same message (origin-id, stanza id or own id) is
+# kept once, the earlier of the two; a different message at the same
+# instant moves the moving one a microsecond on until it is free. 1 when
+# row $r is still to be moved.
+proc ::tacky::core::storage::MoveMessage {db table r n} {
+    set cols [$db eval {SELECT name FROM pragma_table_info($table)}]
+    $db eval "SELECT account_id AS a, timestamp AS ts FROM \"$table\" WHERE rowid = \$r" {}
+    foreach id {origin_id server_id own_id} {
+        if {$id ni $cols} continue
+        set v [$db onecolumn "SELECT \"$id\" FROM \"$table\" WHERE rowid = \$r"]
+        if {$v eq ""} continue
+        set other [$db eval "SELECT rowid, timestamp FROM \"$table\"
+                             WHERE account_id = \$a AND chat_jid = \$n AND \"$id\" = \$v LIMIT 1"]
+        if {$other eq ""} continue
+        lassign $other orow ots
+        if {$ots <= $ts} {
+            $db eval "DELETE FROM \"$table\" WHERE rowid = \$r"
+            return 0
+        }
+        $db eval "DELETE FROM \"$table\" WHERE rowid = \$orow"
+        break
+    }
+    while {[$db exists "SELECT 1 FROM \"$table\" WHERE account_id = \$a AND chat_jid = \$n AND timestamp = \$ts"]} {
+        incr ts
+    }
+    $db eval "UPDATE \"$table\" SET timestamp = \$ts WHERE rowid = \$r"
+    return 1
+}
+
+# module_state's keys and values that name a chat, an occupant's room or a
+# peer: {module key-pattern}, the pattern's one group the JID. Values: {module
+# key kind}, kind `list` (of JIDs) or `dict` (keyed by JID).
+namespace eval ::tacky::core::storage {
+    variable JID_KEYS {
+        setting        {^draft:(.+)$}
+        setting        {^draft_cleared:(.+)$}
+        setting        {^omemo\.enabled\.(.+)$}
+        setting        {^omemo\.mode\.(.+)$}
+        ephemeral      {^chat:(.+)$}
+        ephemeral      {^gone:(.+)$}
+        gwhistory      {^(.+)$}
+        omemo          {^session/[^/]*/(.+)/[^/]+$}
+        omemo          {^device/(.+)/[^/]+$}
+        omemo          {^pending/(.+)/[^/]+$}
+        omemo          {^refused/[^/]*/(.+)/[^/]+$}
+        omemo_verified {^(\S+) \S+$}
+        omemo_decision {^(\S+) \S+$}
+        omemo_muc      {^gateway/(.+)$}
+        omemo_muc      {^eligible/(.+)$}
+        omemo_muc      {^occ/(.+)/[^/]+$}
+        avatar_meta    {^(.+)$}
+        avatar_none    {^(.+)$}
+        muc_features   {^(.+)$}
+        mucsub         {^(.+)$}
+        muc_occupant   {^(\S+) \S+$}
+        muc_space      {^(\S+)$}
+        muc_kind       {^(\S+)$}
+        muc_mav        {^(\S+)$}
+    }
+    variable JID_VALUES {
+        setting chatsync_mutes  dict
+        setting chatsync_pins   dict
+        setting chatlist_pinned list
+        setting chatlist_closed list
+        setting notify_until    dict
+        setting notify_back     dict
+        push    muted_at        dict
+        roster  expect          dict
+        otr     chats           list
+        otr     tagged          list
+        otr     fingerprints    dict
+    }
+}
+
+proc ::tacky::core::storage::MigrateModuleState {db} {
+    variable JID_KEYS
+    variable JID_VALUES
+    set moves {}
+    $db eval {SELECT rowid AS r, module, key FROM module_state} {
+        foreach {m re} $JID_KEYS {
+            if {$m ne $module || ![regexp -indices $re $key -> g]} continue
+            lassign $g a b
+            set j [string range $key $a $b]
+            set nj [JidKey $j]
+            if {$nj ne $j} {
+                lappend moves $r [string replace $key $a $b $nj]
+            }
+            break
+        }
+    }
+    foreach {r n} $moves {
+        $db eval {UPDATE OR IGNORE module_state SET key = $n WHERE rowid = $r}
+        if {[$db changes]} continue
+        # A draft is {ts text}: the newer of the two stays.
+        $db eval {SELECT account_id AS a, module AS m, key AS k, value AS v FROM module_state WHERE rowid = $r} {}
+        if {$m eq "setting" && [string match draft:* $k]} {
+            set other [$db onecolumn {SELECT value FROM module_state
+                                      WHERE account_id = $a AND module = $m AND key = $n}]
+            if {![catch {
+                expr {[lindex [encoding convertfrom utf-8 $v] 0] > [lindex [encoding convertfrom utf-8 $other] 0]}
+            } newer] && $newer} {
+                $db eval {UPDATE module_state SET value = @v WHERE account_id = $a AND module = $m AND key = $n}
+            }
+        }
+        $db eval {DELETE FROM module_state WHERE rowid = $r}
+    }
+    foreach {m k kind} $JID_VALUES {
+        set rows [$db eval {SELECT rowid, value FROM module_state WHERE module = $m AND key = $k}]
+        foreach {r v} $rows {
+            if {[catch {encoding convertfrom utf-8 $v} text]} continue
+            if {[catch {MergeJids $kind $text} merged] || $merged eq $text} continue
+            set bytes [encoding convertto utf-8 $merged]
+            $db eval {UPDATE module_state SET value = @bytes WHERE rowid = $r}
+        }
+    }
+}
+
+# A list of JIDs or a dict keyed by them, prepared: an entry already under
+# its prepared JID wins over one that only prepares to it; a list keeps its
+# first place for each.
+proc ::tacky::core::storage::MergeJids {kind text} {
+    if {$kind eq "list"} {
+        set out {}
+        set seen {}
+        foreach e $text {
+            set n [JidKey $e]
+            if {[dict exists $seen $n]} continue
+            dict set seen $n 1
+            lappend out $n
+        }
+        return $out
+    }
+    set out {}
+    dict for {key value} $text {
+        set n [JidKey $key]
+        if {$n eq $key || ![dict exists $out $n]} {
+            dict set out $n $value
+        }
+    }
+    return $out
+}
+
 # ---- opening --------------------------------------------------------------
 
 # Create the database file before SQLite does, so it is born 0600: SQLite
@@ -1069,6 +1401,10 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $SCHEMA_SQL
             $db eval $HISTORY_SQL
             FtsSecureDelete $db
+            # Nothing to prepare in a new file.
+            variable JID_MARK
+            lassign $JID_MARK mm mk
+            $db eval {INSERT INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
             $db eval "PRAGMA user_version = $SCHEMA_VERSION"
         }
         return
@@ -1195,6 +1531,8 @@ proc ::tacky::core::storage::Migrate {db path} {
                 $db eval $FTS_TRIGGERS
             }
             FtsSecureDelete $db
+            # Every JID in the one spelling it is compared in, once (below).
+            MigrateJids $db
         }
         return
     }

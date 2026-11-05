@@ -301,7 +301,11 @@ snit::type tacky_account {
 
     # Storage id for a JID, or "" when the account does not exist. Never
     # creates: `exists` must not bring an account into being by asking.
+    # Rows are keyed by the bare JID as `jid norm` writes it (RFC 7622: the
+    # localpart and the domain without case), so the bound JID, the host's
+    # spelling and a link's all find the one row.
     method Id {jid} {
+        if {$jid ne "" && ![catch {jid norm $jid} n]} { set jid $n }
         $options(-store) account_find $jid
     }
 
@@ -336,6 +340,7 @@ snit::type tacky_account {
         if {![jid valid-account $jid]} {
             error "Invalid JID: $jid"
         }
+        set jid [jid norm $jid]
         # The linked-device form spells its fields as the URI does.
         set fields {}
         dict for {k v} [dict remove $args -acc] {
@@ -2196,7 +2201,9 @@ snit::type tacky_account {
     # none. Unlike `tacky::backend client`, this never constructs one: a dormant account
     # must stay dormant.
     method live_client {args} {
-        set client $options(-owner).client([dict get $args -acc])
+        set jid [dict get $args -acc]
+        if {$jid ne "" && ![catch {jid norm $jid} n]} { set jid $n }
+        set client $options(-owner).client($jid)
         if {[info commands $client] eq ""} { return "" }
         return $client
     }

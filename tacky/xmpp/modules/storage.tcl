@@ -206,6 +206,7 @@ snit::type tacky_storage {
     constructor args {
         $self configurelist $args
         $self RenameLegacyStores
+        $self PrepareStoreNames
         # With no key, the files decide: a plaintext one opens; an encrypted
         # one with a keyring beside it is *locked*; an encrypted one without
         # a keyring (keyed by its passphrase directly, from before the
@@ -243,6 +244,46 @@ snit::type tacky_storage {
             }
             file rename -- $old $new
         }
+    }
+
+    # A per-account store is `<jid>.aps`, the JID as the account is keyed:
+    # `jid norm`'s form (RFC 7622, the localpart and the domain without
+    # case), which the store's own rows are brought to when it opens
+    # (tacky::core::storage MigrateJids). A file named after another
+    # spelling, from before every JID was prepared, takes the prepared name
+    # here with its sidecars, before anything opens it. By way of a
+    # temporary name, so a case-insensitive filesystem, where the two names
+    # are one file, renames it too; a temporary one a crash left is
+    # finished first. A prepared name that is another file already is not
+    # a rename but two stores, left as they are (as RenameLegacyStores
+    # leaves them).
+    method PrepareStoreNames {} {
+        set dir $options(-data-dir)
+        if {$dir eq ""} return
+        foreach tmp [glob -nocomplain -directory $dir -type f *.aps.jidtmp *.aps-*.jidtmp] {
+            set to [file rootname $tmp]
+            if {![file exists $to]} { catch {file rename -- $tmp $to} }
+        }
+        foreach old [glob -nocomplain -directory $dir -type f *.aps] {
+            set jid [file rootname [file tail $old]]
+            if {![jid valid $jid] || [catch {jid norm $jid} n] || $n eq $jid} continue
+            set new [file join $dir $n.aps]
+            if {[file exists $new] && ![SameFile $old $new]} {
+                catch {jlog warn "storage: [file tail $old] and [file tail $new] are two stores of one account; left as they are"}
+                continue
+            }
+            foreach suffix {-wal -shm -journal ""} {
+                if {![file exists $old$suffix]} continue
+                file rename -- $old$suffix $new$suffix.jidtmp
+                file rename -- $new$suffix.jidtmp $new$suffix
+            }
+        }
+    }
+
+    # Whether two paths name one file (a case-insensitive filesystem).
+    proc SameFile {a b} {
+        if {[catch {file stat $a sa; file stat $b sb}]} { return 0 }
+        expr {$sa(dev) == $sb(dev) && $sa(ino) == $sb(ino)}
     }
 
     # -- the files, probed and keyed ------------------------------------------

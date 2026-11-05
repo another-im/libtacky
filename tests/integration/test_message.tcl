@@ -146,6 +146,59 @@ namespace eval ::test::message_int {
         -cleanup { ::test::message_int::cleanup }
     }
 
+    # -- A host's spelling of a JID is not a second account or chat ---
+    #
+    # RFC 7622 compares the localpart and the domain without case: an
+    # account added as Romeo@EXAMPLE.local signs in, its events carry
+    # romeo@example.local before and after the bind, and a send to
+    # JULIET@Example.Local and her reply are one chat whichever spelling
+    # history asks by.
+
+    test message-int-mixed-case-acc-and-chat \
+        {an account and a chat named in capitals are the server's one account and one chat} \
+        -constraints withServer \
+        -setup {
+            server_tacky
+            set ::test::message_int::accs {}
+            set ::test::message_int::tag [tacky listen conn <State> [list apply {{argsL} {
+                lappend ::test::message_int::accs [dict get $argsL -acc]
+            }}]]
+        } \
+        -cleanup {
+            catch {tacky unlisten $::test::message_int::tag}
+            ::test::message_int::cleanup
+        } \
+        -body {
+            variable HOST
+            tacky account add -acc Romeo@EXAMPLE.local -password romeopass
+            tacky account add -acc juliet@$HOST -password julietpass
+            tacky account enable -acc ROMEO@example.LOCAL
+            tacky account enable -acc juliet@$HOST
+            wait_events [list \
+                [list conn <State> -acc romeo@$HOST -state connected] \
+                [list conn <State> -acc juliet@$HOST -state connected] \
+                [list message <CatchupDone> -acc romeo@$HOST] \
+                [list message <CatchupDone> -acc juliet@$HOST]]
+            tacky omemo set_enabled -acc Romeo@Example.Local -jid JULIET@Example.Local -value 0
+            tacky omemo set_enabled -acc juliet@$HOST -jid Romeo@Example.Local -value 0
+            set heard [awaitEvent message <New> -acc juliet@$HOST -jid romeo@$HOST {
+                tacky message send -acc Romeo@Example.Local -chat JULIET@Example.Local -body "to juliet"
+            }]
+            set back [awaitEvent message <New> -acc romeo@$HOST -jid juliet@$HOST {
+                tacky message send -acc juliet@$HOST -chat ROMEO@EXAMPLE.LOCAL -body "to romeo"
+            }]
+            set bodies {}
+            foreach m [historyWait -acc ROMEO@example.local -chat Juliet@EXAMPLE.local -limit 50] {
+                lappend bodies [::test::helpers::msgText $m]
+            }
+            list [tacky account list] [lsort -unique $::test::message_int::accs] \
+                [::test::helpers::msgText [dict get $heard -message]] \
+                [::test::helpers::msgText [dict get $back -message]] \
+                [lsort $bodies] \
+                [lsort -unique [lmap r [[tacky client romeo@$HOST] message messagestore rows] {
+                    dict get $r chat_jid }]]
+        } -result {{romeo@example.local juliet@example.local} {juliet@example.local romeo@example.local} {to juliet} {to romeo} {{to juliet} {to romeo}} juliet@example.local}
+
     # -- Basic: history returns messages after send ---
 
     test message-int-history-after-send \

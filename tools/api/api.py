@@ -54,7 +54,7 @@ SCALARS = {
     'int': 'an integer (JSON number)',
     'double': 'a floating-point number',
     'bool': 'true/false in a reply or event; 0/1 is what hosts send as an argument',
-    'jid': 'a JID as a string (bare unless the doc says full)',
+    'jid': 'a JID as a string (bare unless the doc says full); normalised on entry per RFC 7622 (localpart and domain lowercased, the resource as given) and emitted in that one spelling',
     'timestamp_us': "microseconds since the epoch: Tacky's message stamp and a row's key",
     'timestamp_ms': 'milliseconds since the epoch',
     'timestamp_s': 'seconds since the epoch',

@@ -471,7 +471,7 @@ snit::type tacky_client {
     # The modules' first ready on an adopted stream (see above).
     method AdoptedReady {} {
         set ModulesFresh 0
-        set options(-jid) [$conn cget -bound-jid]
+        set options(-jid) [$self BoundJid]
         set AckHeld 0
         catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
         $iq live 1
@@ -684,7 +684,7 @@ snit::type tacky_client {
         }
 
         $self configurelist $args
-        set options(-jid) "[$conn cget -username]@[$conn cget -host]"
+        set options(-jid) [NormJid "[$conn cget -username]@[$conn cget -host]"]
 
         if {$options(-store) ne ""} {
             set store $options(-store)
@@ -956,8 +956,21 @@ snit::type tacky_client {
         tacky emit $module $event -acc [jid bare $options(-jid)] {*}$args
     }
 
+    # The JID the server bound, as `jid norm` writes it: the account's key
+    # (account.tcl, the store, every event's -acc) is the normalised bare
+    # JID, and a server may answer in any case, so the one account keeps one
+    # spelling before and after the bind.
+    method BoundJid {} {
+        NormJid [$conn cget -bound-jid]
+    }
+
+    proc NormJid {j} {
+        if {$j eq "" || [catch {jid norm $j} n]} { return $j }
+        return $n
+    }
+
     method OnBound {} {
-        set options(-jid) [$conn cget -bound-jid]
+        set options(-jid) [$self BoundJid]
     }
 
     # The initial presence: our stored show, status and priority with the
@@ -996,7 +1009,7 @@ snit::type tacky_client {
             set WireCaps ""
             set WirePresence ""
         }
-        set options(-jid) [$conn cget -bound-jid]
+        set options(-jid) [$self BoundJid]
         set AckHeld 0
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
         # renewed again (account.tcl OAuthTokenRejected). A backend without

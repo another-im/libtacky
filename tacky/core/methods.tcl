@@ -8,6 +8,8 @@
 # (`storage destroy` and `storage info` are the schema's own verbs).
 # required: the arguments a frame must carry. argtypes: the arguments
 # whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).
+# jidargs: the arguments typed jid (jid) or list<jid> (list), each JID
+# of which tacky_call hands the method as `jid norm` writes it.
 namespace eval ::tacky::core::wire {
     variable methods {
         account {
@@ -956,5 +958,508 @@ namespace eval ::tacky::core::wire {
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
+    }
+    variable jidargs {
+        account/add {acc jid}
+        account/certificates {acc jid}
+        account/change_password {acc jid}
+        account/disable {acc jid}
+        account/enable {acc jid}
+        account/exists {acc jid}
+        account/get {acc jid}
+        account/ignore_certificate_errors {acc jid}
+        account/invalidate_fast_token {acc jid}
+        account/link_device {acc jid}
+        account/oauth_begin {acc jid}
+        account/oauth_finish {acc jid}
+        account/outage_status {acc jid}
+        account/remove {acc jid}
+        account/server_info {acc jid}
+        account/set {acc jid}
+        account/trust_certificate {acc jid}
+        account/unregister {acc jid}
+        account/untrust_certificate {acc jid}
+        account/user_agent_id {acc jid}
+        account/xml_console {acc jid}
+        activity/clear {acc jid}
+        activity/get {acc jid jid jid}
+        activity/list {acc jid}
+        activity/set {acc jid}
+        adhoc/execute {acc jid jid jid}
+        adhoc/list {acc jid jid jid}
+        author/get {acc jid chat jid}
+        avatar/cancel {acc jid}
+        avatar/data {acc jid}
+        avatar/disable {acc jid}
+        avatar/inject {acc jid jid jid}
+        avatar/invisible {acc jid jid jid}
+        avatar/metadata {acc jid jid jid}
+        avatar/publish {acc jid}
+        avatar/refresh {acc jid jid jid}
+        avatar/visible {acc jid jid jid}
+        blocking/block {acc jid jid list}
+        blocking/list {acc jid}
+        blocking/report {acc jid jid jid}
+        blocking/supported {acc jid}
+        blocking/unblock {acc jid jid list}
+        blocking/unblock_all {acc jid}
+        bookmarks/autojoin {acc jid jid jid}
+        bookmarks/compat {acc jid}
+        bookmarks/default_nick {acc jid}
+        bookmarks/force_join {acc jid jid jid}
+        bookmarks/get {acc jid}
+        bookmarks/get_notification {acc jid jid jid}
+        bookmarks/item {acc jid jid jid}
+        bookmarks/leave {acc jid jid jid}
+        bookmarks/nick {acc jid jid jid}
+        bookmarks/pin {acc jid jid jid}
+        bookmarks/remove {acc jid jid jid}
+        bookmarks/request {acc jid}
+        bookmarks/set_nick_all {acc jid}
+        bookmarks/set_notification {acc jid jid jid}
+        bookmarks/storage {acc jid}
+        calls/accept {acc jid}
+        calls/conference_info {acc jid}
+        calls/data_low {acc jid}
+        calls/data_message {acc jid}
+        calls/data_state {acc jid}
+        calls/hangup {acc jid}
+        calls/hide {acc jid chat jid}
+        calls/history {acc jid}
+        calls/list {acc jid}
+        calls/local_candidate {acc jid}
+        calls/local_description {acc jid}
+        calls/media_failed {acc jid}
+        calls/media_state {acc jid}
+        calls/reject {acc jid}
+        calls/set_devices {acc jid}
+        calls/set_hold {acc jid}
+        calls/set_mute {acc jid}
+        calls/set_screen_share {acc jid}
+        calls/set_video {acc jid}
+        calls/start {acc jid to jid}
+        calls/status {acc jid}
+        caps/server_features {acc jid}
+        caps/server_identities {acc jid}
+        caps/software_version {acc jid to jid}
+        caps/time {acc jid to jid}
+        captcha/answer {acc jid}
+        captcha/cancel {acc jid}
+        chatlist/close {acc jid jid jid}
+        chatlist/get {acc jid}
+        chatlist/pin {acc jid jid jid}
+        chatlist/reopen {acc jid jid jid}
+        chatlist/unpin {acc jid jid jid}
+        chats/draft {acc jid jid jid}
+        chats/drafts {acc jid}
+        chats/hide {acc jid jid jid}
+        chats/latest {acc jid}
+        chats/looking {acc jid jid jid}
+        chats/mute {acc jid jid jid}
+        chats/pin_message {acc jid jid jid}
+        chats/pinned_messages {acc jid jid jid}
+        chats/show {acc jid jid jid}
+        chats/unmute {acc jid jid jid}
+        chats/unpin_message {acc jid jid jid}
+        chats/view {acc jid jid jid}
+        clients/list {acc jid}
+        clients/revoke {acc jid}
+        clients/supported {acc jid}
+        conn/bound_jid {acc jid}
+        conn/network_changed {acc jid}
+        conn/pull {acc jid}
+        conn/resume {acc jid}
+        conn/set_active {acc jid}
+        conn/set_online {acc jid}
+        conn/suspend {acc jid}
+        debugtap/on {acc jid}
+        disco/info {acc jid jid jid}
+        disco/items {acc jid jid jid}
+        ephemeral/get_timer {acc jid jid jid}
+        ephemeral/set_timer {acc jid jid jid}
+        extdisco/fetch {acc jid}
+        file/accept {acc jid}
+        file/cancel {acc jid}
+        file/decline {acc jid}
+        file/describe {acc jid}
+        file/download {acc jid from jid}
+        file/export {acc jid}
+        file/get_thumbnail {acc jid}
+        file/keep {acc jid}
+        file/plain_copy {acc jid}
+        file/read {acc jid}
+        file/request_direct {acc jid chat jid}
+        file/set_thumbnail {acc jid}
+        file/slot {acc jid}
+        file/uncache {acc jid}
+        file/upload {acc jid}
+        gateway/prompt {acc jid jid jid}
+        gateway/register {acc jid jid jid}
+        gateway/registration {acc jid jid jid}
+        gateway/resolve {acc jid}
+        gateway/translate {acc jid jid jid}
+        gateway/unregister {acc jid jid jid}
+        geoloc/allowed {acc jid}
+        geoloc/fetch {acc jid jid jid}
+        geoloc/get {acc jid jid jid}
+        geoloc/list {acc jid}
+        geoloc/publish {acc jid}
+        geoloc/set_allowed {acc jid jids list}
+        geoloc/stop {acc jid}
+        groupcall/decline {acc jid chat jid}
+        groupcall/get {acc jid chat jid jid jid}
+        groupcall/in_call {acc jid jid jid}
+        groupcall/invite {acc jid jid jid to jid}
+        groupcall/join {acc jid chat jid jid jid}
+        groupcall/leave {acc jid jid jid}
+        groupcall/list {acc jid}
+        groupcall/participants {acc jid jid jid}
+        groupcall/set_video {acc jid jid jid}
+        groupcall/start {acc jid chat jid}
+        groupcall/status {acc jid jid jid}
+        http/download {acc jid from jid}
+        http/request {acc jid}
+        http/upload {acc jid}
+        jinglefile/proxies {acc jid}
+        jinglefile/proxy {acc jid}
+        jinglefile/set_proxy {acc jid jid jid}
+        jinglefile/set_transports {acc jid}
+        jinglefile/transports {acc jid}
+        linkmeta/preview {acc jid}
+        log/write {acc jid}
+        mam/discover_fields {acc jid to jid}
+        mam/form_fields {acc jid to jid}
+        mam/fulltext_supported {acc jid chat jid}
+        mam/metadata {acc jid to jid}
+        mam/prefs {acc jid}
+        mam/query {acc jid to jid}
+        mam/set_prefs {acc jid always list never list}
+        matrix/devices {acc jid}
+        matrix/members {acc jid jid jid}
+        matrix/own_keys {acc jid}
+        matrix/pull {acc jid jid jid}
+        matrix/request_keys {acc jid jid jid}
+        matrix/reset_cross_signing {acc jid}
+        matrix/sas_accept {acc jid}
+        matrix/sas_cancel {acc jid}
+        matrix/sas_match {acc jid}
+        matrix/sas_mismatch {acc jid}
+        matrix/set_encrypted {acc jid jid jid}
+        matrix/state {acc jid jid jid}
+        matrix/trust {acc jid}
+        matrix/verify_user {acc jid}
+        meetings/accept {acc jid jid jid}
+        meetings/create {acc jid}
+        meetings/invite {acc jid jid jid}
+        meetings/leave {acc jid jid jid}
+        meetings/reject {acc jid jid jid}
+        meetings/retract {acc jid jid jid}
+        meetings/services {acc jid}
+        message/cancel {acc jid}
+        message/chat_state {acc jid chat jid}
+        message/clear_history {acc jid chat jid}
+        message/clear_reactions {acc jid chat jid}
+        message/edit {acc jid chat jid}
+        message/forward {acc jid chat jid to jid}
+        message/goto {acc jid chat jid}
+        message/goto_reply {acc jid chat jid reply_to jid}
+        message/history {acc jid chat jid}
+        message/mark_displayed {acc jid chat jid}
+        message/mark_own_read {acc jid chat jid}
+        message/media {acc jid chat jid}
+        message/media_counts {acc jid chat jid}
+        message/moderate {acc jid chat jid}
+        message/own_read {acc jid chat jid}
+        message/p2p_target {acc jid chat jid}
+        message/pending_uploads {acc jid}
+        message/pull {acc jid jid jid}
+        message/raw_xml {acc jid chat jid}
+        message/react {acc jid chat jid}
+        message/readers {acc jid chat jid}
+        message/resend {acc jid chat jid}
+        message/retract {acc jid chat jid}
+        message/retry {acc jid chat jid}
+        message/retry_upload {acc jid chat jid}
+        message/revisions {acc jid chat jid}
+        message/search {acc jid before_chat_jid jid chat jid}
+        message/select_action {acc jid chat jid}
+        message/send {acc jid chat jid}
+        message/send_album {acc jid chat jid}
+        message/send_contact {acc jid contact_jid jid jid jid}
+        message/send_file {acc jid chat jid}
+        message/send_location {acc jid jid jid}
+        message/set_caption {acc jid chat jid}
+        message/thread_id {acc jid chat jid}
+        message/threads {acc jid chat jid}
+        message/upload_slot {acc jid chat jid}
+        message/uploaded {acc jid chat jid}
+        microblog/attachments {acc jid jid jid}
+        microblog/comment {acc jid jid jid}
+        microblog/comments {acc jid jid jid}
+        microblog/create_feed {acc jid jid jid}
+        microblog/feed {acc jid jid jid}
+        microblog/feeds {acc jid jid jid}
+        microblog/posts {acc jid jid jid}
+        microblog/publish {acc jid jid jid}
+        microblog/react {acc jid jid jid}
+        microblog/retract {acc jid jid jid}
+        microblog/retract_comment {acc jid jid jid}
+        microblog/subscribe {acc jid jid jid}
+        microblog/unsubscribe {acc jid jid jid}
+        mix/access {acc jid channel jid}
+        mix/config {acc jid channel jid}
+        mix/create {acc jid service jid}
+        mix/destroy {acc jid channel jid}
+        mix/info {acc jid channel jid}
+        mix/invite {acc jid channel jid invitee jid}
+        mix/join {acc jid channel jid}
+        mix/leave {acc jid channel jid}
+        mix/list {acc jid}
+        mix/messages {acc jid channel jid}
+        mix/participants {acc jid channel jid}
+        mix/register_nick {acc jid service jid}
+        mix/retract {acc jid channel jid}
+        mix/set_access {acc jid channel jid}
+        mix/set_config {acc jid channel jid}
+        mix/set_nick {acc jid channel jid}
+        mood/clear {acc jid}
+        mood/get {acc jid jid jid}
+        mood/list {acc jid}
+        mood/set {acc jid}
+        mtproto/accept {acc jid chat jid}
+        mtproto/chats {acc jid}
+        mtproto/clear_history {acc jid chat jid}
+        mtproto/decline {acc jid chat jid}
+        mtproto/devices {acc jid jid jid}
+        mtproto/end {acc jid chat jid}
+        mtproto/fingerprint {acc jid chat jid}
+        mtproto/forget {acc jid chat jid}
+        mtproto/pull {acc jid chat jid}
+        mtproto/set_ttl {acc jid chat jid}
+        mtproto/start {acc jid jid jid}
+        mtproto/state {acc jid chat jid}
+        mtproto/verify {acc jid chat jid}
+        muc/accept_invite {acc jid chat jid}
+        muc/affiliation {acc jid jid jid target jid}
+        muc/answer_voice_request {acc jid jid jid requester jid}
+        muc/assign_hat {acc jid jid jid user jid}
+        muc/assigned_hats {acc jid jid jid}
+        muc/cancel_config {acc jid jid jid}
+        muc/create_hat {acc jid jid jid}
+        muc/create_instant {acc jid jid jid}
+        muc/create_invite_link {acc jid jid jid}
+        muc/decline {acc jid jid jid to jid}
+        muc/decline_invite {acc jid chat jid}
+        muc/destroy_hat {acc jid jid jid}
+        muc/destroy_room {acc jid altRoom jid jid jid}
+        muc/direct_invite {acc jid jid jid to jid}
+        muc/discover_rooms {acc jid jid jid}
+        muc/get_config {acc jid jid jid}
+        muc/get_list {acc jid jid jid}
+        muc/get_registration {acc jid jid jid}
+        muc/get_subject {acc jid jid jid}
+        muc/has_voice {acc jid jid jid}
+        muc/hats {acc jid jid jid}
+        muc/invite {acc jid jid jid to jid}
+        muc/invite_links {acc jid jid jid}
+        muc/is_joined {acc jid jid jid}
+        muc/join {acc jid jid jid}
+        muc/join_by_link {acc jid}
+        muc/kick {acc jid jid jid}
+        muc/leave {acc jid jid jid}
+        muc/members {acc jid jid jid}
+        muc/my_affiliation {acc jid jid jid}
+        muc/my_nick {acc jid jid jid}
+        muc/my_occupant_id {acc jid jid jid}
+        muc/my_role {acc jid jid jid}
+        muc/nick {acc jid jid jid}
+        muc/occupant {acc jid jid jid}
+        muc/occupants {acc jid jid jid}
+        muc/people {acc jid jid jid}
+        muc/person {acc jid jid jid occupant jid}
+        muc/pm {acc jid jid jid}
+        muc/request_voice {acc jid jid jid}
+        muc/reserved_nick {acc jid jid jid}
+        muc/revoke_invite_link {acc jid jid jid}
+        muc/role {acc jid jid jid}
+        muc/room_info {acc jid jid jid}
+        muc/rooms {acc jid}
+        muc/say {acc jid jid jid}
+        muc/search {acc jid jid jid}
+        muc/set_avatar {acc jid jid jid}
+        muc/set_config {acc jid jid jid}
+        muc/set_registration {acc jid jid jid}
+        muc/status {acc jid jid jid}
+        muc/subject {acc jid jid jid}
+        muc/unassign_hat {acc jid jid jid user jid}
+        mucsub/subscribe {acc jid jid jid}
+        mucsub/subscribe_user {acc jid jid jid user_jid jid}
+        mucsub/subscribed {acc jid jid jid}
+        mucsub/subscribers {acc jid jid jid}
+        mucsub/subscriptions {acc jid}
+        mucsub/supported {acc jid jid jid}
+        mucsub/unsubscribe {acc jid jid jid}
+        mucsub/unsubscribe_user {acc jid jid jid user_jid jid}
+        nick/fetch {acc jid jid jid}
+        nick/get {acc jid jid jid}
+        nick/publish {acc jid}
+        nick/set {acc jid}
+        notify/get {acc jid chat jid}
+        notify/set {acc jid chat jid}
+        omemo/accept_identity {acc jid jid jid}
+        omemo/account_jid {acc jid}
+        omemo/apply_trust_uri {acc jid}
+        omemo/auto_trust {acc jid}
+        omemo/blind_trust {acc jid}
+        omemo/chat_state {acc jid jid jid}
+        omemo/device_id {acc jid}
+        omemo/device_label {acc jid jid jid}
+        omemo/device_list {acc jid jid jid}
+        omemo/find_key {acc jid}
+        omemo/forget_inactive {acc jid jid jid}
+        omemo/is_enabled {acc jid jid jid}
+        omemo/mode {acc jid jid jid}
+        omemo/own_devices {acc jid}
+        omemo/own_fingerprint {acc jid}
+        omemo/prepare_chat {acc jid jid jid}
+        omemo/pull {acc jid jid jid}
+        omemo/reset_sessions {acc jid jid jid}
+        omemo/room_status {acc jid jid jid}
+        omemo/set_auto_trust {acc jid}
+        omemo/set_blind_trust {acc jid}
+        omemo/set_device_label {acc jid}
+        omemo/set_enabled {acc jid jid jid}
+        omemo/set_mode {acc jid jid jid}
+        omemo/trust {acc jid jid jid}
+        omemo/trust_list {acc jid jid jid}
+        omemo/trust_uri {acc jid jid jid}
+        omemo/wipe_own_device {acc jid}
+        omemo/wipe_own_devices {acc jid}
+        otr/accept {acc jid jid jid}
+        otr/decline {acc jid jid jid}
+        otr/end {acc jid jid jid}
+        otr/fingerprint {acc jid jid jid}
+        otr/forget {acc jid jid jid}
+        otr/pull {acc jid jid jid}
+        otr/resources {acc jid jid jid}
+        otr/smp_abort {acc jid jid jid}
+        otr/smp_respond {acc jid jid jid}
+        otr/smp_start {acc jid jid jid}
+        otr/start {acc jid jid jid}
+        otr/state {acc jid jid jid}
+        otr/verify {acc jid jid jid}
+        payment/dismiss {acc jid}
+        payment/get_invoice {acc jid jid jid target jid}
+        payment/invoices {acc jid}
+        payment/pay {acc jid}
+        polls/close {acc jid jid jid}
+        polls/results {acc jid jid jid}
+        polls/send {acc jid jid jid}
+        polls/vote {acc jid jid jid}
+        presence/get {acc jid jid jid}
+        presence/idle {acc jid jid jid}
+        presence/is_online {acc jid jid jid}
+        presence/own {acc jid}
+        presence/resources {acc jid jid jid}
+        presence/set {acc jid}
+        presence/set_idle {acc jid}
+        pubsub/affiliations {acc jid jid jid}
+        pubsub/configuration {acc jid jid jid}
+        pubsub/create {acc jid jid jid}
+        pubsub/delete {acc jid jid jid}
+        pubsub/items {acc jid jid jid}
+        pubsub/publish {acc jid jid jid}
+        pubsub/purge {acc jid jid jid}
+        pubsub/retract {acc jid jid jid}
+        pubsub/set_affiliations {acc jid jid jid}
+        pubsub/set_configuration {acc jid jid jid}
+        pubsub/subscribe {acc jid jid jid}
+        pubsub/subscriptions {acc jid jid jid}
+        pubsub/unsubscribe {acc jid jid jid}
+        push/decrypt_envelope {acc jid}
+        push/disable {acc jid serviceJid jid}
+        push/enable {acc jid serviceJid jid}
+        push/remove_target {acc jid serviceJid jid}
+        push/set_target {acc jid serviceJid jid}
+        push/supported {acc jid}
+        register/create_account {acc jid}
+        register/invite {acc jid}
+        roster/accept_invite {acc jid}
+        roster/add {acc jid jid jid}
+        roster/approve {acc jid jid jid}
+        roster/deny {acc jid jid jid}
+        roster/get {acc jid}
+        roster/invite {acc jid}
+        roster/invites {acc jid}
+        roster/item {acc jid jid jid}
+        roster/last_activity {acc jid jid jid}
+        roster/preapprove {acc jid jid jid}
+        roster/remove {acc jid jid jid}
+        roster/request {acc jid}
+        roster/revoke_invite {acc jid}
+        roster/subscribe {acc jid jid jid}
+        roster/subscription {acc jid jid jid}
+        roster/unsubscribe {acc jid jid jid}
+        schedule/cancel {acc jid chat jid}
+        schedule/edit {acc jid chat jid}
+        schedule/list {acc jid chat jid}
+        schedule/send_now {acc jid chat jid}
+        schedule/supported {acc jid chat jid}
+        search/form {acc jid service jid}
+        search/listing {acc jid service jid}
+        search/services {acc jid}
+        search/submit {acc jid service jid}
+        search/unlist {acc jid service jid}
+        setting/get {acc jid}
+        setting/get_many {acc jid}
+        setting/set {acc jid}
+        signal/devices {acc jid jid jid}
+        signal/fingerprint {acc jid jid jid}
+        signal/link {acc jid gateway jid}
+        signal/status {acc jid}
+        signal/unlink {acc jid}
+        signal/verify {acc jid jid jid}
+        spaces/add_room {acc jid jid jid room jid}
+        spaces/create {acc jid}
+        spaces/delete {acc jid jid jid}
+        spaces/join {acc jid jid jid}
+        spaces/leave {acc jid jid jid}
+        spaces/list {acc jid}
+        spaces/remove_room {acc jid jid jid room jid}
+        status/clear {acc jid}
+        status/get {acc jid jid jid}
+        status/set {acc jid}
+        stickers/add {acc jid}
+        stickers/add_files {acc jid}
+        stickers/catalogue {acc jid jid jid}
+        stickers/create_pack {acc jid}
+        stickers/fetch_pack {acc jid}
+        stickers/import_pack {acc jid}
+        stickers/packs {acc jid}
+        stickers/remove {acc jid}
+        stickers/remove_pack {acc jid}
+        stickers/send {acc jid jid jid}
+        stories/delete {acc jid}
+        stories/list {acc jid jid jid}
+        stories/mark_viewed {acc jid jid jid}
+        stories/publish {acc jid}
+        tags/match {acc jid}
+        tune/clear {acc jid}
+        tune/get {acc jid jid jid}
+        tune/list {acc jid}
+        tune/set {acc jid}
+        vcard/clear_name {acc jid}
+        vcard/clear_photo {acc jid}
+        vcard/fetch {acc jid jid jid}
+        vcard/get {acc jid jid jid}
+        vcard/nick {acc jid}
+        vcard/set {acc jid}
+        vcard/set_fields {acc jid}
+        vcard/set_name {acc jid}
+        vcard/set_nick {acc jid}
+        webxdc/send_app {acc jid jid jid}
+        webxdc/send_realtime {acc jid jid jid}
+        webxdc/send_update {acc jid jid jid}
+        webxdc/updates {acc jid jid jid}
     }
 }

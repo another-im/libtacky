@@ -1,0 +1,178 @@
+# A store written before every JID was prepared (tacky::core::storage
+# MigrateJids, tacky_storage PrepareStoreNames): its accounts, chats and the
+# module state naming them are brought to `jid norm`'s form once, at the
+# open, the two spellings of one chat merged with no message lost, and a
+# per-account file named after another spelling renamed.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require sqlite3
+
+# A fresh store at $path, made as an old build left it: its rows written by
+# $script (the sqlite3 command is `db`, account 1 is Ivan@Example.com), the
+# mark that it was prepared taken away.
+proc jm_old_store {path script} {
+    tacky_store create ::jm_s -path $path
+    ::jm_s destroy
+    sqlite3 db $path
+    db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}
+    db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (1, 'Ivan@Example.com', 1)}
+    uplevel 1 $script
+    db close
+}
+
+proc jm_msg {chat ts body args} {
+    set o [dict merge {origin_id "" server_id "" own_id "" from_jid ""} $args]
+    dict with o {}
+    db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, origin_id, server_id, own_id, from_jid)
+             VALUES (1, $chat, $ts, $body, $origin_id, $server_id, $own_id, $from_jid)}
+}
+
+proc jm_setting {key value} {
+    set v [encoding convertto utf-8 $value]
+    db eval {INSERT INTO module_state (account_id, module, key, value) VALUES (1, 'setting', $key, @v)}
+}
+
+proc jm_get_setting {key} {
+    set v [db onecolumn {SELECT value FROM module_state WHERE account_id = 1 AND module = 'setting' AND key = $key}]
+    encoding convertfrom utf-8 $v
+}
+
+# The store's rows after it is opened by this build.
+proc jm_open_and_read {path script} {
+    tacky_store create ::jm_s -path $path
+    ::jm_s destroy
+    sqlite3 db $path
+    set out [uplevel 1 $script]
+    db close
+    return $out
+}
+
+test jidcase-migrate-merges-duplicate-chats {an old store's Bob@Example.com and bob@example.com are one chat after the open: every distinct message kept, one copy of a message both held (the earlier), a clash of instants moved on, the newer read point, the drafts and pins merged} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            jm_msg Bob@Example.com 100 sent-a origin_id o1 from_jid Ivan@Example.com
+            jm_msg bob@example.com 150 reply-a server_id s1 from_jid bob@example.com
+            # The one message under both spellings: the copy at 120 is the later.
+            jm_msg Bob@Example.com 110 sent-b origin_id o2 from_jid Ivan@Example.com
+            jm_msg bob@example.com 120 sent-b origin_id o2 from_jid ivan@example.com
+            # Two messages at one instant.
+            jm_msg Bob@Example.com 200 clash-a origin_id o3
+            jm_msg bob@example.com 200 clash-b origin_id o4
+            # A room's key keeps its ?join, prepared.
+            jm_msg Room@MUC.Example.com?join 300 in-room server_id r1
+            db eval {INSERT INTO chat_own_read (account_id, chat_jid, read_ts) VALUES (1, 'Bob@Example.com', 200),
+                                                                                (1, 'bob@example.com', 150)}
+            db eval {INSERT INTO chat_notify (account_id, chat_jid, muted) VALUES (1, 'Bob@Example.com', 1),
+                                                                                (1, 'Carol@Example.com', 1)}
+            jm_setting draft:Bob@Example.com {500 newer}
+            jm_setting draft:bob@example.com {400 older}
+            jm_setting chatlist_pinned {Bob@Example.com bob@example.com Dave@Example.com}
+            jm_setting chatsync_mutes {Erin@Example.com 1 erin@example.com 2}
+            db eval {INSERT INTO module_state (account_id, module, key, value)
+                     VALUES (1, 'omemo', 'device/Bob@Example.com/7', CAST('t' AS BLOB))}
+        }
+        jm_open_and_read $path {
+            list \
+                [db eval {SELECT bare_jid FROM accounts}] \
+                [db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY chat_jid, timestamp}] \
+                [db eval {SELECT DISTINCT from_jid FROM chat_message WHERE from_jid != '' ORDER BY 1}] \
+                [db eval {SELECT chat_jid, read_ts FROM chat_own_read}] \
+                [db eval {SELECT chat_jid, muted FROM chat_notify ORDER BY chat_jid}] \
+                [jm_get_setting draft:bob@example.com] \
+                [db eval {SELECT count(*) FROM module_state WHERE key LIKE 'draft:%'}] \
+                [jm_get_setting chatlist_pinned] \
+                [jm_get_setting chatsync_mutes] \
+                [db eval {SELECT key FROM module_state WHERE module = 'omemo'}]
+        }
+    } -result {ivan@example.com {bob@example.com 100 sent-a bob@example.com 110 sent-b bob@example.com 150 reply-a bob@example.com 200 clash-b bob@example.com 201 clash-a room@muc.example.com?join 300 in-room} {bob@example.com ivan@example.com} {bob@example.com 200} {bob@example.com 1 carol@example.com 1} {500 newer} 1 {bob@example.com dave@example.com} {erin@example.com 2} device/bob@example.com/7}
+
+test jidcase-migrate-is-once-and-idempotent {the open marks the store prepared, and a second run of the step changes nothing} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            jm_msg Bob@Example.com 100 a origin_id o1
+            jm_msg bob@example.com 100 b origin_id o2
+        }
+        set first [jm_open_and_read $path {
+            list [db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY timestamp}] \
+                [db eval {SELECT count(*) FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}]
+        }]
+        sqlite3 db $path
+        db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}
+        db close
+        set second [jm_open_and_read $path {
+            db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY timestamp}
+        }]
+        list $first $second
+    } -result {{{bob@example.com 100 b bob@example.com 101 a} 1} {bob@example.com 100 b bob@example.com 101 a}}
+
+test jidcase-migrate-merges-account-rows {two account rows of one JID become the older, the other's rows moved to it} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (2, 'ivan@example.com', 2)}
+            db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES (2, 'bob@example.com', 5, 'two')}
+            jm_msg bob@example.com 6 one
+        }
+        jm_open_and_read $path {
+            list [db eval {SELECT id, bare_jid FROM accounts}] \
+                [db eval {SELECT account_id, timestamp, body FROM chat_message ORDER BY timestamp}]
+        }
+    } -result {{1 ivan@example.com} {1 5 two 1 6 one}}
+
+# The whole install: accounts.db's row and the per-account file named after
+# the host's spelling, as a build before kept them.
+test jidcase-migrate-install-renames-the-store {an install whose account was added as Ivan@Example.com: listed, found and opened as ivan@example.com, its store file renamed with its sidecars, its chats merged} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        tacky_type create ::t {*}$topts
+        t account add -acc ivan@example.com
+        t client ivan@example.com
+        t destroy
+        # As the build before left them.
+        set accdb [lindex [glob -directory $cfg -type f accounts.db] 0]
+        sqlite3 db $accdb
+        db eval {UPDATE accounts SET bare_jid = 'Ivan@Example.com'}
+        db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}
+        db close
+        file rename [file join $data ivan@example.com.aps] [file join $data Ivan@Example.com.aps]
+        sqlite3 db [file join $data Ivan@Example.com.aps]
+        db eval {UPDATE accounts SET bare_jid = 'Ivan@Example.com'}
+        db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}
+        set id [db onecolumn {SELECT id FROM accounts}]
+        db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($id, 'Bob@Example.com', 1, 'out'),
+                                                                                      ($id, 'bob@example.com', 2, 'back')}
+        db close
+        # A sidecar goes with its file (an empty journal is no hot one).
+        set fh [open [file join $data Ivan@Example.com.aps-journal] w]; close $fh
+        # And the rename a crash cut short is finished first.
+        set fh [open [file join $data zed@example.com.aps-shm.jidtmp] w]; close $fh
+
+        tacky_type create ::t {*}$topts
+        set c [t client IVAN@EXAMPLE.COM]
+        set rows [lmap r [$c message messagestore rows] { list [dict get $r chat_jid] [dict get $r body] }]
+        list [t account list] [lsort [glob -nocomplain -directory $data -tails *]] $rows \
+            [$c cget -jid]
+    } -result {ivan@example.com {ivan@example.com.aps ivan@example.com.aps-journal ivan@example.com.aps-shm ivan@example.com.aps-wal zed@example.com.aps-shm} {{bob@example.com out} {bob@example.com back}} ivan@example.com}

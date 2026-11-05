@@ -212,12 +212,63 @@ snit::macro tackymethod {name arglist body} {
     }]
 }
 
+# The schema's method table (tacky/core/methods.tcl, generated): tacky_call
+# reads its jidargs.
+source [file join [file dirname [info script]] .. .. core methods.tcl]
+
+# $args (-key value ...) with every JID the schema types jid or list<jid>
+# for $module $method as `jid norm` writes it: the localpart and the domain
+# compared without case and width-mapped, a final dot dropped (RFC 7622
+# 3.2, 3.3), the resource as given. So Ivan@Example.org and ivan@example.org
+# are one account and one chat however a host spells them, and the modules
+# store and compare one form. A value `jid valid` refuses (a localpart with
+# " & ' : < > or a control character, a part over 1023 bytes, a control
+# character in the resource) is an error naming the argument: nothing is
+# stored under it or sent to it. "" is "not given" and goes as it is.
+proc tacky_norm_jids {module method args} {
+    if {![dict exists $::tacky::core::wire::jidargs $module/$method]} {
+        return $args
+    }
+    dict for {a kind} [dict get $::tacky::core::wire::jidargs $module/$method] {
+        if {![dict exists $args -$a]} continue
+        set v [dict get $args -$a]
+        if {$kind eq "jid"} {
+            if {$v ne ""} {
+                dict set args -$a [TackyNormJid $module $method $a $v]
+            }
+        } elseif {[string is list $v]} {
+            dict set args -$a [lmap e $v {
+                TackyNormJid $module $method $a $e
+            }]
+        } else {
+            error "$module $method: argument \"$a\" is not a list of JIDs"
+        }
+    }
+    return $args
+}
+
+proc TackyNormJid {module method a v} {
+    if {![jid valid $v] || [catch {jid norm $v} n]} {
+        set why [expr {[::jid::TooLong $v] ? "it is longer than any JID" : [jid why $v]}]
+        if {$why eq ""} { set why "it does not prepare" }
+        error "$module $method: argument \"$a\" is not a valid JID ($why): $v"
+    }
+    return $n
+}
+
 # Entry point for a transport delivering one request. Routes a synchronous
 # error the way tackymethod routes its own, instead of letting it escape into
 # a background handler: nothing times out a request, so an escaped error
 # leaves the caller with no reply at all.
 proc tacky_call {backend module method args} {
-    set code [catch {$backend $module $method {*}$args} result opts]
+    # The JIDs prepared inside the catch: a refused one is the call's
+    # error, answered as any other.
+    set code [catch {
+        if {[catch {dict size $args}] == 0} {
+            set args [tacky_norm_jids $module $method {*}$args]
+        }
+        $backend $module $method {*}$args
+    } result opts]
     # Not `return -options` on success: -level 0 evaluates in place instead of
     # unwinding, so the error branches below would run too.
     if {$code == 0} {
@@ -968,6 +1019,10 @@ snit::type tacky_type {
     }
 
     method client {jid} {
+        # One client per account whatever the spelling asked by: the
+        # account's key, its store file and its events' -acc are the bare
+        # JID as `jid norm` writes it.
+        if {$jid ne "" && ![catch {jid norm $jid} n]} { set jid $n }
         if {![$self account exists -acc $jid]} {
             error "Account does not exist: $jid"
         }
