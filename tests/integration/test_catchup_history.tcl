@@ -899,7 +899,11 @@ namespace eval ::test::catchup_hist {
     # PeekRefuses), the peek does not open the newest messages: they show
     # as sealed placeholders at the first draw, and the walk, opening the
     # chain in order, gives them their text -- never an unreadable run.
-    variable BEYOND [expr {[info exists ::env(CATCHUP_SEALED_GAP)] ? $::env(CATCHUP_SEALED_GAP) : 1200}]
+    # The peek's page is read oldest row first, so the gap must put that
+    # row past the bound: the page's size (PeekPageMax) on top of the
+    # bound, with room.
+    variable BEYOND [expr {[info exists ::env(CATCHUP_SEALED_GAP)] ? $::env(CATCHUP_SEALED_GAP)
+        : $::tacky_message::PeekPageMax + 1100}]
     test catchup-hist-omemo-gap-beyond-the-skip-bound \
         {an OMEMO gap from one device past the skip bound: the first draw shows the newest as sealed placeholders, and after the walk every message has its text, none unreadable} \
         {*}$common -constraints {withServer lane_F2} -body {
