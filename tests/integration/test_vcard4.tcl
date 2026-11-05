@@ -104,4 +104,29 @@ Line two} Europe/Rome he/him Verona Italy 1}] -match glob
         set fresh [call vcard get -acc $ROMEO -jid $ROMEO]
         list [pick $held {fn email pronouns access}] [pick $fresh {source fn pronouns access fetched}]
     } -result {{{Romeo Own} {} they/them contacts} {vcard4 {Romeo Own} they/them contacts 1}}
+
+    proc settle {ms} {
+        set v [namespace current]::_settled
+        set $v 0
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    test vcard4-int-fields-then-name-keeps-the-name {the older writers, set_fields then set_name, from no vCard4 item: the name set last is the one anyone reads, from the vCard4 item and from vcard-temp (Prosody converts each write into the item; libtacky must not echo it back nor let a retried publish land after the name)} {*}$common -body {
+        variable ROMEO
+        variable JULIET
+        catch {call pubsub delete -acc $ROMEO -node urn:xmpp:vcard4}
+        call vcard get -acc $ROMEO -jid $ROMEO
+        set tag [clock microseconds]
+        call vcard set_fields -acc $ROMEO -email [list fields$tag@verona.example] -title Heir
+        call vcard set_name -acc $ROMEO -fn "Romeo $tag" -given Romeo -family Montague -nickname romeo
+        # What romeo's session has still to send (a mirror, a retry after a
+        # configure) goes out within this; the last item is what stays.
+        settle 3000
+        set temp [call vcard fetch -acc $JULIET -jid $ROMEO]
+        set p [call vcard get -acc $JULIET -jid $ROMEO]
+        call vcard set -acc $ROMEO -access contacts
+        list [expr {[dict get $temp fn] eq "Romeo $tag"}] [expr {[dict get $p fn] eq "Romeo $tag"}] \
+            [expr {[dict get $p email] eq "fields$tag@verona.example"}] [dict get $p title]
+    } -result {1 1 1 Heir}
 }
