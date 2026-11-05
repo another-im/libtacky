@@ -385,6 +385,17 @@ test conn-refused-emits-sm-refused {a stanza the session refused at its flush is
             [emitted <Refused> -too_large] [emitted <Refused> -error]
     } -result {big 1 {{over the 4096}}}
 
+test conn-refused-carries-the-stream-error-condition {a stanza the server ended the stream over is emitted as sm <Refused> with the stream error's condition; a flush refusal carries none} \
+    {*}$common \
+    -body {
+        c connect
+        drive_to_ready
+        mocksession::event [h] [list type refused node [j message -id forged] op 3 too_large 0 \
+            text "stream error: invalid-from" condition invalid-from]
+        mocksession::event [h] [list type refused node [j message -id big] op 7 too_large 1 text "over the 4096"]
+        emitted <Refused> -condition
+    } -result {invalid-from {}}
+
 # -- failures --------------------------------------------------------------------
 
 test conn-conn-error-emits-and-keeps-going {a retried failure emits <ConnError> and no -ondisconnect} \

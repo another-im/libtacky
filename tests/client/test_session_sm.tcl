@@ -993,8 +993,19 @@ test sm-nosm-ack-timeout-from-the-ping {a ping behind a send unanswered for the 
     list $before [dict get $e type]
 } -result {{} disconnected}
 
-# -- elements that are no stanza ------------------------------------------------------
+# -- a stream error over a stanza of ours -----------------------------------------
+#
+# The server ends the stream over what a stanza said (RFC 6120 4.9.3:
+# invalid-from, policy-violation, ...). The resume after it is refused (the
+# error ended the session), and a blind replay writes the same stanza on the
+# new stream and draws the same error: a reconnect a second for ever, the
+# backoff reset by every bind (the interop runs of 2026-11-04, RFC 6120 on
+# ejabberd and anotherim-server: 24 in 45 s).
 
+proc serr {cond {text ""}} {
+    set t [expr {$text eq "" ? "" : "<text xmlns='urn:ietf:params:xml:ns:xmpp-streams'>$text</text>"}]
+    rig::el "<stream:error><$cond xmlns='urn:ietf:params:xml:ns:xmpp-streams'/>$t</stream:error>"
+}
 # The next dial after the wait, its resume refused, up to Ready.
 proc redial_fresh {ms} {
     rig::advance $ms
@@ -1003,6 +1014,66 @@ proc redial_fresh {ms} {
     rig::open
     rig::login
 }
+proc refused_of {evs} {
+    set out {}
+    foreach e $evs {
+        if {[dict get $e type] eq "refused"} {
+            lappend out [list [dict get $e node attrs id] [dict get $e condition] [dict get $e too_large] [dict get $e text]]
+        }
+    }
+    return $out
+}
+proc retry_of {evs} {
+    set e [lsearch -inline -index 1 $evs conn_error]
+    return [dict get $e retry_in_ms]
+}
+
+test sm-serr-the-stanza-the-stream-ended-over-is-not-replayed {a stream error over a stanza: the one written last is dropped and told with the condition, the one before it is replayed once, and dropped too when the same error comes with it still out} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [rig::msg forged]
+    rig::wire
+    serr invalid-from "Improper 'from' attribute"
+    set out [list [refused_of [rig::events]] [rig::st unacked]]
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [string match *id='m1'* $w] [string match *id='forged'* $w] [rig::st unacked]
+    tacky::xmpp::session::send $S [rig::msg m3]
+    rig::events
+    serr invalid-from
+    lappend out [refused_of [rig::events]] [rig::st unacked]
+    rig::wire
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [string match *<message* $w] [rig::st unacked]
+} -result {{{forged invalid-from 0 {stream error: invalid-from: Improper 'from' attribute}}} 1 1 0 1 {{m1 invalid-from 0 {stream error: invalid-from}} {m3 invalid-from 0 {stream error: invalid-from}}} 0 0 0}
+
+test sm-serr-a-later-error-drops-only-the-last {after a replay the server acknowledged, a later stream error over a stanza drops only the one written last and replays the rest once} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [rig::msg bad]
+    serr policy-violation
+    redial_fresh 100
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    tacky::xmpp::session::send $S [rig::msg m2]
+    tacky::xmpp::session::send $S [rig::msg m3]
+    rig::events
+    serr policy-violation
+    list [refused_of [rig::events]] [rig::st unacked]
+} -result {{{m3 policy-violation 0 {stream error: policy-violation}}} 1}
+
+test sm-serr-other-conditions-keep-the-queue {a stream error that says nothing of a stanza (a shutdown) drops nothing: the whole queue is replayed} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    serr system-shutdown
+    set out [list [refused_of [rig::events]]]
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [regexp {id='m1'.*id='m2'} $w]
+} -result {{} 1}
+
+# -- elements that are no stanza ------------------------------------------------------
 
 test sm-serr-a-console-element-is-no-stanza {a top-level element that is no stanza (a console's own) is written but not counted, not kept and not replayed: the server's h counts the message alone} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
@@ -1018,3 +1089,14 @@ test sm-serr-a-console-element-is-no-stanza {a top-level element that is no stan
     set w [rig::wire]
     lappend out [string match *interop-unknown-element* $w] [string match *id='m2'* $w]
 } -result {1 2 m1 1 0 1}
+
+test sm-serr-over-a-console-element-drops-no-stanza {a stream error over a console's element written last (Prosody's unsupported-stanza-type) drops no message: the one before it is replayed} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [dict create tag interop-unknown-element ns jabber:client attrs {} body {} tail {} children {}]
+    serr unsupported-stanza-type
+    set out [list [refused_of [rig::events]]]
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [string match *id='m1'* $w] [string match *interop-unknown-element* $w]
+} -result {{} 1 0}

@@ -57,8 +57,12 @@
 #     unacked {{seq node op} ..}, sent_h (every stanza sent on this
 #     session, on every stream of it, resends included: the bound on any h
 #     the server reports), window (the resumption time the <enabled/> of
-#     the id held offered, in ms, "" when it named none)
+#     the id held offered, in ms, "" when it named none), struck {op 1 ..}
+#     (the ops of stanzas out unacknowledged when a stream error over a
+#     stanza ended a stream, StreamError)
 #   per connection: enabled, received, outbound, newid, max, r_pending,
+#     last_op (the op of the host's last element written, "" when it was
+#     no stanza),
 #     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
 #     dial offers), resume_sent, resume_refused, failed_h, pinging (the
 #     stream confirms by ping), pings {id outbound ..} (those not answered,
@@ -91,7 +95,7 @@ proc ::tacky::xmpp::session::sm::Init {S} {
         unacked {} unacked_bytes 0 sent_h 0 window "" max_unacked $MAX_UNACKED window_bytes $WINDOW_BYTES \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
-        pinging 0 pings {} ping_seq 0 answered {}]
+        pinging 0 pings {} ping_seq 0 answered {} struck {} last_op ""]
 }
 
 # 32-bit arithmetic: whether `a` is at or ahead of `b`, and by how much.
@@ -107,7 +111,7 @@ proc ::tacky::xmpp::session::sm::Reset {S} {
     Unconfirmed $S
     foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
                    last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
-                   failed_h "" pinging 0 pings {}} {
+                   failed_h "" pinging 0 pings {} last_op ""} {
         P $S $k $v
     }
 }
@@ -156,6 +160,7 @@ proc ::tacky::xmpp::session::sm::Unconfirmed {S} {
         P $S unacked {}
         P $S unacked_bytes 0
         P $S pings {}
+        P $S struck {}
     }
 }
 
@@ -252,8 +257,13 @@ proc ::tacky::xmpp::session::sm::Room {S} {
 proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
     # A server counts stanzas only (XEP-0198 §4): any other top-level
     # element (a console's own) is neither asked about, counted toward h,
-    # nor kept for a replay.
-    if {![IsStanza $node]} return
+    # nor kept for a replay. The last one written is noted either way
+    # (StreamError).
+    if {![IsStanza $node]} {
+        P $S last_op ""
+        return
+    }
+    P $S last_op $op
     set u [G $S unrequested]
     if {$u eq ""} {
         P $S unrequested [list [liveness::Now] 1]
@@ -589,6 +599,11 @@ proc ::tacky::xmpp::session::sm::Pop {S h} {
     if {$i} {
         P $S unacked [lrange $unacked $i end]
         P $S unacked_bytes [expr {max(0, [G $S unacked_bytes] - $freed)}]
+        set struck [G $S struck]
+        if {[dict size $struck]} {
+            foreach a $acked { dict unset struck [lindex $a 1] }
+            P $S struck $struck
+        }
     }
     # Nothing waits any more: no answer is worth remembering.
     if {$i == [llength $unacked]} { P $S answered {} }
@@ -677,9 +692,67 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}}} {
     }
 }
 
+# The server ended the stream over a stanza of ours (a stream error
+# StanzaCondition names): which of the unacknowledged ones go with it,
+# taken off the queue and returned as {node op} pairs, oldest first. A
+# server reads one stream in order and stops at the element it ends it
+# for, so the host's element written last is the likeliest and goes now
+# (when it was no stanza it is in no queue: nothing goes for it); the
+# rest are struck, replayed once more, and go too if they are still out
+# when the next such error comes. Without this the replay that follows a
+# refused resume writes the same stanza on every new stream and draws the
+# same error, a reconnect a second for ever.
+proc ::tacky::xmpp::session::sm::StreamError {S} {
+    set unacked [G $S unacked]
+    set n [llength $unacked]
+    if {!$n} { return {} }
+    set struck [G $S struck]
+    set last [G $S last_op]
+    set keep {}
+    set dropped {}
+    set freed 0
+    set i 0
+    foreach e $unacked {
+        set op [lindex $e 2]
+        if {([incr i] == $n && $op eq $last) || [dict exists $struck $op]} {
+            lappend dropped [lrange $e 1 2]
+            incr freed [lindex $e 3]
+            dict unset struck $op
+        } else {
+            lappend keep $e
+            dict set struck $op 1
+        }
+    }
+    P $S unacked $keep
+    P $S unacked_bytes [expr {max(0, [G $S unacked_bytes] - $freed)}]
+    P $S struck $struck
+    return $dropped
+}
+
+# The stream error conditions a server ends a stream with over what one
+# stanza of ours said (RFC 6120 §4.9.3); the others (a shutdown, a
+# timeout, a reset) are no word on what was written.
+proc ::tacky::xmpp::session::sm::StanzaCondition {condition} {
+    return [expr {$condition in {bad-format improper-addressing invalid-from
+        invalid-namespace invalid-xml not-well-formed policy-violation
+        restricted-xml unsupported-stanza-type}}]
+}
+
 # The replay is asked about at once: it is what the server is to confirm
 # before anything else.
 proc ::tacky::xmpp::session::sm::AfterReplay {S} {
+    # The strikes of stanzas the replay left out (a broadcast presence, an
+    # answered request) or that went since go with them.
+    set struck [G $S struck]
+    if {[dict size $struck]} {
+        set live {}
+        foreach e [G $S unacked] { dict set live [lindex $e 2] 1 }
+        foreach p [Get $S pending] { dict set live [lindex $p 1] 1 }
+        dict for {op -} $struck {
+            if {![dict exists $live $op]} { dict unset struck $op }
+        }
+        P $S struck $struck
+    }
     if {[G $S unrequested] ne "" && ([G $S enabled] || [G $S pinging])} {
         AskNow $S
         liveness::AckAsked $S [liveness::Now]

@@ -285,9 +285,11 @@
 # namespaces, on every ready), conn <Bound> -jid (the bound full JID, on
 # every ready, and "" when the stream goes; see bound_jid above), sm <Ack> -stanzas (the stanzas the server
 # just acknowledged, which message.tcl turns into delivery status), and sm
-# <Refused> -stanzas -too_large -error (a stanza queued while no stream was
-# ready that the next stream refused, dropped unsent: message.tcl fails its
-# row, too-large when it is over the server's limit).
+# <Refused> -stanzas -too_large -error -condition (a stanza queued while no
+# stream was ready that the next stream refused, dropped unsent, or one the
+# server ended the stream over with the stream error -condition, not
+# written again: message.tcl fails its row, too-large when it is over the
+# server's limit, else with the condition).
 #
 # A probe that goes unanswered, and a resume the server never answers, are
 # redialled at once: the state goes to `connecting` straight from `connected`
@@ -1144,10 +1146,12 @@ snit::type conn {
             refused {
                 # A queued stanza the new stream refused when it flushed
                 # (its server's limit smaller than the one it was checked
-                # against): dropped, never to be acked.
+                # against), or one the server ended the stream over (the
+                # condition of its stream error): dropped, never to be acked.
                 if {$options(-emit) ne ""} {
                     {*}$options(-emit) sm <Refused> -stanzas [list [dict get $ev node]] \
-                        -too_large [dict get $ev too_large] -error [dict get $ev text]
+                        -too_large [dict get $ev too_large] -error [dict get $ev text] \
+                        -condition [dict getdef $ev condition ""]
                 }
             }
             console {

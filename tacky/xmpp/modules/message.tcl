@@ -6145,19 +6145,33 @@ snit::type tacky_message {
     # send was checked against (the 256 KiB fallback offline, or the last
     # stream's). No ack will ever come, so the row fails as WriteOrFail
     # fails one the session refuses at the call, too-large with the
-    # session's text; a refusal for any other reason leaves the row
-    # pending for the next retry, which meets the refusal at the call.
+    # session's text. And one the server ended a stream over (a stream
+    # error's condition, session.tcl Offending), which the session does not
+    # write again: failed with that condition, as a bounce is with its
+    # stanza error's. A refusal for any other reason leaves the row pending
+    # for the next retry, which meets the refusal at the call.
     method OnSmRefused {args} {
-        if {![string is true -strict [dict getdef $args -too_large 0]]} return
         set text [dict getdef $args -error ""]
+        if {[string is true -strict [dict getdef $args -too_large 0]]} {
+            set reason too-large
+        } else {
+            # The server ended the stream over it: the stream error's
+            # condition is the reason, as a bounce's is.
+            set reason [dict getdef $args -condition ""]
+            if {$reason eq ""} return
+        }
         foreach stanza [dict get $args -stanzas] {
             if {[dict get $stanza tag] ne "message"} continue
             set oid [xsearch $stanza -get @id]
             if {$oid eq ""} continue
             $self ClearWired $oid
             foreach chatJid [$messagestore pendingChatsOf $oid] {
-                jlog warn "message to $chatJid not sent: too large for the server ($text)"
-                $self MarkOutgoingFailed $chatJid $oid too-large 0 $text
+                if {$reason eq "too-large"} {
+                    jlog warn "message to $chatJid not sent: too large for the server ($text)"
+                } else {
+                    jlog warn "message to $chatJid not sent again: the server ended the stream over it ($text)"
+                }
+                $self MarkOutgoingFailed $chatJid $oid $reason 0 $text
             }
         }
     }

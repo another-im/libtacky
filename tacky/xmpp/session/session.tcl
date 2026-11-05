@@ -815,7 +815,7 @@ proc ::tacky::xmpp::session::session::Flush {S} {
 }
 
 # A pending stanza the stream refused at Flush: dropped, and the host told
-# {type refused node NODE op OP too_large 0|1 text T}, too_large and the
+# {type refused node NODE op OP too_large 0|1 text T condition ""}, too_large and the
 # text as `send` would have answered the same node at the call.
 proc ::tacky::xmpp::session::session::Refused {S node op err} {
     set probe $node
@@ -830,7 +830,21 @@ proc ::tacky::xmpp::session::session::Refused {S node op err} {
         }
     }
     Log $S warning "a stanza the stream refused was dropped: $text"
-    Emit $S [dict create type refused node $node op $op too_large $tooLarge text $text]
+    Emit $S [dict create type refused node $node op $op too_large $tooLarge text $text \
+        condition ""]
+}
+
+# The server ended a ready stream with a stream error over a stanza of
+# ours: what sm.tcl takes off the queue for it is dropped, each told with
+# a `refused` event carrying the condition, as Refused tells one the
+# stream would not take.
+proc ::tacky::xmpp::session::session::Offending {S condition reason} {
+    foreach e [sm::StreamError $S] {
+        lassign $e node op
+        Log $S warning "a stanza the server ended the stream over is not sent again: $reason"
+        Emit $S [dict create type refused node $node op $op too_large 0 text $reason \
+            condition $condition]
+    }
 }
 
 # Bytes the stream holds not yet on the wire; 0 when it cannot say.
