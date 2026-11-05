@@ -1237,8 +1237,21 @@ namespace eval ::bench::catchup {
         set ::bench::catchup::rdoneFlag 0
         lappend ls [tacky listen message <CatchupDone> -acc $ME -jid "" \
             {apply {{ev} { set ::bench::catchup::done [dict get $ev -count]; set ::bench::catchup::doneFlag 1 }}}]
+        # A room may take more than one bracket (its newest page at the
+        # join, then its walk in line behind the account's): every one is
+        # counted and the room is done when each has closed.
+        set ::bench::catchup::rstarts 0
+        set ::bench::catchup::rdones 0
+        set ::bench::catchup::rlast 0
+        lappend ls [tacky listen message <CatchupStarted> -acc $ME -jid $ROOM?join \
+            {apply {{ev} { incr ::bench::catchup::rstarts }}}]
         lappend ls [tacky listen message <CatchupDone> -acc $ME -jid $ROOM?join \
-            {apply {{ev} { set ::bench::catchup::rdone [dict get $ev -count]; set ::bench::catchup::rdoneFlag 1 }}}]
+            {apply {{ev} {
+                set ::bench::catchup::rdone [dict get $ev -count]
+                set ::bench::catchup::rdoneFlag 1
+                incr ::bench::catchup::rdones
+                set ::bench::catchup::rlast [clock milliseconds]
+            }}}]
         ::bench::prof::reset
         set c0 [::bench::prof::cpu]
         ::bench::obs::begin
@@ -1251,11 +1264,15 @@ namespace eval ::bench::catchup {
             set c1 [::bench::prof::cpu]
             say "catchup: account <CatchupDone> after [expr {$t1 - $t0}] ms"
             wait_var ::bench::catchup::rdoneFlag $TIMEOUT
-            say "catchup: room <CatchupDone> after [expr {[clock milliseconds] - $t0}] ms"
+            # A walk in line starts when the account's settles: a moment
+            # for it to open, then until every bracket has closed.
+            settle 250
+            waitUntil {$::bench::catchup::rstarts <= $::bench::catchup::rdones} $TIMEOUT
+            say "catchup: room <CatchupDone> after [expr {$::bench::catchup::rlast - $t0}] ms ($::bench::catchup::rdones brackets)"
         } finally {
             foreach l $ls { tacky unlisten $l }
         }
-        set t2 [clock milliseconds]
+        set t2 $::bench::catchup::rlast
         set c2 [::bench::prof::cpu]
         set ::bench::catchup::doneMs [expr {$t1 - $t0}]
         set ::bench::catchup::rdoneMs [expr {$t2 - $t0}]
