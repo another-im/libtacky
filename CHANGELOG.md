@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+Profile
+- No echo of a converted vCard4 item (interop 2026-11-05, XEP-0054 on
+  Prosody): after `set_fields`, `set_name` or `set_nick`, a vCard4 item
+  that already holds the change, as one a server converted from our
+  vcard-temp and announced to us does, is not published back. Our vCard4
+  publishes go out one at a time, each built from the card as held when it
+  leaves: a mirror refused with precondition-not-met and sent again after
+  its node was configured no longer lands after the next change and puts
+  the nameless card back over the named one.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
