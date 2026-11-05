@@ -5921,6 +5921,12 @@ snit::type tacky_message {
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
         set name $opts(-name)
         set size $opts(-size)
+        # Refused here, before the tag below makes an empty file 16 bytes
+        # that `file slot` would ask a slot for.
+        if {$size == 0} {
+            $client file SlotFailed $opts(-onerror) "file is empty"
+            return
+        }
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $name] }
         # The file's type, encrypted or not, as `file upload` asks for it:

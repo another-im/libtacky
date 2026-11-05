@@ -7,6 +7,10 @@ Wire (interop 2026-11-05)
   (XEP-0297 §3.2); without it the stanza was in `urn:xmpp:forward:0`, and
   slixmpp, Conversations and Gajim found no message in it. Read either
   way, as before.
+- `file slot` and `message upload_slot` refuse a size of 0 with
+  `file is empty` before any `<request/>`, as `send_file` and
+  `file upload` refuse an empty file (XEP-0363); `upload_slot` under
+  OMEMO no longer asks a 16-byte slot for the tag alone.
 
 ## 1.2.0-rc3 — 2026-11-05
 

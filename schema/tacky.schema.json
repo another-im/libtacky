@@ -5054,7 +5054,7 @@
             "size": {"type": "int", "required": true, "doc": "A size in bytes."}
           },
           "reply": "string",
-          "notes": "A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's <file-too-large/> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https. `message upload_slot` answers the same texts."
+          "notes": "A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's <file-too-large/> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https; `file is empty` for a size of 0, before anything is asked. `message upload_slot` answers the same texts."
         },
         "transfer_done": {
           "kind": "notify",

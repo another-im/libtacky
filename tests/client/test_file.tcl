@@ -2487,6 +2487,19 @@ test file-slot-needs-a-name {a slot with no filename is refused} {*}$file_env -b
     set ::_why
 } -result {a slot needs a filename}
 
+# XEP-0363 has no slot for nothing; `upload` refuses an empty file and so
+# does this door onto it, before anything goes out.
+test file-slot-empty-is-refused {a slot for 0 bytes is refused before any <request/>} \
+    {*}$file_env -body {
+    slot_resolve_service
+    $::_client conn clear
+    set ::_why NONE
+    $::_client file slot -name e.txt -size 0 \
+        -command [list apply {{d} {set ::_why WRONG}}] \
+        -onerror [list apply {{w} {set ::_why $w}}]
+    list $::_why [llength [$::_client conn get_written]]
+} -result {{file is empty} 0}
+
 # --- message upload_slot ----------------------------------------------------
 
 test message-uploadslot-plaintext {a plaintext chat asks for the file's own size and type} \
@@ -2522,6 +2535,23 @@ test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size unde
     list [xsearch $req -get @filename] [xsearch $req -get @size] \
          [xsearch $req -get @content-type] [dict get $::_got encrypt]
 } -result {pic.png 2064 image/png 1}
+
+# The tag would make an empty file 16 bytes, a size a service grants.
+test message-uploadslot-empty-is-refused {an empty file is refused before the tag is added and before any <request/>, plaintext or OMEMO} \
+    {*}$file_env -body {
+    slot_resolve_service
+    set out {}
+    foreach enc {0 1} {
+        $::_client omemo set_enabled -jid bob@example.com -value $enc
+        $::_client conn clear
+        set ::_why NONE
+        $::_client message upload_slot -chat bob@example.com -name e.txt -size 0 \
+            -command [list apply {{d} {set ::_why WRONG}}] \
+            -onerror [list apply {{w} {set ::_why $w}}]
+        lappend out $::_why [llength [$::_client conn get_written]]
+    }
+    set out
+} -result {{file is empty} 0 {file is empty} 0}
 
 # --- send_file with the bytes already up ------------------------------------
 
