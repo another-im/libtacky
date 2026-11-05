@@ -8545,6 +8545,10 @@ snit::type tacky_message {
             set stored [$messagestore store $toStore]
             if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
+        # The page's span as its rows are stored: a row the store already
+        # held keeps the stamp it got then (ours, for a live one), which
+        # the archive's own stamp - another clock - may sit far from.
+        set parsed [$self StoredSpan $chatJid $parsed]
         $self SweepFetchedRange $chatJid $parsed $direction $before $after
 
         set cancelled [expr {$tag ne "" && ![info exists ActiveTags($tag)]}]
@@ -8643,6 +8647,27 @@ snit::type tacky_message {
         } else {
             $messagestore hole add $chatJid newer [tcl::mathfunc::max {*}$tsList]
         }
+    }
+
+    # A page's verdicts ($parsed, IngestMamBatch's) as {timestamp T} of the
+    # rows they are stored as, after the page is stored: a duplicate's row
+    # the one already there, a new one's the row it got, a confirmation's
+    # the stamp it was moved to. Verdicts that are no row are left out.
+    method StoredSpan {chatJid parsed} {
+        set out {}
+        foreach r $parsed {
+            set ts ""
+            switch -- [dict get $r verdict] {
+                duplicate { set ts [dict getdef $r stored_ts ""] }
+                confirmed { set ts [dict getdef [dict getdef $r reconciled {}] newtimestamp ""] }
+                new {
+                    set sid [dict getdef [dict get $r msg] server_id ""]
+                    if {$sid ne ""} { set ts [$messagestore serverIdTs $chatJid $sid] }
+                }
+            }
+            if {$ts ne ""} { lappend out [dict create timestamp $ts] }
+        }
+        return $out
     }
 
     # Cursorless sibling of SweepFetchedRange: an anchorless page still spans
@@ -8765,6 +8790,7 @@ snit::type tacky_message {
         if {[llength $toStore] > 0} {
             $messagestore store $toStore
         }
+        set parsed [$self StoredSpan $chatJid $parsed]
         # The page is an island: contiguous within itself, unfetched on both
         # edges - `-start $date` covers nothing older, a short page leaves
         # archive above.
@@ -8800,6 +8826,7 @@ snit::type tacky_message {
         if {![llength $keep]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
         if {[llength $toStore]} { $messagestore store $toStore }
+        set parsed [$self StoredSpan $chatJid $parsed]
         $self PlaceFarEdgeHole $chatJid $parsed older
         $self PlaceFarEdgeHole $chatJid $parsed newer
     }
