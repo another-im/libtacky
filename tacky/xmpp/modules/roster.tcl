@@ -253,9 +253,15 @@ snit::type tacky_roster {
         expr {$ns in $have}
     }
 
-    # Whether the features known are the pre-authentication ones (a SASL
-    # offer among them), which say nothing of the session's features.
+    # Whether the server's own post-authentication features may not be
+    # known yet: a session bound inside SASL2 (XEP-0386 Bind 2), whose
+    # features after the bind come after Ready if at all, or a list that is
+    # the pre-authentication one (a SASL offer among them).
     method PostAuthFeaturesUnknown {} {
+        if {![catch {$client conn status} st] && [dict exists $st link bind2]
+                && [string is true -strict [dict get $st link bind2]]} {
+            return 1
+        }
         if {[catch {$client conn features} have]} { return 0 }
         foreach ns {urn:xmpp:sasl:2 urn:ietf:params:xml:ns:xmpp-sasl} {
             if {$ns in $have} { return 1 }
@@ -267,13 +273,12 @@ snit::type tacky_roster {
     # server that advertised roster versioning, and it is "" when nothing
     # is stored yet (2.6.2), which asks for the whole roster and a version.
     #
-    # A session bound inside SASL2 (XEP-0386 Bind 2) may get no
-    # post-authentication features at all, and then the list known is the
-    # pre-authentication one (SASL mechanisms, no rosterver: Prosody and
-    # ejabberd advertise it only after authentication). There whether the
-    # server versions is unknown, and `ver` is sent anyway, as a server
-    # that does not version ignores it; otherwise every login fetched,
-    # cleared and re-announced the whole roster.
+    # A session bound inside SASL2 (XEP-0386 Bind 2) is ready before the
+    # server's own post-authentication features, which Prosody sends right
+    # behind the <success/> and ejabberd after the bind, often after this
+    # get. There whether the server versions is unknown, and `ver` is sent
+    # anyway, as a server that does not version ignores it; otherwise
+    # every login fetched, cleared and re-announced the whole roster.
     method request {args} {
         set verAttr {}
         if {[$self StreamHas urn:xmpp:features:rosterver]
