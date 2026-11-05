@@ -12,23 +12,50 @@
 #                        `account add` makes for it exists, and then copied
 #                        into that account's store (register.tcl)
 #
-# A record is a dict {sha256 trusted_at ignore_until ignored_at}, "" for
-# what is not set: sha256 the pinned leaf (AB:CD:...), ignore_until the end
-# of an ignore_certificate_errors exception. What the session and the HTTPS
-# client are handed is `overrides`; what a host is shown is `listing`; how a
-# refusal compares with what is held is `judge`. Nothing here stores or
-# emits: the holders do.
+# A record is a dict {sha256 trusted_at ignore_until ignored_at
+# ignore_sha256}, "" for what is not set: sha256 the pinned leaf
+# (AB:CD:...), ignore_until the end of an ignore_certificate_errors
+# exception, ignore_sha256 the one leaf that exception accepts -- the one
+# the last <CertificateUntrusted> for the host showed the user (`shown`),
+# since an exception for any certificate would accept an attacker's as
+# readily, and say nothing. What the session and the HTTPS client are
+# handed is `overrides`; what a host is shown is `listing`; how a refusal
+# compares with what is held is `judge`. Nothing here stores or emits: the
+# holders do, and each keeps what it showed per host for `shown`.
 
 namespace eval ::tacky_cert {}
 
 # A record with nothing set.
 proc ::tacky_cert::blank {} {
-    return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at ""]
+    return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at "" ignore_sha256 ""]
 }
 
 # A record as it came out of a store (UTF-8 bytes of a dict), completed.
+# An exception that names no leaf (or none that reads as one) was taken
+# when exceptions accepted any certificate on the host: it has ended, so
+# the next refusal there asks the user again rather than accepting a leaf
+# the user never saw.
 proc ::tacky_cert::decode {raw} {
-    return [dict merge [blank] [encoding convertfrom utf-8 $raw]]
+    return [complete [dict merge [blank] [encoding convertfrom utf-8 $raw]]]
+}
+
+# The record `rec` with an exception bound to no leaf ended: it ends when
+# it was taken (at 1 when that is unknown), and the listing says expired.
+proc ::tacky_cert::complete {rec} {
+    if {[dict get $rec ignore_until] eq ""} { return $rec }
+    if {[dict get $rec ignore_sha256] ne ""
+            && ![catch {fingerprint -sha256 [dict get $rec ignore_sha256]} fp]} {
+        dict set rec ignore_sha256 $fp
+        return $rec
+    }
+    dict set rec ignore_sha256 ""
+    set at [dict get $rec ignored_at]
+    if {![string is entier -strict $at] || $at < 1} { set at 1 }
+    set until [dict get $rec ignore_until]
+    if {![string is entier -strict $until] || $until > $at} {
+        dict set rec ignore_until $at
+    }
+    return $rec
 }
 
 # How long ignore_certificate_errors lasts: account.tcl's
@@ -59,37 +86,64 @@ proc ::tacky_cert::fingerprint {args} {
 # trust_certificate's record: the pin, an exception held there ended (the
 # pin is the narrower answer).
 proc ::tacky_cert::pinned {fp} {
-    return [dict create sha256 $fp trusted_at [clock seconds] ignore_until "" ignored_at ""]
+    return [dict merge [blank] [dict create sha256 $fp trusted_at [clock seconds]]]
+}
+
+# The fingerprint of the certificate last shown to the user for the host:
+# `seen` is the holder's {host fingerprint ...} of the refusals it emitted.
+# An exception is for that certificate, and with none shown there is
+# nothing to take one for.
+proc ::tacky_cert::shown {seen host} {
+    if {![dict exists $seen $host]} {
+        error "No certificate of $host was refused: ignore_certificate_errors answers a <CertificateUntrusted>, for the certificate it named"
+    }
+    return [dict get $seen $host]
+}
+
+# `seen` with the refusal `report` the holder just emitted remembered for
+# its host, the newest last, and at most `max` hosts (the oldest go: a
+# transfer reaches whatever host a peer names).
+proc ::tacky_cert::remember {seen report max} {
+    set host [string tolower [dict get $report host]]
+    dict unset seen $host
+    while {[dict size $seen] >= $max} {
+        dict unset seen [lindex [dict keys $seen] 0]
+    }
+    dict set seen $host [dict get $report sha256]
+    return $seen
 }
 
 # ignore_certificate_errors' record from what was held (`records` may lack
-# the host): the exception from now, a pin kept so a change is flagged
-# again after it.
-proc ::tacky_cert::ignored {records host} {
+# the host): the exception for the leaf `fp` from now, a pin kept so a
+# change is flagged again after it.
+proc ::tacky_cert::ignored {records host fp} {
     set rec [blank]
-    if {[dict exists $records $host]} { set rec [dict get $records $host] }
+    if {[dict exists $records $host]} { set rec [dict merge $rec [dict get $records $host]] }
     set now [clock seconds]
     dict set rec ignore_until [expr {$now + [ignore_seconds]}]
     dict set rec ignored_at $now
+    dict set rec ignore_sha256 $fp
     return $rec
 }
 
 # What the session and the HTTPS client take: a list of dicts {host sha256
-# ignore_until}, an ended exception included (the verifier compares the
-# clock itself, so one that ends while connected ends).
+# ignore_until ignore_sha256}, an ended exception included (the verifier
+# compares the clock itself, so one that ends while connected ends).
 proc ::tacky_cert::overrides {records} {
     set out {}
     dict for {host r} $records {
         set o [dict create host $host]
         if {[dict get $r sha256] ne ""} { dict set o sha256 [dict get $r sha256] }
         if {[dict get $r ignore_until] ne ""} { dict set o ignore_until [dict get $r ignore_until] }
+        if {[dict get $r ignore_sha256] ne ""} { dict set o ignore_sha256 [dict get $r ignore_sha256] }
         lappend out $o
     }
     return $out
 }
 
 # What `certificates` answers (the schema's CertificateTrust): one dict per
-# host, the times 0 when not set, and expired for an ended exception.
+# host, the times 0 when not set, expired for an ended exception, and
+# ignore_sha256 the leaf the exception is for.
 proc ::tacky_cert::listing {records} {
     set now [clock seconds]
     set out {}
@@ -102,7 +156,8 @@ proc ::tacky_cert::listing {records} {
         }
         lappend out [dict create host $host sha256 [dict get $r sha256] \
             trusted_at $v(trusted_at) ignore_until $v(ignore_until) \
-            ignored_at $v(ignored_at) expired $expired]
+            ignored_at $v(ignored_at) ignore_sha256 [dict get $r ignore_sha256] \
+            expired $expired]
     }
     return $out
 }
@@ -110,8 +165,8 @@ proc ::tacky_cert::listing {records} {
 # A refusal (the verifier's report: host reason sha256 subject issuer
 # not_before not_after detail) against what is held: the event's fields,
 # as -name value pairs, with -changed and -previous_sha256 when a pin for
-# the host held another certificate and -exception_ended when an exception
-# there has ended. Logs a changed certificate loudly, with `logargs` (an
+# the host, or an exception there that has not ended, held another
+# certificate, and -exception_ended when an exception there has ended. Logs a changed certificate loudly, with `logargs` (an
 # -acc for jlog, or nothing).
 proc ::tacky_cert::judge {records source report args} {
     set host [string tolower [dict get $report host]]
@@ -121,16 +176,22 @@ proc ::tacky_cert::judge {records source report args} {
     set ended 0
     if {[dict exists $records $host]} {
         set r [dict get $records $host]
+        set until [dict get $r ignore_until]
+        if {$until ne "" && $until <= [clock seconds]} {
+            set ended 1
+        }
         if {[dict get $r sha256] ne "" && [dict get $r sha256] ne $fp} {
             set changed 1
             set previous [dict get $r sha256]
-        }
-        if {[dict get $r ignore_until] ne "" && [dict get $r ignore_until] <= [clock seconds]} {
-            set ended 1
+            set held pinned
+        } elseif {$until ne "" && !$ended && [dict get $r ignore_sha256] ni [list "" $fp]} {
+            set changed 1
+            set previous [dict get $r ignore_sha256]
+            set held "accepted for now"
         }
     }
     if {$changed} {
-        jlog error "the certificate of $host changed: pinned $previous, presented $fp" {*}$args
+        jlog error "the certificate of $host changed: $held $previous, presented $fp" {*}$args
     }
     return [list -source $source -host $host -reason [dict get $report reason] -sha256 $fp \
         -subject [dict get $report subject] -issuer [dict get $report issuer] \

@@ -109,17 +109,84 @@ tacky_test cert-changed-under-a-pin-is-flagged {a certificate other than the pin
             [expr {[dict get $e -sha256] eq $::SHA2}]
     } -result {1 1 1}
 
-tacky_test cert-ignore-for-seven-days {ignore_certificate_errors answers the end a week ahead and the next dial carries it} \
+tacky_test cert-ignore-for-seven-days {ignore_certificate_errors answers the end a week ahead and the next dial carries it, bound to the certificate the report showed} \
     {*}$common \
     -body {
         refuse $::h $::SHA1
         set t0 [clock seconds]
         set until [wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com]
         set o [lindex [overrides $::h] 0]
+        set l [lindex [wait_call tacky account certificates -acc user@example.com] 0]
         list [expr {$until - $t0 >= 7 * 86400 && $until - $t0 <= 7 * 86400 + 5}] \
             [dict get $o host] [expr {[dict get $o ignore_until] == $until}] [dict exists $o sha256] \
-            [dict get [lindex [wait_call tacky account certificates -acc user@example.com] 0] expired]
-    } -result {1 example.com 1 0 0}
+            [expr {[dict get $o ignore_sha256] eq $::SHA1}] \
+            [dict get $l expired] [expr {[dict get $l ignore_sha256] eq $::SHA1}] [dict get $l sha256]
+    } -result {1 example.com 1 0 1 0 1 {}}
+
+tacky_test cert-ignore-binds-the-last-shown {two certificates refused on the host: the exception is for the one the last report showed} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        refuse $::h $::SHA2
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host EXAMPLE.com
+        expr {[dict get [lindex [overrides $::h] 0] ignore_sha256] eq $::SHA2}
+    } -result 1
+
+tacky_test cert-ignore-needs-a-refusal {with no certificate of the host reported, there is nothing to ignore: refused by name, nothing stored} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1 self_signed other.example.com
+        list [wait_call_error tacky account ignore_certificate_errors -acc user@example.com -host example.com] \
+            [wait_call tacky account certificates -acc user@example.com] [overrides $::h]
+    } -result {{No certificate of example.com was refused: ignore_certificate_errors answers a <CertificateUntrusted>, for the certificate it named} {} {}}
+
+# The issue's MITM: the user ignored the errors of the certificate shown,
+# and another one appears on the host while the exception runs. The
+# verifier refuses it (certtrust.rs); the report says it changed.
+tacky_test cert-ignored-then-another-certificate-is-changed {under an exception, another certificate on the host is reported as changed, naming the one accepted, and the exception still names only that one} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
+        refuse $::h $::SHA2
+        set e [lindex [untrusted] end]
+        list [llength [untrusted]] [dict get $e -changed] [expr {[dict get $e -previous_sha256] eq $::SHA1}] \
+            [expr {[dict get $e -sha256] eq $::SHA2}] [dict get $e -exception_ended] \
+            [expr {[dict get [lindex [overrides $::h] 0] ignore_sha256] eq $::SHA1}]
+    } -result {2 1 1 1 0 1}
+
+# What a build before the binding stored: an exception for any certificate
+# on the host. Honouring it would accept whatever is presented, so it reads
+# as ended, and the next refusal asks again.
+tacky_test cert-unbound-exception-from-storage-has-ended {a stored exception naming no certificate reads as ended: the listing says expired, the dial carries it ended, and a refusal says exception_ended} \
+    {*}$common \
+    -body {
+        set until [expr {[clock seconds] + 86400}]
+        set acct [set [tacky info vars account]]
+        [$acct cget -store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$acct Id user@example.com] certificate example.com \
+            [dict create sha256 "" trusted_at "" ignore_until $until ignored_at 1000]]]
+        tacky account enable -acc user@example.com
+        set h [mocksession::last]
+        set o [lindex [overrides $h] 0]
+        set l [lindex [wait_call tacky account certificates -acc user@example.com] 0]
+        refuse $h $::SHA1
+        set e [lindex [untrusted] end]
+        list [dict get $l expired] [dict get $l ignore_until] [dict get $l ignore_sha256] \
+            [dict get $o ignore_until] [dict exists $o ignore_sha256] \
+            [dict get $e -exception_ended] [dict get $e -changed]
+    } -result {1 1000 {} 1000 0 1 0}
+
+tacky_test cert-trust-after-ignore-pins {trust_certificate after an exception pins the leaf, and the exception ends with it} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
+        wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        set l [lindex [wait_call tacky account certificates -acc user@example.com] 0]
+        list [expr {[overrides $::h] eq [list [dict create host example.com sha256 $::SHA1]]}] \
+            [expr {[dict get $l sha256] eq $::SHA1}] [dict get $l ignore_until] [dict get $l ignore_sha256]
+    } -result {1 1 0 {}}
 
 tacky_test cert-ignore-ended-asks-again {once the exception has ended the refusal is reported again, saying so} \
     {*}$common \
@@ -138,10 +205,12 @@ tacky_test cert-ignore-keeps-the-pin {an exception taken under a pin keeps the p
     {*}$common \
     -body {
         wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        refuse [mocksession::last] $::SHA2
         wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
-        set o [lindex [overrides $::h] 0]
-        list [expr {[dict get $o sha256] eq $::SHA1}] [dict exists $o ignore_until]
-    } -result {1 1}
+        set o [lindex [overrides [mocksession::last]] 0]
+        list [expr {[dict get $o sha256] eq $::SHA1}] [dict exists $o ignore_until] \
+            [expr {[dict get $o ignore_sha256] eq $::SHA2}]
+    } -result {1 1 1}
 
 tacky_test cert-untrust-forgets-the-host {untrust_certificate removes the pin and the exception; the next enable dials without them} \
     {*}$common \
@@ -157,6 +226,8 @@ tacky_test cert-untrust-reaches-the-live-session {untrust_certificate hands the 
     {*}$common \
     -body {
         wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1
+        tacky account CertificateRejected user@example.com https [dict create host other.example.com \
+            reason expired sha256 $::SHA2 subject CN=other issuer CN=ca not_before 1 not_after 2 detail x]
         wait_call tacky account ignore_certificate_errors -acc user@example.com -host other.example.com
         set h [mocksession::last]
         set client [tacky account live_client -acc user@example.com]
@@ -272,17 +343,29 @@ tacky_test cert-registration-answer-reaches-the-new-account {the account added o
         set b [register_at]
         refuse $b $::SHA1
         set until [wait_call tacky account ignore_certificate_errors -acc example.com -host example.com]
+        set redial [dict get [mocksession::config [mocksession::last]] -tls-overrides]
         tacky register cancel -token r1
         tacky account add -acc alice@example.com -password pw
         set mine [wait_call tacky account certificates -acc alice@example.com]
         tacky account add -acc bob@example.com -password pw
         list [llength $mine] [dict get [lindex $mine 0] host] \
             [expr {[dict get [lindex $mine 0] ignore_until] == $until}] \
+            [expr {[dict get [lindex $mine 0] ignore_sha256] eq $::SHA1}] \
+            [expr {[dict get [lindex $redial 0] ignore_sha256] eq $::SHA1}] \
             [wait_call tacky account certificates -acc bob@example.com]
     } -cleanup {
         catch {tacky account remove -acc alice@example.com}
         catch {tacky account remove -acc bob@example.com}
-    } -result {1 example.com 1 {}}
+    } -result {1 example.com 1 1 1 {}}
+
+tacky_test cert-registration-ignore-needs-a-refusal {a registration's ignore_certificate_errors with no refusal of the host reported is refused by name} \
+    {*}$common \
+    -body {
+        register_at
+        wait_call_error tacky account ignore_certificate_errors -acc example.com -host example.com
+    } -cleanup {
+        tacky register cancel -token r1
+    } -result {No certificate of example.com was refused: ignore_certificate_errors answers a <CertificateUntrusted>, for the certificate it named}
 
 tacky_test cert-registration-changed-and-untrust {a registration's other certificate under a held pin is flagged; untrust drops the held answer} \
     {*}$common \
@@ -354,17 +437,31 @@ tacky_test cert-global-ignore-change-untrust {the week's exception keeps the pin
     {*}$common \
     -body {
         wait_call tacky setting trust_certificate -host sso.example.com -sha256 $::SHA1
+        tacky setting CertificateRejected https [sso_report $::SHA2]
+        set e [lindex [untrusted_global] end]
         set t0 [clock seconds]
         set until [wait_call tacky setting ignore_certificate_errors -host sso.example.com]
         set o [lindex [tacky transfer TlsOverrides ""] 0]
-        tacky setting CertificateRejected https [sso_report $::SHA2]
-        set e [lindex [untrusted_global] end]
         wait_call tacky setting untrust_certificate -host SSO.example.com
         list [expr {$until - $t0 >= 7 * 86400 && $until - $t0 <= 7 * 86400 + 5}] \
             [expr {[dict get $o sha256] eq $::SHA1}] [expr {[dict get $o ignore_until] == $until}] \
+            [expr {[dict get $o ignore_sha256] eq $::SHA2}] \
             [dict get $e -changed] [expr {[dict get $e -previous_sha256] eq $::SHA1}] \
             [wait_call tacky setting certificates] [tacky transfer TlsOverrides ""]
-    } -result {1 1 1 1 1 {} {}}
+    } -result {1 1 1 1 1 1 {} {}}
+
+tacky_test cert-global-ignore-is-bound {the installation's exception is for the certificate its last report showed; another one under it is changed; none reported is an error} \
+    {*}$common \
+    -body {
+        set err [wait_call_error tacky setting ignore_certificate_errors -host sso.example.com]
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        wait_call tacky setting ignore_certificate_errors -host sso.example.com
+        set o [lindex [tacky transfer TlsOverrides ""] 0]
+        tacky setting CertificateRejected https [sso_report $::SHA2]
+        set e [lindex [untrusted_global] end]
+        list $err [expr {[dict get $o ignore_sha256] eq $::SHA1}] [dict get $e -changed] \
+            [expr {[dict get $e -previous_sha256] eq $::SHA1}]
+    } -result {{No certificate of sso.example.com was refused: ignore_certificate_errors answers a <CertificateUntrusted>, for the certificate it named} 1 1 1}
 
 # Audit N17 (the installation's half): the refusals remembered are capped,
 # the oldest going, however many hosts refuse.

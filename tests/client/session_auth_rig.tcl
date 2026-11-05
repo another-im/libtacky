@@ -335,9 +335,21 @@ proc arig::relayed {peer mode {relayArgs {}} {options {}} {pemVar ""}} {
     set S [tacky::xmpp::session::open -command ::arig::OnEvent]
     tacky::xmpp::session::configure $S -domain example.test -host 127.0.0.1 -port $port \
         -tls [expr {$mode eq "direct" ? "direct" : "starttls"}] -tls-ca-pem $ca \
-        -username me -password secret -resource desk {*}[string map [list @CA@ $ca] $options]
+        -username me -password secret -resource desk \
+        {*}[string map [list @CA@ $ca @SHA256@ [arig::pem_sha256 $ca]] $options]
     tacky::xmpp::session::connect $S
     return $S
+}
+
+# The SHA-256 of the first certificate of a PEM text, AB:CD:..., as the
+# verifier's report spells it: what an override names the relay's leaf by.
+proc arig::pem_sha256 {pem} {
+    package require sha256
+    if {![regexp -- {-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----} $pem -> b64]} {
+        error "no certificate in the relay's PEM"
+    }
+    set hex [string toupper [::sha2::sha256 -hex [binary decode base64 [string map {"\n" "" "\r" ""} $b64]]]]
+    return [join [regexp -all -inline {..} $hex] :]
 }
 
 # Stop the relays and put the mock back.

@@ -45,6 +45,10 @@ snit::type tacky_setting {
     # report key -> when it was last asked about (the header's CERTPIN),
     # oldest first.
     variable CertAsked {}
+    # {host sha256 ...}: the certificate the last report per host showed,
+    # what setting ignore_certificate_errors binds to (certtrust.tcl shown),
+    # at most CERT_ASKED_MAX hosts.
+    variable CertShown {}
     typevariable CERT_ASK_AGAIN_SECONDS 60
     # The most refusals remembered: each distinct host and fingerprint adds
     # one, and auto-fetch reaches hosts a peer names; past it the oldest goes.
@@ -184,9 +188,10 @@ snit::type tacky_setting {
     tackymethod ignore_certificate_errors {args} {
         $self RequireInstallation ignore_certificate_errors
         set host [::tacky_cert::host {*}$args]
-        set rec [::tacky_cert::ignored [$self CertRecords] $host]
+        set fp [::tacky_cert::shown $CertShown $host]
+        set rec [::tacky_cert::ignored [$self CertRecords] $host $fp]
         $self PutCert $host $rec
-        jlog inform "certificate errors ignored for $host until [clock format [dict get $rec ignore_until] -gmt 1] (the installation's requests)"
+        jlog inform "certificate $fp accepted for $host until [clock format [dict get $rec ignore_until] -gmt 1] (the installation's requests)"
         return [dict get $rec ignore_until]
     }
 
@@ -211,6 +216,7 @@ snit::type tacky_setting {
             dict unset CertAsked [lindex [dict keys $CertAsked] 0]
         }
         dict set CertAsked $key $now
+        set CertShown [::tacky_cert::remember $CertShown $report $CERT_ASKED_MAX]
         $options(-owner) emit setting <CertificateUntrusted> \
             {*}[::tacky_cert::judge [$self CertRecords] $source $report]
     }
