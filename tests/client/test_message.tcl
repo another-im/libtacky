@@ -1380,6 +1380,93 @@ test message-live-stanza-id-picks-archive-owner \
         dict get [lindex [msg_store_latest alice@example.com] 0] server_id
     } -result {genuine}
 
+# XEP-0359 §3: one stanza-id per `by`. Prosody strips a sender's element
+# by the sender but delivers one by the recipient next to its own, which
+# it appends: the last is the archive's.
+test message-live-two-own-stanza-ids-take-the-last \
+    {of two stanza-ids by our account the last is the server_id} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id forged-me -by user@test.example.com
+            j stanza-id -ns urn:xmpp:sid:0 -id genuine -by user@test.example.com
+        }]
+        dict get [lindex [msg_store_latest alice@example.com] 0] server_id
+    } -result {genuine}
+
+# A peer that names a stored message's archive id (a forged element its
+# server kept) does not get its message dropped as that message's copy, and
+# the stored row keeps its id.
+test message-live-forged-stanza-id-of-another-message \
+    {a live message naming a stored row's stanza-id is stored as new, without it, and the row is untouched} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body first
+            j stanza-id -ns urn:xmpp:sid:0 -id s1 -by user@test.example.com
+        }]
+        $::_client conn feed [j message -type chat -id m2 -from alice@example.com/phone {
+            j body -body second
+            j stanza-id -ns urn:xmpp:sid:0 -id s1 -by user@test.example.com
+        }]
+        lsort [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }]
+    } -result {{first s1} {second {}}}
+
+test message-live-same-stanza-id-same-message-is-a-duplicate \
+    {the same message twice live, one stanza-id, is one row} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        foreach _ {1 2} {
+            $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+                j body -body first
+                j stanza-id -ns urn:xmpp:sid:0 -id s1 -by user@test.example.com
+            }]
+        }
+        llength [msg_store_latest alice@example.com]
+    } -result 1
+
+# The archive's result id is its own word: a row that took a forged id from
+# its live copy takes the archive's when the copy comes by MAM.
+test message-mam-archive-id-replaces-a-live-forged-one \
+    {the archive copy's result id replaces the stanza-id the live copy carried, one row} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id forged-me -by user@test.example.com
+        }]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id real-1 from alice@example.com/phone origin_id m1 body hi]]]
+        lmap m [msg_store_latest alice@example.com] { dict get $m server_id }
+    } -result {real-1}
+
+# The other way round: a row holding, from its live copy, the archive id of
+# a message it is not; the archive's copy of that message is stored and
+# takes its id, not dropped as the row's duplicate.
+test message-mam-copy-not-dropped-for-a-forged-holder \
+    {an archive copy whose id a row of another message holds is stored, the id moving to it} \
+    {*}$msg_common \
+    -body {
+        msg_own_features {urn:xmpp:sid:0}
+        $::_client conn feed [j message -type chat -id m9 -from alice@example.com/phone {
+            j body -body forger
+            j stanza-id -ns urn:xmpp:sid:0 -id real-1 -by user@test.example.com
+        }]
+        msg_catchup [dict create complete 1 messages [list \
+            [mam_result id real-1 from alice@example.com/phone origin_id m1 body genuine \
+                stamp 2024-01-01T00:00:00Z]]]
+        lsort [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }]
+    } -result {{forger {}} {genuine real-1}}
+
 test message-mam-server-id-not-timestamp {MAM result server_id in DB is archive ID, not timestamp} \
     {*}$msg_common \
     -body {
@@ -9799,9 +9886,9 @@ test message-catchup-peek-goes-on-past-our-own-rows {a peek page of our other de
         set walk [msg_last_mam_iq]
         set holeBelow [$::_client message messagestore hole list alice@example.com]
         set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
-        msg_mam_finish $walk [msg_peek_rows $qid {
-            {s5 alice@example.com 2024-01-01T11:05:00Z five}
-            {o1 alice@example.com 2024-01-01T11:30:00Z mine}}] true
+        msg_mam_finish $walk [list {*}[msg_peek_rows $qid {
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] {*}[msg_peek_own_rows $qid {
+            {o1 alice@example.com 2024-01-01T11:30:00Z mine}}]] true
         tacky unlisten peekdone
         list $cursor [mam_iq_rsm $walk after] [msg_mam_query_count] $::_events \
             [expr {[llength $holeAbove] == 1 && [lindex $holeAbove 0] > [ParseTimestamp 2024-01-01T11:05:00Z]}] \

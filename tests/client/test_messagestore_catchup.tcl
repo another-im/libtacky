@@ -160,7 +160,7 @@ test messagestore-catchup-known-archive-id \
             [store knownArchiveId alice@example.com b5] \
             [store knownArchiveId alice@example.com nope] \
             [store knownArchiveId alice@example.com ""]
-    } -result {{timestamp 2000 sealed 0} {timestamp 9000 sealed 1} {} {} {}}
+    } -result {{timestamp 2000 sealed 0 origin_id {} from_jid alice@example.com/phone} {timestamp 9000 sealed 1 origin_id {} from_jid alice@example.com/phone} {} {} {}}
 
 # A hole or a pending send has no archive id; neither is found.
 test messagestore-catchup-known-archive-id-citizens-only \
@@ -222,7 +222,7 @@ test messagestore-catchup-sealed-opened-in-place \
             [store lastUnreadable alice@example.com] \
             [lmap m [store search alice@example.com secret] { dict get $m timestamp }] \
             [store knownArchiveId alice@example.com s9]
-    } -result {9000 {} 1 {the secret words} s9 o9 abcd r1 {} 1 9000 {} 9000 {timestamp 9000 sealed 0}}
+    } -result {9000 {} 1 {the secret words} s9 o9 abcd r1 {} 1 9000 {} 9000 {timestamp 9000 sealed 0 origin_id o9 from_jid alice@example.com/phone}}
 
 test messagestore-catchup-sealed-opened-only-sealed \
     {sealedOpened leaves an open row and a missing one alone} \

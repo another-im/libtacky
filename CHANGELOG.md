@@ -11,6 +11,13 @@ Wire (interop 2026-11-05)
   `file is empty` before any `<request/>`, as `send_file` and
   `file upload` refuse an empty file (XEP-0363); `upload_slot` under
   OMEMO no longer asks a 16-byte slot for the tag alone.
+- A peer can no longer choose the stanza-id of its message (XEP-0359):
+  of two stanza-ids by our account the last, the server's own, is taken
+  (Prosody delivers a sender's forged one ahead of it; logged); a live
+  1:1 message naming the stanza-id of another stored message is stored
+  as new without it instead of dropped as that message's copy; and the
+  archive's result id replaces a different one a row took from its live
+  copy, or moves off a row of another message that held it, at catch-up.
 
 ## 1.2.0-rc3 — 2026-11-05
 
