@@ -175,21 +175,45 @@ test calltier-tier-is-full-or-call {-tier takes full or call and nothing else} \
         list [info commands ::calltier_bad] $err
     } -match glob -result {{} {*-tier must be full or call, got "half"}}
 
+# The last presence the call tier wrote: what its <Ready> asks (the
+# XEP-0490 node, client.tcl CallReadPointsAsk) goes out after it.
+proc calltier_last_presence {} {
+    set p ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "presence"} { set p $st }
+    }
+    return $p
+}
+
 test calltier-initial-presence-carries-the-caps {the call tier's bind sends an available presence with priority 0 and its caps node} \
     {*}$tier_env -body {
         c.conn clear
         c.conn fire_ready 0
-        set p [lindex [c.conn get_written] end]
+        set p [calltier_last_presence]
         set ver [xsearch $p c -ns http://jabber.org/protocol/caps -get @ver]
         list [dict get $p tag] [xsearch $p -get @type] [xsearch $p show -get body] \
             [xsearch $p priority -get body] [expr {$ver ne ""}] \
             [expr {$ver eq [c caps HashDiscoQuery [c disco query]]}]
     } -result {presence {} {} 0 1 1}
 
+test calltier-asks-the-read-points-after-the-presence {a fresh call-tier session asks the XEP-0490 node once, after its initial presence, as the full tier's <Ready> requests wait for it} \
+    {*}$tier_env -body {
+        c.conn clear
+        c.conn fire_ready 0
+        set order {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence"} { lappend order presence }
+            if {[xsearch $st pubsub -ns http://jabber.org/protocol/pubsub items @node urn:xmpp:mds:displayed:0 -get node] ne ""} {
+                lappend order mds
+            }
+        }
+        set order
+    } -result {presence mds}
+
 test calltier-disco-info-names-the-call-features {disco#info on our caps node answers with Jingle, the XEP-0490 +notify (a room read on another device reaches the call tier as a PEP event, for notify <SealedRead>) and no OMEMO-verified DTLS, and hashes to the ver the presence carries} \
     {*}$tier_env -body {
         c.conn fire_ready 0
-        set p [lindex [c.conn get_written] end]
+        set p [calltier_last_presence]
         set node [xsearch $p c -ns http://jabber.org/protocol/caps -get @node]
         set ver [xsearch $p c -ns http://jabber.org/protocol/caps -get @ver]
         c.conn clear

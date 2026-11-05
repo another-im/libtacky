@@ -317,7 +317,13 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # a room's private message (`pm`, the room's bare JID and the nick), a
 # room's message (`groupchat`), an OTR body (`secret`, the sender's full
 # JID: the secret chat's, since 1.2.0). Never a copy of our own send, a receipt, a
-# marker, a chat state, a pubsub event, an error or a headline.
+# marker, a chat state, a pubsub event, an error or a headline; nor what
+# changes a message already there rather than bringing one -- a correction
+# (XEP-0308), a retraction or a moderation (XEP-0424, XEP-0425, also the
+# fastened form), a reaction (XEP-0444), whose bodies are only fallbacks --
+# nor a room's discussion history (a <delay/> by the room), sent again at a
+# join: the full tier alerts for none of these (notify.tcl takes only a new
+# row), and each told here was one more "new message" on a locked host.
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
     set type [xsearch $stanza -get @type]
@@ -325,6 +331,22 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     set from [xsearch $stanza -get @from]
     if {$from eq "" || ![jid valid $from]} { return "" }
     if {[jid norm [jid bare $from]] eq [jid norm [jid bare $ownJid]]} { return "" }
+    foreach {tag ns} {
+        replace   urn:xmpp:message-correct:0
+        retract   urn:xmpp:message-retract:1
+        retract   urn:xmpp:message-retract:0
+        apply-to  urn:xmpp:fasten:0
+        reactions urn:xmpp:reactions:0
+    } {
+        if {[xsearch $stanza $tag -ns $ns -get node] ne ""} { return "" }
+    }
+    if {$type eq "groupchat"} {
+        set room [jid norm [jid bare $from]]
+        foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
+            set by [xsearch $d -get @from]
+            if {$by ne "" && [jid valid $by] && [jid norm $by] eq $room} { return "" }
+        }
+    }
     set body [xsearch $stanza body -get body]
     set encrypted 0
     foreach ns {eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {
@@ -407,20 +429,48 @@ proc ::tacky::callinbox::read_by_us {stanza ownJid carbon} {
         set read [expr {[xsearch $stanza displayed -ns urn:xmpp:chat-markers:0 -get node] ne ""}]
         return [expr {$wrote || $read ? [list $chat] : {}}]
     }
-    if {$carbon ne ""} { return {} }
-    set from [xsearch $stanza -get @from]
-    if {$from ne "" && (![jid valid $from] || [jid norm $from] ne $own)} { return {} }
     set chats {}
-    foreach event [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] {
-        foreach items [xsearch $event items] {
-            if {[xsearch $items -get @node] ne "urn:xmpp:mds:displayed:0"} continue
-            foreach item [xsearch $items item] {
-                set id [xsearch $item -get @id]
-                if {$id eq "" || ![jid valid $id]} continue
-                set chat [jid norm [jid bare $id]]
-                if {$chat ne $own && $chat ni $chats} { lappend chats $chat }
-            }
-        }
+    dict for {key point} [event_read_points $stanza $ownJid $carbon] {
+        set chat [dict get $point chat]
+        if {$chat ni $chats} { lappend chats $chat }
     }
     return $chats
+}
+
+# The XEP-0490 read points a PEP event from our own account carries (CARBON
+# its kind: none for a carbon), as read_points gives them.
+proc ::tacky::callinbox::event_read_points {stanza ownJid carbon} {
+    if {$carbon ne ""} { return {} }
+    set own [jid norm [jid bare $ownJid]]
+    set from [xsearch $stanza -get @from]
+    if {$from ne "" && (![jid valid $from] || [jid norm $from] ne $own)} { return {} }
+    set items {}
+    foreach event [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] {
+        foreach node [xsearch $event items] {
+            if {[xsearch $node -get @node] ne "urn:xmpp:mds:displayed:0"} continue
+            lappend items {*}[xsearch $node item]
+        }
+    }
+    read_points $items $ownJid
+}
+
+# The read points ITEMS of the urn:xmpp:mds:displayed:0 node name, an event's
+# or the node's own answer: a dict from the item's JID (prepared, a room
+# private chat's resource kept) to {chat C sid S}, C the bare JID a host
+# names the chat by (a room's private chat names the room, as notify
+# <Sealed> does), S the stanza-id it holds, "" when it holds none. Never our
+# own account's item.
+proc ::tacky::callinbox::read_points {items ownJid} {
+    set own [jid norm [jid bare $ownJid]]
+    set out [dict create]
+    foreach item $items {
+        set id [xsearch $item -get @id]
+        if {$id eq "" || ![jid valid $id]} continue
+        set chat [jid norm [jid bare $id]]
+        if {$chat eq $own} continue
+        set sid [lindex [xsearch $item displayed -ns urn:xmpp:mds:displayed:0 \
+            stanza-id -ns urn:xmpp:sid:0 -gather @id] 0]
+        dict set out [jid norm $id] [dict create chat $chat sid $sid]
+    }
+    return $out
 }
