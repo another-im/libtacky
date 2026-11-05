@@ -1301,7 +1301,8 @@ snit::type tacky_message {
         # page's own commit.
         $messagestore transaction {
             set acc [$self MergeCatchupPage $acc \
-                [$self CatchupPage $mamResult "" $sweepFloor]]
+                [$self CatchupPage $mamResult "" $sweepFloor 0 \
+                    [expr {$mode eq "forward" ? [dict getdef $acc peekFloor ""] : ""}]]]
             if {$mode eq "forward" && [dict getdef $acc anchorTs ""] ne "" && $last ne ""
                     && [dict get $acc top] ne ""} {
                 $self WalkFrontier set "" $last [dict get $acc top] [dict getdef $acc provenFrom ""]
@@ -1605,6 +1606,11 @@ snit::type tacky_message {
         set n [dict getdef $perChatCount $roomChatJid 0]
         if {$gap} {
             dict set start peeked 1
+            # The walk's pages store a row at a stamp the peek's rows hold
+            # below the peek's (CatchupPage's peekFloor); a walk resumed
+            # from the store after a drop has no floor and lets the
+            # stamp's order stand.
+            dict set start peekFloor $floor
             # In line before the bracket closes: what RetryPending marked
             # for the room waits for the walk (FlushRoomRetry).
             dict set RoomWalkQueue $roomChatJid $start
@@ -1770,8 +1776,12 @@ snit::type tacky_message {
         }
         # A page stored moves the frontier past it, in the page's own
         # commit, as the account's walk does.
+        set roomPeekFloor ""
+        if {[dict exists $RoomWalking $roomChatJid]} {
+            set roomPeekFloor [dict getdef [dict get $RoomWalking $roomChatJid] peekFloor ""]
+        }
         $messagestore transaction {
-            lassign [$self CatchupPage $mamResult $roomChatJid $sweepFloor] perChatCount _ _ top
+            lassign [$self CatchupPage $mamResult $roomChatJid $sweepFloor 0 $roomPeekFloor] perChatCount _ _ top
             if {$last ne "" && $top ne ""} {
                 $self RoomFrontier $roomChatJid set [dict create mode after value $last sweepFloor $top]
             }
@@ -1836,16 +1846,27 @@ snit::type tacky_message {
     # <before/>): nothing newer was archived when it answered, so the page
     # speaks for everything above its newest message too, up to now.
     #
+    # $peekFloor, a forward walk's after a peek: the stamp from which the
+    # peek's pages stored the archive's newest rows before this page's
+    # older ones. A row of this page at or above it whose stamp a stored
+    # row already has, one this page has not brought (the peek's), is
+    # older than that row and is stored below it (messagestore `store`,
+    # before_stored): the archive's order within a page is the results'
+    # own, the peek's rows against the walk's is the one place a newer
+    # row is stored before an older one with the same stamp.
+    #
     # Returns {perChatCount archiveFloor perChatMin archiveTop peerRows},
     # peerRows how many rows of a peer's the page put on screen: stored
     # now, or found stored and readable (a page the peek saw at the last
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
-    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0}} {
+    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]
         set peerRows 0
+        # The archive ids this page has brought so far, in its order.
+        set seenSids [dict create]
         # Oldest and newest timestamps this page returned: the range the
         # archive just spoke for. Taken over EVERY result node, including
         # the drop/reaction/edit verdicts that skip the citizen loop below
@@ -1875,6 +1896,8 @@ snit::type tacky_message {
             foreach resultNode [dict get $mamResult messages] {
                 set ownRow 0
                 set roomCopy 0
+                set resultSid [xsearch $resultNode -get @id]
+                if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
                 if {$fixedChatJid ne ""} {
                     set chatJid $fixedChatJid
                 } else {
@@ -2014,6 +2037,13 @@ snit::type tacky_message {
                         # live goes onto the row its session made, as live.
                         set newMsg [dict get $r msg]
                         if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
+                        if {$peekFloor ne "" && $msgTs >= $peekFloor} {
+                            set at [$messagestore rowAt $chatJid $msgTs]
+                            if {$at ne "" && [dict getdef $at server_id ""] ne ""
+                                    && ![dict exists $seenSids [dict get $at server_id]]} {
+                                dict set newMsg before_stored 1
+                            }
+                        }
                         set result [$messagestore store [list $newMsg]]
                         # A row kept sealed for the walk to open in order
                         # (the peek's, verdict `sealed`) is no arrival yet.

@@ -335,6 +335,11 @@ snit::type tacky_messagestore {
             set prevTs -1
             set expiring 0
             foreach m $messages {
+                # The caller's word that the row is older than any row
+                # stored at its stamp (message.tcl CatchupPage: an archive
+                # page's row below one the catch-up's newest page stored
+                # first), read before MessageRow keeps the columns alone.
+                set below [dict getdef $m before_stored 0]
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m] dupTs status
                 if {$dupTs ne ""} {
@@ -351,7 +356,19 @@ snit::type tacky_messagestore {
                 }
                 set ts [dict get $m timestamp]
                 if {$ts <= $prevTs} { set ts [expr {$prevTs + 1}] }
-                set ts [BumpTs $db $account $jid $ts 1]
+                if {$below && [Exists $db {SELECT 1 FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}]} {
+                    # Older than the row at its stamp: the first free
+                    # microsecond below it, so it reads before it. The row
+                    # there stays where it is -- its stamp is its key, the
+                    # host's handle on it, what captions attach to and what
+                    # holes stand beside -- and the newcomer's stamp, a
+                    # microsecond under the archive's, is within any skew a
+                    # later copy is judged by (message.tcl Relocate).
+                    set ts [BumpTs $db $account $jid [expr {$ts - 1}] -1]
+                } else {
+                    set ts [BumpTs $db $account $jid $ts 1]
+                }
                 # XEP-0466: the row's timer, and when it ends where that is
                 # known already; one whose end has passed (the archive's
                 # copy of a message that expired here, or before this

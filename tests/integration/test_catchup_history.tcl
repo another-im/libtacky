@@ -410,8 +410,22 @@ namespace eval ::test::catchup_hist {
     # the RSM <after> id or "" for none), {r} per archive answer. The
     # listeners add {done chat} and `stream` (a <Ready> or <Resumed>).
     variable Wire {}
+    variable Stamps
+    array set Stamps {}
+    proc stampsOnWire {dir xml} {
+        variable Stamps
+        if {$dir ne "in" || ![string match <message* $xml]} return
+        set sid ""
+        regexp {<stanza-id[^>]*\sid=['"]([^'"]+)} $xml -> sid
+        if {$sid eq ""} return
+        set stamp ""
+        regexp {<delay[^>]*\sstamp=['"]([^'"]+)} $xml -> stamp
+        set kind [expr {[string match *<result* $xml] ? "archive" : "live"}]
+        lappend Stamps($sid) [list $kind $stamp]
+    }
     proc OnWire {dir xml args} {
         variable Wire
+        stampsOnWire $dir $xml
         if {![string match <iq* $xml] || ![string match *urn:xmpp:mam:2* $xml]} return
         if {$dir eq "out" && [string match *<query* $xml]} {
             set to ""
@@ -529,6 +543,25 @@ namespace eval ::test::catchup_hist {
     # id once, no hole above the case's first row, and the OMEMO chats'
     # rows encrypted.
     proc verify {{omemo {}}} {
+        set problems [verifyReal $omemo]
+        if {[llength $problems]} {
+            variable Sent
+            set dump [list problems $problems]
+            foreach chat [lsort [array names Sent]] {
+                set rows {}
+                foreach m [tagged $chat] {
+                    set sid [dict getdef $m server_id ""]
+                    set seen [expr {[info exists ::test::catchup_hist::Stamps($sid)] ? $::test::catchup_hist::Stamps($sid) : ""}]
+                    lappend rows [list [dict get $m timestamp] $sid [::test::helpers::msgText $m] \
+                        [dict getdef $m encryption ""] $seen]
+                }
+                lappend dump $chat $rows
+            }
+            puts stderr "RDUMP $dump"
+        }
+        return $problems
+    }
+    proc verifyReal {{omemo {}}} {
         variable HOST
         variable ME
         variable Sent
