@@ -19,7 +19,13 @@
 # BENCH_MIX=dump the mix of the 2026-10-30 console dump instead (below),
 # BENCH_KEYED=1 a persistent profile under a device key (every store an
 # encrypted file, as the app's are; the history rows then 900 bytes of
-# raw_xml each, chats in runs of 25). The figures are
+# raw_xml each, chats in runs of 25), BENCH_COMPOSE=1 the account archive
+# the walk read by owner and kind (count, bytes, OMEMO key exchanges), and
+# with BENCH_CONSOLE=1 what this client wrote by kind, to the account's
+# <CatchupDone>, to the rooms' and in BENCH_SETTLE_MS (5000) after. Every
+# run prints when the first backlog row and the newest row of each chat
+# were drawn (`draw:`) and each archive page's round trip (`pages`). The
+# figures are
 # printed to stderr as `bench: ...` lines; the one test passes whenever the
 # catch-up completes, timing is never asserted (ROBOTS.md).
 #
@@ -114,6 +120,540 @@ namespace eval ::bench::prof {
     }
 }
 
+# What a catch-up looks like from outside, for tables that compare one tree
+# with another: when the account is ready, when the first backlog row and the
+# newest row of each chat are drawn (message <Tail>), each archive page's
+# round trip and client time, what the account archive holds by kind and
+# owner (BENCH_COMPOSE=1) and what this client wrote meanwhile
+# (BENCH_CONSOLE=1). Nothing here is asserted.
+namespace eval ::bench::obs {
+    variable on 0
+    variable me ""
+    variable t0 0
+    variable states {}
+    variable tails {}
+    variable cdone {}
+    variable pages
+    variable results {}
+    variable out {}
+    variable backlogUs 0
+    # This device's resources, each session's (own/this in the archive).
+    variable myRes {}
+    array set pages {}
+
+    proc now {} { clock milliseconds }
+
+    # A hook's own error, said once by its name and never raised: an error
+    # in an execution trace would fail the traced method itself.
+    proc err {where e} {
+        if {[info exists ::bench::obs::errs($where)]} { incr ::bench::obs::errs($where); return }
+        set ::bench::obs::errs($where) 1
+        ::bench::catchup::say "obs hook $where failed: $e"
+    }
+
+    # The traces and listeners, once; begin and stop say when they count.
+    proc install {me} {
+        set ::bench::obs::me $me
+        trace add execution ::tacky_mam::Snit_methodSendQuery enter ::bench::obs::onSend
+        trace add execution ::tacky_mam::Snit_methodonResultMessage enter ::bench::obs::onResult
+        trace add execution ::tacky_mam::Snit_methodOnFin enter ::bench::obs::onFin
+        trace add execution ::tacky_mam::Snit_methodOnFin leave ::bench::obs::onFinDone
+        tacky listen conn <State> -acc $me {apply {{ev} {
+            if {[catch {
+                if {$::bench::obs::on} { lappend ::bench::obs::states [list [::bench::obs::now] [dict get $ev -state]] }
+            } e] == 1} { ::bench::obs::err State $e }
+        }}}
+        foreach e {<CatchupStarted> <CatchupDone>} {
+            tacky listen message $e -acc $me [list apply {{e ev} {
+                if {[catch {
+                    if {$::bench::obs::on} {
+                        set x {}
+                        foreach k {-jid -count -reason} { if {[dict exists $ev $k]} { lappend x $k [dict get $ev $k] } }
+                        ::bench::obs::say "event $e at [expr {[::bench::obs::now] - $::bench::obs::t0}] ms: $x"
+                        if {$e eq "<CatchupDone>"} {
+                            lappend ::bench::obs::cdone [list [::bench::obs::now] [dict get $ev -jid] [dict get $ev -count]]
+                        }
+                    }
+                } err] == 1} { ::bench::obs::err $e $err }
+            }} $e]
+        }
+        tacky listen message <Tail> -acc $me {apply {{ev} {
+            if {[catch {
+                if {$::bench::obs::on} {
+                    lappend ::bench::obs::tails [list [::bench::obs::now] [dict get $ev -jid] [dict get $ev -timestamp]]
+                }
+            } e] == 1} { ::bench::obs::err Tail $e }
+        }}}
+    }
+
+    proc begin {} {
+        variable pages
+        set ::bench::obs::t0 [now]
+        set ::bench::obs::states {}
+        set ::bench::obs::tails {}
+        set ::bench::obs::cdone {}
+        set ::bench::obs::results {}
+        set ::bench::obs::resultQ {}
+        set ::bench::obs::out {}
+        array unset pages
+        array set pages {}
+        set ::bench::obs::on 1
+    }
+    proc stop {} { set ::bench::obs::on 0 }
+
+    proc Mine {selfns} {
+        set c [set ${selfns}::client]
+        expr {[jid bare [$c cget -jid]] eq $::bench::obs::me}
+    }
+    proc onSend {cmd op} {
+        if {[catch {
+            variable pages
+            if {!$::bench::obs::on || ![Mine [lindex $cmd 2]]} return
+            set qid [lindex $cmd end-1]
+            set opts [lindex $cmd end]
+            set pages($qid) [dict create send [now] archive [dict get $opts -to] n 0 first 0 fin 0 done 0]
+        } e] == 1} { ::bench::obs::err onSend $e }
+    }
+    proc onResult {cmd op} {
+        if {[catch {
+            variable pages
+            if {!$::bench::obs::on} return
+            set st [lindex $cmd end]
+            set qid [xsearch $st result -ns urn:xmpp:mam:2 -get @queryid]
+            if {![info exists pages($qid)]} return
+            dict incr pages($qid) n
+            if {![dict get $pages($qid) first]} { dict set pages($qid) first [now] }
+            if {[dict get $pages($qid) archive] eq ""
+                    && [info exists ::env(BENCH_COMPOSE)] && $::env(BENCH_COMPOSE)} {
+                lappend ::bench::obs::results $st
+                lappend ::bench::obs::resultQ $qid
+            }
+        } e] == 1} { ::bench::obs::err onResult $e }
+    }
+    proc onFin {cmd op} {
+        if {[catch {
+            variable pages
+            set qid [lindex $cmd end-1]
+            if {[info exists pages($qid)]} { dict set pages($qid) fin [now] }
+        } e] == 1} { ::bench::obs::err onFin $e }
+    }
+    proc onFinDone {cmd code r op} {
+        if {[catch {
+            variable pages
+            set qid [lindex $cmd end-1]
+            if {[info exists pages($qid)]} { dict set pages($qid) done [now] }
+        } e] == 1} { ::bench::obs::err onFinDone $e }
+    }
+
+    proc onConsole {ev} {
+        if {[catch {
+            if {!$::bench::obs::on || [dict get $ev -dir] ne "out"} return
+            lappend ::bench::obs::out [list [now] [dict get $ev -xml] [dict get $ev -bytes]]
+        } e] == 1} { ::bench::obs::err onConsole $e }
+    }
+
+    proc say {args} { ::bench::catchup::say {*}$args }
+
+    # A fixed piece of Tcl work, its time in us: the machine's speed at the
+    # moment, to set times taken on a loaded machine against each other.
+    # The process's state beside the calibration: resident and peak memory,
+    # the timers pending and the event handlers' count, what a run that
+    # slows everything down would show.
+    proc procState {} {
+        set f [open /proc/self/status]
+        set st [read $f]
+        close $f
+        regexp {VmRSS:\s+(\d+)} $st -> rss
+        regexp {VmHWM:\s+(\d+)} $st -> hwm
+        regexp {Threads:\s+(\d+)} $st -> thr
+        return "rss=[expr {$rss / 1024}]MB peak=[expr {$hwm / 1024}]MB threads=$thr timers=[llength [after info]] cmds=[llength [info commands ::*]]"
+    }
+
+    proc calib {} {
+        set best ""
+        foreach k {1 2 3} {
+            set t [lindex [time {
+                set d {}
+                for {set i 0} {$i < 20000} {incr i} {
+                    dict set d k[expr {$i % 512}] [list $i [string repeat x 8]]
+                    lappend l [dict get $d k[expr {$i % 512}]]
+                }
+                unset l
+            }] 0]
+            if {$best eq "" || $t < $best} { set best $t }
+        }
+        return $best
+    }
+
+    proc median {l} {
+        set l [lsort -real $l]
+        set n [llength $l]
+        if {!$n} { return 0 }
+        lindex $l [expr {$n / 2}]
+    }
+
+    # The first-draw line: Ready, the first <Tail> of a backlog row, the
+    # newest row of each chat in $chats drawn, against the account's
+    # <CatchupDone> at $done ms.
+    proc drawReport {chats newest done rdone {peerNewest {}}} {
+        variable t0
+        set ready ""
+        foreach s $::bench::obs::states {
+            lassign $s ms state
+            if {$state eq "connected"} { set ready [expr {$ms - $t0}]; break }
+        }
+        set first ""
+        set firstChat ""
+        foreach t $::bench::obs::tails {
+            lassign $t ms chat ts
+            if {$chat in $chats && $ts > $::bench::obs::backlogUs} {
+                set first [expr {$ms - $t0}]
+                set firstChat $chat
+                break
+            }
+        }
+        set newestAt 0
+        set per {}
+        foreach chat $chats {
+            set at ""
+            foreach t $::bench::obs::tails {
+                lassign $t ms c ts
+                if {$c eq $chat && $ts >= [dict get $newest $chat]} { set at [expr {$ms - $t0}]; break }
+            }
+            lappend per "$chat=$at"
+            if {$at eq ""} { set newestAt "" } elseif {$newestAt ne "" && $at > $newestAt} { set newestAt $at }
+        }
+        set peerAt 0
+        set pper {}
+        foreach chat $chats {
+            set at ""
+            if {[dict exists $peerNewest $chat]} {
+                foreach t $::bench::obs::tails {
+                    lassign $t ms c ts
+                    if {$c eq $chat && $ts >= [dict get $peerNewest $chat]} { set at [expr {$ms - $t0}]; break }
+                }
+            }
+            lappend pper "$chat=$at"
+            if {$at eq ""} { set peerAt "" } elseif {$peerAt ne "" && $at > $peerAt} { set peerAt $at }
+        }
+        # An open chat draws archived rows at its own <CatchupDone> (the
+        # host's rule): when every 1:1 chat has had its first one.
+        set openAt 0
+        set operChat {}
+        foreach chat $chats {
+            set at ""
+            foreach c $::bench::obs::cdone {
+                lassign $c ms jid n
+                if {$jid eq $chat} { set at [expr {$ms - $t0}]; break }
+            }
+            lappend operChat "$chat=$at"
+            if {$at eq ""} { set openAt "" } elseif {$openAt ne "" && $at > $openAt} { set openAt $at }
+        }
+        say "draw: ready (conn connected) $ready ms after enable; first backlog row drawn $first ms ($firstChat); newest row of every 1:1 chat drawn $newestAt ms ($per); every 1:1 chat's first <CatchupDone> (an open chat draws) $openAt ms ($operChat); newest peer row of every 1:1 chat drawn $peerAt ms ($pper); account <CatchupDone> $done ms; rooms $rdone ms; [llength $::bench::obs::tails] <Tail> events"
+        # How many of the account's archive answers came before each draw:
+        # the round trips it took, whatever the machine's speed.
+        variable pages
+        set rtNewest ""
+        set rtPeer ""
+        foreach {v at} [list rtNewest $newestAt rtPeer $peerAt] {
+            if {$at eq ""} continue
+            set n 0
+            foreach qid [array names pages] {
+                set p $pages($qid)
+                if {[dict get $p archive] ne "" || ![dict get $p fin]} continue
+                if {[dict get $p fin] - $t0 <= $at} { incr n }
+            }
+            set $v $n
+        }
+        say "draw: account archive answers before the newest row drew $rtNewest, before the newest peer row $rtPeer"
+        # The evidence behind the draw figures: the account pages' sizes in
+        # the order asked, the stamps the 1:1 chats ended with and their
+        # <Tail> events up to the end of the second page.
+        set sizes {}
+        foreach qid [lsort -command {apply {{a b} {
+                expr {[dict get $::bench::obs::pages($a) send] - [dict get $::bench::obs::pages($b) send]}
+            }}} [array names pages]] {
+            if {[dict get $pages($qid) archive] ne ""} continue
+            lappend sizes "[dict get $pages($qid) n]@[expr {[dict get $pages($qid) fin] - $t0}]"
+        }
+        say "draw: account pages (results@ms of <fin>) [lrange $sizes 0 5][expr {[llength $sizes] > 6 ? " ... [lrange $sizes end-1 end]" : ""}]"
+        foreach chat $chats {
+            set ts {}
+            foreach t $::bench::obs::tails {
+                lassign $t ms c stamp
+                if {$c eq $chat} { lappend ts "$stamp@[expr {$ms - $t0}]" }
+            }
+            say "draw: $chat newest [dict get $newest $chat] newest-peer [expr {[dict exists $peerNewest $chat] ? [dict get $peerNewest $chat] : "?"}]; <Tail> stamps@ms [lrange $ts 0 3][expr {[llength $ts] > 4 ? " ... [lrange $ts end-1 end]" : ""}]"
+        }
+        say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone peer=$peerAt rtnewest=$rtNewest rtpeer=$rtPeer"
+    }
+
+    proc pageReport {} {
+        variable pages
+        foreach kind {account room} {
+            set rtt {}
+            set cli {}
+            set ns {}
+            set k 0
+            foreach qid [array names pages] {
+                set p $pages($qid)
+                if {($kind eq "account") != ([dict get $p archive] eq "")} continue
+                if {![dict get $p done]} continue
+                incr k
+                lappend rtt [expr {[dict get $p fin] - [dict get $p send]}]
+                lappend cli [expr {[dict get $p done] - [dict get $p fin]}]
+                lappend ns [dict get $p n]
+            }
+            if {!$k} { say "pages ($kind): none"; continue }
+            set sum 0; foreach x $ns { incr sum $x }
+            set rs 0; foreach x $rtt { incr rs $x }
+            set cs 0; foreach x $cli { incr cs $x }
+            say [format "pages (%s): %d queries, %d results (%.1f a page); query to <fin> median %s ms, max %s ms, sum %d ms; <fin> handling (client) median %s ms, max %s ms, sum %d ms" \
+                $kind $k $sum [expr {double($sum) / $k}] [median $rtt] [lindex [lsort -integer $rtt] end] $rs \
+                [median $cli] [lindex [lsort -integer $cli] end] $cs]
+        }
+    }
+
+    # Key elements of an OMEMO header that carry a key exchange: kex='true'
+    # (OMEMO 2) or prekey='true' (0.3).
+    proc Keys {n} {
+        set all 0
+        set kex 0
+        set kexBytes 0
+        set stack [list $n]
+        while {[llength $stack]} {
+            set n [lindex $stack end]
+            set stack [lrange $stack 0 end-1]
+            if {[dict get $n tag] eq "key"} {
+                incr all
+                set a [dict get $n attrs]
+                if {([dict exists $a kex] && [dict get $a kex] in {true 1})
+                        || ([dict exists $a prekey] && [dict get $a prekey] in {true 1})} {
+                    incr kex
+                    incr kexBytes [string length [::tacky::core::xml::write $n]]
+                }
+                continue
+            }
+            lappend stack {*}[dict get $n children]
+        }
+        list $all $kex $kexBytes
+    }
+
+    # A message's kind by what it carries.
+    proc MsgKind {m} {
+        set has {}
+        foreach c [dict get $m children] {
+            set t [dict get $c tag]
+            set ns [dict get $c ns]
+            switch -- $ns {
+                urn:xmpp:omemo:2 - eu.siacs.conversations.axolotl {
+                    if {$t eq "encrypted"} {
+                        set p [expr {[xsearch $c payload] ne ""}]
+                        dict set has omemo [expr {$p ? ($ns eq "urn:xmpp:omemo:2" ? "omemo2 message" : "omemo0 message") : ($ns eq "urn:xmpp:omemo:2" ? "omemo2 heartbeat" : "omemo0 heartbeat")}]
+                    }
+                }
+                urn:xmpp:receipts { if {$t eq "received"} { dict set has receipt 1 } }
+                urn:xmpp:chat-markers:0 {
+                    if {$t in {received displayed acknowledged}} { dict set has marker-$t 1 }
+                }
+                urn:xmpp:reactions:0 { dict set has reaction 1 }
+                urn:xmpp:message-correct:0 { dict set has correction 1 }
+                urn:xmpp:message-retract:1 - urn:xmpp:message-retract:0 { dict set has retraction 1 }
+                http://jabber.org/protocol/pubsub#event {
+                    dict set has pubsub [xsearch $c items -get @node]
+                }
+                urn:xmpp:mds:displayed:0 { dict set has mds 1 }
+                jabber:client - "" {
+                    if {$t eq "body"} { dict set has body 1 }
+                }
+            }
+        }
+        if {[dict exists $has omemo]} {
+            set k [dict get $has omemo]
+            if {[dict exists $has correction]} { append k " (correction)" }
+            return $k
+        }
+        if {[dict exists $has reaction]} { return reaction }
+        if {[dict exists $has retraction]} { return retraction }
+        if {[dict exists $has body]} { return [expr {[dict exists $has correction] ? "plain correction" : "plain message"}] }
+        if {[dict exists $has marker-displayed]} { return displayed }
+        if {[dict exists $has receipt] && [dict exists $has marker-received]} { return "receipt+received" }
+        if {[dict exists $has receipt]} { return receipt }
+        if {[dict exists $has marker-received]} { return "marker received" }
+        if {[dict exists $has mds]} { return "mds" }
+        if {[dict exists $has pubsub]} { return "pubsub event [dict get $has pubsub]" }
+        set tags {}
+        foreach c [dict get $m children] { lappend tags [dict get $c tag] }
+        return "other ([join [lsort -unique $tags] ,])"
+    }
+
+    # The account archive the walk read, by owner and kind: count, bytes of
+    # the result as the wire carried it (near enough), OMEMO keys and the
+    # bytes of the key-exchange ones.
+    proc composeReport {} {
+        variable me
+        variable pages
+        set rs $::bench::obs::results
+        if {![llength $rs]} return
+        # The first account page by its own (the newest page when the run
+        # peeks first, the oldest backlog when it walks at once).
+        set firstQ ""
+        foreach qid [array names pages] {
+            if {[dict get $pages($qid) archive] ne ""} continue
+            if {$firstQ eq "" || [dict get $pages($qid) send] < [dict get $pages($firstQ) send]} { set firstQ $qid }
+        }
+        array set fk {}
+        foreach st $rs q $::bench::obs::resultQ {
+            if {$q ne $firstQ} continue
+            set m [xsearch $st result forwarded message -get node]
+            if {$m eq ""} continue
+            set from [xsearch $m -get @from]
+            set who [expr {[jid bare $from] eq $me ? ([jid resource $from] in $::bench::obs::myRes ? "own/this" : "own/other") : "peer"}]
+            incr fk([list $who [MsgKind $m]])
+        }
+        set fl {}
+        foreach k [lsort [array names fk]] { lappend fl "[join $k " "]=$fk($k)" }
+        say "archive first page ([dict get $pages($firstQ) n] results): [join $fl {, }]"
+        array set c {}
+        array set b {}
+        array set kx {}
+        array set kxb {}
+        array set ka {}
+        set total 0
+        set bytes 0
+        foreach st $rs {
+            set m [xsearch $st result forwarded message -get node]
+            if {$m eq ""} continue
+            set from [xsearch $m -get @from]
+            if {[jid bare $from] eq $me} {
+                set r [jid resource $from]
+                # By role: this device's own sessions, our other devices
+                # (the bare session Js and the libtacky twin Js2), and the
+                # stale devices of the dump.
+                if {$r in $::bench::obs::myRes} {
+                    set who own/this
+                } elseif {[string match *stale* $r]} {
+                    set who own/stale
+                } else {
+                    set who own/other
+                }
+            } else {
+                set who peer
+            }
+            set k [list $who [MsgKind $m]]
+            set n [string length [::tacky::core::xml::write $st]]
+            lassign [Keys $m] all kex kexBytes
+            incr c($k)
+            incr b($k) $n
+            incr ka($k) $all
+            incr kx($k) $kex
+            incr kxb($k) $kexBytes
+            incr total
+            incr bytes $n
+        }
+        say [format "archive: %d results, %d bytes (%.0f a result)" $total $bytes [expr {$total ? double($bytes) / $total : 0}]]
+        set own 0; set ownB 0; set ownKx 0
+        set kxAll 0
+        foreach k [lsort -command {apply {{x y} { expr {$::bench::obs::_b($y) - $::bench::obs::_b($x)}}}} [ArraySet b [array get b]]] {
+            say [format "  archive %-10s %-28s %6d  %5.1f %%  %9d bytes %5.1f %%  keys %6d  kex %6d  kex bytes %8d" \
+                [lindex $k 0] [lindex $k 1] $c($k) [expr {100.0 * $c($k) / $total}] $b($k) [expr {100.0 * $b($k) / $bytes}] \
+                $ka($k) $kx($k) $kxb($k)]
+            incr kxAll $kxb($k)
+            if {[string match own/* [lindex $k 0]]} {
+                incr own $c($k); incr ownB $b($k); incr ownKx $kxb($k)
+            }
+        }
+        say [format "archive-own: %d of %d results (%.1f %%), %d of %d bytes (%.1f %%); kex bytes %d (own %d, %.1f %% of all bytes)" \
+            $own $total [expr {100.0 * $own / $total}] $ownB $bytes [expr {100.0 * $ownB / $bytes}] \
+            $kxAll $ownKx [expr {100.0 * $kxAll / $bytes}]]
+    }
+    proc ArraySet {name list} {
+        array unset ::bench::obs::_b
+        array set ::bench::obs::_b $list
+        array names ::bench::obs::_b
+    }
+
+    # One outbound element's kind, from the console's text.
+    proc OutKind {xml} {
+        if {[string match "<?xml*" $xml] || [string match "<stream:stream*" $xml]} { return "nonza stream header" }
+        if {[catch {::tacky::core::xml::parse $xml} n]} {
+            regexp {^<([^\s/>]+)} $xml -> t
+            return "unparsed $t"
+        }
+        set t [dict get $n tag]
+        set a [dict get $n attrs]
+        set to [expr {[dict exists $a to] ? [dict get $a to] : ""}]
+        set type [expr {[dict exists $a type] ? [dict get $a type] : ""}]
+        switch -- $t {
+            iq {
+                set c [lindex [dict get $n children] 0]
+                if {$c eq ""} { return "iq $type (empty)" }
+                set ns [dict get $c ns]
+                set k "iq $type $ns"
+                if {[string match http://jabber.org/protocol/pubsub* $ns]} {
+                    set op [lindex [dict get $c children] 0]
+                    if {$op ne ""} {
+                        set oa [dict get $op attrs]
+                        append k " [dict get $op tag] [expr {[dict exists $oa node] ? [dict get $oa node] : ""}]"
+                    }
+                }
+                if {$ns eq "urn:xmpp:mam:2"} {
+                    append k [expr {[jid valid $to] && $to ne "" ? " (room)" : " (account)"}]
+                }
+                return $k
+            }
+            message {
+                set k [MsgKind $n]
+                if {$type eq "groupchat"} { set k "groupchat $k" }
+                return "message $k"
+            }
+            presence {
+                if {$to eq ""} { return "presence broadcast $type" }
+                if {[jid resource $to] ne ""} { return "presence to full jid (room join) $type" }
+                return "presence to bare $type"
+            }
+            r - a - enable - resume { return "sm $t" }
+            default { return "nonza $t" }
+        }
+    }
+
+    # What this client wrote: between enable and the account's
+    # <CatchupDone> ($done ms after begin), on to the rooms' ($rdone), and
+    # in the settle after.
+    proc outReport {done rdone} {
+        variable t0
+        if {![llength $::bench::obs::out]} return
+        array set w {}
+        array set wb {}
+        set kinds {}
+        set tot {0 0 0}
+        foreach o $::bench::obs::out {
+            lassign $o ms xml bytes
+            set at [expr {$ms - $t0}]
+            set i [expr {$at <= $done ? 0 : ($at <= $rdone ? 1 : 2)}]
+            set k [OutKind $xml]
+            if {![info exists w($k)]} { set w($k) {0 0 0}; set wb($k) 0; lappend kinds $k }
+            lset w($k) $i [expr {[lindex $w($k) $i] + 1}]
+            if {$i == 0} { incr wb($k) $bytes }
+            lset tot $i [expr {[lindex $tot $i] + 1}]
+        }
+        set stz 0
+        foreach k $kinds {
+            if {![string match sm* $k] && ![string match nonza* $k]} { incr stz [lindex $w($k) 0] }
+        }
+        say "outbound: [lindex $tot 0] elements to the account <CatchupDone> ($stz stanzas, sm and nonzas apart), [lindex $tot 1] more to the rooms', [lindex $tot 2] in the settle after"
+        foreach k [lsort -command {apply {{x y} { expr {[lindex $::bench::obs::_w($y) 0] - [lindex $::bench::obs::_w($x) 0]}}}} [WSet [array get w]]] {
+            say [format "  out %-70s %6d %6d %6d  %8d bytes" $k {*}$w($k) $wb($k)]
+        }
+        say "outbound-row: walk=$stz total_walk=[lindex $tot 0] rooms=[lindex $tot 1] settle=[lindex $tot 2]"
+    }
+    proc WSet {list} {
+        array unset ::bench::obs::_w
+        array set ::bench::obs::_w $list
+        array names ::bench::obs::_w
+    }
+}
+
 namespace eval ::bench::catchup {
     variable HOST example.local
     variable TIMEOUT 900000
@@ -123,7 +663,16 @@ namespace eval ::bench::catchup {
     variable SENDERS {romeo juliet}
 
     proc pass {user} { return ${user}pass }
-    proc say {args} { puts stderr "bench: [join $args]" }
+    # BENCH_SAYFILE: every line also appended there as it is said (run.tcl
+    # prints a suite's output only when it ends).
+    proc say {args} {
+        puts stderr "bench: [join $args]"
+        if {[info exists ::env(BENCH_SAYFILE)] && $::env(BENCH_SAYFILE) ne ""} {
+            set f [open $::env(BENCH_SAYFILE) a]
+            puts $f "[clock format [clock seconds] -format %T] bench: [join $args]"
+            close $f
+        }
+    }
 
     proc ping {acc} {
         variable HOST
@@ -195,7 +744,9 @@ namespace eval ::bench::catchup {
             tacky account enable -acc $u@$HOST
             lappend waits [list message <CatchupDone> -acc $u@$HOST -jid ""]
         }
+        say "fill: accounts enabled, waiting for their first walks"
         wait_events $waits $TIMEOUT
+        say "fill: first walks done"
         set me [tacky client $ME]
         # Our OMEMO device on the server, its bundle fetched by the senders.
         foreach u $SENDERS {
@@ -204,6 +755,7 @@ namespace eval ::bench::catchup {
                 -command {apply {args { set ::bench::catchup::prep 1 }}}
             wait_value ::bench::catchup::prep 1 $TIMEOUT
         }
+        say "fill: senders prepared OMEMO to us"
         # The room: juliet owns it, we are in it, and it is
         # bookmarked to autojoin, so the account rejoins and walks it.
         set ::bench::catchup::j 0
@@ -218,6 +770,7 @@ namespace eval ::bench::catchup {
         tacky listen muc <Joined> -acc $ME -jid $ROOM {apply {args { set ::bench::catchup::j 1 }}}
         $me bookmarks item -jid $ROOM -autojoin 1 -nick me
         wait_value ::bench::catchup::j 1 $TIMEOUT
+        say "fill: room joined"
         [tacky client juliet@$HOST] muc say -jid $ROOM -body "room anchor"
         # A 1:1 anchor, so the account's walk is the forward one.
         [tacky client romeo@$HOST] message send -chat $ME -body anchor
@@ -228,7 +781,10 @@ namespace eval ::bench::catchup {
         if {[Dump]} { DumpDevices $me }
         after 1000 {set ::bench::catchup::settle 1}
         vwait ::bench::catchup::settle
+        lappend ::bench::obs::myRes [jid resource [$me cget -jid]]
         tacky account disable -acc $ME
+        # A <Tail> past this stamp draws a backlog row.
+        set ::bench::obs::backlogUs [clock microseconds]
 
         # Our other device, a bare session of the same account.
         set ::bench::catchup::seen {}
@@ -345,6 +901,21 @@ namespace eval ::bench::catchup {
         say "dump devices: $n stale own devices, Js2 device [$js2 omemo device_id], ours $myDev, in [expr {[clock milliseconds] - $t0}] ms"
     }
 
+    # A ping on Js2's stream, answered past everything written before it:
+    # "ok", else what the answer said.
+    proc Js2Ping {js2} {
+        variable HOST
+        variable TIMEOUT
+        set ::bench::catchup::js2pong ""
+        $js2 iq request -type get -to $HOST -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{st} {
+                set t [xsearch $st -get @type]
+                set ::bench::catchup::js2pong [expr {$t eq "result" ? "ok" : "answered '$t' [xsearch $st error 0 -get tag]"}]
+            }}}
+        wait_var ::bench::catchup::js2pong $TIMEOUT
+        return $::bench::catchup::js2pong
+    }
+
     # The dump's mix, BENCH_ROUNDS blocks of 25 archived stanzas.
     proc FillDump {} {
         variable HOST
@@ -357,6 +928,7 @@ namespace eval ::bench::catchup {
         set myDev $::bench::catchup::myDev
         set p [expr {[$js2 omemo Session $ME $myDev v2] ne "" ? "v2" : "legacy"}]
         say "filling (dump mix): $ROUNDS blocks of 25, heartbeats under $p"
+        set ::bench::catchup::js2fail 0
         set t0 [clock milliseconds]
         set k 0
         for {set i 0} {$i < $ROUNDS} {incr i} {
@@ -388,6 +960,9 @@ namespace eval ::bench::catchup {
                 foreach s $SENDERS { ping $s@$HOST }
                 rawPing
                 AnswerDump
+                # Paced by its own stream: written faster than the server
+                # takes them, Js2's messages were lost with its stream.
+                if {[Js2Ping $js2] ne "ok"} { incr ::bench::catchup::js2fail }
             }
         }
         foreach s $SENDERS { ping $s@$HOST }
@@ -396,6 +971,13 @@ namespace eval ::bench::catchup {
         rawPing
         foreach u $SENDERS { ping $u@$HOST }
         say "filled in [expr {[clock milliseconds] - $t0}] ms"
+        # Js2's stream still holds what it wrote (its big key-laden
+        # messages leave at the server's pace): a ping answered on that
+        # stream is past every one of them, and destroying it before
+        # dropped most of the mix.
+        set t1 [clock milliseconds]
+        set r [Js2Ping $js2]
+        say "Js2 drained in [expr {[clock milliseconds] - $t1}] ms ($r); its pings during the fill failed $::bench::catchup::js2fail times"
         js close
         js destroy
         $js2 destroy
@@ -737,24 +1319,53 @@ namespace eval ::bench::catchup {
             {apply {{ev} { if {$::bench::catchup::startedAt eq ""} { set ::bench::catchup::startedAt [list [clock milliseconds] [::bench::prof::cpu]] } }}}]
         lappend ls [tacky listen mam <QueryEnd> -acc $ME \
             {apply {{ev} { incr ::bench::catchup::pages }}}]
+        # The counts may be 0 (a room whose join history carried every
+        # line), which wait_var reads as not yet: it waits on the flags.
+        set ::bench::catchup::doneFlag 0
+        set ::bench::catchup::rdoneFlag 0
         lappend ls [tacky listen message <CatchupDone> -acc $ME -jid "" \
-            {apply {{ev} { set ::bench::catchup::done [dict get $ev -count] }}}]
+            {apply {{ev} { set ::bench::catchup::done [dict get $ev -count]; set ::bench::catchup::doneFlag 1 }}}]
+        # A room may take more than one bracket (its newest page at the
+        # join, then its walk in line behind the account's): every one is
+        # counted and the room is done when each has closed.
+        set ::bench::catchup::rstarts 0
+        set ::bench::catchup::rdones 0
+        set ::bench::catchup::rlast 0
+        lappend ls [tacky listen message <CatchupStarted> -acc $ME -jid $ROOM?join \
+            {apply {{ev} { incr ::bench::catchup::rstarts }}}]
         lappend ls [tacky listen message <CatchupDone> -acc $ME -jid $ROOM?join \
-            {apply {{ev} { set ::bench::catchup::rdone [dict get $ev -count] }}}]
+            {apply {{ev} {
+                set ::bench::catchup::rdone [dict get $ev -count]
+                set ::bench::catchup::rdoneFlag 1
+                incr ::bench::catchup::rdones
+                set ::bench::catchup::rlast [clock milliseconds]
+            }}}]
+        set ::bench::catchup::proc0 [::bench::obs::procState]
+        set ::bench::catchup::calib0 [::bench::obs::calib]
         ::bench::prof::reset
         set c0 [::bench::prof::cpu]
+        ::bench::obs::begin
         set t0 [clock milliseconds]
         tacky account enable -acc $ME
+        say "catchup: account enabled"
         try {
-            wait_var ::bench::catchup::done $TIMEOUT
+            wait_var ::bench::catchup::doneFlag $TIMEOUT
             set t1 [clock milliseconds]
             set c1 [::bench::prof::cpu]
-            if {$::bench::catchup::rdone eq ""} { wait_var ::bench::catchup::rdone $TIMEOUT }
+            say "catchup: account <CatchupDone> after [expr {$t1 - $t0}] ms"
+            wait_var ::bench::catchup::rdoneFlag $TIMEOUT
+            # A walk in line starts when the account's settles: a moment
+            # for it to open, then until every bracket has closed.
+            settle 250
+            waitUntil {$::bench::catchup::rstarts <= $::bench::catchup::rdones} $TIMEOUT
+            say "catchup: room <CatchupDone> after [expr {$::bench::catchup::rlast - $t0}] ms ($::bench::catchup::rdones brackets)"
         } finally {
             foreach l $ls { tacky unlisten $l }
         }
-        set t2 [clock milliseconds]
+        set t2 $::bench::catchup::rlast
         set c2 [::bench::prof::cpu]
+        set ::bench::catchup::doneMs [expr {$t1 - $t0}]
+        set ::bench::catchup::rdoneMs [expr {$t2 - $t0}]
         if {$::bench::catchup::startedAt ne ""} {
             lassign $::bench::catchup::startedAt ts cs
             say "before the walk: <CatchupStarted> [expr {$ts - $t0}] ms after enable, cpu [expr {$cs - $c0}] ms"
@@ -774,14 +1385,15 @@ namespace eval ::bench::catchup {
             catch {file delete -force /tmp/bench-keyed-[pid]}
         } -body {
             variable ROUNDS
+            # BENCH_DEBUG_FILL=1: the debug log from the start, the fill
+            # included, to _build/bench-fill-debug.log in the checkout.
+            if {[info exists ::env(BENCH_DEBUG_FILL)] && $::env(BENCH_DEBUG_FILL)} {
+                jlog configureDebug -debug-level debug -debug-file /src/_build/bench-fill-debug.log
+            }
             fill
+            ::bench::catchup::say "proc: after the fill [::bench::obs::procState], calib [::bench::obs::calib] us"
             if {[info exists ::env(BENCH_DEBUG)] && $::env(BENCH_DEBUG)} {
                 jlog configureDebug -debug-level debug -debug-file /tmp/bench-debug.log
-            }
-            if {[info exists ::env(BENCH_CONSOLE)] && $::env(BENCH_CONSOLE)} {
-                if {[catch {tacky account xml_console -acc $::bench::catchup::ME -enabled 1} e]} { ::bench::catchup::say "console: $e" }
-                tacky listen account <XmlConsole> -acc $::bench::catchup::ME \
-                    {apply {{ev} { incr ::bench::consolebytes [string length [dict get $ev -xml]] }}}
             }
             # BENCH_KEYED: the app started again on that profile, as the
             # laptop was: every store opened afresh, nothing in its cache.
@@ -794,7 +1406,16 @@ namespace eval ::bench::catchup {
                 tacky setting set -key messages_from_strangers -value 1
                 ::bench::catchup::say "reopened the keyed profile in [expr {[clock milliseconds] - $t0}] ms"
             }
+            if {[info exists ::env(BENCH_CONSOLE)] && $::env(BENCH_CONSOLE)} {
+                if {[catch {tacky account xml_console -acc $::bench::catchup::ME -enabled 1} e]} { ::bench::catchup::say "console: $e" }
+                tacky listen account <XmlConsole> -acc $::bench::catchup::ME \
+                    {apply {{ev} {
+                        incr ::bench::consolebytes [string length [dict get $ev -xml]]
+                        ::bench::obs::onConsole $ev
+                    }}}
+            }
             instrument
+            ::bench::obs::install $::bench::catchup::ME
             # The archive's bytes, as the wire carried them (near enough: the
             # result serialised again).
             if {[info exists ::env(BENCH_BYTES)] && $::env(BENCH_BYTES)} {
@@ -805,6 +1426,44 @@ namespace eval ::bench::catchup {
             trace add execution ::tacky_client::Snit_methodemit enter \
                 {apply {{cmd op} { incr ::bench::events([lindex $cmd 5]/[lindex $cmd 6]) }}}
             lassign [catchup] n r
+            # What this client says once the walks are over, held until then.
+            if {[info exists ::env(BENCH_CONSOLE)] && $::env(BENCH_CONSOLE)} {
+                ::bench::catchup::settle [expr {[info exists ::env(BENCH_SETTLE_MS)] ? $::env(BENCH_SETTLE_MS) : 5000}]
+            }
+            ::bench::obs::stop
+            set cal1 [::bench::obs::calib]
+            ::bench::catchup::say "calib: $::bench::catchup::calib0 us before the run, $cal1 us after (a fixed Tcl loop; times on a loaded machine scale with it)"
+            ::bench::catchup::say "calib-row: before=$::bench::catchup::calib0 after=$cal1"
+            ::bench::catchup::say "proc: before $::bench::catchup::proc0; after [::bench::obs::procState]"
+            lappend ::bench::obs::myRes [jid resource [[tacky client $::bench::catchup::ME] cget -jid]]
+            set newest {}
+            set chats {}
+            foreach u $::bench::catchup::SENDERS {
+                set chat $u@$::bench::catchup::HOST
+                lappend chats $chat
+                dict set newest $chat [dict get [::bench::catchup::newestRow $::bench::catchup::ME $chat] timestamp]
+            }
+            # The newest row from a peer in each chat: our own other
+            # device's messages may be the newest and stay sealed until the
+            # walk opens them in order, while what the user waits for is
+            # the peers'.
+            set peerNewest {}
+            foreach chat $chats {
+                set ts 0
+                foreach m [dict get [[tacky client $::bench::catchup::ME] message messagestore get latest $chat 300] messages] {
+                    if {[dict exists $m is_outgoing]} {
+                        set own [dict get $m is_outgoing]
+                    } else {
+                        set own [expr {[jid bare [dict getdef $m from_jid ""]] eq $::bench::catchup::ME}]
+                    }
+                    if {!$own && [dict get $m timestamp] > $ts} { set ts [dict get $m timestamp] }
+                }
+                dict set peerNewest $chat $ts
+            }
+            ::bench::obs::drawReport $chats $newest $::bench::catchup::doneMs $::bench::catchup::rdoneMs $peerNewest
+            ::bench::obs::pageReport
+            ::bench::obs::composeReport
+            ::bench::obs::outReport $::bench::catchup::doneMs $::bench::catchup::rdoneMs
             expr {$n > 0 && $r ne ""}
         } -result 1
 }
