@@ -251,12 +251,15 @@ listen:
   -
     # XEP-0363's slots (mod_http_upload below), https on the loopback:
     # a client takes no plain http slot. The certificate names 127.0.0.1.
+    # /ws is RFC 7395 over the same TLS (wss://127.0.0.1:port/ws), as
+    # anotherim-server serves it: SASL there is offered no -PLUS.
     port: ${UPLOAD_PORT_HOST}
     ip: "127.0.0.1"
     module: ejabberd_http
     tls: true
     request_handlers:
       /upload: mod_http_upload
+      /ws: ejabberd_http_ws
   -
     # XEP-0114 external components (tacky/xmpp/component's integration suite),
     # on the loopback only: the one component the rig accepts, with the
