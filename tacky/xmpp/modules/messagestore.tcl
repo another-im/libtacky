@@ -287,6 +287,15 @@ snit::type tacky_messagestore {
         return
     }
 
+    # Whether $jid holds a citizen strictly between $loTs and $hiTs.
+    method citizenBetween {jid loTs hiTs} {
+        set lo [Int $loTs]
+        set hi [Int $hiTs]
+        Exists $db {SELECT 1 FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+              AND server_id != '' AND timestamp > $lo AND timestamp < $hi LIMIT 1}
+    }
+
     # The stamp of $jid's newest archived message when a hole stands above
     # it (the archive past it is unknown), else "".
     method "hole above" {jid} {

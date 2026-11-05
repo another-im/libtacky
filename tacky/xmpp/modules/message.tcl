@@ -1905,6 +1905,22 @@ snit::type tacky_message {
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
+    # How far past a chat's own rows on a page its sweep reaches: to $far
+    # (the page's floor below them; now above them, for the newest page),
+    # the reconnect hole below the chat's new arrivals with it; but no
+    # further than $edge, the chat's own end of the page, when the chat
+    # holds an archived row between the two that the page did not bring.
+    # Were that row's stamp the archive's it would be on the page; it is
+    # ours, stored at arrival (a live row, an offline one whose stamp the
+    # floor refused), and the hole beside it may mark what the page never
+    # reached.
+    method PageSweepEdge {jid far edge} {
+        if {$far eq "" || $far == $edge} { return $edge }
+        lassign [lsort -integer [list $far $edge]] lo hi
+        if {[$messagestore citizenBetween $jid $lo $hi]} { return $edge }
+        return $far
+    }
+
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]
@@ -2128,14 +2144,18 @@ snit::type tacky_message {
             # newest message, and when that is the page's newest too (what
             # followed came in live, not archived yet) the page's own span is
             # empty.
-            set sweepFrom $archiveFloor
-            if {$sweepFloor ne "" && ($sweepFrom eq "" || $sweepFloor < $sweepFrom)} {
-                set sweepFrom $sweepFloor
-            }
             set now [clock microseconds]
             dict for {jid maxTs} $perChatMax {
-                $messagestore hole removeBetween $jid $sweepFrom \
-                    [expr {$tail ? max($maxTs, $now) : $maxTs}]
+                set minTs [dict get $perChatMin $jid]
+                set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
+                if {$sweepFloor ne "" && $sweepFloor < $sweepFrom} {
+                    set sweepFrom $sweepFloor
+                }
+                set sweepTo $maxTs
+                if {$tail && $now > $maxTs} {
+                    set sweepTo [$self PageSweepEdge $jid $now $maxTs]
+                }
+                $messagestore hole removeBetween $jid $sweepFrom $sweepTo
             }
 
             # A message of ours in the archive -- sent from this device or any

@@ -1904,13 +1904,12 @@ test message-catchup-displayless-confirms-send \
             body [dict get [lindex $rows 0] content body]
     } -result {nrows 1 status {} body secret}
 
-# A reconnect brackets every chat with a `newer` hole. One archive answered the
-# catchup page, so RSM proves that span contiguous for every chat it covers -
-# including chats whose messages all happen to be new. Sweeping only the chats
-# that dedup leaves the others bracketed mid-history, where `get latest` truncates
-# and the chat repaints as if its history were gone.
-test message-catchup-floor-sweeps-undeduped-chat \
-    {a catchup page lifts a reconnect bracket without a per-chat duplicate} \
+# A row of a chat stored between the page's floor and the chat's own rows on
+# the page, which the page did not bring, was stamped at arrival on our clock:
+# with the archive's stamp it would be on the page. Where it sits in the
+# archive is unknown, and so is what follows it: its bracket stays.
+test message-catchup-floor-spares-a-bracket-beside-a-row-it-skipped \
+    {a catchup page keeps the bracket above a row inside its span it did not bring} \
     {*}$msg_common \
     -body {
         # alice's newest sits above the page floor, bob's below it.
@@ -1926,13 +1925,11 @@ test message-catchup-floor-sweeps-undeduped-chat \
                 stamp 2024-01-01T00:00:00Z body new-bob] \
             [mam_result id sa2 from alice@example.com \
                 stamp 2024-01-01T00:01:00Z body new-alice]]]
-        # alice's bracket sat inside the covered span; bob's sits below it, where
-        # the page says nothing, so it stays.
         list alice [llength [$::_client message messagestore hole list \
                 alice@example.com]] \
              bob [llength [$::_client message messagestore hole list \
                 bob@example.com]]
-    } -result {alice 0 bob 1}
+    } -result {alice 1 bob 1}
 
 # A room-relayed invite as the account archive holds it: from the room's bare
 # JID, with the person who asked inside <invite>.
