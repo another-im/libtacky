@@ -252,6 +252,24 @@ namespace eval ::bench::obs {
 
     proc say {args} { ::bench::catchup::say {*}$args }
 
+    # A fixed piece of Tcl work, its time in us: the machine's speed at the
+    # moment, to set times taken on a loaded machine against each other.
+    proc calib {} {
+        set best ""
+        foreach k {1 2 3} {
+            set t [lindex [time {
+                set d {}
+                for {set i 0} {$i < 20000} {incr i} {
+                    dict set d k[expr {$i % 512}] [list $i [string repeat x 8]]
+                    lappend l [dict get $d k[expr {$i % 512}]]
+                }
+                unset l
+            }] 0]
+            if {$best eq "" || $t < $best} { set best $t }
+        }
+        return $best
+    }
+
     proc median {l} {
         set l [lsort -real $l]
         set n [llength $l]
@@ -317,7 +335,23 @@ namespace eval ::bench::obs {
             if {$at eq ""} { set openAt "" } elseif {$openAt ne "" && $at > $openAt} { set openAt $at }
         }
         say "draw: ready (conn connected) $ready ms after enable; first backlog row drawn $first ms ($firstChat); newest row of every 1:1 chat drawn $newestAt ms ($per); every 1:1 chat's first <CatchupDone> (an open chat draws) $openAt ms ($operChat); newest peer row of every 1:1 chat drawn $peerAt ms ($pper); account <CatchupDone> $done ms; rooms $rdone ms; [llength $::bench::obs::tails] <Tail> events"
-        say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone peer=$peerAt"
+        # How many of the account's archive answers came before each draw:
+        # the round trips it took, whatever the machine's speed.
+        variable pages
+        set rtNewest ""
+        set rtPeer ""
+        foreach {v at} [list rtNewest $newestAt rtPeer $peerAt] {
+            if {$at eq ""} continue
+            set n 0
+            foreach qid [array names pages] {
+                set p $pages($qid)
+                if {[dict get $p archive] ne "" || ![dict get $p fin]} continue
+                if {[dict get $p fin] - $t0 <= $at} { incr n }
+            }
+            set $v $n
+        }
+        say "draw: account archive answers before the newest row drew $rtNewest, before the newest peer row $rtPeer"
+        say "draw-row: ready=$ready first=$first newest=$newestAt open=$openAt done=$done rooms=$rdone peer=$peerAt rtnewest=$rtNewest rtpeer=$rtPeer"
     }
 
     proc pageReport {} {
@@ -1252,6 +1286,7 @@ namespace eval ::bench::catchup {
                 incr ::bench::catchup::rdones
                 set ::bench::catchup::rlast [clock milliseconds]
             }}}]
+        set ::bench::catchup::calib0 [::bench::obs::calib]
         ::bench::prof::reset
         set c0 [::bench::prof::cpu]
         ::bench::obs::begin
@@ -1340,6 +1375,9 @@ namespace eval ::bench::catchup {
                 ::bench::catchup::settle [expr {[info exists ::env(BENCH_SETTLE_MS)] ? $::env(BENCH_SETTLE_MS) : 5000}]
             }
             ::bench::obs::stop
+            set cal1 [::bench::obs::calib]
+            ::bench::catchup::say "calib: $::bench::catchup::calib0 us before the run, $cal1 us after (a fixed Tcl loop; times on a loaded machine scale with it)"
+            ::bench::catchup::say "calib-row: before=$::bench::catchup::calib0 after=$cal1"
             lappend ::bench::obs::myRes [jid resource [[tacky client $::bench::catchup::ME] cget -jid]]
             set newest {}
             set chats {}
