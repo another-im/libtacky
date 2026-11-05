@@ -8483,6 +8483,160 @@ test message-forward-received-room-author-keeps-the-nick \
         list [dict get $fw name] [dict get $fw from] [dict get $fw peer] [dict get $m body]
     } -result {carol room@muc.example.com/carol room@muc.example.com hi}
 
+# A forward of a forward: the original's author, date and ids go on, as a
+# Telegram chat forwards one -- not the name of whoever forwarded it last --
+# under one <forwarded/>, since a reader shows one level.
+
+# Helper: a forward dave sent us of carol's words, as ParseMessage stores
+# it in dave's chat at $ts. $inner is the inner message's script.
+proc fwd_received_from_dave {ts inner {who carol@example.com}} {
+    set prefix "↪ Forwarded from $who\n\n"
+    set node [j message -type chat -id d1 -from dave@example.com/pc -to $::acc {
+        j body -body "${prefix}see you"
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0 {
+            j body -start 0 -end [string length $prefix]
+        }
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp 2026-08-27T10:00:00Z
+            eval $inner
+        }
+    }]
+    set m [$::_client message ParseMessage $node -chat_jid dave@example.com \
+        -timestamp $ts -server_id ""]
+    msg_store [list $m]
+}
+
+test message-forward-of-a-received-forward-keeps-the-original \
+    {forwarding a forward we received names its original author, date and id on the wire, not the forwarder} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client roster StoreItem [j item -jid carol@example.com -name "Carol C" -subscription both]
+        fwd_received_from_dave 3000000 {
+            j message -ns jabber:client -type chat -from carol@example.com/phone -id orig1 {
+                j body -body "see you"
+            }
+        }
+        $::_client conn clear
+        tacky message forward -acc $acc -chat dave@example.com -timestamp 3000000 -to bob@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        list [string equal [xsearch $stanza body -get body] "↪ Forwarded from Carol C\n\nsee you"] \
+             [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp] \
+             [xsearch $fwd message -get @from] [xsearch $fwd message -get @id] \
+             [xsearch $fwd message body -get body] \
+             [llength [xsearch $stanza forwarded -ns urn:xmpp:forward:0 message forwarded]]
+    } -result {1 2026-08-27T10:00:00Z carol@example.com orig1 {see you} 0}
+
+test message-forward-of-a-received-forward-row-and-reader \
+    {our row and the reader's both say the original's author and date; our row goes back to the forward it was made from} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client roster StoreItem [j item -jid carol@example.com -name "Carol C" -subscription both]
+        fwd_received_from_dave 3000000 {
+            j message -ns jabber:client -type chat -from carol@example.com/phone { j body -body "see you" }
+        }
+        $::_client conn clear
+        tacky message forward -acc $acc -chat dave@example.com -timestamp 3000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set m [$::_client message ParseMessage [fwd_as_received] \
+            -chat_jid $acc -timestamp 5000000 -server_id ""]
+        set date [clock scan 2026-08-27T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        list [dict get $row forward_author] [dict get $row forward_from] \
+             [expr {[dict get $row forward_date] == $date}] \
+             [dict get $row forward_chat] [dict get $row forward_timestamp] \
+             [dict get $m body] [dict get $m forward from] [expr {[dict get $m forward date] == $date}]
+    } -result {{Carol C} carol@example.com 1 dave@example.com 3000000 {see you} carol@example.com 1}
+
+test message-forward-of-our-own-forward-keeps-the-original \
+    {forwarding our own forward again names the first author and goes back to the original's chat} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client omemo set_enabled -jid erin@example.com -value 0
+        $::_client roster StoreItem [j item -jid alice@example.com -name "Alice R" -subscription both]
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com
+        set first [fwd_row bob@example.com]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat bob@example.com \
+            -timestamp [dict get $first timestamp] -to erin@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        set fwd [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0] 0]
+        set row [fwd_row erin@example.com]
+        list [xsearch $fwd message -get @from] [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp] \
+             [string equal [xsearch $stanza body -get body] "↪ Forwarded from Alice R\n\nhello there"] \
+             [dict get $row forward_author] [dict get $row forward_from] [dict get $row forward_date] \
+             [dict get $row forward_chat] [dict get $row forward_timestamp]
+    } -result {alice@example.com 1970-01-01T00:00:01Z 1 {Alice R} alice@example.com 1 alice@example.com 1000000}
+
+test message-forward-of-a-forward-in-a-room \
+    {a forward posted in a room forwards under the original's nick, not the poster's, with no stanza-id of the post} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "from the room" \
+            chat_jid room@muc.example.com?join from_jid room@muc.example.com/bob \
+            server_id sid-post \
+            forward [dict create name carol from room@muc.example.com/carol date 7 \
+                peer room@muc.example.com id "" orig_id ""]]]
+        $::_client conn clear
+        tacky message forward -acc $acc -chat room@muc.example.com?join -timestamp 1000000 -to bob@example.com
+        set row [fwd_row bob@example.com]
+        set inner [lindex [xsearch [lindex [$::_client conn get_written] end] \
+            forwarded -ns urn:xmpp:forward:0 message] 0]
+        list [dict get $row forward_author] [dict get $row forward_from] [dict get $row forward_date] \
+             [xsearch $inner -get @from] [xsearch $inner -get @type] \
+             [llength [xsearch $inner stanza-id -ns urn:xmpp:sid:0]]
+    } -result {carol room@muc.example.com/carol 7 room@muc.example.com/carol groupchat 0}
+
+test message-forward-of-a-gateway-forward-with-a-name-alone \
+    {a forward whose author has a name and no JID (a gateway's hidden author) goes on under that name} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        fwd_received_from_dave 3000000 {
+            j message -ns jabber:client -type chat {
+                j body -body "see you"
+                j nick -ns http://jabber.org/protocol/nick -body "Hidden Person"
+            }
+        } "Hidden Person"
+        $::_client conn clear
+        tacky message forward -acc $acc -chat dave@example.com -timestamp 3000000 -to bob@example.com
+        set stanza [lindex [$::_client conn get_written] end]
+        set inner [lindex [xsearch $stanza forwarded -ns urn:xmpp:forward:0 message] 0]
+        set row [fwd_row bob@example.com]
+        set m [$::_client message ParseMessage [fwd_as_received] \
+            -chat_jid $acc -timestamp 5000000 -server_id ""]
+        list [xsearch $inner -get @from] [xsearch $inner nick -ns http://jabber.org/protocol/nick -get body] \
+             [string equal [xsearch $stanza body -get body] "↪ Forwarded from Hidden Person\n\nsee you"] \
+             [dict get $row forward_author] [dict get $row forward_from] \
+             [dict get $m forward name] [dict get $m forward from]
+    } -result {{} {Hidden Person} 1 {Hidden Person} {} {Hidden Person} {}}
+
+test message-forward-of-a-forward-carbon-from-another-device \
+    {the carbon of a forward of a forward sent from another device of ours stores the original's author, not ours} \
+    {*}$msg_common -body {
+        msg_ready
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id cf1 -from user@test.example.com/pc -to bob@example.com {
+                        j body -body "↪ Forwarded from carol@example.com\n\nsee you"
+                        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:forward:0 {
+                            j body -start 0 -end 36
+                        }
+                        j forwarded -ns urn:xmpp:forward:0 {
+                            j delay -ns urn:xmpp:delay -stamp 2026-08-27T10:00:00Z
+                            j message -ns jabber:client -type chat -from carol@example.com/phone {
+                                j body -body "see you"
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        set row [lindex [msg_store_latest bob@example.com] 0]
+        list [dict get $row is_outgoing] [dict get $row content body] \
+             [dict get $row forward_author] [dict get $row forward_from]
+    } -result {1 {see you} carol@example.com carol@example.com}
+
 # The store is uninitialised here (no OnReady), so a real encrypt is
 # NOT_READY: the row parks pending under its omemo stamp and nothing reaches
 # the wire -- the same parking a first send to the peer gets.
