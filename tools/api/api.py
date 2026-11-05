@@ -55,7 +55,7 @@ SCALARS = {
     'double': 'a floating-point number',
     'bool': 'true/false in a reply or event; 0/1 is what hosts send as an argument',
     'jid': 'a JID as a string (bare unless the doc says full)',
-    'timestamp_us': "microseconds since the epoch: Tacky's message stamp and a row's key",
+    'timestamp_us': "microseconds since the epoch: Tacky's message stamp",
     'timestamp_ms': 'milliseconds since the epoch',
     'timestamp_s': 'seconds since the epoch',
     'base64': 'bytes, base64 on the wire',

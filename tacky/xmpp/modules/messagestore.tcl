@@ -118,7 +118,9 @@ snit::type tacky_messagestore {
     # --- SQL helpers ------------------------------------------------------
 
     # The columns a row dict carries, in this order; `COLS` in a statement
-    # is their list. A row's identity is (chat_jid, timestamp).
+    # is their list. A row's key in the table is (chat_jid, timestamp), and
+    # the stamp may move (BumpTs, ConfirmPending, relocate); its identity is
+    # `id`, given at insert and kept by every move, since each is an UPDATE.
     proc Cols {} {
         return {timestamp chat_jid from_jid from_resource body server_id own_id
                 origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
@@ -127,7 +129,7 @@ snit::type tacky_messagestore {
                 invite invite_room invite_id invite_state omemo_profiles omemo_left_out
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
-                poll contact spans link_metadata quick eph_ttl eph_expires}
+                poll contact spans link_metadata quick eph_ttl eph_expires id}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -376,6 +378,7 @@ snit::type tacky_messagestore {
                 set m [$self EphemeralRow $jid $m $ts]
                 if {$m eq ""} continue
                 if {[dict get $m eph_expires] != 0} { set expiring 1 }
+                set id [::tacky::core::storage::new_message_id $db]
                 dict with m {
                     $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
                             from_jid, from_resource, body, server_id, own_id, origin_id,
@@ -386,7 +389,7 @@ snit::type tacky_messagestore {
                             omemo_left_out, unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
-                            eph_ttl, eph_expires)
+                            eph_ttl, eph_expires, id)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -397,7 +400,7 @@ snit::type tacky_messagestore {
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
-                            $eph_ttl, $eph_expires)}
+                            $eph_ttl, $eph_expires, $id)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -2374,9 +2377,10 @@ snit::type tacky_messagestore {
                     unknown_sender 0 last_from $from]
                 dict incr stats $reason
                 set rowTs [BumpTs $db $account $chatJid $ts 1]
+                set id [::tacky::core::storage::new_message_id $db]
                 $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
-                        encryption, unreadable, unreadable_run)
-                    VALUES ($account, $rowTs, $chatJid, 'omemo', 'run', $stats)}
+                        encryption, unreadable, unreadable_run, id)
+                    VALUES ($account, $rowTs, $chatJid, 'omemo', 'run', $stats, $id)}
                 set out [dict create day $lo timestamp $rowTs before ""]
             } else {
                 set before [dict get $run timestamp]
@@ -2473,6 +2477,22 @@ snit::type tacky_messagestore {
         set ts [Int $ts]
         lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND timestamp=$ts}] 0
+    }
+
+    # The id of the row at $ts (chat_message.id), or "" when there is none.
+    method idAt {chatJid ts} {
+        if {![string is entier -strict $ts]} { return "" }
+        set ts [Int $ts]
+        One $db {SELECT id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}
+    }
+
+    # The stamp the row of id $id is at now, or "" when no row of $chatJid
+    # has it.
+    method stampOf {chatJid id} {
+        if {$id eq ""} { return "" }
+        One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND id != '' AND id=$id AND chat_jid=$chatJid}
     }
 
     # The message matching a wire id (server_id, origin_id or own_id, or a
