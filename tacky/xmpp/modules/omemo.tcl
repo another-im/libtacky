@@ -877,9 +877,9 @@ namespace eval ::xmpp::client::omemo {
     # an encrypted wrapper such as OpenPGP for XMPP (XEP-0373) or Stanza
     # Content Encryption (XEP-0420), this element SHOULD be placed in the
     # wrapper", so one inside a :2 envelope is the sender's word and wins.
-    # 0.3 has no wrapper, and libtacky puts it beside the ciphertext for
-    # both profiles (a double envelope must serve a 0.3 reader too;
-    # ephemeral.tcl), so the outer one is read when the envelope has none.
+    # 0.3 has no wrapper, so a 0.3 message carries it beside the ciphertext
+    # (and so does a double envelope, for its 0.3 reader; ephemeral.tcl), and
+    # the outer one is read when the envelope has none.
     # Outside, the server could add or strip it: it can delete the message
     # sooner or keep it, which it could do by withholding or keeping the
     # stanza anyway; it never reaches the words.
@@ -4057,6 +4057,22 @@ snit::type tacky_omemo {
         return $out
     }
 
+    # The OMEMO 2 element of a message to $chatJid whose envelope holds
+    # $content and no <body/> (a XEP-0466 negotiation, ephemeral.tcl), or ""
+    # when the plan reaches a device under 0.3, which has no envelope to read
+    # it from. Planned as encrypt_message plans; raises as it does.
+    method encrypt_bodiless {chatJid content} {
+        if {[string match {*\?join} $chatJid]} {
+            set to [roomOf $chatJid]
+            set r [$self PlanRoom $to [$self ModeProfiles $to]]
+        } else {
+            set to [jid bare $chatJid]
+            set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
+        }
+        if {[lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]] ne "v2"} { return "" }
+        $self Element $r v2 [tacky::omemo::ratchet payload seal [$self SceSeal $content $to] {*}[popt v2]]
+    }
+
     # The members the last encrypt_message to a room left out (PlanRoom), as
     # bare JIDs; empty after a chat's or one that reached every member.
     # message.tcl reads it right after building a stanza, for the row's
@@ -4731,9 +4747,24 @@ snit::type tacky_omemo {
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
-        $self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
+        set out [$self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
             [dict get $r content] [expr {$kind in {decrypt_error sealed} ? [dict get $r reason] : ""}] \
-            [expr {$kind eq "sealed"}]
+            [expr {$kind eq "sealed"}]]
+        # A :2 envelope with no <body/> that names a XEP-0466 timer is that
+        # timer's negotiation sealed (ephemeral.tcl), read bodiless as one in
+        # the clear is: an empty text would make a message of it.
+        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
+                && ![dict get [dict getdef $r envelope {has_body 1}] has_body]
+                && [llength [lmap c [dict get $r content] {
+                    if {![inTable $::xmpp::client::omemo::EITHER_SIDE $c]} continue
+                    set c
+                }]]} {
+            dict set out children [lmap c [dict get $out children] {
+                if {[dict get $c tag] eq "body"} continue
+                set c
+            }]
+        }
+        return $out
     }
 
     # What an <encrypted/> came to (DoDecrypt), a dict:

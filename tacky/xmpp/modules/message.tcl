@@ -4016,6 +4016,12 @@ snit::type tacky_message {
             if {[dict size $share] > 0} {
                 set inside [$self EncryptedShareNodes $share]
             }
+            # XEP-0466's timer is content too (its section 5: in the wrapper
+            # when there is one), so the server does not learn it from an
+            # OMEMO 2 message; the copy a 0.3 reader needs goes beside the
+            # ciphertext at the write (WriteOrFail).
+            set ttl [$self SendTimer $chatJid $oid $more]
+            if {$ttl > 0} { lappend inside [ephemeral::node $ttl] }
             set encNodes [$client omemo encrypt_message $chatJid $body \
                 [list {*}$inside {*}$extra {*}$pointers]]
             # Whom a room send leaves out, for the row (BuiltLeftOut).
@@ -4663,6 +4669,8 @@ snit::type tacky_message {
             $self FlushHeld $opts(-chat)
             set behind [$self HeldBefore $opts(-chat) $ts]
         }
+        # A scheduled message names no timer (ScheduledWire).
+        if {$at ne ""} { dict set more eph_ttl 0 }
         if {!$stickerLater && $linkLater eq "" && !$behind} {
             try {
                 set stanza [$self BuildMessageStanza wire \
@@ -6637,6 +6645,9 @@ snit::type tacky_message {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set parts [$self RowParts $chatJid $row $row $encMode 1]
         dict with parts {}
+        # A scheduled message names no timer: it leaves hours from now,
+        # under whatever the chat's is then.
+        dict set more eph_ttl 0
         set stanza [$self BuildMessageStanza wire $chatJid $body [dict get $row own_id] \
             $msgType $toJid $encMode $replyId $replyTo 0 "" $oobUrl $share $extra \
             $thread $threadParent $more]
@@ -6872,9 +6883,11 @@ snit::type tacky_message {
         if {$row ne "" && [string is true -strict [dict getdef $row silent 0]]} {
             set stanza [WithSilent $stanza]
         }
-        # A row sent under a XEP-0466 timer carries it (ephemeral.tcl), in
-        # the clear beside any encryption.
-        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0} {
+        # A row sent under a XEP-0466 timer carries it (ephemeral.tcl): an
+        # OMEMO 2 message inside its envelope alone (BuildMessageStanza), any
+        # other beside its body or ciphertext, where a reader of the clear or
+        # of OMEMO 0.3 (alone or in a double envelope) finds it.
+        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0 && [StanzaProfiles $stanza] ne "v2"} {
             set stanza [ephemeral::with $stanza [dict get $row eph_ttl]]
         }
         try {
@@ -6883,6 +6896,21 @@ snit::type tacky_message {
             jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
             $self MarkOutgoingFailed $chatJid $oid too-large 0 $emsg
         }
+    }
+
+    # The XEP-0466 timer a wire stanza of $chatJid's goes under, 0 for none:
+    # $more's eph_ttl where the caller names one (a scheduled message, which
+    # goes without), else the row's (a retry, an upload done), else the
+    # chat's now, which a first send's row is stored with (messagestore
+    # EphemeralRow).
+    method SendTimer {chatJid oid more} {
+        if {[dict exists $more eph_ttl]} { return [dict get $more eph_ttl] }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row ne ""} { return [dict getdef $row eph_ttl 0] }
+        if {![$client has ephemeral] || [catch {$client ephemeral timerOf $chatJid} t]} {
+            return 0
+        }
+        return $t
     }
 
     # Flip a pending row to failed with a fail_reason category and notify

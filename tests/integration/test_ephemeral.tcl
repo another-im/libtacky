@@ -187,6 +187,53 @@ namespace eval ::test::eph_int {
             list [dict get $rj encryption] [dict getdef $rj ttl 0] [timer $ju $ROMEO]
         } -result {omemo 600 600}
 
+    # XEP-0466 section 5 under OMEMO 2: what romeo's devices write to juliet
+    # (session send, traced) never has the timer beside the ciphertext, the
+    # negotiation and the message alike, and juliet and B take it from the
+    # envelope.
+    variable Wire {}
+    proc onSend {cmd op} {
+        variable Wire
+        variable JULIET
+        set node [lindex $cmd 2]
+        if {[dict get $node tag] ne "message"} return
+        if {[catch {jid bare [dict get [dict get $node attrs] to]} to] || $to ne $JULIET} return
+        lappend Wire $node
+    }
+
+    test ephemeral-int-under-omemo-2-the-timer-is-sealed \
+        {with OMEMO on both ways, A's negotiation and a message under its 600 s timer go out with no <ephemeral/> beside their ciphertext; juliet and B take the timer, and the message reaches juliet with ttl 600} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            variable TIMEOUT
+            variable Wire
+            set ju [tacky client $JULIET]
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 1
+            $ju omemo set_enabled -jid $ROMEO -value 1
+            set Wire {}
+            trace add execution ::tacky::xmpp::session::send enter ::test::eph_int::onSend
+            try {
+                tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 600
+                waitUntil {[timer $ju $ROMEO] == 600 && [timer $B $JULIET] == 600} [expr {3 * $TIMEOUT}]
+                set body "sealed timer [clock milliseconds]"
+                tacky message send -acc $ROMEO -chat $JULIET -body $body
+                waitUntil {[row $ju $ROMEO $body] ne ""} [expr {3 * $TIMEOUT}]
+            } finally {
+                trace remove execution ::tacky::xmpp::session::send enter ::test::eph_int::onSend
+            }
+            set rj [row $ju $ROMEO $body]
+            set sealed [lmap m $Wire {
+                if {![llength [xsearch $m encrypted -ns urn:xmpp:omemo:2]]} continue
+                set m
+            }]
+            list [expr {[llength $sealed] >= 2}] \
+                [lsort -unique [lmap m $Wire { llength [xsearch $m ephemeral] }]] \
+                [dict get $rj encryption] [dict getdef $rj ttl 0] \
+                [timer $ju $ROMEO] [timer $B $JULIET]
+        } -result {1 0 omemo 600 600 600}
+
     test mamprefs-int-the-archive-takes-default-never-and-back \
         {romeo's archive answers its preferences, takes default never with a list, answers that when asked again, and goes back to always} \
         {*}$common -constraints withServer -body {
