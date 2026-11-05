@@ -416,4 +416,24 @@ namespace eval ::test::message_int {
                 [regexp {<forwarded xmlns=.urn:xmpp:forward:0.>.*<message xmlns=.jabber:client.} \
                     [dict get $row raw_xml]]
         } -result [list $JULIET 1]
+
+    # -- A stanza-id by the recipient that the sender wrote is not taken ---
+    #
+    # XEP-0359 §3: the recipient's server strips it, or (Prosody) delivers
+    # it ahead of its own; either way the row's id is the server's.
+
+    test message-int-forged-stanza-id-not-taken \
+        {a stanza-id by Romeo that Juliet wrote is not the row's server_id} \
+        {*}$common \
+        -body {
+            set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+                [tacky client $JULIET] conn writeImmediate [j message \
+                    -type chat -to $ROMEO -id forged-1 {
+                        j body -body "sid forged"
+                        j stanza-id -ns urn:xmpp:sid:0 -id forged-me -by $ROMEO
+                    }]
+            }]
+            set sid [dict get [ms $ROMEO rowAt $JULIET [dict get $ev -message timestamp]] server_id]
+            list [expr {$sid ne ""}] [expr {$sid ne "forged-me"}]
+        } -result {1 1}
 }
