@@ -425,6 +425,18 @@ def arg_check_parsed(t, types):
     return None
 
 
+def jid_kind(expr):
+    """How dispatch normalises an argument's JIDs: 'jid' for a JID, 'list'
+    for a list of them, or None."""
+    import api
+    kind, inner = api.parse_type(expr)
+    if kind == 'scalar' and inner == 'jid':
+        return 'jid'
+    if kind == 'list' and inner == ('scalar', 'jid'):
+        return 'list'
+    return None
+
+
 def generate(schema):
     types = schema.get('types', {})
     methods = [(mname, n, m) for mname in sorted(schema['modules'])
@@ -442,6 +454,8 @@ def generate(schema):
     w("# (`storage destroy` and `storage info` are the schema's own verbs).")
     w('# required: the arguments a frame must carry. argtypes: the arguments')
     w('# whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).')
+    w('# jidargs: the arguments typed jid (jid) or list<jid> (list), each JID')
+    w('# of which tacky_call hands the method as `jid norm` writes it.')
     w('namespace eval ::tacky::core::wire {')
     w('    variable methods {')
     for mname in sorted(schema['modules']):
@@ -464,6 +478,13 @@ def generate(schema):
         checks = ['%s %s' % (a, c) for a, c in checks if c]
         if checks:
             w('        %s/%s {%s}' % (mname, n, ' '.join(checks)))
+    w('    }')
+    w('    variable jidargs {')
+    for mname, n, m in methods:
+        jids = [(a, jid_kind(d['type'])) for a, d in sorted(m.get('args', {}).items())]
+        jids = ['%s %s' % (a, k) for a, k in jids if k]
+        if jids:
+            w('        %s/%s {%s}' % (mname, n, ' '.join(jids)))
     w('    }')
     w('}')
     return '\n'.join(L) + '\n'
