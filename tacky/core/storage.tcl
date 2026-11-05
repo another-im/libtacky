@@ -62,6 +62,8 @@
 # 2026-10-07), the shape the C extension this replaces used, so
 # `[lindex $::errorCode 3] eq "WRONG_KEY"` in the callers keeps working.
 #
+#   ::tacky::core::storage::new_message_id DB   a fresh chat_message.id, made
+#                                               with DB's randomness
 #   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
 #                                               one of ARG OPEN WRONG_KEY CORRUPT
 #                                               SCHEMA BACKEND NOT_FOUND
@@ -360,8 +362,14 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- does not). At that stamp the row is deleted (modules/ephemeral.tcl).
         eph_ttl        INTEGER NOT NULL DEFAULT 0,
         eph_expires    INTEGER NOT NULL DEFAULT 0,
+        -- The row's own id (MESSAGE_ID_COLUMNS, since 1.2.0-rc4): opaque,
+        -- unique within the account's store, given when the row is written
+        -- and never changed while it lives, though its stamp may move; ''
+        -- on a hole. What the API names a message by.
+        id             TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
+    @MESSAGE_ID_INDEX@
 
     CREATE INDEX IF NOT EXISTS chat_message_server_id
         ON chat_message (account_id, chat_jid, server_id) WHERE server_id != '';
@@ -619,6 +627,20 @@ set ::tacky::core::storage::QUICK_COLUMNS {
 set ::tacky::core::storage::EPHEMERAL_COLUMNS {
     eph_ttl     {INTEGER NOT NULL DEFAULT 0}
     eph_expires {INTEGER NOT NULL DEFAULT 0}
+}
+# chat_message's id (HISTORY_SQL), added in place the same way (1.2.0-rc4)
+# rather than as a version step, so a build from before it still opens the
+# store: the rows such a build writes have none, and the next open fills
+# them (FillMessageIds). Its indexes: the id's lookup, and the rows still to
+# fill, which keep that fill an index probe on every open.
+set ::tacky::core::storage::MESSAGE_ID_COLUMNS {
+    id {TEXT NOT NULL DEFAULT ''}
+}
+set ::tacky::core::storage::MESSAGE_ID_INDEX {
+    CREATE UNIQUE INDEX IF NOT EXISTS chat_message_id
+        ON chat_message (account_id, id) WHERE id != '';
+    CREATE INDEX IF NOT EXISTS chat_message_id_missing
+        ON chat_message (account_id) WHERE id = '' AND kind = 'message';
 }
 # The indexes that keep the per-account sweeps and counts off the table's
 # pages (since 1.1.16): what each names is a few rows, or a few bytes a row,
@@ -946,6 +968,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @CONTENT_SQL@ $::tacky::core::storage::CONTENT_SQL \
     @EPHEMERAL_INDEX@ $::tacky::core::storage::EPHEMERAL_INDEX \
     @SWEEP_INDEX@ $::tacky::core::storage::SWEEP_INDEX \
+    @MESSAGE_ID_INDEX@ $::tacky::core::storage::MESSAGE_ID_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -1386,6 +1409,26 @@ proc ::tacky::core::storage::FtsSecureDelete {db} {
     $db eval {INSERT INTO chat_fts (chat_fts) VALUES ('optimize')}
 }
 
+# A fresh message id (chat_message.id): 16 random bytes, base64url without
+# padding, 22 characters. SQLite's randomness, so the store needs nothing
+# but its own connection to make one.
+proc ::tacky::core::storage::new_message_id {db} {
+    string map {+ - / _ = ""} [binary encode base64 [$db onecolumn {SELECT randomblob(16)}]]
+}
+
+# Give every message row that has no id one: the rows of a file from before
+# the column, and those a build from before it wrote since. Idempotent, and
+# on a file with none to fill one probe of chat_message_id_missing.
+proc ::tacky::core::storage::FillMessageIds {db} {
+    set rows [$db eval {SELECT rowid FROM chat_message INDEXED BY chat_message_id_missing
+                        WHERE id = '' AND kind = 'message'}]
+    foreach rowid $rows {
+        set id [new_message_id $db]
+        $db eval {UPDATE chat_message SET id = $id WHERE rowid = $rowid}
+    }
+    return [llength $rows]
+}
+
 # Create the schema in a fresh file, or refuse a file that is not at this
 # schema. The version is written inside the transaction so it lands with the
 # schema it describes. A file at any other version is a store from before
@@ -1460,10 +1503,12 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
         variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
+        variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
-                                   $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS] {
+                                   $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
+                                   $MESSAGE_ID_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
@@ -1473,6 +1518,8 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $OWN_UNREAD_INDEX
             $db eval $EPHEMERAL_INDEX
             $db eval $SWEEP_INDEX
+            $db eval $MESSAGE_ID_INDEX
+            FillMessageIds $db
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL

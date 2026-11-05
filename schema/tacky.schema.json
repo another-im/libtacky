@@ -1005,12 +1005,13 @@
       "values": ["user", "everyone", "role"]
     },
     "Message": {
-      "doc": "One row of a chat's history (messagestore.tcl); fields the table leaves untyped arrive as strings.",
+      "doc": "One row of a chat's history (messagestore.tcl); fields the table leaves untyped arrive as strings. Since 1.2.0-rc4 a row is named by its `id`: opaque, unique within the account, given when the row is stored and the same for as long as it lives. Its `timestamp` is when it was said and the chat's order, but not its identity: the store moves it a microsecond to keep two rows of a chat apart, a send of ours moves to the server's stamp when it is confirmed, and an archive copy settles onto the row it duplicates. Every method that names a message takes `-id` (the older `-timestamp` is deprecated and goes in 1.3), and every event that names one carries its `id`, so a host keys its rows by `id` and never has to follow a stamp.",
       "kind": "object",
       "open": true,
       "fields": {
         "actions": {"type": "list<QuickAction>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the actions the message offers, in the order sent (a bot keyboard's rows one after another), for buttons under it; any message's, not only the newest one's, may be pressed (`message select_action`). The fallback lines naming them (XEP-0428 for urn:xmpp:tmp:quick-response) are not in the body. A correction from the sender replaces them, one with none takes them away; one changing only these keeps no revision and leaves the row unmarked as edited. Absent when none, on a tombstone, and in a room's chat."},
-        "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that stamp, or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
+        "caption_id": {"type": "string", "doc": "Since 1.2.0-rc4. Beside `caption_ts`: the id (Message.id) of the caption's own row, what `message edit -id` and `message retract -id` take to change or remove the caption."},
+        "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the XEP-0428 whole-body fallback for urn:xmpp:sfs:0, anotherim-desktop's and tacky's caption form): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that row (`caption_id`), or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
@@ -1025,6 +1026,7 @@
         "forward_timestamp": {"type": "timestamp_us", "doc": "On a forward of ours, the original's stamp in `forward_chat`."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
         "has_history": {"type": "bool", "doc": "Since 1.0.0-rc1. True on an edited or retracted row whose earlier forms were kept: `message revisions` lists them. Since 1.1.3 they are kept while the installation setting `preserve_history` is on (the default), so it is true on an edited or retracted row patched while it was on; absent otherwise, and on every row once the setting is turned off, which deletes what was kept."},
+        "id": {"type": "string", "doc": "Since 1.2.0-rc4. The row's own id, what every method naming a message takes as `-id`: opaque (do not parse it), unique within the account's store, never changed while the row lives, though `timestamp` may move. A store from before it gives every row one at its first open. Absent on a row of `schedule list`, which is no row of the chat yet."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
         "link_metadata": {"type": "list<LinkMetadata>", "doc": "Since 1.1.6 (XEP-0511 Link Metadata): previews of the links in the body as the sender attached them, at most 4, in the order sent; on our own row the one we attached. Absent when none, on a tombstone and while the setting `link_previews` is `never`. Kept as the message first came: a correction leaves them. Not to be confused with `links`."},
@@ -1034,7 +1036,7 @@
         "media": {"type": "string"},
         "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none."},
         "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room or a role we hold when a moderator, admin or owner sends it; never one marked noping) or our nick in the text, or a relayed invite there. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
-        "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
+        "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp. Deprecated since 1.2.0-rc4, removed in 1.3: the row's `id` does not change."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
         "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. A room message of ours encrypted with OMEMO: the bare JIDs of the members it was not encrypted to, since none of their devices could be (OmemoUnreachableMember says why, as <MembersUnreachable> -sent 1 told), while every other member got it. Recorded when its stanza is built and again when a retry builds it anew (then `message <Status>` carries it). Absent when it left out no one, for every other row, and for a row stored before 1.1.19."},
@@ -1048,7 +1050,8 @@
         "reply_id": {"type": "string", "doc": "What `message goto_reply` needs to find the target again."},
         "reply_kind": {"type": "string", "doc": "Set when the XEP-0461 target is a file, which `reply_body` then never quotes by its URL: `sticker`, since 1.1.5 `album` (two attachments or more that are all pictures or clips), or the first attachment's `voice`, `video_note`, `image`, `video`, `audio` or `file`; `reply_body` is its caption, else a `file`'s or an `audio`'s name, else absent. Absent for a target of words, a retracted one, or one not stored here. Documented since 1.1.0-rc3."},
         "reply_to": {"type": "jid"},
-        "reply_to_ts": {"type": "timestamp_us", "required": true},
+        "reply_to_id": {"type": "string", "doc": "Since 1.2.0-rc4. The id (Message.id) of the message this one answers (XEP-0461), when it is stored here; with `reply_to_ts`, its stamp."},
+        "reply_to_ts": {"type": "timestamp_us", "required": true, "doc": "The stamp of the message this one answers (XEP-0461); `reply_to_id` is its id."},
         "responses": {"type": "list<QuickResponse>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the replies the message suggests, in the order sent. XEP-0439 has a client offer them for the chat's most recent received message with text only, which is the host's to pick; choosing one sends its value with `message send`. The fallback lines naming them are not in the body. Replaced by the sender's corrections as `actions` are. Absent when none, on a tombstone, and in a room's chat."},
         "retracted": {"type": "bool", "required": true},
         "schedule_id": {"type": "string", "doc": "Since 1.1.4, on a row of `schedule list` only: the scheduler's id for it, \"\" while it has not been taken."},
@@ -1064,8 +1067,9 @@
         "styled": {"type": "list<StyledBlock>", "doc": "XEP-0393 message styling, parsed once by tacky (`styling.tcl`): present only when the shown text has a directive character and the sender did not send the `<unstyled/>` hint."},
         "thread": {"type": "string", "doc": "XEP-0201: the thread this row is in, `\"\"` (or absent) on the chat's timeline, and the thread that one branched from. A row whose thread has no root here (`thread_root_ts` absent) is on the timeline as well."},
         "thread_parent": {"type": "string"},
+        "thread_root_id": {"type": "string", "doc": "Since 1.2.0-rc4. Beside `thread_root_ts`: the id (Message.id) of the message the thread was opened from."},
         "thread_root_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta7. On a row in a thread: the stamp of the message the thread was opened from, the one of this chat whose stanza-id, origin-id or own id the thread id is. Absent when the chat holds no such message -- a thread another client started under an id of its own, as Cheogram does for every reply it sends in a room -- and such a row is then on the chat's timeline too (`message history -thread \"\"` pages it there, and `message <Tail>` names its scope `\"\"`), since there is no row on the timeline to open its thread from."},
-        "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds, and also the row's key within a chat."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds: when it was said, and the chat's order. Not the row's identity (`id` is): the stamp may move while the row lives (a confirmed send of ours takes the server's, the store bumps a row a microsecond off a stamp taken). Until 1.2.0-rc4 also the row's key, as the deprecated `-timestamp` of the methods still is."},
         "ttl": {"type": "int", "doc": "Since 1.1.3, on a row of an MTProto secret chat: the message's self-destruct timer in seconds, absent when it has none; `expires_at` says when it ends once it runs. Since 1.1.9 also on a row sent or received under a XEP-0466 timer (module `ephemeral`): the timer in seconds it came or went with."},
         "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row. Since 1.2.0 also `matrix_key`: a Matrix placeholder waiting for its room key, decrypted in place (<Edited>) when the key comes; its body says why when the key was withheld. Since 1.2.0-rc3 also `sealed`: an OMEMO message a catch-up's first page (the archive's newest) could not open out of order, kept as it came and decrypted in place (<Edited>) when the catch-up's walk reaches it in order, or settled as one of the reasons above when the walk ends without opening it."},
         "untrusted_sender": {"type": "bool", "doc": "Since 1.0.0-beta4. True on an `omemo` row whose sending device (the one holding `sender_fp` as its key) is one the user does not trust now: `untrusted`, `compromised` (a message under the key pinned before the change; one under the key it now claims is never read), or `undecided` while blind trust does not decide for its JID (off, or a device of that JID verified) -- a device a send would not be encrypted to. Such messages are decrypted and stored like any other (as Conversations does); draw them marked, e.g. \"not trusted\" by the sender. Read when the row is served, so a trust decision made since counts: after omemo <TrustList> or <TrustChanged> a host reloading its rows gets the current value. Absent otherwise, and on a row whose key no device holds any more (forgotten, or replaced by accept_identity)."}
@@ -1710,6 +1714,7 @@
       "fields": {
         "at": {"type": "timestamp_s", "required": true, "doc": "When it was pinned."},
         "id": {"type": "string", "required": true, "doc": "The message's id as pinned: its server stanza-id, else its origin-id, else our send id."},
+        "message_id": {"type": "string", "doc": "Since 1.2.0-rc4. The stored message's own id (Message.id) on this device, '' while the message is not stored here."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp on this device, 0 while the message is not stored here."}
       }
     },
@@ -3602,7 +3607,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -4226,8 +4232,9 @@
           "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "list<PinnedMessage>"
         },
@@ -4268,8 +4275,9 @@
           "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID (a contact or a room)."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "list<PinnedMessage>"
         },
@@ -4279,8 +4287,9 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room's with its ?join."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The newest message on screen, its key within the chat."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The newest message on screen, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string",
           "notes": "Messages below the fold stay unread, so chatlist's unread counts them until the user scrolls to them. To read a chat that is not shown, call message mark_own_read and mark_displayed directly."
@@ -4363,8 +4372,9 @@
           "internal": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "list<PinnedMessage>"
         },
@@ -4397,8 +4407,9 @@
           "internal": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "list<PinnedMessage>"
         }
@@ -5013,7 +5024,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat of the offer's row."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The offer's row, as `message` events name it and `file <Update>` -message does."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The offer's row, as `message` events name it and `file <Update>` -message does. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "int",
           "notes": "Refused with an error when the row is not a direct offer still without its file, when its offer named no hash this build computes or was under JET (neither is remembered), when a transfer of it is in progress, and when the offering device is not online or offers no transport we can use. The device serves only a file it sent to this same account, still at its path and with the same bytes, and ends the session with <file-not-available/> otherwise (the transfer then fails `cancelled`)."
@@ -5152,6 +5164,7 @@
             "loaded": {"type": "int"},
             "localpath": {"type": "string"},
             "message": {"type": "int"},
+            "message_id": {"type": "string", "doc": "Since 1.2.0-rc4. On a direct transfer, the id (Message.id) of the message row it belongs to, the row `message` names by its stamp; '' for an HTTP transfer."},
             "peer": {"type": "string"},
             "state": {"type": "string"},
             "total": {"type": "int"},
@@ -5363,7 +5376,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat holding the `call_invite` message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's timestamp."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's timestamp. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -5408,7 +5422,8 @@
             "chat": {"type": "jid", "required": false, "doc": "With `timestamp`, the chat holding the call invite to answer; with `jid` (a hosted call), the chat it belongs to, told of our accept and our leaving."},
             "id": {"type": "string", "required": false, "doc": "With `jid`: the XEP-0482 invite id our accept and leave refer to."},
             "jid": {"type": "jid", "required": false, "doc": "The call's room; not needed with `chat` and `timestamp`."},
-            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The `call_invite` message's timestamp in `chat`."},
+            "message_id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The `call_invite` message's id (Message.id) in `chat`, in place of its timestamp."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The `call_invite` message's timestamp in `chat`. Deprecated since 1.2.0-rc4, removed in 1.3: use `message_id`; given with it, the two must name the same message."},
             "video": {"type": "bool", "required": false, "doc": "Join with the camera on (default false)."}
           },
           "reply": "string"
@@ -5495,6 +5510,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The chat the invite is stored in (`room?join` for a group chat)."},
             "from": {"type": "jid", "required": true, "doc": "The inviter's bare JID, `\"\"` when the room hides it."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The invite message's id (Message.id) in `chat`, what `groupcall join -message_id` and `decline -id` take."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The invite message's timestamp."},
             "video": {"type": "bool", "required": true, "doc": "Whether it is a video call."}
@@ -6573,7 +6589,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6585,7 +6602,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6596,7 +6614,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."},
             "to": {"type": "jid", "required": true, "doc": "The JID the call is addressed to."}
           },
           "reply": "string"
@@ -6677,7 +6696,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6688,7 +6708,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6700,7 +6721,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id), or absent as `timestamp` may be."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."},
             "url": {"type": "string", "required": false, "doc": "A URL."}
           }
         },
@@ -6712,8 +6734,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id), or absent as `timestamp` may be."},
             "state": {"type": "string", "required": false, "doc": "The state to set or report."},
-            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           }
         },
         "max_timestamp": {
@@ -6757,8 +6780,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "reason": {"type": "string", "required": false, "doc": "A human-readable reason, sent along or shown."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6810,7 +6834,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6822,7 +6847,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
             "emoji": {"type": "string", "required": true, "doc": "One emoji (XEP-0444): anything else -- text, two emoji -- is an error and nothing is sent."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6833,7 +6859,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The room's chat JID (room@service?join)."},
-            "timestamp": {"type": "timestamp_us", "doc": "A message's stamp: only the readers who read it. 0 or absent: every reader of the room."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. A message's id (Message.id): only the readers who read it. Absent (and no timestamp): every reader of the room."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "A message's stamp: only the readers who read it. 0 or absent: every reader of the room. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "list<MessageReader>"
         },
@@ -6844,8 +6871,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "plaintext": {"type": "bool", "required": false, "doc": "1 sends a failed OMEMO row again without encryption."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row's stamp."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The row's stamp. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           }
         },
         "retract": {
@@ -6855,7 +6883,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6866,8 +6895,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "id": {"type": "string", "required": false, "doc": "The id of the item the call is about."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4 the message's id (Message.id). A number that is no row's id is taken as the row's stamp, the id the clients held before (deprecated, removed in 1.3)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           }
         },
         "retry_upload": {
@@ -6877,7 +6906,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6888,7 +6918,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "list<MessageRevision>"
         },
@@ -6918,7 +6949,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room occupant's for a private message."},
             "id": {"type": "string", "required": true, "doc": "The action's id, one of the message's QuickAction.id."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "message_id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `message_id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -6933,7 +6965,8 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "link_preview": {"type": "bool", "required": false, "doc": "Since 1.1.6 (XEP-0511, module `linkmeta`). Default true: with the setting `link_previews` `always`, a preview of the body's first https link is attached (from `linkmeta preview`'s cache, else fetched now; the row is stored and drawn at once, and the stanza goes once the preview is there or after 5 s without it; a scheduled send or a reply takes only a cached one). False: no preview, as when the composer's preview was removed. Ignored under any other setting."},
             "mentions": {"type": "list<Mention>", "required": false, "doc": "Mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. A person (kind unset or `user`) needs begin, end and uri, and goes out as a XEP-0372 reference and, since 1.0.5, a XEP-0513 <mention/>: by the occupant_id or bare jid given, else by the occupant id (room vouching for ids) or real JID (a non-anonymous room alone) of whoever is in the room under the uri's nick; since 1.1.5 a room that neither vouches for ids nor says it is non-anonymous (or has not answered its disco#info) is never sent a real JID a moderator sees there, and a jid given beside a room/nick uri is dropped, else by the uri's bare JID when it names no room occupant; an occupant known by neither gets the reference alone. Since 1.0.5 kind `everyone` and kind `role` (role moderator, participant or visitor) mention the room or a role in it (#channel, #moderators, ...) with no reference; their begin, end and uri are optional, and outside a room they are an error. The row keeps what was sent, and a retry sends it again; noping and active are not sent."},
-            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
+            "reply_to_id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The id (Message.id) of the message this one answers (XEP-0461)."},
+            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461). Deprecated since 1.2.0-rc4, removed in 1.3: use `reply_to_id`; given with it, the two must name the same message."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
@@ -6951,7 +6984,8 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "files": {"type": "list<AlbumFile>", "required": true, "doc": "Two files or more, in the order shown; each url file should carry its `hash`."},
             "mentions": {"type": "list<Mention>", "required": false, "doc": "Since 1.1.5. Mentions in caption, offsets into caption as given, as `message send` takes them in body: they ride on the caption message. Ignored without a caption."},
-            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461): carried by the caption message when there is a caption, else by the file's own message (an album's announcement; its first file when the files go one by one)."},
+            "reply_to_id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The id (Message.id) of the message this one answers (XEP-0461)."},
+            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461): carried by the caption message when there is a caption, else by the file's own message (an album's announcement; its first file when the files go one by one). Deprecated since 1.2.0-rc4, removed in 1.3: use `reply_to_id`; given with it, the two must name the same message."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
@@ -6990,7 +7024,8 @@
             "mime": {"type": "string", "required": false, "doc": "The MIME type."},
             "name": {"type": "string", "required": false, "doc": "The file name shown."},
             "path": {"type": "string", "required": false, "doc": "The file on the host running Tacky."},
-            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461): carried by the caption message when there is a caption, else by the file's own message (an album's announcement; its first file when the files go one by one)."},
+            "reply_to_id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The id (Message.id) of the message this one answers (XEP-0461)."},
+            "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461): carried by the caption message when there is a caption, else by the file's own message (an album's announcement; its first file when the files go one by one). Deprecated since 1.2.0-rc4, removed in 1.3: use `reply_to_id`; given with it, the two must name the same message."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "size": {"type": "int|string", "required": false, "doc": "The size in bytes; empty when unknown."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
@@ -7028,8 +7063,9 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "caption": {"type": "string", "required": true, "doc": "The new words; empty removes the caption."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "mentions": {"type": "list<Mention>", "required": false, "doc": "Since 1.1.5. Mentions in caption, offsets into caption as given, as `message send` takes them in body: a new caption message carries them and a caption still waiting to go keeps them; a correction of a caption already sent carries none, as `message edit` sends none."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The media row's stamp."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The media row's stamp. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -7040,7 +7076,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "MessageThreadAnchor"
         },
@@ -7074,7 +7111,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row <UploadNeeded> named."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The row <UploadNeeded> named. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."},
             "url": {"type": "string", "required": true, "doc": "The GET URL of the uploaded file."}
           },
           "reply": "string"
@@ -7131,6 +7169,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The confirmed row's id (Message.id): the same before and after, whatever the stamps; with it `newtimestamp` is not needed (deprecated, removed in 1.3)."},
             "jid": {"type": "jid"},
             "newtimestamp": {"type": "int"},
             "server_status": {"type": "string"},
@@ -7153,6 +7192,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string", "doc": "The expired message's id: its server_id, else its origin_id, else our own_id."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
+            "message_id": {"type": "string", "doc": "Since 1.2.0-rc4. The expired row's own id (Message.id); `id` is the message's wire id, as before."},
             "timestamp": {"type": "timestamp_us", "doc": "The expired row's stamp, its key within the chat (since 1.1.9)."}
           }
         },
@@ -7184,6 +7224,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The id (Message.id) of the message the read point is at, when one is stored there."},
             "jid": {"type": "jid"},
             "timestamp": {"type": "int"}
           }
@@ -7193,6 +7234,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "reactions": {"type": "map<Reaction>"},
             "timestamp": {"type": "int"}
@@ -7203,6 +7245,7 @@
           "since": "1.1.14",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The id (Message.id) of the message they read up to, when it is stored here."},
             "jid": {"type": "jid", "doc": "The room's chat JID (room@service?join)."},
             "nick": {"type": "string", "doc": "Their nick when they marked it."},
             "reader": {"type": "string", "doc": "The reader's key, as `MessageReader.reader`."},
@@ -7215,6 +7258,7 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The id (Message.id) of the row that went. A row that moved (to the archive's stamp, a day's run growing) is told as `<Removed>` of its old stamp and `<New>` at its new one, both with its one id."},
             "jid": {"type": "jid", "required": true, "doc": "The chat."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row that went."}
           }
@@ -7224,6 +7268,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "moderated_by": {"type": "string", "doc": "For a room's moderation (XEP-0425), the moderator as the room names them (usually room@service/nick); \"\" otherwise, or when the room does not say."},
             "reason": {"type": "string", "doc": "For a room's moderation, the moderator's reason; \"\" for none."},
@@ -7238,6 +7283,7 @@
             "encryption": {"type": "string"},
             "error": {"type": "string", "doc": "Since 1.1. When it fails: why, in the words of whatever refused it (the upload's, the server's error text, the encryption's), as the row's `error` (Message) from then on; absent when nothing said."},
             "fail_reason": {"type": "string", "doc": "The row's new fail_reason (Message), when it changed: set when it fails, '' when an upload starts again."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. The row's new `omemo_left_out` (Message), with `omemo_profiles`, when a retry built it anew; empty when it now leaves out no one."},
             "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
@@ -7251,6 +7297,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The newest row's id (Message.id); absent when the chat has none."},
             "jid": {"type": "jid"},
             "thread": {"type": "string"},
             "timestamp": {"type": "int"}
@@ -7262,6 +7309,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid"},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The message's id (Message.id), what a host keys its row by; `timestamp` is where it is now."},
             "jid": {"type": "jid"},
             "path": {"type": "string"},
             "timestamp": {"type": "int"}
@@ -8066,7 +8114,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat the invite is stored in: the inviter's bare JID for a direct invite, `room?join` for one the room relayed."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The invite message's timestamp, its key within the chat."}
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The invite message's timestamp, its key within the chat. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -8185,8 +8234,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat the invite is stored in, as for accept_invite."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0-rc4. The message's id (Message.id)."},
             "reason": {"type": "string", "required": false, "doc": "Why, sent along with a relayed invite's decline."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The invite message's timestamp."}
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "The invite message's timestamp. Deprecated since 1.2.0-rc4, removed in 1.3: use `id`; given with it, the two must name the same message."}
           },
           "reply": "string"
         },
@@ -9115,6 +9165,7 @@
             "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none: with `server_id`, what a host that also shows pushes matches mod_apush's summary (`id`, `archive_id`) against, so one message is told of once."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
+            "message_id": {"type": "string", "doc": "Since 1.2.0-rc4. The stored message's own id (Message.id), for opening it; `id` stays the wire id push summaries are matched by."},
             "nick": {"type": "string"},
             "server_id": {"type": "string", "doc": "Since 1.1.12. The message's archive id (the <stanza-id/> of our account's archive, or the room's), \"\" for none."},
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/silent-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
@@ -9961,6 +10012,7 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "doc": "Since 1.2.0-rc4. The poll row's id (Message.id)."},
             "jid": {"type": "jid", "doc": "The chat's bare JID."},
             "poll": {"type": "Poll", "doc": "The whole poll as it now stands."},
             "timestamp": {"type": "timestamp_us", "doc": "Since 1.1.5. The poll row's stamp."}

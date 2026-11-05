@@ -445,4 +445,45 @@ namespace eval ::test::message_int {
 
             llength [ms $ROMEO hole list $JULIET]
         } -result {0}
+
+    # -- A message named by its id (Message.id) across the wire ---
+    #
+    # Romeo's send is confirmed under the id it was stored with, and every
+    # change after goes by id: his edit and retraction, Juliet's reaction,
+    # each told on the other side under the id of that side's own row.
+
+    test message-int-edit-react-retract-by-id \
+        {edit, react and retract by -id reach the other side, each event naming its row by id} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            set romeo [tacky client $ROMEO]
+            set juliet [tacky client $JULIET]
+            $romeo omemo set_enabled -jid $JULIET -value 0
+            $juliet omemo set_enabled -jid $ROMEO -value 0
+            set heard [awaitEvent message <New> -acc $JULIET -jid $ROMEO {
+                set confirmed [awaitEvent message <Confirmed> -acc $ROMEO -jid $JULIET {
+                    set sent [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+                        $romeo message send -chat $JULIET -body "by id"
+                    }]
+                }]
+            }]
+            set rid [dict get $sent -message id]
+            set jid [dict get $heard -message id]
+            set edited [awaitEvent message <Edited> -acc $JULIET -jid $ROMEO {
+                tacky message edit -acc $ROMEO -chat $JULIET -id $rid -body "by id, edited"
+            }]
+            set reacted [awaitEvent message <Reactions> -acc $ROMEO -jid $JULIET {
+                tacky message react -acc $JULIET -chat $ROMEO -id $jid -emoji 👍
+            }]
+            set retracted [awaitEvent message <Retracted> -acc $JULIET -jid $ROMEO {
+                tacky message retract -acc $ROMEO -chat $JULIET -id $rid
+            }]
+            list [expr {[dict get $confirmed -id] eq $rid}] \
+                [expr {[dict get $edited -message id] eq $jid}] \
+                [::test::helpers::msgText [dict get $edited -message]] \
+                [expr {[dict get $reacted -id] eq $rid}] [dict keys [dict get $reacted -reactions]] \
+                [expr {[dict get $retracted -id] eq $jid}]
+        } -result {1 1 {by id, edited} 1 👍 1}
 }

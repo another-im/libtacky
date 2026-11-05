@@ -1711,6 +1711,7 @@ snit::type tacky_muc {
     # the "no" back. The bookmark's <Changed> re-sends every invite to the
     # room, this one included.
     tackymethod accept_invite {args} {
+        set args [$client message RowArgs $args]
         array set opts {-chat "" -timestamp ""}
         array set opts $args
         set store [list $client message messagestore]
@@ -1734,6 +1735,7 @@ snit::type tacky_muc {
     # but invites turned down, a room never joined: that chat goes, and
     # with it the room's place in the chat list.
     tackymethod decline_invite {args} {
+        set args [$client message RowArgs $args]
         array set opts {-chat "" -timestamp "" -reason ""}
         array set opts $args
         set chatJid $opts(-chat)

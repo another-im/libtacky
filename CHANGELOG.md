@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-JIDs
+Addresses
 - Every bare JID argument is normalised on entry (RFC 7622: localpart and
   domain case-insensitive, the resource as given), stored and emitted in
   that one spelling; accounts and chats stored with capitals are migrated
@@ -10,6 +10,25 @@ JIDs
   localpart with " & ' : < > or a control character, a part over 1023
   bytes, a control character in the resource) is refused at the API,
   nothing stored under it or sent to it (issue 19).
+
+Messages
+- A message has an id of its own, `Message.id`: opaque, unique within the
+  account, given when the row is stored and kept while it lives. Its
+  stamp was its only name, and the stamp moves: the store bumps a row a
+  microsecond off a taken one, a send of ours takes the server's stamp
+  when it is confirmed, a row is relocated to the archive's, and every
+  host had to follow `newtimestamp` by hand. A store from before gets an
+  id on every row at its first open.
+- Every method that names a message takes `-id` (`-message_id` where
+  `-id` names something else: `select_action`'s action, `groupcall
+  join`'s call; `-reply_to_id` for a send's reply). `-timestamp` is still
+  accepted, deprecated, until 1.3; given with `-id` the two must name one
+  row. `schedule` keeps its own key.
+- Every event that names a row carries its id (`-message_id` on
+  `<Expired>`, `<Notify>` and `file <Update>`, whose `id` is another);
+  `reply_to_id`, `thread_root_id`, `caption_id` and
+  `PinnedMessage.message_id` beside their stamps. `newtimestamp` is
+  deprecated.
 
 ## 1.2.0-rc3 — 2026-11-05
 

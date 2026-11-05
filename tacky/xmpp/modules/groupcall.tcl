@@ -320,6 +320,7 @@ snit::type tacky_groupcall {
     }
 
     tackymethod join {args} {
+        set args [$client message RowArgs $args 0 -message_id]
         array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
         array set opts $args
         if {[set why [$client calls Blocked]] ne ""} { error "join: $why" }
@@ -382,6 +383,7 @@ snit::type tacky_groupcall {
     # Turn down a stored call invite: the chat hears <reject>, the row says
     # declined. Nothing for a row that is no pending call invite.
     tackymethod decline {args} {
+        set args [$client message RowArgs $args]
         array set opts {-chat "" -timestamp ""}
         array set opts $args
         set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]

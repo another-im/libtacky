@@ -934,6 +934,7 @@ snit::type tacky_calls {
     typevariable HiddenMax 2000
 
     tackymethod hide {args} {
+        set args [$client message RowArgs $args]
         set key "[jid norm [jid bare [dict get $args -chat]]]/[dict get $args -timestamp]"
         set keys [dict keys [$self HiddenCalls]]
         if {$key ni $keys} { lappend keys $key }

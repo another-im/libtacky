@@ -951,7 +951,37 @@ snit::type tacky_client {
         return 0
     }
 
+    # The events that name a message row by its chat and its stamp, each
+    # with the options they are in and the one the row's id (Message.id)
+    # goes in: {stamp id chat}. emit adds the id, read off the row the stamp
+    # names now, so no emitter looks it up; one whose row has gone, or is
+    # no longer at the stamp the event names, passes the id itself.
+    typevariable RowEvents {
+        message/<Status>        {-timestamp -id -jid}
+        message/<Confirmed>     {-newtimestamp -id -jid}
+        message/<Reactions>     {-timestamp -id -jid}
+        message/<Retracted>     {-timestamp -id -jid}
+        message/<Removed>       {-timestamp -id -jid}
+        message/<Expired>       {-timestamp -message_id -jid}
+        message/<OwnRead>       {-timestamp -id -jid}
+        message/<Readers>       {-timestamp -id -jid}
+        message/<Tail>          {-timestamp -id -jid}
+        message/<UploadNeeded>  {-timestamp -id -jid}
+        polls/<Updated>         {-timestamp -id -jid}
+        groupcall/<Invited>     {-timestamp -id -chat}
+        notify/<Notify>         {-timestamp -message_id -jid}
+    }
+
     method emit {module event args} {
+        if {[dict exists $RowEvents $module/$event]} {
+            lassign [dict get $RowEvents $module/$event] tsOpt idOpt chatOpt
+            if {![dict exists $args $idOpt] && [dict exists $args $tsOpt] && [dict exists $args $chatOpt]
+                    && [$self has message]
+                    && ![catch {$self message messagestore idAt [dict get $args $chatOpt] \
+                        [dict get $args $tsOpt]} id] && $id ne ""} {
+                lappend args $idOpt $id
+            }
+        }
         $bus publish ${module}:${event} {*}$args
         tacky emit $module $event -acc [jid bare $options(-jid)] {*}$args
     }
