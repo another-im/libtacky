@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Accounts
+- `account unregister` (XEP-0077 3.2) answers on ejabberd. Its result
+  comes from the session's own full JID, which the iq matcher dropped, and
+  the stream error that follows, `<conflict/>` "User removed", was read as
+  a resource conflict: the account minted a resource, redialled and looped
+  on not-authorized, and the request timed out unanswered. An answer from
+  this session's full JID is now the server's (only the server can write
+  it); the server ending the stream while the removal is out (a stream
+  error or its footer) is success too, as 3.2 says a server SHOULD; the
+  account is then disabled and dials no more; and the `<remove/>` goes
+  with no `to` (interop 2026-11-05).
+
 Sign-in
 - SCRAM over a WebSocket (RFC 7395) offered no -PLUS says gs2 `n`, no
   longer `y`: that TLS is the HTTP server's, and the XMPP server behind it

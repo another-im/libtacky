@@ -385,14 +385,14 @@ test client-password-rejected-no-text {a rejected change with no text falls back
 
 # -- unregister (XEP-0077 <remove/>) -------------------------------------------
 
-test client-unregister-asks-the-server {unregister sends <remove/> to the account's server} \
+test client-unregister-asks-the-server {unregister sends <remove/> to the account's server, with no to (XEP-0077 3.2: none for the entity's own server)} \
     {*}$pw_common \
     -body {
         $::_client unregister
         set iq [lindex [$::_client.conn get_written] end]
-        list [xsearch $iq -get @type] [xsearch $iq -get @to] \
+        list [xsearch $iq -get @type] [dict exists $iq attrs to] \
             [llength [xsearch $iq query -ns jabber:iq:register remove]]
-    } -result {set test.example.com 1}
+    } -result {set 0 1}
 
 test client-unregister-answers-command {a confirmed removal answers -command with an empty result and removes nothing locally} \
     {*}$pw_common \
@@ -413,6 +413,85 @@ test client-unregister-rejected {a refused removal reports through -onerror} \
         }
         set ::unreg_err
     } -result {not-allowed}
+
+# The session bound as user@test.example.com/res, as the server reports it.
+proc unreg_bound {} {
+    $::_client.conn configure -bound-jid user@test.example.com/res
+    $::_client.conn fire_bound
+    $::_client.conn fire_ready 0
+}
+
+# {answer enabled-in-client enabled-in-row conn-closed dials-after}: what an
+# unregister left behind once SCRIPT ended it.
+proc unreg_after {script} {
+    set ::unreg pending
+    $::_client unregister -command {apply {{msg} {set ::unreg [list gone $msg]}}} \
+        -onerror {apply {{msg} {set ::unreg [list error $msg]}}}
+    set dials [$::_client.conn get_connects]
+    uplevel 1 $script
+    # Whatever would dial again now must not.
+    catch {$::_client connect}
+    list $::unreg [$::_client cget -enabled] \
+        [tacky account get -acc user@test.example.com -field enabled] \
+        [$::_client.conn get_closed] [expr {[$::_client.conn get_connects] - $dials}]
+}
+
+test client-unregister-result-from-own-full-jid {ejabberd answers <remove/> from this session's full JID: that result is success, the account is disabled and closed, and nothing dials again} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        unreg_after {
+            $::_client.conn feed [j iq -type result -from user@test.example.com/res \
+                -to user@test.example.com/res \
+                -id [xsearch [lindex [$::_client.conn get_written] end] -get @id]]
+        }
+    } -result {{gone {}} 0 0 1 0}
+
+test client-unregister-stream-conflict-is-success {the server ends the stream with <conflict/> "User removed" and no result: success, no resource minted, no redial, the account disabled} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        set before [$::_client.conn cget -resource]
+        lappend r {*}[unreg_after {
+            {*}[$::_client.conn cget -onresourceconflict]
+        }]
+        lappend r [expr {[$::_client.conn cget -resource] eq $before}]
+    } -result {{gone {}} 0 0 1 0 1}
+
+test client-unregister-stream-error-is-success {any stream error or the server's footer while the removal is out answers it (XEP-0077 3.2's SHOULD), however conn reports the end} \
+    {*}$pw_common \
+    -body {
+        set out {}
+        foreach {how msg} {interrupted {stream error: not-authorized: Account deleted}
+                           disconnect {stream closed by the server}
+                           autherror {stream error: conflict: User removed}} {
+            tacky account enable -acc user@test.example.com
+            set ::_client [tacky client user@test.example.com]
+            unreg_bound
+            lappend out [lrange [unreg_after [list $::_client.conn fire_$how $msg]] 0 1]
+        }
+        set out
+    } -result {{{gone {}} 0} {{gone {}} 0} {{gone {}} 0}}
+
+test client-unregister-link-drop-waits {a link that drops while the removal is out (no stream error, no footer) is no answer: the request waits for the session to come back} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        lrange [unreg_after { $::_client.conn fire_interrupted "connection reset by peer" }] 0 1
+    } -result {pending 1}
+
+test client-unregister-a-second-call-shares-the-answer {a second unregister while one is out sends nothing more and hears the same answer} \
+    {*}$pw_common \
+    -body {
+        unreg_bound
+        set ::second pending
+        set before [llength [$::_client.conn get_written]]
+        $::_client unregister -command {apply {{msg} {set ::first gone}}}
+        $::_client unregister -command {apply {{msg} {set ::second gone}}}
+        set sent [expr {[llength [$::_client.conn get_written]] - $before}]
+        pw_reply -type result
+        list $sent $::first $::second
+    } -result {1 gone gone}
 
 test client-unregister-routes-through-account {tacky account unregister reaches the client with -acc removed} \
     {*}$pw_common \
