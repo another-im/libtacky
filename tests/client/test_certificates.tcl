@@ -132,6 +132,39 @@ tacky_test cert-ignore-binds-the-last-shown {two certificates refused on the hos
         expr {[dict get [lindex [overrides $::h] 0] ignore_sha256] eq $::SHA2}
     } -result 1
 
+# A dialog answered late: the host passes the fingerprint its dialog showed,
+# and an exception is only taken for the certificate last shown.
+tacky_test cert-ignore-with-the-fingerprint-answered {ignore_certificate_errors given the fingerprint the report showed, in any spelling, binds the exception to it} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com \
+            -sha256 [string tolower [string map {: ""} $::SHA1]]
+        expr {[dict get [lindex [overrides $::h] 0] ignore_sha256] eq $::SHA1}
+    } -result 1
+
+tacky_test cert-ignore-for-an-older-refusal-is-refused {ignore_certificate_errors given the fingerprint of a refusal another has followed is an error naming both, and nothing is stored} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        refuse $::h $::SHA2
+        list [expr {[wait_call_error tacky account ignore_certificate_errors -acc user@example.com \
+                -host example.com -sha256 $::SHA1] eq "The certificate last refused for example.com is $::SHA2, not $::SHA1: ignore_certificate_errors answers the last <CertificateUntrusted> for the host"}] \
+            [wait_call tacky account certificates -acc user@example.com] [overrides $::h]
+    } -result {1 {} {}}
+
+tacky_test cert-refusal-shown-again-after-another {a certificate refused, then another, then the first again: the first is reported again, and the exception is for it} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        refuse $::h $::SHA2
+        refuse $::h $::SHA1
+        refuse $::h $::SHA1
+        set shas [lmap e [untrusted] { string range [dict get $e -sha256] 0 1 }]
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com -sha256 $::SHA1
+        list $shas [expr {[dict get [lindex [overrides $::h] 0] ignore_sha256] eq $::SHA1}]
+    } -result {{AB CD AB} 1}
+
 tacky_test cert-ignore-needs-a-refusal {with no certificate of the host reported, there is nothing to ignore: refused by name, nothing stored} \
     {*}$common \
     -body {
@@ -367,6 +400,21 @@ tacky_test cert-registration-ignore-needs-a-refusal {a registration's ignore_cer
         tacky register cancel -token r1
     } -result {No certificate of example.com was refused: ignore_certificate_errors answers a <CertificateUntrusted>, for the certificate it named}
 
+tacky_test cert-registration-ignore-for-an-older-refusal-is-refused {a registration's ignore_certificate_errors given the fingerprint of a refusal another has followed is an error, nothing held; given the last one, it is held} \
+    {*}$common \
+    -body {
+        set b [register_at]
+        refuse $b $::SHA1
+        refuse $b $::SHA2
+        set err [wait_call_error tacky account ignore_certificate_errors -acc example.com -host example.com -sha256 $::SHA1]
+        set before [dict get [mocksession::config [mocksession::last]] -tls-overrides]
+        wait_call tacky account ignore_certificate_errors -acc example.com -host example.com -sha256 $::SHA2
+        list [string match "The certificate last refused for example.com is $::SHA2, not $::SHA1:*" $err] $before \
+            [expr {[dict get [lindex [dict get [mocksession::config [mocksession::last]] -tls-overrides] 0] ignore_sha256] eq $::SHA2}]
+    } -cleanup {
+        tacky register cancel -token r1
+    } -result {1 {} 1}
+
 tacky_test cert-registration-changed-and-untrust {a registration's other certificate under a held pin is flagged; untrust drops the held answer} \
     {*}$common \
     -body {
@@ -465,6 +513,20 @@ tacky_test cert-global-ignore-is-bound {the installation's exception is for the 
 
 # Audit N17 (the installation's half): the refusals remembered are capped,
 # the oldest going, however many hosts refuse.
+tacky_test cert-global-ignore-checks-the-fingerprint {setting ignore_certificate_errors given an older refusal's fingerprint is an error; a refusal seen before is asked again after another, and given that one binds it} \
+    {*}$common \
+    -body {
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        tacky setting CertificateRejected https [sso_report $::SHA2]
+        set err [wait_call_error tacky setting ignore_certificate_errors -host sso.example.com -sha256 $::SHA1]
+        set none [tacky transfer TlsOverrides ""]
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        wait_call tacky setting ignore_certificate_errors -host sso.example.com -sha256 $::SHA1
+        list [string match "The certificate last refused for sso.example.com is $::SHA2, not $::SHA1:*" $err] $none \
+            [llength [untrusted_global]] \
+            [expr {[dict get [lindex [tacky transfer TlsOverrides ""] 0] ignore_sha256] eq $::SHA1}]
+    } -result {1 {} 3 1}
+
 tacky_test cert-global-asked-is-bounded {past CERT_ASKED_MAX remembered refusals the oldest is forgotten and asked about again} \
     {*}$common \
     -body {
@@ -497,3 +559,16 @@ tacky_test cert-global-refusals {a missing host or fingerprint is refused, and a
             [wait_call_error tacky setting ignore_certificate_errors] \
             [catch {[tacky client user@example.com].setting certificates} err] $err
     } -result {{-host is required} {-sha256 is not a SHA-256 fingerprint: 12} {-host is required} 1 {setting certificates is the installation's; an account's is account certificates}}
+
+tacky_test cert-untrust-forgets-the-refusals-shown {after untrust_certificate an exception needs a new refusal of the host, for the account and the installation alike} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        wait_call tacky account untrust_certificate -acc user@example.com -host example.com
+        tacky setting CertificateRejected https [sso_report $::SHA1]
+        wait_call tacky setting untrust_certificate -host sso.example.com
+        list [string match "No certificate of example.com was refused:*" \
+                [wait_call_error tacky account ignore_certificate_errors -acc user@example.com -host example.com]] \
+            [string match "No certificate of sso.example.com was refused:*" \
+                [wait_call_error tacky setting ignore_certificate_errors -host sso.example.com]]
+    } -result {1 1}

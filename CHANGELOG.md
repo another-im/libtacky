@@ -28,6 +28,12 @@ Certificates
   stored by an older build names none and is read as ended: the next
   connect asks again. C ABI: `tacky_trust_override_t` gains
   `ignore_sha256_hex` (connect's `ignore_sha256`, tls `-ignore-sha256`).
+  `ignore_certificate_errors` (account and setting) takes an optional
+  `sha256`, the event's: a dialog answered after another certificate was
+  refused on the host is an error instead of an exception for one the
+  user never saw. A certificate refused again after another is reported
+  again, so the last event is always the one an answer binds to;
+  `untrust_certificate` and account removal forget the refusals shown.
 
 OMEMO
 - Disappearing messages: a message's timer travels inside the OMEMO 2

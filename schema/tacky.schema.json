@@ -2591,7 +2591,8 @@
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID, or the domain an in-band registration is dialling while no account has it (what `<CertificateUntrusted>` gave with `registration`): the answer is then held for the registration, which dials again with it, and copied into the account `add` makes on that domain."},
-            "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `<CertificateUntrusted>` named it (the XMPP domain, or an HTTPS transfer's host); ASCII case does not count."}
+            "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `<CertificateUntrusted>` named it (the XMPP domain, or an HTTPS transfer's host); ASCII case does not count."},
+            "sha256": {"type": "string", "doc": "Since 1.2.0-rc3: the fingerprint of the certificate the user is answering, as `<CertificateUntrusted>` gave it (hex, colons and case optional). It must be the one the last `<CertificateUntrusted>` for the host showed, else an error and nothing is stored (the user answered an older refusal, and another certificate has been presented since). Left out, the last refusal shown is taken."}
           },
           "reply": "timestamp_s",
           "notes": "Since 1.2.0-rc3 the exception is bound to that certificate (before, it accepted any certificate on the host): another one there is refused before anything of the stream or the transfer goes over it, and `<CertificateUntrusted>` comes with changed and previous_sha256 naming the accepted one. An error when no `<CertificateUntrusted>` for the host was emitted since the backend started. A pin held for the host stays, so a changed certificate is flagged again once the week is over. After the end the next connect fails and `<CertificateUntrusted>` comes again with exception_ended. The browser build cannot honour it."
@@ -10900,7 +10901,8 @@
           "doc": "Accept the certificate the last `setting <CertificateUntrusted>` for the host named, and no other, for seven days in the requests of no account, answering the end (seconds since the epoch).",
           "since": "0.19.0-alpha1",
           "args": {
-            "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `setting <CertificateUntrusted>` named it; ASCII case does not count."}
+            "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `setting <CertificateUntrusted>` named it; ASCII case does not count."},
+            "sha256": {"type": "string", "doc": "Since 1.2.0-rc3: the fingerprint of the certificate the user is answering, as `setting <CertificateUntrusted>` gave it (hex, colons and case optional). It must be the one the last `setting <CertificateUntrusted>` for the host showed, else an error and nothing is stored. Left out, the last refusal shown is taken."}
           },
           "reply": "timestamp_s",
           "notes": "As `account ignore_certificate_errors`: since 1.2.0-rc3 bound to that certificate, another one there refused and reported as changed, and an error when none was reported for the host. A pin held for the host stays. Nothing is retried: the host repeats the request it made."
