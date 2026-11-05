@@ -1259,11 +1259,18 @@ snit::type tacky_message {
             if {[dict exists $mamResult error_condition]} {
                 set cond [dict get $mamResult error_condition]
             }
-            # The anchor is an id this archive does not know (it was
-            # trimmed, or came from another archive): from its time then.
+            # The anchor is an id this archive does not know: trimmed, and
+            # all before it with it, so the archive now starts after it;
+            # or from another archive. From the archive's start then: the
+            # anchor's stamp would do only were it the server's, and a
+            # live row's is ours -- an hour off, the walk would start an
+            # hour past what it missed and sweep the holes that marked it.
             if {$mode eq "forward" && $cond eq "item-not-found"
                     && [dict exists $acc after]} {
-                $self CatchupQuery [$self CatchupFromStart $acc] $page
+                dict unset acc after
+                dict set acc start ""
+                dict set acc sweepFloor 0
+                $self CatchupQuery $acc $page
                 return
             }
             # One more try at the same page: a timeout on a link that is
@@ -1773,16 +1780,14 @@ snit::type tacky_message {
                 }
                 # The id the walk continues after is one the room's
                 # archive does not know (trimmed, or the frontier's from
-                # another archive): from its time then, as the account's
-                # walk does (CatchupFromStart); from a time already, the
-                # walk is over, the peek being the newest page.
+                # another archive): from the archive's start then, as the
+                # account's walk does (OnCatchup); from a time already,
+                # the walk is over, the peek being the newest page.
                 set start [dict get $RoomWalking $roomChatJid]
                 if {[dict get $start mode] eq "after"} {
-                    set from [expr {max([dict get $start sweepFloor] - $AnchorMarginUs, 0)}]
                     dict set RoomWalking $roomChatJid [dict replace $start \
-                        mode start value $from sweepFloor $from]
-                    $client mam queryChat $roomChatJid \
-                        -start [FormatTimestampISO $from] -max $ForwardPageMax \
+                        mode start value 0 sweepFloor 0]
+                    $client mam queryChat $roomChatJid -max $ForwardPageMax \
                         -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
                     return
                 }

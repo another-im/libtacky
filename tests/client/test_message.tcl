@@ -4740,7 +4740,11 @@ test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pag
         [expr {$::tacky_message::MaxCatchupPages + 6}] [expr {$::tacky_message::MaxCatchupPages + 5}] \
         [expr {$::tacky_message::MaxCatchupPages + 6}]]
 
-test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from five minutes before its time, oldest first} \
+# The anchor trimmed, all before it went with it: the archive starts after
+# it, and the walk reads from there. The anchor's stamp would do only were it
+# the server's; a live row's is ours, and a server an hour behind would have
+# the walk start an hour past what it missed.
+test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from the archive's start, oldest first} \
     {*}$msg_common \
     -body {
         set ts [ParseTimestamp 2024-01-01T09:00:00Z]
@@ -4759,7 +4763,7 @@ test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the 
         set next [msg_last_mam_iq]
         list $start [mam_iq_has_rsm $iq after] [mam_iq_has_rsm $iq before] \
             [mam_iq_rsm $next after] [mam_iq_field $next start]
-    } -result {2024-01-01T08:55:00Z 0 0 n1 2024-01-01T08:55:00Z}
+    } -result {{} 0 0 n1 {}}
 
 test message-catchup-interrupted-clears-the-guard {an interruption settles the run so the next connect walks again} \
     {*}$msg_common \
@@ -5071,7 +5075,7 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
-test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from its time (a start bound) rather than the newest page asked again} \
+test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \
     -body {
         msg_store [list \
@@ -5090,7 +5094,7 @@ test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id
             [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]] \
             [mam_iq_has_rsm $again before] [mam_iq_has_rsm $again after] [expr {[mam_iq_field $again start] ne ""}]
-    } -result {1 1 1 0 0 1}
+    } -result {1 1 1 0 0 0}
 
 # The room's newest page (its peek at the join, an empty <before/>) is the
 # archive's tail: nothing newer was archived when it answered. So the `newer` hole an involuntary
@@ -11582,7 +11586,7 @@ test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
     } -result {{} 1 c1}
 
 test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
-    {item-not-found on the id a room's walk continues after falls back to a start bound at the frontier's time, as the account's walk does} \
+    {item-not-found on the id a room's walk continues after falls back to the archive's start, as the account's walk does} \
     {*}$msg_common -body {
         msg_room_with_cursor r1@muc.example.com c1
         msg_ready
@@ -11596,7 +11600,7 @@ test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
         list [xsearch $again -get @to] [mam_iq_has_rsm $again after] \
             [expr {[mam_iq_field $again start] ne ""}] \
             [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}]
-    } -result {r1@muc.example.com 0 1 1}
+    } -result {r1@muc.example.com 0 0 1}
 
 test message-room-left-forgets-the-walk-frontier \
     {a voluntary leave forgets the room's walk frontier, a kick keeps it for the rejoin} \
