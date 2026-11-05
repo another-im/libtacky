@@ -444,3 +444,67 @@ test vcard4-set-name-carries-into-our-item {the older set_name updates our vCard
         set pub [v4_iq v4-pub]
         v4_pick [::tacky::vcardmap::parse4 [lindex [xsearch $pub pubsub publish item vcard -ns $::NS4] 0]] {fn given family email}
     } -result {New N F me@x.org}
+
+# Every v4-pub iq written, in order.
+proc v4_pubs {} {
+    lmap iq [c.conn get_written] {
+        if {[xsearch $iq pubsub publish -get @node] ne $::NODE4} continue
+        set iq
+    }
+}
+
+proc v4_card_of {pub} {
+    lindex [xsearch $pub pubsub publish item vcard -ns $::NS4] 0
+}
+
+test vcard4-no-echo-of-a-card-the-server-converted {set_fields on a server that turns vcard-temp into our vCard4 item (Prosody's mod_vcard_legacy, its no-name shape announced before the answer) publishes nothing back; a later set_name publishes the current card once} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} ""
+        c.conn clear
+        c vcard set_fields -email {ana@x.org} -title Boss -command {}
+        v4_answer [v4_iq temp-get] result {j vCard -ns vcard-temp}
+        set tset [v4_iq temp-set]
+        c.conn feed [v4_push user@test.example.com [::tacky::core::xml::parse \
+            "<vcard xmlns='$::NS4'><fn><text/></fn><n><surname/><given/></n><email><text>ana@x.org</text></email><title><text>Boss</text></title></vcard>"]]
+        update
+        v4_answer $tset result
+        set echoes [llength [v4_pubs]]
+        c vcard set_name -fn Ana -given Ana -family Silva -command {}
+        v4_answer [v4_iq temp-get] result {j vCard -ns vcard-temp { j EMAIL { j INTERNET; j USERID -body ana@x.org }; j TITLE -body Boss }}
+        v4_answer [v4_iq temp-set] result
+        set pubs [v4_pubs]
+        list $echoes [llength $pubs] \
+            [v4_pick [::tacky::vcardmap::parse4 [v4_card_of [lindex $pubs end]]] {fn given family email title}]
+    } -result {0 1 {Ana Ana Silva ana@x.org Boss}}
+
+test vcard4-a-retried-publish-never-lands-after-a-newer-one {a mirror refused with precondition-not-met is configured and published again before the next change goes out, and that one is built on the card the first published: the newest card is the node's last item} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Old}]
+        c.conn clear
+        c vcard set_fields -title Boss -command {}
+        v4_answer [v4_iq temp-get] result {j vCard -ns vcard-temp { j FN -body Old }}
+        v4_answer [v4_iq temp-set] result
+        set first [v4_iq v4-pub]
+        c vcard set_name -fn New -command {}
+        v4_answer [v4_iq temp-get] result {j vCard -ns vcard-temp { j FN -body Old; j TITLE -body Boss }}
+        v4_answer [v4_iq temp-set] result
+        set before [llength [v4_pubs]]
+        c.conn feed [j iq -type error -id [xsearch $first -get @id] -from user@test.example.com {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }]
+        update
+        v4_answer [v4_iq config] result
+        v4_answer [v4_iq config] result
+        set retry [lindex [v4_pubs] end]
+        set during [llength [v4_pubs]]
+        v4_answer $retry result
+        set pubs [v4_pubs]
+        list $before $during [llength $pubs] \
+            [v4_pick [::tacky::vcardmap::parse4 [v4_card_of $retry]] {fn title}] \
+            [v4_pick [::tacky::vcardmap::parse4 [v4_card_of [lindex $pubs end]]] {fn title}]
+    } -result {1 2 3 {Old Boss} {New Boss}}

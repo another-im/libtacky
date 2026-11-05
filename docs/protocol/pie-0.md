@@ -57,6 +57,7 @@ The document (`backup.tcl:WriteDocument`, `WriteUser`):
       <query xmlns='jabber:iq:roster' ver='5'>
         <item jid='romeo@montague.lit' subscription='both' name='Romeo'><group>Friends</group></item>
       </query>
+      <vCard xmlns='vcard-temp'><FN>Juliet Capulet</FN></vCard>
       <pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>
         <configure node='urn:xmpp:bookmarks:1'>...</configure>
       </pubsub>

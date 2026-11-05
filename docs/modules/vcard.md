@@ -87,6 +87,12 @@ The order:
 The older vcard-temp methods (`set_name`, `set_nick`, `set_fields`) still
 write vcard-temp. They also carry their change into our vCard4 item when
 there is one, so the card others read first never keeps the old name.
+An item that already holds the change is not published again: a server
+that turns vcard-temp into the vCard4 item itself (Prosody's
+mod_vcard_legacy) announces the converted item before it answers the
+write, and libtacky does not echo it back. Our vCard4 publishes go out one
+at a time, each built from the card as held when it leaves, so a publish
+retried after its node was configured never lands after a newer one.
 
 Clients, as of October 2026:
 

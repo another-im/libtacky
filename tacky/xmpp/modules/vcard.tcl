@@ -748,6 +748,12 @@ snit::type tacky_vcard {
     # whether it has been read (or written) this session.
     variable OwnV4 ""
     variable OwnV4Known 0
+    # Our vCard4 publishes go out one at a time, each card built when it
+    # leaves (Publish4): {changes access mirror done} each waiting, and
+    # whether one is out (its refusal's recovery, a configure and a second
+    # publish, included).
+    variable V4Queue {}
+    variable V4Busy 0
     # bare JID -> the XEP-0153 photo hash its presence last carried
     # (PhotoHash), at most MaxHashes of them.
     variable PhotoHashes {}
@@ -797,6 +803,9 @@ snit::type tacky_vcard {
         set OwnV4 ""
         set OwnV4Known 0
         set PhotoHashes {}
+        # What waits is for a session that is gone; the publish out is
+        # answered (failed) by the iq layer, and frees the line then.
+        set V4Queue {}
     }
 
     # Return cached nickname.
@@ -1566,14 +1575,58 @@ snit::type tacky_vcard {
             $self SetTemp $changes $access $command $onerror
             return
         }
-        set card [::tacky::vcardmap::apply4 $OwnV4 $changes]
-        set model [expr {$access eq "public" ? "open" : "presence"}]
-        $client pubsub publishItem $NODE4 [j item -id current { j #as-is $card }] \
-            [list pubsub#access_model $model] \
-            [mymethod OnSet4 $card $access $command $onerror]
+        $self Publish4 $changes $access 0 [mymethod OnSet4 $access $command $onerror]
     }
 
-    method OnSet4 {card access command onerror stanza} {
+    # Publish our vCard4 item: $changes applied to the card as held when it
+    # goes out, at $access, then {*}$done card stanza. One at a time: a
+    # publish refused for its options is configured and sent again by
+    # pubsub.tcl, and a second card sent meanwhile would land before that
+    # retry, which would then put the older card back over it. A $mirror
+    # (what a vcard-temp write carries into the item) whose changes the
+    # item already holds is not sent: a server that converts vcard-temp
+    # into vCard4 (Prosody's mod_vcard_legacy) has announced that item to
+    # us before answering the write, and publishing it back is an echo that
+    # can only lose to the server's own (a node configured otherwise).
+    method Publish4 {changes access mirror done} {
+        lappend V4Queue [list $changes $access $mirror $done]
+        if {!$V4Busy} { $self Next4 }
+    }
+
+    method Next4 {} {
+        while {[llength $V4Queue]} {
+            lassign [lindex $V4Queue 0] changes access mirror done
+            set V4Queue [lrange $V4Queue 1 end]
+            if {$mirror && ($OwnV4 eq "" || [Holds $OwnV4 $changes])} continue
+            set card [::tacky::vcardmap::apply4 $OwnV4 $changes]
+            set model [expr {$access eq "public" ? "open" : "presence"}]
+            set V4Busy 1
+            $client pubsub publishItem $NODE4 [j item -id current { j #as-is $card }] \
+                [list pubsub#access_model $model] [mymethod OnPublished4 $card $done]
+            return
+        }
+    }
+
+    method OnPublished4 {card done stanza} {
+        set V4Busy 0
+        try {
+            {*}$done $card $stanza
+        } finally {
+            $self Next4
+        }
+    }
+
+    # Whether the vCard4 $card already has every field of $changes (as
+    # vcardmap Changes answers them) at that value.
+    proc Holds {card changes} {
+        set p [::tacky::vcardmap::parse4 $card]
+        dict for {f v} $changes {
+            if {![dict exists $p $f] || [dict get $p $f] ne $v} { return 0 }
+        }
+        return 1
+    }
+
+    method OnSet4 {access command onerror card stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
             return
@@ -1634,14 +1687,9 @@ snit::type tacky_vcard {
     # created where there is no item; a refusal is only logged.
     method MirrorV4 {changes} {
         if {$OwnV4 eq "" || [$client pubsub pep] eq "unsupported"} return
-        set changes [::tacky::vcardmap::Changes $changes]
-        set card [::tacky::vcardmap::apply4 $OwnV4 $changes]
-        if {$card eq $OwnV4} return
         set access [$self Access]
         if {$access eq ""} { set access contacts }
-        $client pubsub publishItem $NODE4 [j item -id current { j #as-is $card }] \
-            [list pubsub#access_model [expr {$access eq "public" ? "open" : "presence"}]] \
-            [mymethod OnMirrored $card]
+        $self Publish4 [::tacky::vcardmap::Changes $changes] $access 1 [mymethod OnMirrored]
     }
 
     method OnMirrored {card stanza} {
