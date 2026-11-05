@@ -1800,3 +1800,32 @@ test omemo-client-ephemeral-envelope-only-on-the-archive-path \
         list $a [dict get $v2 verdict] [dict get $v2 msg eph_ttl] \
             [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
     } -result {{new 180 180} new 420 420}
+
+test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session built by one live message of romeo's that juliet never answered, then romeo's key-exchange repeats past the ratchet's bound in the archive, a chat state beside each as a sender writes it: the peek's reading of the newest is a sealed placeholder, stored as a row, not dropped as a bodyless chat state} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c conn feed [::test::omemoclient::romeoSends hello]
+        ::test::omemoclient::settleClient
+        set active [j active -ns http://jabber.org/protocol/chatstates]
+        set msgs {}
+        for {set i 1} {$i <= 1200} {incr i} {
+            lappend msgs [::test::omemoclient::romeoSends "m$i" legacy [list $active]]
+        }
+        set last [lindex $msgs 1199]
+        set rn [j result -ns urn:xmpp:mam:2 -id probe-1200 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T10:00:00Z
+                j #as-is $last
+            }
+        }]
+        set [c message info vars PeekLive] 1
+        set r [c message ParseResultNode $rn $::test::omemoclient::ROMEO]
+        set [c message info vars PeekLive] 0
+        set stored [c message messagestore store [list [dict get $r msg]]]
+        list [dict get $r verdict] [dict getdef $r sealed -] \
+            [dict getdef [dict get $r msg] unreadable -] \
+            [llength [dict get $stored inserted]] \
+            [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
+    } -result {new 1 sealed 1 1}

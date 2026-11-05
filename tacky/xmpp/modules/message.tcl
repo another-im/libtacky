@@ -10418,8 +10418,12 @@ snit::type tacky_message {
                 set stickerUri [StickerPackUri $stickerJid $stickerNode $stickerPack]
             }
         }
+        # A row the peek keeps sealed (omemo_sealed, Open) is a message
+        # whatever stands beside its empty body -- the chat state or the
+        # receipt request a sender writes beside the ciphertext, which the
+        # synthesised node keeps -- since what it says is not known yet.
         if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
-                && [llength $attachments] == 0} {
+                && [llength $attachments] == 0 && ![dict exists $msgNode omemo_sealed]} {
             return ""
         }
         # The body of a share that says it is only the url's stand-in is

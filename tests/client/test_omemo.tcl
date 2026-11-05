@@ -4393,3 +4393,19 @@ test omemo-ratchet-decrypt-key-one-value-for-bytes-and-prekey {decrypt_key given
     set out
 } -result {1 1 1 1}
 
+
+test omemo-peek-keeps-repeated-key-exchanges-past-the-bound-sealed {a session built by one message of romeo's that juliet never answered, then a backlog of romeo's key-exchange repeats past the bound: the peek seals the newest (the hello took the chain's first counter), nothing goes out, and the walk opens them in order} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::romeoOffers legacy
+        c feed [::test::omemo::romeoSends hello]
+        ::test::omemo::warm
+        c clear
+        set msgs [::test::omemo::romeoBacklog 1200]
+        set far [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 1199] "" peek]]
+        set written [llength [c written]]
+        set first [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 0]]]
+        set last [::test::omemo::bodyOf [c omemo decryptForwarded [lindex $msgs 1199]]]
+        list $far $written $first $last
+    } -result {{sealed:1199 keys} 0 m1 m1200}
