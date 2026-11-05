@@ -254,6 +254,19 @@ namespace eval ::bench::obs {
 
     # A fixed piece of Tcl work, its time in us: the machine's speed at the
     # moment, to set times taken on a loaded machine against each other.
+    # The process's state beside the calibration: resident and peak memory,
+    # the timers pending and the event handlers' count, what a run that
+    # slows everything down would show.
+    proc procState {} {
+        set f [open /proc/self/status]
+        set st [read $f]
+        close $f
+        regexp {VmRSS:\s+(\d+)} $st -> rss
+        regexp {VmHWM:\s+(\d+)} $st -> hwm
+        regexp {Threads:\s+(\d+)} $st -> thr
+        return "rss=[expr {$rss / 1024}]MB peak=[expr {$hwm / 1024}]MB threads=$thr timers=[llength [after info]] cmds=[llength [info commands ::*]]"
+    }
+
     proc calib {} {
         set best ""
         foreach k {1 2 3} {
@@ -1305,6 +1318,7 @@ namespace eval ::bench::catchup {
                 incr ::bench::catchup::rdones
                 set ::bench::catchup::rlast [clock milliseconds]
             }}}]
+        set ::bench::catchup::proc0 [::bench::obs::procState]
         set ::bench::catchup::calib0 [::bench::obs::calib]
         ::bench::prof::reset
         set c0 [::bench::prof::cpu]
@@ -1355,6 +1369,7 @@ namespace eval ::bench::catchup {
                 jlog configureDebug -debug-level debug -debug-file /src/_build/bench-fill-debug.log
             }
             fill
+            ::bench::catchup::say "proc: after the fill [::bench::obs::procState], calib [::bench::obs::calib] us"
             if {[info exists ::env(BENCH_DEBUG)] && $::env(BENCH_DEBUG)} {
                 jlog configureDebug -debug-level debug -debug-file /tmp/bench-debug.log
             }
@@ -1397,6 +1412,7 @@ namespace eval ::bench::catchup {
             set cal1 [::bench::obs::calib]
             ::bench::catchup::say "calib: $::bench::catchup::calib0 us before the run, $cal1 us after (a fixed Tcl loop; times on a loaded machine scale with it)"
             ::bench::catchup::say "calib-row: before=$::bench::catchup::calib0 after=$cal1"
+            ::bench::catchup::say "proc: before $::bench::catchup::proc0; after [::bench::obs::procState]"
             lappend ::bench::obs::myRes [jid resource [[tacky client $::bench::catchup::ME] cget -jid]]
             set newest {}
             set chats {}
