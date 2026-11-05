@@ -73,3 +73,28 @@ tacky_test conn-settings-read-again-at-enable {account enable reads the settings
         dialled
     } -result {1 1}
 
+
+# The same settings through the real conn and session, as far as the core's
+# connect config: what eyeballs-the-knob-reaches-the-core-on-an-srv-dial and
+# session-knobs-are-off-and-change-nothing (test_stubs_conn.tcl) check from
+# the session's own options, here from the setting.
+tacky_test conn-settings-reach-the-core-connect-config {happy_eyeballs 1 puts happy_eyeballs 1 in an SRV dial's core config and iap 1 is the session's -iap, from the setting through the real conn} \
+    -modes direct \
+    -setup {
+        tacky account add -acc user@example.com -password secret
+        wait_call tacky account exists -acc user@example.com
+    } -body {
+        set backend [info object namespace ::tacky]::backend
+        set conn [[$backend client user@example.com] conn Handle]
+        set out {}
+        foreach v {0 1} {
+            tacky setting set -key happy_eyeballs -value $v
+            tacky setting set -key iap -value $v
+            [$backend client user@example.com] conn ConfigureSession 0
+            ::tacky::xmpp::session::Set $conn dialled {kind srv}
+            set d [::tacky::xmpp::session::stream::ConnectDict $conn]
+            lappend out [dict getdef $d happy_eyeballs 0] \
+                [dict get [::tacky::xmpp::session::Get $conn config] -iap]
+        }
+        set out
+    } -result {0 0 1 1}
