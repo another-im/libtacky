@@ -887,6 +887,14 @@ snit::type tacky_message {
             $self FirstWalk
             return
         }
+        # Where this run starts, written before anything is asked: a run the
+        # link cuts before the peek answers wrote no frontier, the messages
+        # that came in live meanwhile were the newest stored at the next
+        # connect, and that run anchored above the archive still to read --
+        # nothing asked for it again, nothing marked it.
+        if {$anchorSid ne "" && ![llength [$self WalkFrontier get]]} {
+            $self WalkFrontier set $anchorJid $anchorSid $anchorTs $provenFrom
+        }
         # The walk proves the archive contiguous from the anchor up for
         # every chat it covers, so the sweep of each page reaches down to
         # the anchor, not only to the page's own oldest (a reconnect hole

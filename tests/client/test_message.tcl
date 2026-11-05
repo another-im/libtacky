@@ -11305,7 +11305,7 @@ proc msg_with_ratchet_standin {script body} {
 }
 
 test message-catchup-peek-page-holes-and-frontier-are-one-commit \
-    {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier, and its next walk starts at the anchor, not at the page's newest row} \
+    {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier past the anchor (the one written when the run began), and its next walk starts at the anchor, not at the page's newest row} \
     {*}$msg_common -body {
         rename ::tacky_message::Snit_methodPlacePeekHoles ::tacky_message::Snit_methodPlacePeekHoles.real
         proc ::tacky_message::Snit_methodPlacePeekHoles {type selfns win self args} { error "killed here" }
@@ -11322,13 +11322,13 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             rename ::tacky_message::Snit_methodPlacePeekHoles.real ::tacky_message::Snit_methodPlacePeekHoles
         }
         set stored [llength [msg_store_latest alice@example.com 10]]
-        set frontier [expr {[$::_client message WalkFrontier get] ne ""}]
+        set frontier [lindex [$::_client message WalkFrontier get] 1]
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
         list $stored $frontier [mam_iq_rsm [msg_last_mam_iq] after] \
             [llength [$::_client message messagestore hole list alice@example.com]]
-    } -result {1 0 s0 0}
+    } -result {1 s0 s0 0}
 
 test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
     {a run anchored at the frontier (a drop mid-walk) that completes takes back the bracket an earlier run left after the anchor the peek started from, as a run anchored there would} \
