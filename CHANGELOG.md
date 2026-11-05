@@ -29,6 +29,10 @@ Messages
   `reply_to_id`, `thread_root_id`, `caption_id` and
   `PinnedMessage.message_id` beside their stamps. `newtimestamp` is
   deprecated.
+- Forwarding a forwarded message keeps the original author, chat and
+  date, as the first forward did: one `<forwarded/>` names the original's
+  author (or the name alone a gateway gave), its stamp and its ids, and the
+  stand-in line names them too, not whoever forwarded it last.
 
 Connection
 - A stanza the server ends the stream over (a stream error naming what a
@@ -45,8 +49,6 @@ Connection
 - Stream management counts and keeps stanzas only: a console's top-level
   element of another kind is written, not counted toward `h` and not
   replayed (interop 2026-11-05, XEP-0198).
-
-Accounts
 - `account unregister` (XEP-0077 3.2) answers on ejabberd. Its result
   comes from the session's own full JID, which the iq matcher dropped, and
   the stream error that follows, `<conflict/>` "User removed", was read as
@@ -57,16 +59,12 @@ Accounts
   error or its footer) is success too, as 3.2 says a server SHOULD; the
   account is then disabled and dials no more; and the `<remove/>` goes
   with no `to` (interop 2026-11-05).
-
-Sign-in
 - SCRAM over a WebSocket (RFC 7395) offered no -PLUS says gs2 `n`, no
   longer `y`: that TLS is the HTTP server's, and the XMPP server behind it
   is handed no binding, so `y` claimed a downgrade that was none, and
   ejabberd (anotherim-server with it) refused every sign-in over wss://
   with "Invalid channel binding". A TCP stream that could bind and is
   offered no -PLUS still says `y` (RFC 5802 §6) (interop 2026-11-05).
-
-Connection
 - XEP-0440 rules 4 and 5 over SASL2: a server offering SCRAM-*-PLUS with no
   `<sasl-channel-binding/>`, or naming channel-binding types with no -PLUS
   mechanism, gets no `<authenticate/>`; the dial ends in an auth error naming
@@ -75,46 +73,6 @@ Connection
   the exporter and the second answered with gs2 `y`. RFC 6120 SASL, a
   stream in the clear and the browser's wss:// are unchanged (interop
   2026-11-05).
-
-Profile
-- No echo of a converted vCard4 item (interop 2026-11-05, XEP-0054 on
-  Prosody): after `set_fields`, `set_name` or `set_nick`, a vCard4 item
-  that already holds the change, as one a server converted from our
-  vcard-temp and announced to us does, is not published back. Our vCard4
-  publishes go out one at a time, each built from the card as held when it
-  leaves: a mirror refused with precondition-not-met and sent again after
-  its node was configured no longer lands after the next change and puts
-  the nameless card back over the named one.
-
-Backup
-- XEP-0227 (interop 2026-11-05, on anotherim-server, ejabberd and
-  Prosody): our vcard-temp is exported as the `<vCard xmlns='vcard-temp'/>`
-  child of `<user/>` (§4.7), no longer as a PEP node named `vcard-temp`
-  that a server importing the file would have created open to everyone,
-  and an import reads that child back (a photo past the element bound
-  read past, not a failed restore). The vCard4 node is configured at the
-  profile's access, presence for contacts and open for public, instead of
-  open whatever it was; every node but bookmarks (whitelist) at presence,
-  the server's default it was published at.
-
-Wire (interop 2026-11-05)
-- A forward's inner `<message/>` carries `xmlns='jabber:client'`
-  (XEP-0297 §3.2); without it the stanza was in `urn:xmpp:forward:0`, and
-  slixmpp, Conversations and Gajim found no message in it. Read either
-  way, as before.
-- `file slot` and `message upload_slot` refuse a size of 0 with
-  `file is empty` before any `<request/>`, as `send_file` and
-  `file upload` refuse an empty file (XEP-0363); `upload_slot` under
-  OMEMO no longer asks a 16-byte slot for the tag alone.
-- A peer can no longer choose the stanza-id of its message (XEP-0359):
-  of two stanza-ids by our account the last, the server's own, is taken
-  (Prosody delivers a sender's forged one ahead of it; logged); a live
-  1:1 message naming the stanza-id of another stored message is stored
-  as new without it instead of dropped as that message's copy; and the
-  archive's result id replaces a different one a row took from its live
-  copy, or moves off a row of another message that held it, at catch-up.
-
-Connection
 - The installation settings `happy_eyeballs` (XEP-0495) and `iap`
   (XEP-0509) reach the connection: they were read through an object that
   has no settings, so `1` was never passed and every dial went as with
@@ -126,6 +84,44 @@ Connection
   with its size instead of being dropped, so the requester is told rather
   than left to time out; a stanza refused over the limit is named by tag,
   type and id in the refusal's words (interop 2026-11-05).
+
+vCard and backup
+- No echo of a converted vCard4 item (interop 2026-11-05, XEP-0054 on
+  Prosody): after `set_fields`, `set_name` or `set_nick`, a vCard4 item
+  that already holds the change, as one a server converted from our
+  vcard-temp and announced to us does, is not published back. Our vCard4
+  publishes go out one at a time, each built from the card as held when it
+  leaves: a mirror refused with precondition-not-met and sent again after
+  its node was configured no longer lands after the next change and puts
+  the nameless card back over the named one.
+- XEP-0227 (interop 2026-11-05, on anotherim-server, ejabberd and
+  Prosody): our vcard-temp is exported as the `<vCard xmlns='vcard-temp'/>`
+  child of `<user/>` (§4.7), no longer as a PEP node named `vcard-temp`
+  that a server importing the file would have created open to everyone,
+  and an import reads that child back (a photo past the element bound
+  read past, not a failed restore). The vCard4 node is configured at the
+  profile's access, presence for contacts and open for public, instead of
+  open whatever it was; every node but bookmarks (whitelist) at presence,
+  the server's default it was published at.
+
+Wire
+- A forward's inner `<message/>` carries `xmlns='jabber:client'`
+  (XEP-0297 §3.2); without it the stanza was in `urn:xmpp:forward:0`, and
+  slixmpp, Conversations and Gajim found no message in it. Read either
+  way, as before (interop 2026-11-05).
+- `file slot` and `message upload_slot` refuse a size of 0 with
+  `file is empty` before any `<request/>`, as `send_file` and
+  `file upload` refuse an empty file (XEP-0363); `upload_slot` under
+  OMEMO no longer asks a 16-byte slot for the tag alone (interop
+  2026-11-05).
+- A peer can no longer choose the stanza-id of its message (XEP-0359):
+  of two stanza-ids by our account the last, the server's own, is taken
+  (Prosody delivers a sender's forged one ahead of it; logged); a live
+  1:1 message naming the stanza-id of another stored message is stored
+  as new without it instead of dropped as that message's copy; and the
+  archive's result id replaces a different one a row took from its live
+  copy, or moves off a row of another message that held it, at catch-up
+  (interop 2026-11-05).
 
 Rooms
 - Our other device in a room under a nick of its own (the user renamed it
@@ -139,12 +135,6 @@ Rooms
   (`bookmarks nick`) follows here: the bookmark's notification, or the
   session's fetch when the notification was missed, renames us in the room
   (XEP-0045 §7.6); a room we are not in is joined under it as before.
-
-Messages
-- Forwarding a forwarded message keeps the original author, chat and
-  date, as the first forward did: one `<forwarded/>` names the original's
-  author (or the name alone a gateway gave), its stamp and its ids, and the
-  stand-in line names them too, not whoever forwarded it last.
 
 ## 1.2.0-rc3 — 2026-11-05
 
