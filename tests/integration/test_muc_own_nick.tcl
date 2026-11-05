@@ -161,7 +161,9 @@ namespace eval ::test::muc_own_nick_int {
             set body "archived [clock milliseconds]"
             [tacky client $ROMEO] message send -chat $ROOM?join -body $body
             waitUntil {[set r [row [tacky client $ROMEO] $body]] ne "" && [dict get $r server_id] ne ""}
-            $B muc join -jid $ROOM -nick romeo
+            # No discussion history at the join: the room's archive is
+            # what brings it, as to a device that was away longer.
+            $B muc join -jid $ROOM -nick romeo -history {maxstanzas 0}
             waitUntil {[set r [row $B $body]] ne ""}
             settle 500
             set r [row $B $body]
