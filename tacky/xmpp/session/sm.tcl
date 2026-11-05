@@ -250,6 +250,10 @@ proc ::tacky::xmpp::session::sm::Room {S} {
 # A stanza of the host's went onto the stream ($bytes of it written):
 # counted, kept for its ack, and the <r/> behind it scheduled.
 proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
+    # A server counts stanzas only (XEP-0198 §4): any other top-level
+    # element (a console's own) is neither asked about, counted toward h,
+    # nor kept for a replay.
+    if {![IsStanza $node]} return
     set u [G $S unrequested]
     if {$u eq ""} {
         P $S unrequested [list [liveness::Now] 1]
@@ -276,6 +280,14 @@ proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
     if {$n > [G $S max_unacked]} {
         session::Log $S warning "a stanza went out past the SM window: $n unacknowledged"
     }
+}
+
+# Whether a node is a stanza of the client namespace (RFC 6120 §8): a
+# message, presence or iq, its namespace jabber:client or left to the
+# stream's default.
+proc ::tacky::xmpp::session::sm::IsStanza {node} {
+    return [expr {[dict get $node tag] in {message presence iq}
+        && [dict get $node ns] in {"" jabber:client}}]
 }
 
 # What the sign-in inlines (XEP-0388, XEP-0386): <resume/> when an id is

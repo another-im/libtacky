@@ -992,3 +992,29 @@ test sm-nosm-ack-timeout-from-the-ping {a ping behind a send unanswered for the 
     set e [lindex [rig::notable] 0]
     list $before [dict get $e type]
 } -result {{} disconnected}
+
+# -- elements that are no stanza ------------------------------------------------------
+
+# The next dial after the wait, its resume refused, up to Ready.
+proc redial_fresh {ms} {
+    rig::advance $ms
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+}
+
+test sm-serr-a-console-element-is-no-stanza {a top-level element that is no stanza (a console's own) is written but not counted, not kept and not replayed: the server's h counts the message alone} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [dict create tag interop-unknown-element ns jabber:client attrs {} body {} tail {} children {}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    set w [rig::wire]
+    set out [list [string match *<interop-unknown-element* $w] [rig::st unacked]]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='1'/>"
+    lappend out [acked_ids [rig::events]] [rig::st unacked]
+    drop
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [string match *interop-unknown-element* $w] [string match *id='m2'* $w]
+} -result {1 2 m1 1 0 1}
