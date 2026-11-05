@@ -6,7 +6,10 @@ JIDs
 - Every bare JID argument is normalised on entry (RFC 7622: localpart and
   domain case-insensitive, the resource as given), stored and emitted in
   that one spelling; accounts and chats stored with capitals are migrated
-  once, duplicate chats merged (issue 19).
+  once, duplicate chats merged; an address `jid valid` refuses (a
+  localpart with " & ' : < > or a control character, a part over 1023
+  bytes, a control character in the resource) is refused at the API,
+  nothing stored under it or sent to it (issue 19).
 
 ## 1.2.0-rc3 — 2026-11-05
 
