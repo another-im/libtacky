@@ -118,6 +118,10 @@ snit::type tacky_client {
     delegate option -tls-overrides to conn
     delegate option -proxy to conn
     delegate option -allow-plain to conn
+    # XEP-0495 and XEP-0509, from the installation settings happy_eyeballs
+    # and iap (backend connSettings).
+    delegate option -happy-eyeballs to conn
+    delegate option -iap to conn
     # Accepted and ignored since 2026-10-07 (connection.tcl's -core).
     delegate option -core to conn
     # XEP-0388 / XEP-0484 (connection.tcl's header): the device's id and

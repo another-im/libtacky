@@ -1128,6 +1128,23 @@ snit::type tacky_type {
         return $cas
     }
 
+    # The installation settings a session dials by, 0 or 1 each, read from
+    # this object's own setting module (tacky_setting_get asks a client's
+    # -owner, which the backend has not): XEP-0495's `happy_eyeballs` races
+    # the targets of each SRV priority together; XEP-0509's `iap` sends a
+    # redial's authentication with the stream open where the server
+    # advertised a config version. Both at once, so a 0 after a 1 reaches
+    # a built client too: read at every connect (account.tcl's enable) and
+    # pushed to every built client when either changes (SettingChanged).
+    method connSettings {} {
+        set out {}
+        foreach {key opt} {happy_eyeballs -happy-eyeballs iap -iap} {
+            if {[catch {$self setting get -key $key} v]} { set v "" }
+            lappend out $opt [expr {$v eq "1"}]
+        }
+        return $out
+    }
+
     method connOptions {} {
         set extra {}
         set cas [$self tlsCaFiles]
@@ -1143,16 +1160,8 @@ snit::type tacky_type {
         if {$options(-allow-plain)} {
             lappend extra -allow-plain 1
         }
-        # XEP-0495 (since 1.2.0): the installation setting `happy_eyeballs`
-        # "1" races the targets of each SRV priority together.
-        if {[string is true -strict [tacky_setting_get $self happy_eyeballs 0]]} {
-            lappend extra -happy-eyeballs 1
-        }
-        # XEP-0509 (since 1.2.0): the installation setting `iap` "1" sends a
-        # redial's authentication with the stream open where the server
-        # advertised a config version.
-        if {[string is true -strict [tacky_setting_get $self iap 0]]} {
-            lappend extra -iap 1
+        foreach {k v} [$self connSettings] {
+            if {$v} { lappend extra $k 1 }
         }
         if {$options(-device-name) ne ""} {
             lappend extra -device-name $options(-device-name)
@@ -1240,6 +1249,12 @@ snit::type tacky_type {
         if {$key eq "preserve_history" && $value eq "0"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client message PurgeKept}
+            }
+        }
+        if {$key in {happy_eyeballs iap}} {
+            set dial [$self connSettings]
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client configure {*}$dial}
             }
         }
         if {$key eq "tls_ca_file"} {

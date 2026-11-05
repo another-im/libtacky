@@ -342,7 +342,7 @@ proc ::tacky::xmpp::session::send {S node} {
         set over [session::OverLimit $S $err]
         if {$over ne ""} {
             return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} \
-                "send: the element is [lindex $over 0] bytes written, over the [lindex $over 1] this stream's server accepts in one element"
+                [session::TooLarge $node $over]
         }
     }
     if {[catch {session::Queue $S $node} err opts]} {
@@ -351,8 +351,12 @@ proc ::tacky::xmpp::session::send {S node} {
         # caller that keeps the stanza for a retry would be refused again
         # on every stream.
         set code {TACKY tacky::core 1 ARG}
-        if {![catch {tacky::core::xml::write $node} text] && [session::OverLimit $S $text] ne ""} {
-            lappend code TOO_LARGE
+        if {![catch {tacky::core::xml::write $node} text]} {
+            set over [session::OverLimit $S $text]
+            if {$over ne ""} {
+                lappend code TOO_LARGE
+                set err [session::TooLarge $node $over]
+            }
         }
         return -code error -errorcode $code $err
     }
@@ -371,6 +375,20 @@ proc ::tacky::xmpp::session::session::OverLimit {S text} {
     set len [string length [encoding convertto utf-8 $text]]
     if {$len > $max} { return [list $len $max] }
     return ""
+}
+
+# The refusal's words for NODE over the limit, OVER as OverLimit answers:
+# the element named by its tag, type and id, so a refusal that reaches
+# no caller but a background error still says which stanza it was.
+proc ::tacky::xmpp::session::session::TooLarge {node over} {
+    set name <[dict get $node tag]
+    foreach a {type id} {
+        if {[dict exists $node attrs $a]} {
+            append name " $a='[dict get $node attrs $a]'"
+        }
+    }
+    append name />
+    return "send: the $name element is [lindex $over 0] bytes written, over the [lindex $over 1] this stream's server accepts in one element"
 }
 
 proc ::tacky::xmpp::session::handled {S n} {
@@ -830,7 +848,7 @@ proc ::tacky::xmpp::session::session::Refused {S node op err} {
         set over [OverLimit $S $written]
         if {$over ne ""} {
             set tooLarge 1
-            set text "send: the element is [lindex $over 0] bytes written, over the [lindex $over 1] this stream's server accepts in one element"
+            set text [TooLarge $node $over]
         }
     }
     Log $S warning "a stanza the stream refused was dropped: $text"

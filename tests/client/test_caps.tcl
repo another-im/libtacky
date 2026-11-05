@@ -149,6 +149,29 @@ test caps-own-identity-named {the client name and form are the identity a peer s
         [xsearch $reply query identity -get @name]
 } -result {client phone {Example (Qt)}}
 
+# XEP-0478: a disco#info result longer than the server's <max-bytes/> is
+# never written; the requester is answered policy-violation instead of
+# waiting for its own timeout.
+test caps-disco-info-over-the-limit-answered-policy-violation {a disco#info result over the stream's limit is answered policy-violation naming its size, and the answer fits} {*}$caps_common -body {
+    c.conn feed [j iq -type get -from peer@example.com/phone -id d3 {
+        j query -ns http://jabber.org/protocol/disco#info
+    }]
+    set full [lindex [c.conn get_written] end]
+    set size [string length [encoding convertto utf-8 [::tacky::core::xml::write $full]]]
+    set limit [expr {$size - 100}]
+    c.conn set_max_bytes $limit
+    c.conn clear
+    c.conn feed [j iq -type get -from peer@example.com/phone -id d4 {
+        j query -ns http://jabber.org/protocol/disco#info
+    }]
+    set written [c.conn get_written]
+    set reply [lindex $written end]
+    list [xsearch $full -get @type] [llength $written] \
+        [xsearch $reply -get @type] [xsearch $reply -get @id] [xsearch $reply -get @to] \
+        [xsearch $reply error -get @type] [xsearch $reply error * -get tag] \
+        [string match "Not sent: *$size bytes written, over the $limit *" [xsearch $reply error text -get body]]
+} -result {result 1 error d4 peer@example.com/phone modify policy-violation 1}
+
 test caps-own-identity-in-hash {the form changes the caps hash our presence carries} -body {
     set a [j query -ns http://jabber.org/protocol/disco#info {
         j identity -category client -type pc -name Tacky

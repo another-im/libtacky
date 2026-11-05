@@ -57,6 +57,25 @@ test limits-advertised-max-bytes-refuses-over-and-sends-under {max-bytes 4096 af
     lappend out $c [string match *id='fits'* [rig::wire]] [rig::st state]
 } -result {4096 1 {ARG TOO_LARGE} 1 0 0 1 connected}
 
+test limits-the-refusal-names-the-element {the refusal's words name the element by tag, type and id, at the call on a ready stream, held while down, and at the flush} -body {
+    set S [ready "" [limits 8192] -autoreconnect 1 -backoff {100}]
+    set iq [dict create tag iq ns jabber:client attrs {type result id d2} body "" tail "" \
+        children [list [dict create tag query ns urn:test attrs {} body [string repeat x 9000] tail "" children {}]]]
+    set out [list [lindex [try_send $S $iq] 2]]
+    drop
+    lappend out [lindex [try_send $S [sized held-big 9000]] 2]
+    rig::events
+    try_send $S [sized held-mid 6000]
+    rig::advance 100
+    rig::open
+    signin "" [limits 4096]
+    set r [lsearch -inline -index 1 [rig::notable] refused]
+    lappend out [expr {$r eq "" ? "" : [dict get $r text]}]
+    list [string match "send: the <iq type='result' id='d2'/> element is * bytes written, over the 8192 *" [lindex $out 0]] \
+        [string match "send: the <message id='held-big'/> element is 9000 bytes written, over the 8192 *" [lindex $out 1]] \
+        [string match "send: the <message id='held-mid'/> element is 6000 bytes written, over the 4096 *" [lindex $out 2]]
+} -result {1 1 1}
+
 test limits-the-post-auth-limit-replaces-the-pre-auth-one {the limit in force once signed in is the post-authentication features', higher or lower than the pre-authentication one} -body {
     ready [limits 2048] [limits 8192]
     set a [mockstream::limit [rig::h]]

@@ -473,8 +473,26 @@ snit::type iq {
         }
         set params(-type) $opts(-type)
         set params(-id) $id
-        {*}$options(-send-command) [j iq {*}[array get params] {
+        set answer [j iq {*}[array get params] {
             if {$opts(-payload) ne ""} { j #as-is $opts(-payload) }
         }]
+        if {[catch {{*}$options(-send-command) $answer} err errOpts]} {
+            # A result over the server's XEP-0478 limit is never written
+            # (TOO_LARGE): the requester would wait for it until its own
+            # timeout. It is told instead, with the error XEP-0478 names
+            # and the refusal's words, which fit where the result did not.
+            if {$opts(-type) ne "result"
+                    || [lrange [dict get $errOpts -errorcode] end-1 end] ne {ARG TOO_LARGE}} {
+                return -options $errOpts $err
+            }
+            jlog warn "a result over the server's limit answered policy-violation" -id $id -error $err
+            set params(-type) error
+            {*}$options(-send-command) [j iq {*}[array get params] {
+                j error -type modify {
+                    j policy-violation -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
+                }
+            }]
+        }
     }
 }

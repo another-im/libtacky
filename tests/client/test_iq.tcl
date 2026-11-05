@@ -463,6 +463,51 @@ test iq-request-refused-by-the-stream-is-answered-policy-violation-once \
             [string match "Not sent: send: the element is 5000 bytes*over the 4096*" [xsearch $a error text -get body]]
     } -result {{} 0 1 error peer@example.org modify policy-violation 1}
 
+# --- a result the stream refuses to write (XEP-0478) ---
+
+proc iqTestTooLargeError {stanza} {
+    return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} "send: too large"
+}
+
+proc iqTestTooLargeOnce {stanza} {
+    if {[xsearch $stanza -get @type] eq "result"} {
+        return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} \
+            "send: the <iq type='result'/> element is 5000 bytes written, over the 4096 this stream's server accepts in one element"
+    }
+    lappend ::iq_test_sent $stanza
+}
+
+test iq-respond-result-over-the-limit-is-answered-policy-violation \
+    "a result the stream refuses as too large is replaced by a policy-violation error carrying the refusal's words" \
+    -setup {
+        set ::iq_test_sent {}
+        iq .iq -send-command iqTestTooLargeOnce -own-jid-command iqTestOwnJid
+    } -cleanup {
+        .iq destroy
+    } -body {
+        .iq respond -for [j iq -type get -id q1 -from peer@example.org/a] -payload [j query -ns urn:test]
+        set a [lindex $::iq_test_sent 0]
+        list [llength $::iq_test_sent] [xsearch $a -get @type] [xsearch $a -get @id] [xsearch $a -get @to] \
+            [xsearch $a query -get tag] [xsearch $a error -get @type] [xsearch $a error * -get tag] \
+            [string match "Not sent: send: *5000 bytes written, over the 4096*" [xsearch $a error text -get body]]
+    } -result {1 error q1 peer@example.org/a {} modify policy-violation 1}
+
+test iq-respond-other-refusals-are-raised \
+    "a refusal that is not TOO_LARGE, or of an error answer, is raised to the caller as before and nothing else is sent" \
+    -setup {
+        set ::iq_test_sent {}
+        iq .iq -send-command iqTestRefusingSend -own-jid-command iqTestOwnJid
+        iq .iq2 -send-command iqTestTooLargeError -own-jid-command iqTestOwnJid
+    } -cleanup {
+        .iq destroy
+        .iq2 destroy
+    } -body {
+        set req [j iq -type get -id q2 -from peer@example.org/a]
+        set plain [catch {.iq respond -for $req -payload [j query -ns urn:test]} e1 o1]
+        set err [catch {.iq2 respond -type error -for $req -payload [j error -type cancel]} e2 o2]
+        list $plain [dict get $o1 -errorcode] $err [dict get $o2 -errorcode] [llength $::iq_test_sent]
+    } -result {1 {TACKY tacky::core 1 ARG} 1 {TACKY tacky::core 1 ARG TOO_LARGE} 0}
+
 test iq-request-other-send-failures-still-raise "a send failure that is no refusal is raised, and nothing answers later" \
     -setup {
         iq .iq -send-command {apply {{stanza} { return -code error -errorcode {TACKY tacky::core -3 CLOSED} gone }}} \

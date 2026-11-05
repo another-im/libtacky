@@ -1,0 +1,100 @@
+# The installation settings a session dials by (backend connSettings):
+# `happy_eyeballs` (XEP-0495) and `iap` (XEP-0509) reach the session's
+# configure at `account enable`, read then rather than when the client was
+# built, so a setting changed while an account is enabled counts from its
+# next connect. The real backend, account, client and conn over the
+# recording stand-in for the session (mock_session.tcl); what the session
+# does with -happy-eyeballs and -iap is test_stubs_conn.tcl's and
+# test_session_iap.tcl's.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mocksession
+
+set common {
+    -modes direct
+    -setup {
+        mocksession::install
+        tacky account add -acc user@example.com -password secret
+        wait_call tacky account exists -acc user@example.com
+    }
+    -cleanup {
+        catch {tacky account disable -acc user@example.com}
+        mocksession::uninstall
+    }
+}
+
+proc dialled {} {
+    set cfg [mocksession::config [mocksession::last]]
+    list [dict getdef $cfg -happy-eyeballs ""] [dict getdef $cfg -iap ""]
+}
+
+tacky_test conn-settings-unset-dial-without-either {with neither setting the session is configured -happy-eyeballs 0 -iap 0} \
+    {*}$common \
+    -body {
+        tacky account enable -acc user@example.com
+        dialled
+    } -result {0 0}
+
+tacky_test conn-settings-on-reach-the-session {happy_eyeballs 1 and iap 1 set before the account is enabled reach the session's configure} \
+    {*}$common \
+    -body {
+        tacky setting set -key happy_eyeballs -value 1
+        tacky setting set -key iap -value 1
+        tacky account enable -acc user@example.com
+        dialled
+    } -result {1 1}
+
+tacky_test conn-settings-changed-while-enabled-count-from-the-next-connect {set while the account is enabled, the settings are what the next enable dials with, on and then off again} \
+    {*}$common \
+    -body {
+        tacky account enable -acc user@example.com
+        set first [dialled]
+        tacky setting set -key happy_eyeballs -value 1
+        tacky setting set -key iap -value 1
+        tacky account disable -acc user@example.com
+        tacky account enable -acc user@example.com
+        set on [dialled]
+        tacky setting set -key happy_eyeballs -value 0
+        tacky setting set -key iap -value ""
+        tacky account disable -acc user@example.com
+        tacky account enable -acc user@example.com
+        list $first $on [dialled]
+    } -result {{0 0} {1 1} {0 0}}
+
+tacky_test conn-settings-read-again-at-enable {account enable reads the settings itself: one written while no change reached the client still counts} \
+    {*}$common \
+    -body {
+        set backend [info object namespace ::tacky]::backend
+        $backend setting configure -onchange {}
+        tacky setting set -key happy_eyeballs -value 1
+        tacky setting set -key iap -value 1
+        tacky account enable -acc user@example.com
+        dialled
+    } -result {1 1}
+
+
+# The same settings through the real conn and session, as far as the core's
+# connect config: what eyeballs-the-knob-reaches-the-core-on-an-srv-dial and
+# session-knobs-are-off-and-change-nothing (test_stubs_conn.tcl) check from
+# the session's own options, here from the setting.
+tacky_test conn-settings-reach-the-core-connect-config {happy_eyeballs 1 puts happy_eyeballs 1 in an SRV dial's core config and iap 1 is the session's -iap, from the setting through the real conn} \
+    -modes direct \
+    -setup {
+        tacky account add -acc user@example.com -password secret
+        wait_call tacky account exists -acc user@example.com
+    } -body {
+        set backend [info object namespace ::tacky]::backend
+        set conn [[$backend client user@example.com] conn Handle]
+        set out {}
+        foreach v {0 1} {
+            tacky setting set -key happy_eyeballs -value $v
+            tacky setting set -key iap -value $v
+            [$backend client user@example.com] conn ConfigureSession 0
+            ::tacky::xmpp::session::Set $conn dialled {kind srv}
+            set d [::tacky::xmpp::session::stream::ConnectDict $conn]
+            lappend out [dict getdef $d happy_eyeballs 0] \
+                [dict get [::tacky::xmpp::session::Get $conn config] -iap]
+        }
+        set out
+    } -result {0 0 1 1}
