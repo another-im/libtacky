@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+JIDs
+- Every bare JID argument is normalised on entry (RFC 7622: localpart and
+  domain case-insensitive, the resource as given), stored and emitted in
+  that one spelling; accounts and chats stored with capitals are migrated
+  once, duplicate chats merged (issue 19).
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
