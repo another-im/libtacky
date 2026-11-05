@@ -66,6 +66,16 @@ Sign-in
   with "Invalid channel binding". A TCP stream that could bind and is
   offered no -PLUS still says `y` (RFC 5802 §6) (interop 2026-11-05).
 
+Connection
+- XEP-0440 rules 4 and 5 over SASL2: a server offering SCRAM-*-PLUS with no
+  `<sasl-channel-binding/>`, or naming channel-binding types with no -PLUS
+  mechanism, gets no `<authenticate/>`; the dial ends in an auth error naming
+  the rule, without a redial, whatever credential is held. Both are a list
+  edited on the way or a broken server; until now the first was bound to
+  the exporter and the second answered with gs2 `y`. RFC 6120 SASL, a
+  stream in the clear and the browser's wss:// are unchanged (interop
+  2026-11-05).
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

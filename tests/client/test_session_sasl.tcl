@@ -345,10 +345,10 @@ test policy-nothing-usable {an offer of nothing this client speaks is "no suppor
     list [llength [out]] [auth_reason [notable]]
 } -result {0 {no supported SASL mechanism offered}}
 
-test policy-peer-tls12-scram-n-and-an-endp-token {against the peer over TLS 1.2 (no exporter): plain SCRAM with n, the token asked for -ENDP, and that token signs in over TLS 1.2 checked against the peer's certificate hash (sasl2.rs over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate)} -body {
+test policy-peer-tls12-scram-y-and-an-endp-token {against the peer over TLS 1.2 (no exporter) offering no -PLUS: plain SCRAM with y, the token asked for -ENDP, and that token signs in over TLS 1.2 checked against the peer's certificate hash (sasl2.rs over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate; a SASL2 peer offering -PLUS there names its types, XEP-0440 rule 4)} -body {
     set b [dict create end-point $::arig::EP]
     arig::new
-    set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b]
+    set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b -password-mechanisms SCRAM-SHA-256]
     linked $p {tls_version TLSv1.2} [dict create end-point $::arig::EP tls12-exporter $::arig::EX]
     until {[st ready]}
     set tok [wait fast_token]
@@ -390,6 +390,86 @@ test policy-peer-naming-a-binding-the-stream-lacks-is-refused {against the peer 
 } -cleanup {
     cut
 } -result {1 0 0}
+
+# A SASL2 offer alone: MECHS in <authentication/>, Bind 2 and FAST inline,
+# and TYPES as XEP-0440's list ("absent" for none).
+proc offer2 {mechs types} {
+    set m ""
+    foreach x $mechs { append m "<mechanism>$x</mechanism>" }
+    set cb [expr {$types eq "absent" ? "" : [cbtypes {*}$types]}]
+    return "<authentication xmlns='$::NS_SASL2'>$m<inline><bind xmlns='$::NS_BIND2'/>\
+        <fast xmlns='$::NS_FAST'><mechanism>HT-SHA-256-EXPR</mechanism></fast></inline></authentication>$cb"
+}
+
+test policy-sasl2-cb-rules-abort-before-anything {XEP-0440 rules 4 and 5 on SASL2, a stream that can bind: -PLUS with no types named, or types named with no -PLUS (only SCRAM-SHA-256, or it and PLAIN), sends no <authenticate/> and ends in an auth error naming the rule, the session disconnected and not redialling; with a FAST token held or under an exception the same} -body {
+    set ex [dict create exporter $::arig::EX end-point $::arig::EP]
+    set out {}
+    foreach {mechs types args link} [list \
+            {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} absent {} {} \
+            {SCRAM-SHA-256} {tls-exporter tls-server-end-point} {} {} \
+            {SCRAM-SHA-256 PLAIN} {tls-exporter} {} {} \
+            {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} absent {-password "" -fast-token tok -fast-token-mechanism HT-SHA-256-EXPR} {} \
+            {SCRAM-SHA-256} {tls-exporter tls-server-end-point} {-fast-token tok -fast-token-mechanism HT-SHA-256-EXPR} {} \
+            {SCRAM-SHA-256-PLUS} absent {} {exception 1}] {
+        arig::new -autoreconnect 1 {*}$args
+        arig::open $link $ex
+        feats [offer2 $mechs $types]
+        set w [out]
+        set ev [notable]
+        set e [lindex [of $ev auth_error] 0]
+        set rule [expr {$e eq "" ? "" : [lindex [regexp -inline {rule [45]} [dict get $e reason]] 0]}]
+        mockstream::advance 600000
+        lappend out [llength $w] $rule [st state] [llength [mockstream::handles]]
+    }
+    set out
+} -result [list 0 {rule 4} disconnected 0 0 {rule 5} disconnected 0 0 {rule 5} disconnected 0 \
+                0 {rule 4} disconnected 0 0 {rule 5} disconnected 0 0 {rule 4} disconnected 0]
+
+test policy-sasl2-cb-rules-passing-shapes {what XEP-0440 rules 4 and 5 leave alone: on SASL2 types named with -PLUS bind it (p=tls-exporter), no types and no -PLUS is SCRAM with y, an empty list without -PLUS the same; a stream in the clear or the browser's wss:// (no TLS of its own) offered -PLUS without types or types without -PLUS says n; on RFC 6120 SASL -PLUS without types binds to the exporter and types without -PLUS get y, the XEP leaving rule 4 undefined there and rule 5 a SHOULD} -body {
+    set ex [dict create exporter $::arig::EX]
+    set out {}
+    foreach {feat link bindings} [list \
+            [offer2 {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} {tls-exporter tls-server-end-point}] {} $ex \
+            [offer2 {SCRAM-SHA-256 PLAIN} absent] {} $ex \
+            [offer2 {SCRAM-SHA-256} {}] {} $ex \
+            [offer2 {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} absent] {encrypted 0 tls_version ""} {} \
+            [offer2 {SCRAM-SHA-256} {tls-exporter}] {tls_version ""} {} \
+            "[mechs SCRAM-SHA-256 SCRAM-SHA-256-PLUS]" {} $ex \
+            "[mechs SCRAM-SHA-256 PLAIN][cbtypes tls-exporter tls-server-end-point]" {} $ex] {
+        arig::new -allow-plain 1
+        arig::open $link $bindings
+        feats $feat
+        set a [lindex [out] 0]
+        lappend out [dict get $a tag]:[attr $a mechanism]:[lindex [split [encoding convertfrom utf-8 [initial $a]] ,] 0]
+    }
+    set out
+} -result {authenticate:SCRAM-SHA-256-PLUS:p=tls-exporter authenticate:SCRAM-SHA-256:y authenticate:SCRAM-SHA-256:y authenticate:SCRAM-SHA-256:n authenticate:SCRAM-SHA-256:n auth:SCRAM-SHA-256-PLUS:p=tls-exporter auth:SCRAM-SHA-256:y}
+
+test policy-sasl2-cb-rules-pick {sasl::Mechanisms reports the SASL2 refusals by rule, the passing shapes by mechanism} -body {
+    set ex [dict create exporter $::arig::EX]
+    list [lindex [regexp -inline {rule [45]} [pick [offer2 {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} absent] {} $ex]] 0] \
+         [lindex [regexp -inline {rule [45]} [pick [offer2 {SCRAM-SHA-256} {tls-exporter}] {} $ex]] 0] \
+         [pick [offer2 {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} {tls-exporter}] {} $ex]
+} -result {{rule 4} {rule 5} SCRAM-SHA-256-PLUS}
+
+test policy-peer-sasl2-cb-rules {against the peer over TLS 1.3 and SASL2: offering -PLUS with no types named (XEP-0440 rule 4) or naming tls-exporter and tls-server-end-point beside SCRAM-SHA-256 alone (rule 5) gets no <authenticate/>, an auth error naming the rule, no redial; naming them beside -PLUS signs in bound to the exporter} -body {
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    set out {}
+    foreach {mechs types} {{SCRAM-SHA-256-PLUS SCRAM-SHA-256} absent SCRAM-SHA-256 {tls-exporter tls-server-end-point}
+                           {SCRAM-SHA-256-PLUS SCRAM-SHA-256} {tls-exporter tls-server-end-point}} {
+        arig::new -autoreconnect 1
+        set p [peer -offer-sasl2 1 -tls 1 -bindings $b -password-mechanisms $mechs -channel-binding-types $types]
+        linked $p {} $b
+        until {[st ready] || [of [events] auth_error] ne "" || [st state] eq "disconnected"}
+        set e [lindex [lsearch -all -inline -index 0 [$p events] scram] 0]
+        lappend out [st ready] [llength [lsearch -all -index 0 [$p events] sasl2]] [lindex $e 1] [st state] \
+            [lindex [regexp -inline {rule [45]} [st last_error]] 0]
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result {0 0 {} disconnected {rule 4} 0 0 {} disconnected {rule 5} 1 1 tls-exporter connected {}}
 
 # -- R3: a certificate an exception let through ---------------------------------
 
@@ -1218,9 +1298,9 @@ test relay-scram-plus-over-the-end-point {over the relay, a server naming tls-se
     catch {::arig::rpeer destroy}
 } -result {1 tls-server-end-point TLSv1.3 1 tls-server-end-point TLSv1.2}
 
-test relay-tls12-plain-scram-and-an-endp-token {over the relay speaking TLS 1.2: plain SCRAM with n (no exporter, no types named), the token asked for -ENDP, and that token signing in over TLS 1.2 (sasl2.rs over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate, over the real stream)} -constraints relay -body {
+test relay-tls12-plain-scram-and-an-endp-token {over the relay speaking TLS 1.2, no -PLUS offered: plain SCRAM (no exporter), the token asked for -ENDP, and that token signing in over TLS 1.2 (sasl2.rs over_tls_1_2_nothing_is_bound_to_the_exporter_and_the_token_to_the_certificate, over the real stream; a SASL2 peer offering -PLUS there names its types, XEP-0440 rule 4)} -constraints relay -body {
     set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
-        -relay 1 -offer-sasl2 1 -offer-fast 1]
+        -relay 1 -offer-sasl2 1 -offer-fast 1 -password-mechanisms SCRAM-SHA-256]
     arig::relayed $p direct --tls12
     set r [list [until {[st ready]} 10000]]
     set tok [wait fast_token]

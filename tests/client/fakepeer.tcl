@@ -80,7 +80,11 @@
 #                            version and the binding bytes, which set -tls and
 #                            -bindings; recorded as {relay LINE}
 #   -channel-binding-types L the XEP-0440 types named beside the mechanisms;
-#                            "absent" (the default) names none
+#                            "absent" names none; "auto" (the default) names
+#                            those -bindings has (tls-exporter, then
+#                            tls-server-end-point) when SASL2 is offered with
+#                            -PLUS, as XEP-0440 has a SASL2 server do, and
+#                            none otherwise
 #   -ssdp 0|1                send XEP-0474's h= in the SCRAM server-first;
 #                            -ssdp-offer L hashes that list instead of the one
 #                            offered (a server that saw another offer)
@@ -201,7 +205,7 @@ snit::type fakepeer {
     option -salt -default "fixed-salt-for-tests"
     option -tls -default 0
     option -bindings -default {}
-    option -channel-binding-types -default absent
+    option -channel-binding-types -default auto
     option -ssdp -default 0
     option -ssdp-offer -default ""
     option -tdp -default ""
@@ -527,10 +531,23 @@ snit::type fakepeer {
         return [expr {$options(-tls) && [dict size $options(-bindings)] > 0}]
     }
 
+    # The types named: the test's, or for "auto" the ones a SASL2 server
+    # offering -PLUS must name.
+    method CbTypes {} {
+        set t $options(-channel-binding-types)
+        if {$t ne "auto"} { return $t }
+        if {!$options(-offer-sasl2) || [lsearch -glob [$self PasswordMechanisms] *-PLUS] < 0} { return absent }
+        set t {}
+        if {[dict exists $options(-bindings) exporter]} { lappend t tls-exporter }
+        if {[dict exists $options(-bindings) end-point]} { lappend t tls-server-end-point }
+        return $t
+    }
+
     method CbTypesXml {} {
-        if {$options(-channel-binding-types) eq "absent"} { return "" }
+        set types [$self CbTypes]
+        if {$types eq "absent"} { return "" }
         set x "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'>"
-        foreach t $options(-channel-binding-types) { append x "<channel-binding type='$t'/>" }
+        foreach t $types { append x "<channel-binding type='$t'/>" }
         return "$x</sasl-channel-binding>"
     }
 
@@ -900,7 +917,7 @@ snit::type fakepeer {
         set ServerFirst "r=$Nonce,s=[binary encode base64 $options(-salt)],i=$options(-iterations)"
         if {$options(-ssdp)} {
             set list [expr {$options(-ssdp-offer) ne "" ? $options(-ssdp-offer) : $Offered}]
-            append ServerFirst ",h=[binary encode base64 [fpeer::SsdpHash $mech $list $options(-channel-binding-types)]]"
+            append ServerFirst ",h=[binary encode base64 [fpeer::SsdpHash $mech $list [$self CbTypes]]]"
         }
         if {$options(-tdp) ne ""} {
             # Not through expr, which would read 0304 as the number 304.

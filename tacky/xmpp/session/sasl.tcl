@@ -21,9 +21,11 @@
 # tls-server-end-point when that is -- ejabberd names the end point alone,
 # and a wrong gs2 header there fails every login. A stream that can bind,
 # offered -PLUS under a list naming no type it has, is refused rather than
-# answered with `n`: the list is whoever terminates TLS's to write. A server
-# naming no types is taken at its mechanism list, the exporter being RFC
-# 5802's meaning there; the end point alone (TLS 1.2) is not guessed at. A
+# answered with `n`: the list is whoever terminates TLS's to write. Over
+# SASL2 the list must come with -PLUS and -PLUS with the list (rules 4 and
+# 5, Sasl2Rules); over RFC 6120 SASL a server naming no types is taken at
+# its mechanism list, the exporter being RFC 5802's meaning there; the end
+# point alone (TLS 1.2) is not guessed at. A
 # stream under TLS counts as one that can bind even when its end point cannot
 # be computed (a certificate signed with a hash RFC 5929 gives no binding),
 # but only when this client runs that TLS itself: the browser build's wss://
@@ -359,6 +361,28 @@ proc ::tacky::xmpp::session::sasl::SelectBound {offered creds bindable cbtypes} 
     return $pick
 }
 
+# XEP-0440's rules 4 and 5 for an SASL2 OFFERED with CBTYPES, on a stream
+# that can bind: -PLUS with no types named, or types named and no -PLUS, is
+# refused before anything is sent, whatever credential is held. Over SASL2
+# the server MUST name its types beside -PLUS, so either shape is a list
+# edited on the way (types stripped to steer -PLUS to the exporter, -PLUS
+# stripped for a `y` over a salt somebody else chose) or a broken server,
+# and the XEP has the client abort rather than guess. A stream that cannot
+# bind (in the clear, or the browser's wss://) says `n` and is not held to
+# them; RFC 6120 SASL is not either, the XEP leaving rule 4 undefined there
+# and rule 5 a SHOULD that `y` already answers.
+proc ::tacky::xmpp::session::sasl::Sasl2Rules {S offered cbtypes} {
+    set b [Bindable $S]
+    if {[dict get $b exporter] eq "" && [dict get $b end-point] eq "" && ![dict get $b own-tls]} return
+    set plus [lsearch -all -inline -glob $offered *-PLUS]
+    if {[llength $plus] && $cbtypes eq "absent"} {
+        Refuse "authentication failed: the server offers [join $plus {, }] over SASL2 and names no channel-binding type (XEP-0440 rule 4): the types were stripped on the way, or the server is broken"
+    }
+    if {![llength $plus] && $cbtypes ne "absent" && [llength $cbtypes]} {
+        Refuse "authentication failed: the server names the channel-binding types [join $cbtypes {, }] over SASL2 and offers no mechanism to bind with (XEP-0440 rule 5): -PLUS was stripped on the way, or the server is broken"
+    }
+}
+
 # The credentials the policy reads.
 proc ::tacky::xmpp::session::sasl::Creds {S} {
     return [dict create username [Cfg $S -username] password [Cfg $S -password] \
@@ -420,6 +444,7 @@ proc ::tacky::xmpp::session::sasl::Mechanisms {S features} {
     set offer [Child $features authentication $NS_SASL2]
     if {$offer ne ""} {
         set offered [Offered $offer mechanism $NS_SASL2]
+        if {[catch {Sasl2Rules $S $offered [CbTypes $features]} why]} { return [list error $why] }
     } else {
         set offered [Offered [Child $features mechanisms $NS_SASL] mechanism $NS_SASL 0]
     }
@@ -544,6 +569,10 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     Put $S task ""
     set offered [Offered $offer mechanism $NS_SASL2]
     Put $S offered $offered
+    if {[catch {Sasl2Rules $S $offered [Take $S cbtypes absent]} why]} {
+        Fail $S $why
+        return
+    }
 
     if {[Cfg $S -oauth-discover]} {
         # Nothing but the empty token: no user agent to key a FAST token on,
