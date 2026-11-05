@@ -193,6 +193,7 @@ namespace eval ::bench::obs {
         set ::bench::obs::tails {}
         set ::bench::obs::cdone {}
         set ::bench::obs::results {}
+        set ::bench::obs::resultQ {}
         set ::bench::obs::out {}
         array unset pages
         array set pages {}
@@ -225,6 +226,7 @@ namespace eval ::bench::obs {
             if {[dict get $pages($qid) archive] eq ""
                     && [info exists ::env(BENCH_COMPOSE)] && $::env(BENCH_COMPOSE)} {
                 lappend ::bench::obs::results $st
+                lappend ::bench::obs::resultQ $qid
             }
         } e] == 1} { ::bench::obs::err onResult $e }
     }
@@ -490,8 +492,28 @@ namespace eval ::bench::obs {
     # bytes of the key-exchange ones.
     proc composeReport {} {
         variable me
+        variable pages
         set rs $::bench::obs::results
         if {![llength $rs]} return
+        # The first account page by its own (the newest page when the run
+        # peeks first, the oldest backlog when it walks at once).
+        set firstQ ""
+        foreach qid [array names pages] {
+            if {[dict get $pages($qid) archive] ne ""} continue
+            if {$firstQ eq "" || [dict get $pages($qid) send] < [dict get $pages($firstQ) send]} { set firstQ $qid }
+        }
+        array set fk {}
+        foreach st $rs q $::bench::obs::resultQ {
+            if {$q ne $firstQ} continue
+            set m [xsearch $st result forwarded message -get node]
+            if {$m eq ""} continue
+            set from [xsearch $m -get @from]
+            set who [expr {[jid bare $from] eq $me ? ([jid resource $from] in $::bench::obs::myRes ? "own/this" : "own/other") : "peer"}]
+            incr fk([list $who [MsgKind $m]])
+        }
+        set fl {}
+        foreach k [lsort [array names fk]] { lappend fl "[join $k " "]=$fk($k)" }
+        say "archive first page ([dict get $pages($firstQ) n] results): [join $fl {, }]"
         array set c {}
         array set b {}
         array set kx {}
