@@ -1406,6 +1406,7 @@ snit::type tacky_message {
                     [dict getdef $acc top ""] [dict getdef $acc peekFloor ""]
             } else {
                 $self PlaceCatchupFloorHoles [dict get $acc mins]
+                $self BracketBelowFloor [dict get $acc mins] [dict get $acc floor]
             }
         } elseif {$forward} {
             # The run's pages returned every archived row from where it
@@ -1462,6 +1463,19 @@ snit::type tacky_message {
         # while none could follow (FlushAttachTails); a room's go once it is
         # joined (OnMucJoined's walk, FlushRoomRetry).
         $self FlushAttachTails
+    }
+
+    # A walk back that stopped short reached no chat whose newest row is
+    # below where it stopped: the offline store's messages, say, which came
+    # in while it ran. What the archive holds between such a row and the
+    # walk's floor is unknown, and nothing else says so -- the next run
+    # anchors above it. A `newer` hole above each such chat's newest row.
+    method BracketBelowFloor {mins floor} {
+        if {$floor eq ""} return
+        foreach {jid ts} [$messagestore newestArchived] {
+            if {[string match {*\?join} $jid] || [dict exists $mins $jid]} continue
+            if {$ts < $floor} { $messagestore hole add $jid newer $ts }
+        }
     }
 
     # Bound the older edge of what a run that stopped short actually fetched.
