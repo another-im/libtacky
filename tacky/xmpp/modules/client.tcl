@@ -275,6 +275,11 @@ snit::type tacky_client {
     # the newest CALL_TOLD_MAX.
     variable CallReadPoints {}
     variable CallTold {}
+    # 1 once CallReadPoints holds every point the node had (an answered
+    # fetch, or the full client's knowledge handed down at the lock,
+    # CallReadPointsSeed): an item missing from it then is a chat first
+    # read on another device since.
+    variable CallReadPointsWhole 0
 
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
@@ -1627,15 +1632,32 @@ snit::type tacky_client {
         return ""
     }
 
+    # The read points the account's full client knew as the main tier
+    # closed (message readPointsKnown, tacky_type DemoteClients): what the
+    # host's notices from before the lock were told against. Compared with
+    # the node at this client's first fetch, a chat read on another device
+    # while the full client heard nothing of it (its stream down and bound
+    # afresh, the event lost with the old session) is told as read; with
+    # nothing known, the first fetch would only have learnt it as the
+    # point it starts from, and the host's "30 new messages" from before
+    # the lock stayed, two more making it 32 (the user, 2026-11-06).
+    method CallReadPointsSeed {points} {
+        set CallReadPoints $points
+        set CallReadPointsWhole 1
+    }
+
     # A fresh session hears no XEP-0490 event published while there was
     # none: a chat read on another device in that gap stayed told on a
     # locked host until the unlock. So at each <Ready> of the call tier the
     # node is asked whole, as the full tier asks it (message.tcl OnReady),
     # and notify <SealedRead> told for each chat whose read point is known
-    # to have moved: another than the one this client last knew, or, where
-    # it knew none, the very message it told of. A point it cannot place
-    # (none known, a message it never told of) says nothing either way:
-    # what it told stays, and the unlock's full tier reads the node again.
+    # to have moved: another than the one this client last knew (or the
+    # full client before it, CallReadPointsSeed), a point for a chat the
+    # node had none for when it was last read whole, or, where it knew
+    # nothing yet, the very message it told of. A point it cannot place
+    # (nothing known yet, a message it never told of) says nothing either
+    # way: what it told stays, and the unlock's full tier reads the node
+    # again.
     method CallReadPointsAsk {args} {
         $iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -1654,11 +1676,12 @@ snit::type tacky_client {
             if {[dict exists $CallReadPoints $key]} {
                 set moved [expr {[dict get $CallReadPoints $key] ne $sid}]
             } else {
-                set moved [expr {$sid in [dict getdef $CallTold $chat {}]}]
+                set moved [expr {$CallReadPointsWhole || $sid in [dict getdef $CallTold $chat {}]}]
             }
             dict set CallReadPoints $key $sid
             if {$moved && $chat ni $read} { lappend read $chat }
         }
+        set CallReadPointsWhole 1
         set at [clock microseconds]
         foreach chat $read {
             $self emit notify <SealedRead> -chat $chat -timestamp $at

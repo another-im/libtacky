@@ -345,6 +345,10 @@ snit::type tacky_message {
     # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
     # refusal forgets it, and so does a fresh stream.
     variable MdsPublished {}
+    # 1 once this stream's fetch of the node (OnReady) was answered: from
+    # then on MdsPublished holds every chat's point the node had, as later
+    # events and our own publishes moved them (readPointsKnown).
+    variable MdsKnown 0
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -524,6 +528,7 @@ snit::type tacky_message {
         set OwnFeaturesAsked 0
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
+        set MdsKnown 0
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:mds:displayed:0
@@ -7321,6 +7326,29 @@ snit::type tacky_message {
     method OnMdsItems {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} return
         $self ApplyMdsItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
+        set MdsKnown 1
+    }
+
+    # What this client knows of the node, for the account's call-tier
+    # client built after it (tacky_type DemoteClients): {1 POINTS} once the
+    # node was read on this stream, POINTS each chat's stanza-id keyed as
+    # callinbox read_points keys an item (a room by its bare JID, a room's
+    # private chat by the occupant's full JID); {0 {}} before. The call
+    # tier compares the node with it, so a chat read on another device
+    # while this client heard nothing of it (its stream down, the read's
+    # event never delivered) is told as read once the call tier fetches
+    # the node: the host's notice from before the lock goes (the user,
+    # 2026-11-06: "32 new messages" for a room of which 30 were read on
+    # the desktop).
+    method readPointsKnown {} {
+        if {!$MdsKnown} { return [list 0 {}] }
+        set points {}
+        dict for {chatJid sid} $MdsPublished {
+            regsub {\?join$} $chatJid {} item
+            if {[catch {jid norm $item} item]} continue
+            dict set points $item $sid
+        }
+        list 1 $points
     }
 
     # Each item names a chat and a stanza-id; the message it resolves to

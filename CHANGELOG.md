@@ -29,6 +29,16 @@ Connection
 - A `policy-violation` over the server's own queue to us ("Too many
   unacked stanzas") drops none of our stanzas; the queue is replayed.
 
+Notifications
+- A chat read on another device while this one heard nothing of it (its
+  stream down, the XEP-0490 event lost with the session) is told as
+  `notify <SealedRead>` once the main tier closes: the call tier starts
+  from the read points the full client knew, so its first fetch of the
+  node finds the point moved, where it took the node as it found it and
+  the host's "30 new messages" from before the lock stayed and grew (the
+  user, 2026-11-06). A point the node gained since a whole fetch counts
+  as moved too.
+
 ## 1.2.0-rc4 — 2026-11-06
 
 Built on 1.2.0-rc3 (28ab9df0), with the same toolchain.

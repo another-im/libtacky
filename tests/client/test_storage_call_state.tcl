@@ -772,7 +772,7 @@ proc readpts_session {c} {
 }
 
 test closemain-a-fresh-session-asks-where-the-chats-were-read \
-    {at each <Ready> the call tier asks the XEP-0490 node, as the full tier does, and tells notify <SealedRead> for a chat whose read point moved since it last knew it, or, knowing none, names a message it told of (a room read on the desktop while this phone had no session); a point it cannot place, one unchanged, and a refused fetch tell nothing} \
+    {at each <Ready> the call tier asks the XEP-0490 node, as the full tier does, and tells notify <SealedRead> for a chat whose read point moved since it last knew it, whose point is new since a whole answer, or, knowing nothing yet, names a message it told of (a room read on the desktop while this phone had no session); a point it cannot place, one unchanged, and a refused fetch tell nothing} \
     {*}$tiers_env -body {
         closetest_open $K1 $K2
         callstate_ready alice@example.com
@@ -823,7 +823,32 @@ test closemain-a-fresh-session-asks-where-the-chats-were-read \
             j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
         lappend out [closetest_events notify <SealedRead>]
-    } -result {1 {} r1 room@muc.example.com bob@example.com {} {}}
+    } -result {1 {} r1 {room@muc.example.com carol@example.com} bob@example.com {} {}}
+
+test closemain-the-call-tier-starts-from-what-the-full-client-knew \
+    {the call tier compares its first fetch of the XEP-0490 node with the read points the full client knew as the main tier closed: a chat read on another device while the full client heard nothing of it (a point moved, or one the node had none for) is told as notify <SealedRead>, an unchanged one is not; a full client that never had the node answered hands nothing down, and that first fetch tells nothing} \
+    {*}$tiers_env -body {
+        set out {}
+        foreach answered {1 0} {
+            closetest_open $K1 $K2
+            set a [callstate_ready alice@example.com]
+            set iq [readpts_ask $a]
+            if {$answered} {
+                readpts_answer $a $iq [list room@muc.example.com r1 room@muc.example.com \
+                    bob@example.com b1 alice@example.com]
+            }
+            t storage close_main
+            set c [t client alice@example.com]
+            closetest_capture
+            # The stream went down at the lock and is bound afresh: the
+            # desktop read the room further and carol's chat meanwhile.
+            readpts_answer $c [readpts_session $c] [list room@muc.example.com r2 room@muc.example.com \
+                bob@example.com b1 alice@example.com carol@example.com c1 alice@example.com]
+            lappend out [lmap e [closetest_events notify <SealedRead>] { dict get $e -chat }]
+            t storage lock
+        }
+        set out
+    } -result {{room@muc.example.com carol@example.com} {}}
 
 test closemain-the-read-points-a-node-names \
     {read_points: each item by its JID, a room's private chat keeping its resource, named by its bare chat, with the stanza-id it holds or none; our own account's item and an item that is no JID are left out} \
