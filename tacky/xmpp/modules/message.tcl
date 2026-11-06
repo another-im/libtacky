@@ -944,11 +944,10 @@ snit::type tacky_message {
     # above its newest row up to now) and the chats it stored rows in are
     # told their <CatchupDone> at once, since a host draws a chat's archived
     # rows at that and not before. Then one of three. The page reached the
-    # anchor -- the archive says it is complete, or the anchor's own id is
-    # on the page -- and the walk's cursor is the anchor's id (no pending
-    # send or suspect stamp to start from before it): the archive is
-    # contiguous from the anchor up, the run settles as a complete walk
-    # would, and nothing more is asked. The page put no message of a peer
+    # anchor -- the anchor's own id is on it -- and the walk's cursor is
+    # the anchor's id (no pending send or suspect stamp to start from
+    # before it): the archive is contiguous from the anchor up, the run
+    # settles as a complete walk would, and nothing more is asked. The page put no message of a peer
     # on screen (none stored, none already there and readable) and the
     # archive has more below it: the page before it is asked,
     # until one does or PeekPagesMax have been (a read-up on the phone
@@ -994,8 +993,12 @@ snit::type tacky_message {
             } finally {
                 set PeekLive 0
             }
+            # The anchor's id on the page closes the gap. The server's
+            # `complete` alone no longer does: under the page's start
+            # bound (PeekStart) it says only that nothing between the
+            # bound and now was left out, and the bound is our clock's.
             set closed [expr {[dict exists $acc after] && $anchorSid ne ""
-                && ([dict get $mamResult complete] || [dict exists $ids $anchorSid])}]
+                && [dict exists $ids $anchorSid]}]
             if {!$closed} {
                 set holes [dict getdef $acc peekHoles {}]
                 dict for {jid aboveMin} $holes {
@@ -1187,14 +1190,17 @@ snit::type tacky_message {
     # One page of the account run, from the cursor $acc carries: `-after`
     # for a forward walk (none on its first page from a start bound),
     # `-before` for the first walk ("" is the newest page); the peek is the
-    # newest page, PeekPageMax of it, under no bound, then the pages
-    # before it (`before`, the page above's first id). Asked again
+    # newest page, PeekPageMax of it, from a little before the anchor
+    # (PeekStart), then the pages before it (`before`, the page above's
+    # first id). Asked again
     # with the same $acc, it asks for the same page: the retry.
     method CatchupQuery {acc page {command ""}} {
         if {[$self CatchupMode $acc] eq "peek"} {
             if {$command eq ""} { set command [mymethod OnPeek $acc $page] }
-            $client mam query -max $PeekPageMax -before [dict getdef $acc before ""] \
-                -command $command
+            set q [list -max $PeekPageMax -before [dict getdef $acc before ""]]
+            set from [$self PeekStart $acc]
+            if {$from ne ""} { lappend q -start $from }
+            $client mam query {*}$q -command $command
             return
         }
         set q [list -max [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
@@ -1212,6 +1218,27 @@ snit::type tacky_message {
         }
         if {$command eq ""} { set command [mymethod OnCatchup $acc $page] }
         $client mam query {*}$q -command $command
+    }
+
+    # The `start` bound of the peek's pages: the walk's own start bound
+    # when it has one (CatchupFromStart), else AnchorMarginUs before the
+    # anchor's stamp. Under no bound the newest page was PeekPageMax rows
+    # whatever the absence -- 250 rows, 600 KB, at every connect of an
+    # account whose own rows carry two OMEMO headers (the user,
+    # 2026-11-06: "1000+ stanzas and 10mb+ of data and it was just 5
+    # minutes out of presence"). Bounded, the page holds the rows since a
+    # little before the anchor: the anchor's own row among them when the
+    # two clocks agree to the margin, and above it only what the absence
+    # missed. The margin bounds the cost, it proves nothing: a server
+    # clock further off leaves the anchor's id off the page, and the walk
+    # from the id follows as it always did (OnPeek).
+    method PeekStart {acc} {
+        if {[dict exists $acc start] && [dict get $acc start] ne ""} {
+            return [dict get $acc start]
+        }
+        set anchorTs [dict getdef $acc anchorTs ""]
+        if {$anchorTs eq ""} { return "" }
+        return [FormatTimestampISO [expr {max($anchorTs - $AnchorMarginUs, 0)}]]
     }
 
     # The answer to a page a forward walk asked ahead (OnCatchup): the
@@ -1538,7 +1565,22 @@ snit::type tacky_message {
             $self RoomFrontier $roomChatJid set $start
         }
         $client mam queryChat $roomChatJid -before {} -max 50 \
+            -start [$self RoomPeekStart $start] \
             -command [mymethod OnMucPeek $roomChatJid $run]
+    }
+
+    # The `start` bound of a room's peek: the walk's own start from a
+    # stamp, else AnchorMarginUs before the stamp of the room's newest
+    # stored row. Under no bound the peek was the room's newest 50 rows at
+    # every join, the rows the store held already nearly always: 1.2 MB
+    # over four rooms at each connect of each device, the same rows each
+    # time (the user, 2026-11-06). As the account's (PeekStart), the margin
+    # bounds the cost and proves nothing: the id decides (OnMucPeek).
+    method RoomPeekStart {start} {
+        if {[dict get $start mode] eq "start"} {
+            return [FormatTimestampISO [dict get $start value]]
+        }
+        return [FormatTimestampISO [expr {max([dict get $start sweepFloor] - $AnchorMarginUs, 0)}]]
     }
 
     # Where a room's forward walk would start, read from the store before
@@ -1605,8 +1647,9 @@ snit::type tacky_message {
     # The newest page of a room with a stored id, stored and told at once
     # as a newest page is (CatchupPage's tail), and the room's bracket
     # closed on it, so an open room draws it now rather than after the
-    # walk. A page that reaches back to where the walk would start, or to
-    # the archive's start, leaves no gap and no walk. Else an `older` hole
+    # walk. A page that reaches back to where the walk would start (its
+    # id on the page; from a stamp, the archive complete from it) leaves
+    # no gap and no walk. Else an `older` hole
     # below it marks the span between, which paging fills on demand until
     # the room's walk, put in line here, comes through it.
     method OnMucPeek {roomChatJid run mamResult} {
@@ -1643,10 +1686,11 @@ snit::type tacky_message {
             }
             # From a stored id the page closes the gap by holding it: a
             # live row's stamp is our clock's, and the page's floor the
-            # server's, so the two say nothing of order between them.
+            # server's, so the two say nothing of order between them --
+            # nor does the server's `complete` under the page's start
+            # bound, our clock's too (RoomPeekStart).
             if {[dict get $start mode] eq "after"} {
-                set gap [expr {![dict get $mamResult complete]
-                    && [lsearch -exact [lmap r [dict get $mamResult messages] {
+                set gap [expr {[lsearch -exact [lmap r [dict get $mamResult messages] {
                         xsearch $r -get @id}] [dict get $start value]] < 0}]
             } else {
                 # From a stamp (a pending send's, a wake's, a stored
