@@ -2510,6 +2510,22 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
 
+test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
+    {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
+    {*}$msg_common \
+    -body {
+        msg_room_pending_then_newer oid-room-behind
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T11:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        list [expr {$iq ne ""}] [mam_iq_field $iq start] \
+            [llength [$::_client message messagestore hole list room@conf.example.com?join]]
+    } -result {1 2024-06-01T11:30:00Z 1}
+
 test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
     {a room's walk with no send of ours pending in the room reads no row by its results' ids, and one with a send pending does} \
     {*}$msg_common \

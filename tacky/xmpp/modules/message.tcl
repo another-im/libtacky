@@ -1642,8 +1642,11 @@ snit::type tacky_message {
                     && [lsearch -exact [lmap r [dict get $mamResult messages] {
                         xsearch $r -get @id}] [dict get $start value]] < 0}]
             } else {
-                set gap [expr {![dict get $mamResult complete] && $floor ne ""
-                    && $floor > [dict get $start sweepFloor]}]
+                # From a stamp (a pending send's, a wake's, a stored
+                # frontier's): that stamp is our clock's too, so the page
+                # closes nothing short of the archive's start; the walk
+                # reads on from it and decides.
+                set gap [expr {![dict get $mamResult complete] && $floor ne ""}]
             }
             if {$gap} {
                 $self PlaceCatchupFloorHoles $mins
