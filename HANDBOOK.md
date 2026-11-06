@@ -4458,7 +4458,7 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
 
     CB is called as {*}CB H EVENT, EVENT one of
       {type state state S}
-      {type ready jid J resumed 0|1 features {..} inline {..}}
+      {type ready jid J resumed 0|1 features {..} inline {..} rejoins {NODE ..}}
       {type features features {..}}   the server's own, after Ready
       {type stanza h N node NODE}
       {type acked stanzas {NODE ..} ops {..}}
@@ -4475,6 +4475,18 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type certificate_untrusted host H reason R sha256 S subject S issuer I
             not_before N not_after N detail D}
       {type console dir in|out xml X bytes N ts T}
+
+`close` (a host's sign-out, `account disable`) and a resume the server
+refuses drop the resume id, never the unacknowledged queue: what the server
+may not have had -- a message above all -- goes out again on the next fresh
+session, as a message is never dropped. Not all of it: not the presence the
+old session broadcast, nor a request the old stream had answered, nor a
+room's join on a client stream: the joins are held and handed up as the
+ready event's `rejoins` (oldest first; a leave queued after a join to the
+same room takes it back and is replayed), for the room module to judge
+(muc.tcl OnFreshStream), since the fresh session joins its rooms itself
+and a second join has the room replay its history once more (sm.tcl
+FreshReplay).
 
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
@@ -5031,13 +5043,16 @@ Errors carry -errorcode {TACKY tacky::core::storage \<code\> \<NAME\>} ({TACKY t
 ```
   ::tacky::core::storage::new_message_id DB   a fresh chat_message.id, made
                                               with DB's randomness
+  ::tacky::core::storage::prepare_jids DB     every JID of DB's rows in its
+                                              prepared form (MigrateJids),
+                                              whether or not it was done
   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
                                               one of ARG OPEN WRONG_KEY CORRUPT
                                               SCHEMA BACKEND NOT_FOUND
                                               DUPLICATE_ACCOUNT CLOSED
 ```
 
-Commands: `tacky::core::storage::fail`, `tacky::core::storage::new_message_id`, `tacky::core::storage::op_account_remove`, `tacky::core::storage::op_account_settings`, `tacky::core::storage::op_app_delete`, `tacky::core::storage::op_app_put`, `tacky::core::storage::op_module_delete`, `tacky::core::storage::op_module_put`, `tacky::core::storage::op_module_put_text`, `tacky::core::storage::op_mtproto_chat_delete`, `tacky::core::storage::op_mtproto_chat_put`, `tacky::core::storage::op_mtproto_file_put`, `tacky::core::storage::op_mtproto_files_delete`, `tacky::core::storage::op_otr_fingerprint_put`, `tacky::core::storage::op_otr_key_put`, `tacky::core::storage::op_pep_clear`, `tacky::core::storage::op_pep_put`, `tacky::core::storage::op_pep_remove`, `tacky::core::storage::op_roster_clear`, `tacky::core::storage::op_roster_put`, `tacky::core::storage::op_roster_remove`, `tacky::core::storage::op_roster_version`
+Commands: `tacky::core::storage::fail`, `tacky::core::storage::new_message_id`, `tacky::core::storage::op_account_remove`, `tacky::core::storage::op_account_settings`, `tacky::core::storage::op_app_delete`, `tacky::core::storage::op_app_put`, `tacky::core::storage::op_module_delete`, `tacky::core::storage::op_module_put`, `tacky::core::storage::op_module_put_text`, `tacky::core::storage::op_mtproto_chat_delete`, `tacky::core::storage::op_mtproto_chat_put`, `tacky::core::storage::op_mtproto_file_put`, `tacky::core::storage::op_mtproto_files_delete`, `tacky::core::storage::op_otr_fingerprint_put`, `tacky::core::storage::op_otr_key_put`, `tacky::core::storage::op_pep_clear`, `tacky::core::storage::op_pep_put`, `tacky::core::storage::op_pep_remove`, `tacky::core::storage::op_roster_clear`, `tacky::core::storage::op_roster_put`, `tacky::core::storage::op_roster_remove`, `tacky::core::storage::op_roster_version`, `tacky::core::storage::prepare_jids`
 
 ## tacky::core::keyring (tacky/core)
 
