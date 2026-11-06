@@ -304,6 +304,42 @@ test callstate-call-tier-store-is-keyed \
         lappend out [llength [glob -nocomplain $path*]]
     } -result {1 1 {file is not a database} 0}
 
+# A pin the user took (account trust_certificate) is the account's, in
+# accounts.db: the client the next process builds for it dials with it, not
+# only the one that was live when it was taken.
+set CALLSTATE_PIN [join [lrepeat 32 AB] :]
+
+test callstate-a-pin-reaches-the-dial-after-a-restart \
+    {a pinned certificate is in the overrides of the client a new process builds and connects, as of the one it was taken on} \
+    {*}$callstate_env -body {
+        callstate_account alice@example.com
+        t account trust_certificate -acc alice@example.com -host example.com -sha256 $::CALLSTATE_PIN
+        set live [[t client alice@example.com] conn cget -tls-overrides]
+        t destroy
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        set c [t client alice@example.com]
+        list [expr {$live eq [list [dict create host example.com sha256 $::CALLSTATE_PIN]]}] \
+            [$c conn get_connects] [$c conn cget -tls-overrides]
+    } -result [list 1 1 [list [dict create host example.com sha256 $CALLSTATE_PIN]]]
+
+test callstate-a-pin-reaches-the-call-tier \
+    {a call-tier client dials with the account's pins, and the full client it is promoted to keeps them} \
+    {*}$callstate_env -body {
+        callstate_account alice@example.com
+        t account trust_certificate -acc alice@example.com -host example.com -sha256 $::CALLSTATE_PIN
+        t DisconnectAllAccounts
+        set ::callstate_fake call
+        t connect
+        set call [t client alice@example.com]
+        set out [list [$call tier] [$call conn cget -tls-overrides]]
+        set ::callstate_fake unlocked
+        t PromoteClients
+        set full [t client alice@example.com]
+        lappend out [$full tier] [$full conn cget -tls-overrides]
+    } -result [list call [list [dict create host example.com sha256 $CALLSTATE_PIN]] \
+        full [list [dict create host example.com sha256 $CALLSTATE_PIN]]]
+
 # -- With the storage module's split (libtacky-tiers) ------------------------
 
 set tiers_env {
@@ -353,6 +389,21 @@ test callstate-tiers-main-key-promotes \
         list $during [callstate_tiers alice@example.com bob@example.com] \
             [callstate_logged bob@example.com peer@example.com]
     } -result {{unlocked {full call}} {full full} {{declined tk-s1}}}
+
+test callstate-tiers-a-pin-is-read-in-the-call-tier \
+    {a pin taken with both tiers open is in the dial of the call-tier client the device key opens, and of the full one the main key promotes it to} \
+    {*}$tiers_env -body {
+        t storage unlock -key $K1 -mainKey $K2
+        t account trust_certificate -acc alice@example.com -host example.com -sha256 $::CALLSTATE_PIN
+        t storage lock
+        t storage unlock -key $K1
+        set call [t client alice@example.com]
+        set out [list [$call tier] [$call conn get_connects] [$call conn cget -tls-overrides]]
+        t storage unlock -mainKey $K2
+        set full [t client alice@example.com]
+        lappend out [$full tier] [$full conn cget -tls-overrides]
+    } -result [list call 1 [list [dict create host example.com sha256 $CALLSTATE_PIN]] \
+        full [list [dict create host example.com sha256 $CALLSTATE_PIN]]]
 
 test callstate-tiers-lock-from-call-destroys-the-call-clients \
     {storage lock from `call` destroys the call-tier clients and leaves the store locked} \
