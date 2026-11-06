@@ -379,7 +379,7 @@ impl SpecSas {
     }
 
     fn mac(&self, input: &[u8], info: &[u8]) -> String {
-        use hmac::Mac;
+        use hmac::{KeyInit, Mac};
         let key = self.bytes(info, 32);
         let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
         mac.update(input);

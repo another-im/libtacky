@@ -101,6 +101,11 @@ Notifications
   user, 2026-11-06). A point the node gained since a whole fetch counts
   as moved too.
 
+Matrix
+- tacky-olm moves to vodozemac 0.11.2 (from 0.10.0) for RUSTSEC-2026-0451:
+  every Olm ratchet step left the new root and chain key in freed memory.
+  The commands and the pickles are unchanged.
+
 ## 1.2.0-rc4 — 2026-11-06
 
 Built on 1.2.0-rc3 (28ab9df0), with the same toolchain.

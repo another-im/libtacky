@@ -4,7 +4,7 @@ repository's root).
 
 This crate is built on, and every build of libtacky that contains it
 includes, vodozemac (https://github.com/matrix-org/vodozemac), version
-0.10.0, licensed under the Apache License, Version 2.0:
+0.11.2, licensed under the Apache License, Version 2.0:
 
     Copyright 2021, 2022 Damir Jelić
     Copyright 2021 Damir Jelić, Denis Kasak
