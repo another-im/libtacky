@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 1.2.0-rc4 — 2026-11-06
+
+Built on 1.2.0-rc3 (28ab9df0), with the same toolchain.
 
 Addresses
 - Every bare JID argument is normalised on entry (RFC 7622: localpart and
@@ -10,6 +12,12 @@ Addresses
   localpart with " & ' : < > or a control character, a part over 1023
   bytes, a control character in the resource) is refused at the API,
   nothing stored under it or sent to it (issue 19).
+- For a host: every event carries the normalised `-acc` and chat JIDs
+  from the first one after the upgrade, so a host that keyed its state by
+  its own spelling sees that one spelling only; `account list` is the
+  source of truth. A jid argument may be spelt in any case, replies and
+  events use the prepared form. The migration (accounts.db, the account's
+  store, its file renamed) runs once at the first open of the store.
 
 Messages
 - A message has an id of its own, `Message.id`: opaque, unique within the
