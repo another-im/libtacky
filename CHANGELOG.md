@@ -41,6 +41,10 @@ Messages
   store has no rows for is replaced when the run starts.
 
 Connection
+- A synced list of the account (trust decisions, encrypted chats, pinned
+  chats, tags) that could not be opened when it was read at the connect is
+  opened again when our own devices change, not fetched from the server
+  again: the trust list alone was 47 KB twice at every connect of a desktop.
 - `account unregister` is answered as success only by the ends a removal
   comes with (the footer, `conflict`, `not-authorized`); any other stream
   error in that round trip (a server's restart, a timeout, a reset, a

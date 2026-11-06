@@ -491,3 +491,40 @@ test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer lis
             [expr {[::drafts_h::stamp [chatpins_stored]] == $ts}] \
             [expr {[chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"] >= 1}]
     } -result {alice@example.com 0 1 1}
+
+# The item the read could not open is kept and opened again when our own
+# devices change, not fetched again: the server holds the same bytes, and
+# a newer item comes as the node's event. Six lists read twice at every
+# connect were 74 KB of the user's desktop's 2.6 MB (2026-11-06).
+test chatpins-unreadable-list-is-opened-again-not-fetched-again {a list on the node not sealed to this device is tried again when our own device list is applied, with no second request for the node; it stays unread, nothing is published} \
+    {*}$chatpins_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
+        chatpins_roster alice@example.com bob@example.com
+        $::_client chatlist pin -jid alice@example.com
+        ::drafts_h::settle $acc
+        set ts [expr {[chatpins_ts] + 5000000}]
+        set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
+        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc urn:tacky:sealed:1 \
+            [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
+                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] urn:tacky:sealed:1]]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        set before [chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"]
+        $::_client conn clear
+        # Our own devices changed (the trust list of our JID): the kept
+        # item is tried again, nothing is asked of the server.
+        $::_client bus publish omemo:<TrustList> -jid $acc -trustList {}
+        update
+        ::drafts_h::settle $acc
+        set fetches 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} { incr fetches }
+        }
+        list [expr {$before >= 1}] $fetches \
+            [expr {[chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"] - $before}] \
+            [$::_client setting get -key chatlist_pinned] [chatpins_publishes]
+    } -result {1 0 1 alice@example.com 0}
