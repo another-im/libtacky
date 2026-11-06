@@ -513,4 +513,57 @@ namespace eval ::test::catchup_rooms {
             }
             verify
         } -result {}
+
+    # A short absence: three lines in each of the five rooms and three 1:1
+    # messages missed. The reconnect reads the account archive and each
+    # room's from a little before its newest stored row (the peek's start
+    # bound), so what comes back is the missed rows, the anchors beside
+    # them and little else: no walk (no RSM <after/>), no room history
+    # replayed at the join (<history maxstanzas='0'/>, the rooms' archives
+    # having been read here), and far fewer archive results than the
+    # newest pages of six archives would be. The user, 2026-11-06: 1000+
+    # stanzas and 10 MB for five minutes away.
+    test catchup-rooms-short-absence-costs-the-missed-rows \
+        {five rooms with three new lines each and three 1:1 messages missed: the reconnect asks every archive from just below its anchor, walks nothing, replays no join history, and brings about the missed rows and the anchors (under 40 results, under 60 KB of them); every room and the 1:1 end whole} \
+        {*}$common -constraints {withServer notProsody} -body {
+            variable Wire
+            variable Rooms
+            setup 3 3
+            comeBack
+            set results 0
+            set bytes 0
+            set replay 0
+            set walks 0
+            set peeks 0
+            set bounded 0
+            set joins 0
+            set noHistory 0
+            foreach e $Wire {
+                lassign $e dir xml
+                if {$dir eq "in"} {
+                    if {[string match *<result* $xml] && [string match *urn:xmpp:mam:2* $xml]} {
+                        incr results
+                        incr bytes [string length $xml]
+                    } elseif {[regexp {^<message\M} $xml] && [string match *type=?groupchat* $xml]
+                            && [string match *urn:xmpp:delay* $xml]} {
+                        incr replay
+                    }
+                } elseif {$dir eq "out"} {
+                    if {[regexp {^<iq\M} $xml] && [string match *urn:xmpp:mam:2* $xml]
+                            && [string match *<query* $xml]} {
+                        if {[regexp {<after\M} $xml]} { incr walks } else {
+                            incr peeks
+                            if {[string match {*var=?start?*} $xml]} { incr bounded }
+                        }
+                    } elseif {[regexp {^<presence\M} $xml]
+                            && [regexp {\sto=['"][^'"]*@conference} $xml]} {
+                        incr joins
+                        if {[regexp {<history\M[^>]*maxstanzas=['"]0['"]} $xml]} { incr noHistory }
+                    }
+                }
+            }
+            puts "short absence: $results archive results, $bytes bytes, $peeks peeks ($bounded bounded), $walks walks, $replay replayed, $joins joins ($noHistory without history)"
+            list [expr {$results < 40}] [expr {$bytes < 60000}] [expr {$peeks >= 6 && $bounded == $peeks}] \
+                $walks $replay [expr {$joins >= 5 && $noHistory == $joins}] [verify]
+        } -result {1 1 1 0 0 1 {}}
 }
