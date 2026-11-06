@@ -1,5 +1,34 @@
 # Changes
 
+## Unreleased
+
+Addresses
+- The migration of capitalised JIDs no longer fails the open where a
+  moved message's new stamp was taken in the old spelling (every later
+  open failing the same way); should it fail for any reason, it is
+  undone, logged, and the store opens unmigrated for the next open to
+  try again. A message's earlier forms go with it when it is moved or
+  merged.
+- The first open after the upgrade is faster: a store of 200 chats and
+  60,000 messages, half the chats in capitals, migrates in 440 ms rather
+  than 1,520 ms on a desktop (about 4.5 s rather than 15 s on a phone
+  ten times slower), with the same rows.
+
+Backup
+- A document an older build exported for an account or chats spelt in
+  capitals restores under the prepared JIDs: the store's file, the
+  account the API finds, one chat for both spellings, the roster and the
+  PEP items.
+
+Connection
+- `account unregister` is answered as success only by the ends a removal
+  comes with (the footer, `conflict`, `not-authorized`); any other stream
+  error in that round trip (a server's restart, a timeout, a reset, a
+  redirect) leaves the request waiting, as a dropped link does, instead
+  of disabling an account the server still has.
+- A `policy-violation` over the server's own queue to us ("Too many
+  unacked stanzas") drops none of our stanzas; the queue is replayed.
+
 ## 1.2.0-rc4 — 2026-11-06
 
 Built on 1.2.0-rc3 (28ab9df0), with the same toolchain.
