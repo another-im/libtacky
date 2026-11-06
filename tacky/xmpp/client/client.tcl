@@ -739,7 +739,7 @@ snit::type tacky_type {
     # their stores in memory, or an account with no store on disk yet.
     method AccountStoreKeyRow {jid hash op} {
         if {$options(-transient)} { return "" }
-        if {![file exists [file join $options(-data-dir) $jid.aps]]} { return "" }
+        if {![file exists [$storage AccountStorePath $jid]]} { return "" }
         set s [$storage OpenAccountStore $jid]
         try {
             set acc [$s account_id $jid]
@@ -1078,7 +1078,7 @@ snit::type tacky_type {
                 # the storage module while the store is unlocked and dropped
                 # at `storage lock`. (Upstream Tacky's $jid.db, a sqlite
                 # history, is not read.)
-                lappend extra -store-path [file join $options(-data-dir) $jid.aps] \
+                lappend extra -store-path [$storage AccountStorePath $jid] \
                     -rawkey [$storage rawkey]
             }
             # accounts.db, where the call tier seals what it cannot read and

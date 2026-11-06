@@ -177,6 +177,122 @@ test jidcase-migrate-install-renames-the-store {an install whose account was add
             [$c cget -jid]
     } -result {ivan@example.com {ivan@example.com.aps ivan@example.com.aps-journal ivan@example.com.aps-shm ivan@example.com.aps-wal zed@example.com.aps-shm} {{bob@example.com out} {bob@example.com back}} ivan@example.com}
 
+# An install as a build before left it: accounts.db's row and the store
+# file under the host's spelling Ivan@Example.com, one chat in two spellings.
+proc jm_old_install {cfg data topts} {
+    tacky_type create ::t {*}$topts
+    t account add -acc ivan@example.com
+    t client ivan@example.com
+    t destroy
+    sqlite3 db [file join $cfg accounts.db]
+    db eval {UPDATE accounts SET bare_jid = 'Ivan@Example.com'}
+    db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}
+    db close
+    file rename [file join $data ivan@example.com.aps] [file join $data Ivan@Example.com.aps]
+    sqlite3 db [file join $data Ivan@Example.com.aps]
+    db eval {UPDATE accounts SET bare_jid = 'Ivan@Example.com'}
+    db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}
+    set id [db onecolumn {SELECT id FROM accounts}]
+    db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($id, 'Bob@Example.com', 1, 'out'),
+                                                                                  ($id, 'bob@example.com', 2, 'back')}
+    db close
+}
+
+proc jm_rows {c} {
+    lmap r [$c message messagestore rows] { list [dict get $r chat_jid] [dict get $r body] }
+}
+
+# The store files under either spelling, the directory in the way left out.
+proc jm_store_files {data} {
+    lsort [glob -nocomplain -directory $data -type f -tails *.aps*]
+}
+
+# A rename that fails (on Windows a file another process holds; here a
+# directory in the way of the temporary name) does not stop the backend: the
+# store opens under its old name, and the next start renames it.
+test jidcase-migrate-failed-rename-opens-the-old-name {the store file cannot take the prepared name: the backend starts, the account's store opens under the old name with its rows, and the next start renames it} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        jm_old_install $cfg $data $topts
+        set fh [open [file join $data Ivan@Example.com.aps-journal] w]; close $fh
+        file mkdir [file join $data ivan@example.com.aps.jidtmp]
+
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        set first [list [t account list] [file tail [[$c store] cget -path]] [jm_rows $c] [jm_store_files $data]]
+        t destroy
+
+        file delete [file join $data ivan@example.com.aps.jidtmp]
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        list $first [file tail [[$c store] cget -path]] [jm_rows $c] [lsearch -all -inline [jm_store_files $data] Ivan*]
+    } -result [list {ivan@example.com Ivan@Example.com.aps {{bob@example.com out} {bob@example.com back}} {Ivan@Example.com.aps Ivan@Example.com.aps-journal Ivan@Example.com.aps-shm Ivan@Example.com.aps-wal}} ivan@example.com.aps {{bob@example.com out} {bob@example.com back}} {}]
+
+test jidcase-migrate-failed-sidecar-rename-keeps-the-store-together {a sidecar that cannot take the prepared name: the ones moved before it go back, the main file stays, the store opens under the old name, and the next start renames them all} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        jm_old_install $cfg $data $topts
+        # -shm moves before -journal, which cannot.
+        foreach sfx {-shm -journal} {
+            set fh [open [file join $data Ivan@Example.com.aps$sfx] w]; close $fh
+        }
+        file mkdir [file join $data ivan@example.com.aps-journal.jidtmp]
+
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        set first [list [file tail [[$c store] cget -path]] [jm_rows $c] [jm_store_files $data]]
+        t destroy
+
+        file delete [file join $data ivan@example.com.aps-journal.jidtmp]
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        list $first [file tail [[$c store] cget -path]] [jm_rows $c] [jm_store_files $data]
+    } -result [list {Ivan@Example.com.aps {{bob@example.com out} {bob@example.com back}} {Ivan@Example.com.aps Ivan@Example.com.aps-journal Ivan@Example.com.aps-shm Ivan@Example.com.aps-wal}} ivan@example.com.aps {{bob@example.com out} {bob@example.com back}} {ivan@example.com.aps ivan@example.com.aps-journal ivan@example.com.aps-shm ivan@example.com.aps-wal}]
+
+test jidcase-migrate-failed-rename-account-remove {an account removed while its store kept the old name: the file under that name goes too} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        jm_old_install $cfg $data $topts
+        file mkdir [file join $data ivan@example.com.aps.jidtmp]
+        tacky_type create ::t {*}$topts
+        t client ivan@example.com
+        t account remove -acc ivan@example.com
+        list [t account list] [jm_store_files $data]
+    } -result {{} {}}
+
 # A stamp free in the target chat may still be taken in the chat the row
 # leaves: Bob@Example.com holds 200 and 201, bob@example.com 200.
 test jidcase-migrate-stamp-clash-in-both-spellings {a moved message's new stamp, free in the prepared chat, held by a neighbour in the old spelling: every message kept, the store opens} \

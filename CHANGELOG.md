@@ -13,6 +13,10 @@ Addresses
   60,000 messages, half the chats in capitals, migrates in 440 ms rather
   than 1,520 ms on a desktop (about 4.5 s rather than 15 s on a phone
   ten times slower), with the same rows.
+- A store file that cannot take its prepared name at the start (on
+  Windows a file another program holds open) no longer stops the
+  backend: the failure is logged, the store opens under its old name
+  with its sidecars, and the next start renames it.
 
 Backup
 - A document an older build exported for an account or chats spelt in
