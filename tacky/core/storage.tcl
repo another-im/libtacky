@@ -1136,12 +1136,11 @@ proc ::tacky::core::storage::RekeyColumn {db table col rule} {
 
 proc ::tacky::core::storage::RekeyRow {db table col r n rule} {
     if {$rule eq "message"} {
-        if {![MoveMessage $db $table $r $n]} return
+        MoveMessage $db $table $r $n
+        return
     }
     $db eval "UPDATE OR IGNORE \"$table\" SET \"$col\" = \$n WHERE rowid = \$r"
     if {[$db changes] || $rule eq "plain"} return
-    # Never a message: MoveMessage has made its key free.
-    if {$rule eq "message"} return
     # The prepared key has a row already: the two are one item, and the
     # moving row goes unless the rule says it is the newer.
     if {[lindex $rule 0] eq "newer"} {
@@ -1178,11 +1177,13 @@ proc ::tacky::core::storage::Quote {v} {
     return '[string map {' ''} $v]'
 }
 
-# Before a message row (chat_message, message_archive) moves to the chat $n:
-# a row of $n that is the same message (origin-id, stanza id or own id) is
-# kept once, the earlier of the two; a different message at the same
-# instant moves the moving one a microsecond on until it is free. 1 when
-# row $r is still to be moved.
+# A message row (chat_message, message_archive) moved to the chat $n: a row
+# of $n that is the same message (origin-id, stanza id or own id) is kept
+# once, the earlier of the two; a different message at the same instant
+# moves the moving one a microsecond on until it is free in $n. The chat
+# and the stamp change in one statement: the stamp is free in $n, and the
+# row leaves its old chat as it takes it, so a neighbour of the old
+# spelling at that stamp is no clash.
 proc ::tacky::core::storage::MoveMessage {db table r n} {
     set cols [$db eval {SELECT name FROM pragma_table_info($table)}]
     $db eval "SELECT account_id AS a, timestamp AS ts FROM \"$table\" WHERE rowid = \$r" {}
@@ -1196,7 +1197,7 @@ proc ::tacky::core::storage::MoveMessage {db table r n} {
         lassign $other orow ots
         if {$ots <= $ts} {
             $db eval "DELETE FROM \"$table\" WHERE rowid = \$r"
-            return 0
+            return
         }
         $db eval "DELETE FROM \"$table\" WHERE rowid = \$orow"
         break
@@ -1204,8 +1205,7 @@ proc ::tacky::core::storage::MoveMessage {db table r n} {
     while {[$db exists "SELECT 1 FROM \"$table\" WHERE account_id = \$a AND chat_jid = \$n AND timestamp = \$ts"]} {
         incr ts
     }
-    $db eval "UPDATE \"$table\" SET timestamp = \$ts WHERE rowid = \$r"
-    return 1
+    $db eval "UPDATE \"$table\" SET chat_jid = \$n, timestamp = \$ts WHERE rowid = \$r"
 }
 
 # module_state's keys and values that name a chat, an occupant's room or a
@@ -1579,7 +1579,13 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
             FtsSecureDelete $db
             # Every JID in the one spelling it is compared in, once (below).
-            MigrateJids $db
+            # In a savepoint of its own: should it fail, its changes go,
+            # its mark is not written and the store opens as it was, the
+            # next open trying again, rather than every open failing.
+            if {[catch {$db transaction { MigrateJids $db }} err]} {
+                set msg "storage: the JIDs of $path were not prepared, the store opens unmigrated: $err"
+                if {[catch {jlog error $msg}]} { puts stderr $msg }
+            }
         }
         return
     }
