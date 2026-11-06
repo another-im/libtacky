@@ -237,12 +237,7 @@ snit::type tacky_storage {
         foreach old [glob -nocomplain -directory $options(-data-dir) -type f *.axst] {
             set new [file rootname $old].aps
             if {[file exists $new]} continue
-            foreach suffix {-wal -shm -journal} {
-                if {[file exists $old$suffix]} {
-                    catch {file rename -- $old$suffix $new$suffix}
-                }
-            }
-            file rename -- $old $new
+            $self MoveStore $old $new [file rootname [file tail $old]]
         }
     }
 
@@ -272,12 +267,66 @@ snit::type tacky_storage {
                 catch {jlog warn "storage: [file tail $old] and [file tail $new] are two stores of one account; left as they are"}
                 continue
             }
-            foreach suffix {-wal -shm -journal ""} {
-                if {![file exists $old$suffix]} continue
-                file rename -- $old$suffix $new$suffix.jidtmp
-                file rename -- $new$suffix.jidtmp $new$suffix
+            $self MoveStore $old $new $jid
+        }
+    }
+
+    # Where a store whose rename failed this run is: account JID (`jid
+    # norm`'s form) -> the path it keeps until a start renames it.
+    variable StoreAt {}
+
+    # Move one store, sidecars first and the main file last, so a crash
+    # between them leaves the main file where a start looks for it (its
+    # sidecars, found under the new name, are joined by it then). A move
+    # that fails (on Windows a file another process holds: a virus scan, a
+    # second instance) does not stop the backend: it is logged, the
+    # sidecars already moved go back to the main file, and the store opens
+    # under the name it has this run (StoreAt, AccountStorePath); the next
+    # start tries again. `name` is the account part of the old file name.
+    method MoveStore {old new name} {
+        set moved {}
+        set failed ""
+        foreach suffix {-wal -shm -journal} {
+            if {![file exists $old$suffix]} continue
+            lassign [MoveVia $old$suffix $new$suffix] at err
+            if {$err ne ""} {
+                set failed "$old$suffix: $err"
+                break
+            }
+            lappend moved $suffix
+        }
+        set at $old
+        if {$failed eq ""} {
+            lassign [MoveVia $old $new] at err
+            if {$err eq ""} return
+            set failed "$old: $err"
+        }
+        catch {jlog warn "storage: cannot rename $old to [file tail $new] ($failed); opened under its old name, the next start tries again"}
+        foreach suffix $moved {
+            lassign [MoveVia $new$suffix $old$suffix] - err
+            if {$err ne ""} {
+                catch {jlog warn "storage: cannot move $new$suffix back to [file tail $old$suffix] ($err)"}
             }
         }
+        if {[jid valid $name] && ![catch {jid norm $name} n]} { set name $n }
+        dict set StoreAt $name $at
+    }
+
+    # Rename `from` to `to` by way of `to.jidtmp`, so a case-insensitive
+    # filesystem, where the two names are one file, renames it too. Returns
+    # {where error}: where `from` is now and "" when it moved, else the
+    # error; a move that failed halfway is taken back when it can be (a
+    # temporary name it keeps is finished by the next start). Never into a
+    # directory that is in the way, which `file rename` would move it into.
+    proc MoveVia {from to} {
+        set tmp $to.jidtmp
+        if {[file exists $tmp]} { return [list $from "$tmp is in the way"] }
+        if {[catch {file rename -- $from $tmp} err]} { return [list $from $err] }
+        if {[catch {file rename -- $tmp $to} err]} {
+            if {[catch {file rename -- $tmp $from}]} { return [list $tmp $err] }
+            return [list $from $err]
+        }
+        list $to ""
     }
 
     # Whether two paths name one file (a case-insensitive filesystem).
@@ -1931,7 +1980,12 @@ snit::type tacky_storage {
         return $files
     }
 
+    # An account's store file: `<jid>.aps`, or the name it kept this run
+    # when its rename at the start failed (MoveStore).
     method AccountStorePath {jid} {
+        if {[dict exists $StoreAt $jid] && [file exists [dict get $StoreAt $jid]]} {
+            return [dict get $StoreAt $jid]
+        }
         file join $options(-data-dir) $jid.aps
     }
 

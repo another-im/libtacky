@@ -1923,9 +1923,15 @@ snit::type tacky_account {
         # every sidecar SQLite may leave, the upstream <jid>.db an old
         # install may still hold.
         # Attachments are hash-keyed and shared across accounts, so they stay.
+        # A store whose rename failed at this start (storage MoveStore)
+        # goes under the name it kept.
         if {$options(-data-dir) ne ""} {
-            foreach base [list [file join $options(-data-dir) $jid.aps] \
-                              [file join $options(-data-dir) $jid.db]] {
+            set bases [list [file join $options(-data-dir) $jid.aps] \
+                            [file join $options(-data-dir) $jid.db]]
+            if {![catch {$options(-owner) storage AccountStorePath $jid} at] && $at ne ""} {
+                lappend bases $at
+            }
+            foreach base [lsort -unique $bases] {
                 file delete -- $base $base-wal $base-shm $base-journal
             }
         }
