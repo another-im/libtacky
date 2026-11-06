@@ -28,6 +28,8 @@ namespace eval ::test::tierkeep {
     array set N {}
     variable bHandle ""
     variable counting 0
+    # The show of A's last available presence B received.
+    variable aShow ""
 
     proc settle {ms} {
         set v ::test::tierkeep::_tick
@@ -58,6 +60,11 @@ namespace eval ::test::tierkeep {
             presence {
                 if {$counting && [jid bare [xsearch $stanza -get @from]] eq $A} {
                     incr N(peerpres)
+                }
+                if {[jid bare [xsearch $stanza -get @from]] eq $A
+                        && [xsearch $stanza -get @type] eq ""} {
+                    set ::test::tierkeep::aShow [xsearch $stanza show -get body]
+                    if {$::test::tierkeep::aShow eq ""} { set ::test::tierkeep::aShow available }
                 }
                 if {[xsearch $stanza -get @type] eq "subscribe"} {
                     ::tk_b write [j presence -to [jid bare [xsearch $stanza -get @from]] -type subscribed]
@@ -333,5 +340,38 @@ test tierkeep-a-read-on-another-device-reaches-the-locked-phone \
 
         list $tier $roomKept $chatKept $fresh $roomFresh
     } -result {call 1 1 {call connected 1} 1}
+
+# The show the user set survives the call tier (presencemod.tcl, "The
+# two-tier store"): A sets away, the main tier closes, and the call tier
+# binds afresh (the account disabled and enabled while locked, as a sleep
+# that outlasted the stream's resumption leaves it); B sees away from that
+# bind, and still after the unlock, never a plain available.
+test tierkeep-the-call-tier-keeps-the-show-set \
+    {A's away, set before the lock, is what B sees from a call tier bound afresh and after the unlock} \
+    -constraints withServer \
+    -setup ::test::tierkeep::setup -cleanup ::test::tierkeep::cleanup -body {
+        namespace upvar ::test::tierkeep A A K2 K2 aShow aShow
+        tacky presence set -acc $A -show away
+        ::test::tierkeep::until {$aShow eq "away"} 10000
+        set before $aShow
+        ::test::tierkeep::backend storage close_main
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        set aShow ""
+        tacky account disable -acc $A
+        ::test::tierkeep::settle 1000
+        tacky account enable -acc $A
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        ::test::tierkeep::until {$aShow ne ""} 10000
+        set locked [list [[tacky client $A] tier] $aShow \
+            [dict get [tacky presence own -acc $A] show]]
+        tacky presence set_idle -acc $A -since [expr {([clock seconds] - 600) * 1000000}]
+        ::test::tierkeep::settle 1500
+        lappend locked $aShow
+        ::test::tierkeep::backend storage unlock -mainKey $K2
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        ::test::tierkeep::settle 2000
+        list $before $locked [[tacky client $A] tier] $aShow \
+            [dict get [tacky presence own -acc $A] show]
+    } -result {away {call away away away} full away away}
 
 cleanupTests

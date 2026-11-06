@@ -142,6 +142,15 @@ Rooms
   session's fetch when the notification was missed, renames us in the room
   (XEP-0045 §7.6); a room we are not in is joined under it as before.
 
+Presence
+- Our own presence is kept in accounts.db too, so the call tier (the
+  session a locked phone or a sleeping desktop keeps up for its calls)
+  says the show, status and priority the user set instead of a plain
+  available: an away chosen here turned online at each bind of the
+  call tier, and at the idle time the locked page sends. A show set in
+  the call tier is the next full client's; a status following the mood
+  goes out as the full tier last sent it.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

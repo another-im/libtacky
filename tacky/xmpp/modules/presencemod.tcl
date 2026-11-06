@@ -53,6 +53,22 @@ if 0 {
     (client.tcl OnBound, through ownStanza) and `set` sends it again on a
     live stream; a resumed stream keeps the server's copy.
 
+    The two-tier store (client.tcl, "the call tier"): a call-tier client's
+    own store is a throwaway and the account's settings are shut with the
+    main tier, yet it binds and says our presence as the full tier does --
+    the session a locked phone or a sleeping desktop keeps up for its calls.
+    So the own presence is kept in accounts.db as well, module_state
+    presence/own of the account's row there, under K1: {1 show status
+    priority follow_mood sent}, `sent` being the status the last presence
+    carried (the mood's text while it follows the mood, which the call tier,
+    with no mood module, cannot work out). Either tier writes it with every
+    change; the call tier takes it at construction, and so does a full
+    client, over its own settings, for a `set` made in the call tier
+    meanwhile, and writes it out when there is none yet. Without it the
+    call tier came up a plain available, and every session it bound -- or
+    the idle time the locked page sends -- turned an away chosen here into
+    online.
+
     The status follows the account's mood (XEP-0107, mood.tcl) by default:
     a mood is account-wide while presence is per resource, so each client
     puts the mood's text (or its value in words) in its own <status/> for
@@ -131,10 +147,20 @@ snit::type tacky_presence {
 
     option -client -readonly yes
 
+    # full or call: the client's tier, read once.
+    variable Tier full
+    # The call tier's copy as last read or written here (CallCopy), "" for
+    # none; and, in the call tier, the status it says the full tier sent.
+    variable CopyKept ""
+    variable KeptSent ""
+    typevariable CALL_KEY own
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        catch {set Tier [$client tier]}
         set Own [$self LoadOwn]
+        $self AdoptCallCopy
         $self LoadPhoto
         $client caps addFeature urn:xmpp:idle:1
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
@@ -343,6 +369,7 @@ snit::type tacky_presence {
     # otherwise.
     method StatusSent {} {
         if {[dict get $Own follow_mood]} {
+            if {$Tier eq "call"} { return $KeptSent }
             set text ""
             catch {set text [$client mood ownStatus]}
             if {$text eq ""} { catch {set text [$client activity ownStatus]} }
@@ -402,12 +429,76 @@ snit::type tacky_presence {
             set follow 0
         }
         set Own [dict create show $show status $status priority $priority follow_mood $follow]
-        $client setting set -key presence_show -value $show
-        $client setting set -key presence_status -value $status
-        $client setting set -key presence_priority -value $priority
-        $client setting set -key presence_follow_mood -value $follow
+        $self PersistOwn
         $self SendOwn
         return
+    }
+
+    method PersistOwn {} {
+        foreach {key field} {presence_show show presence_status status
+                presence_priority priority presence_follow_mood follow_mood} {
+            $client setting set -key $key -value [dict get $Own $field]
+        }
+    }
+
+    # -- the call tier's copy (the header's "The two-tier store") ----------
+
+    # accounts.db and the account's id in it, or {} where there is none (a
+    # one-tier host, a test's client, a component).
+    method CallStore {} {
+        set cs ""
+        catch {set cs [$client cget -call-store]}
+        if {$cs eq ""} { return {} }
+        set acc ""
+        catch {set acc [::tacky::callinbox::call_account $cs [$client cget -jid]]}
+        if {$acc eq ""} { return {} }
+        list $cs $acc
+    }
+
+    # The construction's read of the copy: taken where it is, written out
+    # from the settings where it is not (a full client of an older store).
+    method AdoptCallCopy {} {
+        lassign [$self CallStore] cs acc
+        if {$cs eq ""} return
+        set copy ""
+        if {[catch {$cs module_get_text $acc presence $CALL_KEY} copy]} {
+            jlog warn "presence: the call tier's copy of our presence was not read: $copy"
+            return
+        }
+        if {[llength $copy] == 6 && [lindex $copy 0] eq "1"} {
+            lassign $copy _ show status priority follow sent
+            if {$show in $Shows && [string is integer -strict $priority]
+                    && $priority >= -128 && $priority <= 127
+                    && $follow in {0 1}} {
+                set CopyKept $copy
+                set KeptSent $sent
+                set own [dict create show $show status $status                     priority $priority follow_mood $follow]
+                if {$own ne $Own} {
+                    set Own $own
+                    if {$Tier ne "call"} { $self PersistOwn }
+                }
+                return
+            }
+        }
+        if {$Tier ne "call"} { $self KeepCallCopy }
+    }
+
+    # Write the copy where it moved: the own presence as `set` left it and
+    # the status our presence carries.
+    method KeepCallCopy {} {
+        lassign [$self CallStore] cs acc
+        if {$cs eq ""} return
+        set copy [list 1 [dict get $Own show] [dict get $Own status] \
+            [dict get $Own priority] [dict get $Own follow_mood] [$self StatusSent]]
+        if {$copy eq $CopyKept} return
+        if {[catch {
+            $cs commit [list [::tacky::core::storage::op_module_put_text \
+                $acc presence $CALL_KEY $copy]]
+        } err]} {
+            jlog warn "presence: the call tier's copy of our presence was not written: $err"
+            return
+        }
+        set CopyKept $copy
     }
 
     # Write the own presence now when the stream is up, else at the bind
@@ -420,6 +511,7 @@ snit::type tacky_presence {
             set OwnDirty 1
         }
         set LastStatus [$self StatusSent]
+        $self KeepCallCopy
         $client emit presence <Own> \
             -show [dict get $Own show] -status $LastStatus \
             -priority [dict get $Own priority] -idle_since $IdleSince \
@@ -461,6 +553,7 @@ snit::type tacky_presence {
         set show [dict get $Own show]
         set status [$self StatusSent]
         set LastStatus $status
+        $self KeepCallCopy
         set priority [dict get $Own priority]
         set caps [$client caps cNode]
         set caps2 [$client caps c2Node]
