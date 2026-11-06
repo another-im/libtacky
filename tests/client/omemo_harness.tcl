@@ -194,6 +194,10 @@ snit::type omemo_fake_server {
     method refuse {node condition} { dict set Refused $node $condition }
     method removals {} { return $Removals }
     variable Refused {}
+    # ejabberd 1: a node it does not have is answered as ejabberd 26.09
+    # answers it, the <text/> ahead of the condition.
+    method ejabberd {on} { set Ejabberd $on }
+    variable Ejabberd 0
     variable Removals {}
     # mongoose 1: the server behaves as MongooseIM 6.10's mod_pubsub_old
     # does -- a publish with publish-options to a node that exists is
@@ -269,8 +273,12 @@ snit::type omemo_fake_server {
         if {$type_ eq "get" && $items ne ""} {
             set node [xsearch $items -get @node]
             if {![dict exists $Nodes [list $jid $node]]} {
+                set ej $Ejabberd
                 return [j iq {*}$from -type error -id $id {
                     j error -type cancel {
+                        if {$ej} {
+                            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Node not found"
+                        }
                         j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
                     }
                 }]
