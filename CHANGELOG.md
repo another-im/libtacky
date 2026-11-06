@@ -21,6 +21,15 @@ Backup
   PEP items.
 
 Messages
+- A reconnect after a short absence costs about the messages it missed: the
+  catch-up's first page of the account archive, and of each room's at the
+  join, is asked from a little before the newest message stored rather
+  than as the archive's newest 250 (or 50) rows whatever the absence, and
+  a room whose archive has been read here is joined with no history to
+  replay. Five minutes away on a busy account was 1000+ stanzas and 10 MB
+  at every connect of every device, the same room pages and the same
+  replayed history each time; the gap is closed by the stored id alone,
+  so a server clock far off costs a walk, never a message.
 - A message the server held for us that is stored below the gap a capped
   catch-up left keeps its own mark of what follows it, so the next
   connect's walk no longer sweeps that mark away and leaves the messages
