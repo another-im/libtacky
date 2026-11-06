@@ -40,4 +40,14 @@ test catchup-fuzz-one-page-walks-lose-nothing {with every walk capped at one pag
     ::catchupFuzz::losses {114} {-pages 1}
 } -result {}
 
+# The archive forgets the id a walk continues after -- a room's newest
+# rows moderated, a contact's newest dropped -- and the walk goes on
+# after a stored row before it (message.tcl ProbeIds): nothing is lost,
+# at our clock or with the server an hour behind. Seeds whose walks were
+# refused, several times in 8, 12, 16, 39.
+test catchup-fuzz-moderated-anchor-loses-nothing {with the newest rows moderated or dropped from the archives, the seeds whose walks were refused lose none} -body {
+    concat [::catchupFuzz::losses {2 8 9 12 16 39} {-moderate 1}] \
+        [::catchupFuzz::losses {8 12 24 32} {-moderate 1 -skew -3600000000}]
+} -result {}
+
 cleanupTests

@@ -194,6 +194,16 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # How many stored ids a walk tries, newest first, when the archive no
+    # longer knows the one it continues after (ProbeIds), before it reads
+    # from the archive's start.
+    typevariable RewalkProbesMax 20
+    # How far below the refused id's stamp the first of them is (ProbeIds):
+    # a stored row stamped just under it may be one the archive holds
+    # after it, ours and the server's clocks apart, and a walk after that
+    # one would skip what lies between. As PendingMarginUs, the skew the
+    # walk forgives; what it costs is the rows of that span read again.
+    typevariable ProbeMarginUs [expr {30 * 60 * 1000000}]
     # How far before the oldest send still pending a forward walk (the
     # account's, a room's) starts. A pending row is stamped by this
     # device's clock and its archive copy by the server's, so the margin
@@ -937,6 +947,11 @@ snit::type tacky_message {
         set SuspectWalked 1
         if {$anchorSid ne "" && ![dict exists $acc pendingTs] && ![dict exists $acc suspectTs]} {
             dict set acc after $anchorSid
+            # What to try should the archive not know the anchor, read
+            # now: the peek's rows and the offline flush's land below the
+            # anchor's stamp when the server's clock is behind, and a
+            # walk after one of those would skip what lies between.
+            dict set acc probes [$self ProbeIds [$self AnchorChat $acc] $anchorTs]
         } else {
             set acc [$self CatchupFromStart $acc]
         }
@@ -1096,6 +1111,65 @@ snit::type tacky_message {
             if {$oldest eq "" || $ts < $oldest} { set oldest $ts }
         }
         return $oldest
+    }
+
+    # The chat an account walk's probes come from (ProbeIds): the anchor's,
+    # or, for a frontier a page moved (its chat ""), the chat whose newest
+    # stored row is the newest at or under the frontier's stamp.
+    method AnchorChat {acc} {
+        set jid [dict getdef $acc anchorJid ""]
+        if {$jid ne ""} { return $jid }
+        set anchorTs [dict getdef $acc anchorTs ""]
+        if {![string is wide -strict $anchorTs]} { return "" }
+        set bestTs ""
+        dict for {chat ts} [dict getdef $acc newest {}] {
+            if {$ts <= $anchorTs && ($bestTs eq "" || $ts > $bestTs)} {
+                set jid $chat
+                set bestTs $ts
+            }
+        }
+        return $jid
+    }
+
+    # The stored ids a walk tries when the archive answers item-not-found
+    # to the one it continues after, as a flat {serverId timestamp ...}
+    # list, the first to try first: $chatJid's rows ProbeMarginUs and more
+    # below $ts, the ten newest one by one, then further down at a
+    # widening step in time, the chat's oldest stored id last,
+    # RewalkProbesMax at most. The id refused is nearly always one row the
+    # archive dropped -- the room's newest, moderated (XEP-0425), or one
+    # retracted -- and the row before it is one the archive still knows:
+    # the walk then reads from there, a page of rows it holds already,
+    # where from the archive's start it read the whole room (8,780 rows
+    # for the user's team@ room, CATCHUP3-REPORT §4). A spam burst a
+    # moderator cleared takes the widening steps. Only when the archive
+    # knows none of them, the oldest included, does the walk read from its
+    # start: the archive was trimmed past everything stored here, so it
+    # starts above it (or it is another archive). ejabberd (26.09) never
+    # refuses: its ids are its stamps, and it answers the rows after a
+    # dropped one. No stamp bound instead of the start: a live row's stamp
+    # is our clock's, and a server an hour behind would have the walk start
+    # an hour past what it missed (79956efd).
+    method ProbeIds {chatJid ts} {
+        if {$chatJid eq "" || ![string is wide -strict $ts]} { return {} }
+        set ts [expr {$ts - $ProbeMarginUs}]
+        set out [$messagestore archivedIdsBelow $chatJid $ts 10]
+        # Then the newest row a minute below the tenth, four minutes below
+        # that, and so on: one indexed read each, a burst of any length
+        # crossed in a few.
+        set step 60000000
+        while {[llength $out] >= 20 && [llength $out] < 2 * ($RewalkProbesMax - 1)} {
+            set next [$messagestore archivedIdsBelow $chatJid \
+                [expr {[lindex $out end] - $step}] 1]
+            if {![llength $next]} break
+            lappend out {*}$next
+            set step [expr {$step * 4}]
+        }
+        set oldest [$messagestore archivedIdOldest $chatJid $ts]
+        if {[llength $oldest] && [lindex $oldest 0] ne [lindex $out end-1]} {
+            lappend out {*}$oldest
+        }
+        return $out
     }
 
     # The forward walk without an id to continue after: from a little
@@ -1309,6 +1383,19 @@ snit::type tacky_message {
             # hour past what it missed and sweep the holes that marked it.
             if {$mode eq "forward" && $cond eq "item-not-found"
                     && [dict exists $acc after]} {
+                # The stored ids before the anchor first (ProbeIds), the
+                # archive's start once none of them is known.
+                set probes [dict getdef $acc probes {}]
+                if {[llength $probes]} {
+                    lassign $probes sid ts
+                    jlog debug "catch-up: the archive does not know [dict get $acc after]; walking after the stored $sid"
+                    dict set acc probes [lrange $probes 2 end]
+                    dict set acc after $sid
+                    dict set acc sweepFloor $ts
+                    dict unset acc seen
+                    $self CatchupQuery $acc $page
+                    return
+                }
                 dict unset acc after
                 dict set acc start ""
                 dict set acc sweepFloor 0
@@ -1561,6 +1648,11 @@ snit::type tacky_message {
             # are none.
             $self MucCatchupPage $roomChatJid $run
             return
+        }
+        # What its walk tries should the archive not know the id, read
+        # before the peek or the join's history stores anything (DoCatchup).
+        if {[dict get $start mode] eq "after"} {
+            dict set start probes [$self ProbeIds $roomChatJid [dict get $start sweepFloor]]
         }
         dict set RoomWalkStart $roomChatJid $start
         # Kept before anything lands: the join's history, or a peek a drop
@@ -1847,6 +1939,19 @@ snit::type tacky_message {
                 # the walk is over, the peek being the newest page.
                 set start [dict get $RoomWalking $roomChatJid]
                 if {[dict get $start mode] eq "after"} {
+                    # The room's stored ids before it first (ProbeIds):
+                    # its newest row moderated, the one before it is still
+                    # there.
+                    set probes [dict getdef $start probes {}]
+                    if {[llength $probes]} {
+                        lassign $probes sid ts
+                        jlog debug "catch-up $roomChatJid: the archive does not know [dict get $start value]; walking after the stored $sid"
+                        dict set RoomWalking $roomChatJid [dict replace $start \
+                            value $sid sweepFloor $ts probes [lrange $probes 2 end]]
+                        $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
+                            -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]
+                        return
+                    }
                     dict set RoomWalking $roomChatJid [dict replace $start \
                         mode start value 0 sweepFloor 0]
                     $client mam queryChat $roomChatJid -max $ForwardPageMax \

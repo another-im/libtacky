@@ -598,6 +598,112 @@ namespace eval ::test::catchup_rooms {
             list [expr {$StaleUnacked >= 5}] $joins $noHistory $replay [verify]
         } -result {1 5 5 0 {}}
 
+    # A room's newest stored row moderated (XEP-0425) while the recipient
+    # was away: the room's archive drops it, and a walk after its id gets
+    # item-not-found. From the archive's start that walk read the whole
+    # room (8,780 rows, the user's team@, 2026-11-06); it now walks after
+    # the stored row before it, and the room answers with the rows since.
+    test catchup-rooms-moderated-newest-walks-after-the-row-before \
+        {a room whose newest stored row a moderator removed: the walk goes on after its id or, refused, after the stored row before it, never from the room's archive start, and the room ends whole} \
+        {*}$common -constraints {withServer notProsody} -body {
+            variable Wire
+            variable Rooms
+            variable OWNER
+            variable ME
+            variable Sent
+            variable Tag
+            variable PEER
+            # Forty lines in each room stored by the recipient, then away.
+            setup 40 0
+            comeBack
+            foreach room $Rooms {
+                waitUntil "\[llength \[::test::catchup_rooms::allRows \[::test::catchup_rooms::roomKey $room\]\]\] >= 41"
+            }
+            flush [list $ME]
+            tacky account disable -acc $ME
+            set room [lindex $Rooms 0]
+            set key [roomKey $room]
+            set newest [lindex [allRows $key] end]
+            set prev [lindex [allRows $key] end-1]
+            # The owner moderates the room's newest line (its own) and says
+            # three more.
+            set owner [tacky client $OWNER]
+            set body [::test::helpers::msgText $newest]
+            set target ""
+            foreach r [concat [$owner message messagestore rows $room?join] \
+                    [$owner message messagestore rows $room]] {
+                if {[dict get $r body] eq $body} {
+                    set target [dict get $r timestamp]
+                    set ownerChat [dict get $r chat_jid]
+                }
+            }
+            set ::test::catchup_rooms::modded ""
+            $owner message moderate -chat $ownerChat -timestamp $target -reason spam \
+                -command {apply {args { set ::test::catchup_rooms::modded ok }}} \
+                -onerror {apply {{e} { set ::test::catchup_rooms::modded "error: $e" }}}
+            vwait ::test::catchup_rooms::modded
+            # Whether the room's archive still holds the moderated row's id
+            # (a tombstone) or dropped it.
+            set ::test::catchup_rooms::tail ""
+            $owner mam queryChat $room -before {} -max 5 -command {apply {{r} {
+                set ::test::catchup_rooms::tail [lmap m [dict getdef $r messages {}] {
+                    xsearch $m -get @id}]
+            }}}
+            vwait ::test::catchup_rooms::tail
+            set kept [expr {[dict get $newest server_id] in $::test::catchup_rooms::tail}]
+            set want [lrange $Sent($room) 0 end-1]
+            for {set i 0} {$i < 3} {incr i} {
+                set line "$Tag 0 after $i"
+                $owner muc say -jid $room -body $line
+                lappend want $line
+            }
+            flush [list $OWNER]
+            # The rig's rows are seconds old: the half hour a probe keeps
+            # below the refused id's stamp (ProbeMarginUs, for clocks apart)
+            # would pass over all of them.
+            set margin $::tacky_message::ProbeMarginUs
+            set ::tacky_message::ProbeMarginUs 0
+            try { comeBack } finally { set ::tacky_message::ProbeMarginUs $margin }
+            set walks {}
+            set opened 0
+            foreach e $Wire {
+                lassign $e dir xml
+                if {$dir eq "out"} {
+                    if {![regexp {^<iq\M} $xml] || ![string match *urn:xmpp:mam:2* $xml]
+                            || ![string match *<query* $xml]} continue
+                    set to ""
+                    regexp {\sto=['"]([^'"/]+)} $xml -> to
+                    if {$to ne $room} continue
+                    if {[regexp {<after>([^<]*)</after>} $xml -> after]} {
+                        lappend walks $after
+                    } elseif {![regexp {<before\M} $xml]} {
+                        # Neither a walk's cursor nor a peek's: from the
+                        # archive's start.
+                        incr opened
+                    }
+                }
+            }
+            # The walk's cursors: the moderated row's id first; refused
+            # (item-not-found), the one before it's next. ejabberd's ids
+            # are its stamps and `after` compares them, so it answers the
+            # rows after a dropped id rather than refusing it: then the
+            # first is all. Never the archive's start.
+            set moderatedSid [dict get $newest server_id]
+            set prevSid [dict get $prev server_id]
+            set cursors [expr {[lindex $walks 0] eq $moderatedSid
+                && ([llength $walks] == 1 || [lindex $walks 1] eq $prevSid)}]
+            # The room whole: every line but the moderated one (which the
+            # store keeps, retracted or not, as it was read), the three
+            # after it, in order.
+            set got {}
+            foreach m [allRows $key] {
+                set text [::test::helpers::msgText $m]
+                if {[string match "$Tag 0 *" $text] && $text ne $body} { lappend got $text }
+            }
+            puts "moderated newest: moderate $::test::catchup_rooms::modded; archive kept its id: $kept; walks after $walks (moderated $moderatedSid, before it $prevSid); $opened from the start"
+            list $::test::catchup_rooms::modded $cursors $opened [expr {$got eq $want}]
+        } -result {ok 1 0 1}
+
     # The link killed while room walks run and others wait: the next
     # stream brings every room to its end, each message once, in order.
     # Waits for lane O2's per-room walk frontier: without it the walk the

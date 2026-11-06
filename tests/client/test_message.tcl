@@ -11777,6 +11777,122 @@ test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-s
             [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}]
     } -result {r1@muc.example.com 0 0 1}
 
+# A room's newest row moderated (XEP-0425) or retracted: the archive
+# dropped it, and answers item-not-found to the walk after it. From the
+# archive's start the walk read the whole room (8,780 rows, the user's
+# team@, 2026-11-06); the row stored before it is one the archive still
+# knows, and the walk reads on from there (ProbeIds); a row stamped within
+# ProbeMarginUs of it is passed over, as one the archive may hold after it.
+test message-room-walk-anchor-moderated-walks-after-the-row-before \
+    {item-not-found on a room's newest stored id walks after the newest stored row half an hour or more below it, not from the archive's start} \
+    {*}$msg_common -body {
+        set t0 [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]
+        msg_store [list \
+            [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
+                server_id c0 body older timestamp [expr {$t0 - 3600000000}]] \
+            [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
+                server_id c-1 body near timestamp [expr {$t0 - 60000000}]] \
+            [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
+                server_id c1 body moderated timestamp $t0]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_walk_iq r1@muc.example.com]
+        set first [mam_iq_rsm $walk after]
+        msg_mam_fail $walk item-not-found
+        set again [msg_last_mam_iq]
+        set qid [xsearch $again query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $again [list [mam_result id p-new queryid $qid from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]] true
+        list $first [xsearch $again -get @to] [mam_iq_rsm $again after] \
+            [expr {[mam_iq_field $again start] ne ""}] \
+            [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}] \
+            [llength [$::_client message messagestore hole list r1@muc.example.com?join]]
+    } -result {c1 r1@muc.example.com c0 0 0 0}
+
+test message-room-walk-anchor-and-the-rows-before-unknown-starts-from-the-archive-start \
+    {when the archive knows none of a room's stored ids, the walk tries each in turn, then reads from the archive's start} \
+    {*}$msg_common -body {
+        set t0 [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]
+        msg_store [list \
+            [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
+                server_id c0 body older timestamp [expr {$t0 - 3600000000}]] \
+            [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
+                server_id c1 body newest timestamp $t0]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set asked {}
+        msg_mam_fail [msg_room_walk_iq r1@muc.example.com] item-not-found
+        lappend asked [mam_iq_rsm [msg_last_mam_iq] after]
+        msg_mam_fail [msg_last_mam_iq] item-not-found
+        set again [msg_last_mam_iq]
+        list $asked [mam_iq_has_rsm $again after] [expr {[mam_iq_field $again start] ne ""}]
+    } -result {c0 0 0}
+
+test message-catchup-anchor-gone-walks-after-the-stored-row-before \
+    {item-not-found on the account's anchor walks after the chat's stored row before it, sweeping from that row} \
+    {*}$msg_common -body {
+        set t1 [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp [expr {$t1 - 3600000000}] chat_jid alice@example.com \
+                server_id s0 body before] \
+            [msg_msg timestamp $t1 chat_jid alice@example.com server_id gone body anchor]]
+        msg_ready
+        msg_peek_empty
+        set walk [msg_last_mam_iq]
+        set first [mam_iq_rsm $walk after]
+        msg_mam_fail $walk item-not-found
+        set again [msg_last_mam_iq]
+        set qid [xsearch $again query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $again [list \
+            [mam_result id n1 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body one stamp 2024-01-01T09:30:00Z]] true
+        list $first [mam_iq_rsm $again after] [mam_iq_field $again start] \
+            [expr {[$::_client message CatchupRun ""] ne ""}] \
+            [expr {[msg_row {body one}] ne ""}]
+    } -result {gone s0 {} 0 1}
+
+# The probes are read before the peek stores anything: a server whose clock
+# is behind ours stamps the peek's rows below the anchor's stamp, and a walk
+# after one of them would skip the rows between the anchor and it.
+test message-catchup-anchor-gone-skips-the-peeks-rows \
+    {the stored ids the walk tries when the anchor is gone are the ones stored before the run, not the peek's rows stamped below the anchor} \
+    {*}$msg_common -body {
+        set t1 [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp [expr {$t1 - 3600000000}] chat_jid alice@example.com \
+                server_id s0 body before] \
+            [msg_msg timestamp $t1 chat_jid alice@example.com server_id gone body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [list \
+            [mam_result id p1 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body peeked stamp 2024-01-01T08:58:00Z]] false
+        msg_mam_fail [msg_last_mam_iq] item-not-found
+        mam_iq_rsm [msg_last_mam_iq] after
+    } -result s0
+
+test message-probe-ids-ten-then-a-widening-step-then-the-oldest \
+    {the ids tried below a refused one: the ten newest one by one, then a minute, four, sixteen ... below, the chat's oldest last, twenty at most; a retracted row is never one} \
+    {*}$msg_common -body {
+        # A row a minute, 3000 minutes of them.
+        set rows {}
+        for {set i 1} {$i <= 3000} {incr i} {
+            lappend rows [msg_msg chat_jid r@muc.example.com?join from_jid r@muc.example.com/a \
+                server_id i$i body b$i timestamp [expr {$i * 60000000}]]
+        }
+        msg_store $rows
+        $::_client message messagestore applyRetractAt r@muc.example.com?join [expr {2999 * 60000000}]
+        set ids [lmap {sid ts} [$::_client message ProbeIds r@muc.example.com?join 3000500000000] {set sid}]
+        list [llength $ids] [lrange $ids 0 9] [lrange $ids 10 end]
+    } -result {17 {i3000 i2998 i2997 i2996 i2995 i2994 i2993 i2992 i2991 i2990} {i2988 i2983 i2966 i2901 i2644 i1619 i1}}
+
 test message-room-left-forgets-the-walk-frontier \
     {a voluntary leave forgets the room's walk frontier, a kick keeps it for the rejoin} \
     {*}$msg_common -body {
