@@ -928,6 +928,12 @@ snit::type tacky_type {
 
     # Streams handed over and not adopted yet: jid -> the handover.
     variable Handovers {}
+    # What each account's full client knew of the XEP-0490 node as the main
+    # tier closed (message readPointsKnown), for its call-tier client
+    # (tacky_client CallReadPointsSeed): jid -> points. Taken whether or not
+    # the stream was handed over, since a stream down at the lock is the
+    # case it is for.
+    variable ReadBaselines {}
 
     method HandOverClient {jid client} {
         if {[catch {$client HandOver} h]} {
@@ -995,6 +1001,11 @@ snit::type tacky_type {
             # Where the call tier's archive walk starts: the newest message
             # this client filed (tacky_client CallInboxCursor).
             catch {$client CallInboxCursor}
+            # What it knew of where the chats were read, for the call tier.
+            if {![catch {$client message readPointsKnown} known]
+                    && [lindex $known 0]} {
+                dict set ReadBaselines $jid [lindex $known 1]
+            }
             # Its stream goes on in the call tier (HandOverClient).
             $self HandOverClient $jid $client
             catch {$client destroy}
@@ -1119,6 +1130,14 @@ snit::type tacky_type {
             }
             # A full client is where the calls the call tier saw are written.
             if {$tier eq "full"} { $self ReplayCallLedger $jid $client }
+            # A call-tier client starts from what the full one knew of the
+            # read points (DemoteClients); a full one makes its own.
+            if {[dict exists $ReadBaselines $jid]} {
+                if {$tier eq "call"} {
+                    catch {$client CallReadPointsSeed [dict get $ReadBaselines $jid]}
+                }
+                dict unset ReadBaselines $jid
+            }
         }
         return $client
     }

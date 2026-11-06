@@ -341,6 +341,167 @@ test tierkeep-a-read-on-another-device-reaches-the-locked-phone \
         list $tier $roomKept $chatKept $fresh $roomFresh
     } -result {call 1 1 {call connected 1} 1}
 
+# A room's count against a read on another device (the user, 2026-11-06:
+# "I often see '32 new messages · last author' notification from MUC,
+# however it is 100% not 32 messages, it is maybe 2 or 5 new messages - but
+# other 30 messages was read on other device"). B writes 32 messages into
+# the room; the twin (the desktop) reads up to the 30th once all are in. What
+# A then counts for the room must be the 2 left, wherever A was meanwhile:
+# locked (the call tier, which keeps no rooms, then the unlock's catch-up),
+# offline (a fresh session's catch-up, a phone's socket cut by Doze), or
+# online in the room. Counted as the host sees it: the room's unread, and
+# the -unread of every notify <Notify> for the room after the read.
+namespace eval ::test::tierkeep {
+    variable notifies {}
+    variable sealedRoom 0
+    variable ownReads {}
+
+    proc onOwnRead {ev} {
+        variable ownReads
+        lappend ownReads [dict get $ev -jid]
+    }
+
+    proc onNotify {ev} {
+        variable notifies
+        variable ROOM
+        if {[string match $ROOM* [dict get $ev -jid]]} {
+            lappend notifies [dict get $ev -unread]
+        }
+    }
+    proc onSealed {ev} {
+        variable sealedRoom
+        variable ROOM
+        if {[dict get $ev -chat] eq $ROOM} { incr sealedRoom }
+    }
+
+    # B writes N messages into the room, "n<i> TAG", and waits until the
+    # twin holds the last with its stanza-id.
+    proc burst {n tag {from 1}} {
+        variable ROOM
+        variable T
+        for {set i $from} {$i <= $n} {incr i} {
+            ::tk_b write [j message -to $ROOM -type groupchat -id b$i$tag [list j body -body "n$i $tag"]]
+        }
+        until {[set r [row $T $ROOM?join "n$n $tag"]] ne "" && [dict get $r server_id] ne ""} 20000
+    }
+
+    # A's unread for the room once its client holds the row BODY.
+    proc roomUnread {body} {
+        variable A
+        variable ROOM
+        if {![until {![catch {row [tacky client $A] $ROOM?join $body} r] && $r ne ""} 30000]} {
+            return -code error "A never got \"$body\""
+        }
+        settle 3000
+        [tacky client $A] message messagestore unreadCount $ROOM?join
+    }
+
+    proc setupCount {} {
+        variable A
+        variable ROOM
+        variable notifies
+        variable sealedRoom
+        setupMds
+        # The room is A's as the app keeps one: bookmarked, joined at every
+        # fresh session of a full client.
+        [tacky client $A] bookmarks item -jid $ROOM -autojoin 1 -nick phone
+        settle 1500
+        # The room alerts at every message, as a room the user set so.
+        tacky notify set -acc $A -chat $ROOM?join -muted 0 -mentions 1
+        set notifies {}
+        set sealedRoom 0
+        tacky listen notify <Notify> -acc $A ::test::tierkeep::onNotify
+        tacky listen notify <Sealed> -acc $A ::test::tierkeep::onSealed
+        set ::test::tierkeep::ownReads {}
+        tacky listen message <OwnRead> -acc $A ::test::tierkeep::onOwnRead
+    }
+}
+
+test tierkeep-a-room-read-elsewhere-while-locked-leaves-its-rest \
+    {locked while B writes 32 messages into the room and the twin reads 30 of them: after the unlock A's room counts 2 unread, and no notify <Notify> for it says more} \
+    -constraints {withServer notProsody notMongoose} \
+    -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
+        namespace upvar ::test::tierkeep A A K2 K2 ROOM ROOM notifies notifies \
+            sealedRoom sealedRoom sealedRead sealedRead
+        ::test::tierkeep::backend storage close_main
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        ::test::tierkeep::settle 2000
+        set tag [clock milliseconds]
+        ::test::tierkeep::burst 32 $tag
+        ::test::tierkeep::twinReads $ROOM?join "n30 $tag"
+        ::test::tierkeep::settle 3000
+        set locked [list $sealedRoom [expr {$ROOM in $sealedRead}]]
+        set notifies {}
+        ::test::tierkeep::backend storage unlock -mainKey $K2
+        set unread [::test::tierkeep::roomUnread "n32 $tag"]
+        list $locked $unread [expr {[llength $notifies] && [lindex [lsort -integer $notifies] end] > 2}]
+    } -result {{0 1} 2 0}
+
+test tierkeep-a-room-read-elsewhere-while-offline-leaves-its-rest \
+    {offline (the account disabled, a fresh session after) while B writes 32 messages into the room and the twin reads 30: the catch-up leaves A's room at 2 unread, and no notify <Notify> for it says more} \
+    -constraints {withServer notProsody notMongoose} \
+    -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
+        namespace upvar ::test::tierkeep A A ROOM ROOM notifies notifies
+        tacky account disable -acc $A
+        ::test::tierkeep::settle 1500
+        set tag [clock milliseconds]
+        ::test::tierkeep::burst 32 $tag
+        ::test::tierkeep::twinReads $ROOM?join "n30 $tag"
+        ::test::tierkeep::settle 2000
+        set notifies {}
+        tacky account enable -acc $A
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        set unread [::test::tierkeep::roomUnread "n32 $tag"]
+        list $unread [expr {[llength $notifies] && [lindex [lsort -integer $notifies] end] > 2}]
+    } -result {2 0}
+
+test tierkeep-a-room-read-elsewhere-while-online-leaves-its-rest \
+    {online in the room while B writes 32 messages and the twin reads 30: A's room counts 2 unread, message <OwnRead> names the room as its row does (room?join, which a host's notice key drops), and every notify <Notify> after the read says no more} \
+    -constraints {withServer notProsody notMongoose} \
+    -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
+        namespace upvar ::test::tierkeep A A ROOM ROOM notifies notifies ownReads ownReads
+        set tag [clock milliseconds]
+        ::test::tierkeep::burst 30 $tag
+        ::test::tierkeep::twinReads $ROOM?join "n30 $tag"
+        ::test::tierkeep::settle 2000
+        set notifies {}
+        ::tk_b write [j message -to $ROOM -type groupchat -id b31$tag [list j body -body "n31 $tag"]]
+        ::tk_b write [j message -to $ROOM -type groupchat -id b32$tag [list j body -body "n32 $tag"]]
+        set unread [::test::tierkeep::roomUnread "n32 $tag"]
+        list $unread [expr {"$ROOM?join" in $ownReads}] [expr {[llength $notifies] && [lindex [lsort -integer $notifies] end] > 2}]
+    } -result {2 1 0}
+
+# The read the phone never heard (the user's 2026-11-06 report, the phone's
+# side): the desktop reads the room on while the phone's full client hears
+# nothing of it -- its stream down, a backgrounded app's network blocked,
+# the event gone with the session -- and then the phone locks. The full
+# client knew the room read up to the 10th message, the node now says the
+# 30th: the call tier's first fetch tells notify <SealedRead> for the room,
+# so the host's "20 new messages" from before the lock goes rather than
+# growing with what comes after.
+test tierkeep-a-room-read-while-the-phone-heard-nothing-is-told-at-the-lock \
+    {the full client heard the twin read the room up to the 10th message and nothing after (the event of its read up to the 30th lost, as with a stream that went down); at the lock the call tier's first fetch of the node finds the room read further and tells notify <SealedRead> -chat <room>} \
+    -constraints {withServer notProsody notMongoose} \
+    -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
+        namespace upvar ::test::tierkeep A A ROOM ROOM sealedRead sealedRead
+        set tag [clock milliseconds]
+        ::test::tierkeep::burst 10 $tag
+        ::test::tierkeep::twinReads $ROOM?join "n10 $tag"
+        set heard [::test::tierkeep::until {[[tacky client $A] message messagestore unreadCount $ROOM?join] == 0} 10000]
+        ::test::tierkeep::burst 30 $tag 11
+        ::test::tierkeep::until {[::test::tierkeep::row [tacky client $A] $ROOM?join "n30 $tag"] ne ""} 20000
+        # The read's event never reaches the full client.
+        [tacky client $A] pubsub unhandler urn:xmpp:mds:displayed:0
+        ::test::tierkeep::twinReads $ROOM?join "n30 $tag"
+        ::test::tierkeep::settle 1500
+        set unheard [[tacky client $A] message messagestore unreadCount $ROOM?join]
+        set sealedRead {}
+        ::test::tierkeep::backend storage close_main
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        set told [::test::tierkeep::until {$ROOM in $sealedRead} 10000]
+        list $heard $unheard [[tacky client $A] tier] $told
+    } -result {1 20 call 1}
+
 # The show the user set survives the call tier (presencemod.tcl, "The
 # two-tier store"): A sets away, the main tier closes, and the call tier
 # binds afresh (the account disabled and enabled while locked, as a sleep
