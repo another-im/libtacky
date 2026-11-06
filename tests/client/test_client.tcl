@@ -458,7 +458,7 @@ test client-unregister-stream-conflict-is-success {the server ends the stream wi
         lappend r [expr {[$::_client.conn cget -resource] eq $before}]
     } -result {{gone {}} 0 0 1 0 1}
 
-test client-unregister-stream-error-is-success {any stream error or the server's footer while the removal is out answers it (XEP-0077 3.2's SHOULD), however conn reports the end} \
+test client-unregister-stream-error-is-success {the stream errors a removal ends with (conflict, not-authorized) or the server's footer while the removal is out answer it (XEP-0077 3.2's SHOULD), however conn reports the end} \
     {*}$pw_common \
     -body {
         set out {}
@@ -472,6 +472,23 @@ test client-unregister-stream-error-is-success {any stream error or the server's
         }
         set out
     } -result {{{gone {}} 0} {{gone {}} 0} {{gone {}} 0}}
+
+test client-unregister-other-stream-error-waits {any other stream error while the removal is out (a server's restart, a timeout, a reset, a redirect, a policy) is no answer: the request waits, the account stays enabled} \
+    {*}$pw_common \
+    -body {
+        set out {}
+        foreach {how msg} {interrupted {stream error: system-shutdown}
+                           interrupted {stream error: connection-timeout: idle}
+                           disconnect {stream error: reset}
+                           interrupted {stream error: see-other-host}
+                           disconnect {stream error: policy-violation: Too many unacked stanzas}} {
+            tacky account enable -acc user@test.example.com
+            set ::_client [tacky client user@test.example.com]
+            unreg_bound
+            lappend out [lrange [unreg_after [list $::_client.conn fire_$how $msg]] 0 2]
+        }
+        set out
+    } -result {{pending 1 1} {pending 1 1} {pending 1 1} {pending 1 1} {pending 1 1}}
 
 test client-unregister-link-drop-waits {a link that drops while the removal is out (no stream error, no footer) is no answer: the request waits for the session to come back} \
     {*}$pw_common \
