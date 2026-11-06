@@ -181,6 +181,14 @@ snit::type tacky_chatsync {
     variable UnreadSigner {}
     # 1 when a draft on the server was not readable here this connection.
     variable DraftsUnread 0
+    # What the last read or event could not open, kept to be opened again
+    # when our own devices change (Reread) in place of a second fetch of the
+    # same bytes: node (mute, pins) -> its item, and chat -> its draft item.
+    # A newer item comes as the node's event. Read twice at every connect
+    # these were 17.5 KB of the user's desktop's (2026-11-06: mute 4.1 KB,
+    # pins 3.8 KB, drafts 9.6 KB), as pte_seal's lists were (9eec6925).
+    variable KeptItems {}
+    variable KeptDrafts {}
     # The pending re-read of what was not readable (after idle); "" for none.
     variable RereadToken ""
     # chat_jid -> {item NODE} or {retract}: the drafts a burst of inbound
@@ -296,6 +304,8 @@ snit::type tacky_chatsync {
         dict set NodeState $NS_PINS pending
         after cancel $RereadToken
         set RereadToken ""
+        set KeptItems {}
+        set KeptDrafts {}
         $self Read $NS_MUTE OnMuteResult
         $self Read $NS_DRAFT OnDraftResult
         $self Read $NS_PINS OnPinsResult
@@ -325,11 +335,28 @@ snit::type tacky_chatsync {
         set RereadToken [after idle [mymethod Reread]]
     }
 
+    # What was not readable is opened again from the item kept (KeptItems,
+    # KeptDrafts), never fetched again; a node not readable with nothing
+    # kept (none such today) is read.
     method Reread {} {
         set RereadToken ""
-        if {[dict getdef $NodeState $NS_MUTE ""] eq "unreadable"} { $self Read $NS_MUTE OnMuteResult }
-        if {[dict getdef $NodeState $NS_PINS ""] eq "unreadable"} { $self Read $NS_PINS OnPinsResult }
-        if {$DraftsUnread} { $self Read $NS_DRAFT OnDraftResult }
+        foreach {node apply state result} [list $NS_MUTE ApplyMuteItem MutesState OnMuteResult \
+                $NS_PINS ApplyPinsItem PinsState OnPinsResult] {
+            if {[dict getdef $NodeState $node ""] ne "unreadable"} continue
+            if {![dict exists $KeptItems $node]} {
+                $self Read $node $result
+                continue
+            }
+            set item [dict get $KeptItems $node]
+            dict unset KeptItems $node
+            $self $state {*}[$self $apply $item]
+        }
+        if {$DraftsUnread} {
+            set DraftsUnread 0
+            set kept $KeptDrafts
+            set KeptDrafts {}
+            dict for {jid item} $kept { $self ApplyDraftItem $item }
+        }
     }
 
     # -- pinned messages -------------------------------------------------
@@ -503,7 +530,11 @@ snit::type tacky_chatsync {
     # moved is told. The node's state after it (PinsState).
     method ApplyPinsItem {itemNode} {
         lassign [$self StatePayloadIn $NS_PINS $itemNode pins "the pins list"] status pinsNode ts
-        if {$status eq "unreadable"} { return [list unreadable $pinsNode] }
+        dict unset KeptItems $NS_PINS
+        if {$status eq "unreadable"} {
+            dict set KeptItems $NS_PINS $itemNode
+            return [list unreadable $pinsNode]
+        }
         if {$status ne "apply"} { return known }
         if {$ts > 0} { $self SetStamp $NS_PINS $ts }
         set remote {}
@@ -856,7 +887,11 @@ snit::type tacky_chatsync {
     # (HeldMutes). The node's state after it (MutesState).
     method ApplyMuteItem {itemNode} {
         lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode ts
-        if {$status eq "unreadable"} { return [list unreadable $chatsNode] }
+        dict unset KeptItems $NS_MUTE
+        if {$status eq "unreadable"} {
+            dict set KeptItems $NS_MUTE $itemNode
+            return [list unreadable $chatsNode]
+        }
         if {$status ne "apply"} { return known }
         if {$ts > 0} { $self SetStamp $NS_MUTE $ts }
         set remote {}
@@ -1103,6 +1138,7 @@ snit::type tacky_chatsync {
                 # devices change), or altered: the draft stays as it is.
                 jlog debug "chatsync: draft for $jid not readable here: $text"
                 set DraftsUnread 1
+                dict set KeptDrafts $jid $itemNode
             }
             return
         }

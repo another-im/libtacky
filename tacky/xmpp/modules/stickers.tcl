@@ -149,13 +149,23 @@ snit::type tacky_stickers {
 
     variable client
     option -client -readonly yes
+    # uri -> {jid J info I}: what fetch_pack read this session (J the JID
+    # it came from, "" for an https: document), asked again from here; a
+    # new session, or an event of J's node, drops it.
+    variable PackCache {}
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NS -own-only [mymethod OnNotification]
+        # Every JID's events: our own node's change the store, anyone
+        # else's only drop what fetch_pack keeps of that JID's packs.
+        $client pubsub handler $NS [mymethod OnNotification]
+        # No +notify (2026-11-06): with it every contact's packs came at
+        # every initial presence, 11 events and 84 KB on the user's
+        # account, none of them read. A contact's pack is fetched when the
+        # host asks for it (fetch_pack); our own node is read at <Ready>
+        # and followed live by an explicit subscription (SubscribeOwn).
         $client caps addFeature $NS
-        $client caps addFeature $NS+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
     }
 
@@ -200,10 +210,16 @@ snit::type tacky_stickers {
         set uri [string trim [dict get $args -uri]]
         set command [dict getdef $args -command ""]
         set onerror [dict getdef $args -onerror ""]
+        if {[dict exists $PackCache $uri]} {
+            set info [dict get $PackCache $uri info]
+            Answer $command [PackView $info $uri [$self HeldVerified [dict get $info id]]]
+            return
+        }
         $self Retrieve fetch_pack $uri [mymethod Preview $uri] $command $onerror
     }
 
-    # The pack fetch_pack was asked for, read as Import reads it.
+    # The pack fetch_pack was asked for, read as Import reads it, and kept
+    # for the session.
     method Preview {uri pack itemId command onerror} {
         if {[catch {ParsePack $pack} info]} {
             Fail $onerror "The sticker pack cannot be read: $info"
@@ -213,7 +229,19 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack is served as item $itemId, but its <hash/> makes its id [dict get $info id]"
             return
         }
+        set from ""
+        if {[regexp -nocase {^xmpp:} $uri] && ![catch {::tacky::XmppUri $uri} parsed]} {
+            catch {set from [jid norm [jid bare [dict get $parsed jid]]]}
+        }
+        dict set PackCache $uri [dict create jid $from info $info]
         Answer $command [PackView $info $uri [$self HeldVerified [dict get $info id]]]
+    }
+
+    # What fetch_pack keeps of $jid's packs, dropped: its node changed.
+    method DropCached {jid} {
+        set PackCache [dict filter $PackCache script {uri v} {
+            expr {[dict get $v jid] ne $jid}
+        }]
     }
 
     # The <pack/> at $uri, an xmpp: pubsub item URI or an https: URL, handed
@@ -905,9 +933,32 @@ snit::type tacky_stickers {
     # -- the account's own node ----------------------------------------------
 
     method OnReady {args} {
+        set PackCache {}
         $client iq request -type get \
             -payload [j pubsub -ns $NS_PUBSUB { j items -node $::tacky_stickers::NS }] \
             -command [mymethod OnOwnItems]
+        $self SubscribeOwn
+    }
+
+    # Our other devices' changes live: with no +notify in our caps the
+    # server no longer pushes our own node's events, so this session
+    # subscribes to it explicitly (XEP-0060 6.1, to our bare JID), once
+    # per <Ready>. A server that refuses PEP subscriptions leaves it to
+    # the next sign-in's read; contacts' nodes are never subscribed to.
+    method SubscribeOwn {} {
+        set own [jid bare [$client cget -jid]]
+        $client iq request -type set -to $own \
+            -payload [j pubsub -ns $NS_PUBSUB {
+                j subscribe -node $::tacky_stickers::NS -jid $own
+            }] \
+            -command [mymethod OnSubscribed]
+    }
+
+    method OnSubscribed {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set condition [dict get [stanza_error $stanza] condition]
+        if {$condition in {feature-not-implemented forbidden service-unavailable not-allowed}} return
+        jlog debug "stickers: our own node could not be subscribed to ($condition); packs follow at the next sign-in"
     }
 
     # The node is the account's list: its packs this store lacks are
@@ -977,7 +1028,18 @@ snit::type tacky_stickers {
         return 1
     }
 
+    # An event of a node urn:xmpp:stickers:0: another JID's (a server that
+    # sends them without +notify, or a host's own subscription) drops what
+    # fetch_pack keeps of it and changes nothing else; our own node's
+    # changes the store as the read at <Ready> does.
     method OnNotification {stanza} {
+        set from [xsearch $stanza -get @from]
+        catch {$self DropCached [jid norm [jid bare $from]]}
+        if {![jid fromMe $from [$client cget -jid]]} {
+            # Still the host's where it subscribed to that node there.
+            catch {$client pubsub Generic $from $NS [lindex [xsearch $stanza event] 0] $stanza}
+            return
+        }
         set event [lindex [xsearch $stanza event] 0]
         set changed 0
         if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]} {

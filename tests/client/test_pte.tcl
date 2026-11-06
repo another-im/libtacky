@@ -514,3 +514,41 @@ test pte-pubsub-sealed-item-round-trip {pubsub encryptItem seals a payload for i
         list $noIdentity [dict get $r type] [dict get $r by] [xsearch [dict get $r payload] y -get body] $moved $m \
             [catch {$::_client pubsub openItem urn:example:n [j item -id i1 { j x }]} m2] $m2
     } -result {{TACKY_PTE NO_IDENTITY} urn:tacky:sealed:1 user@example.com 7 1 {the signature does not verify under a device of ours} 1 {the item is no PTE item}}
+
+# The mute list, the pins and a draft the read could not open are kept and
+# opened again when our own devices change, never fetched again: the server
+# holds the same bytes, and a newer item comes as the node's event. Read
+# twice at every connect they were 17.5 KB of the user's desktop's
+# (2026-11-06).
+test pte-unreadable-items-opened-again-not-fetched-again {a mute list, pins and a draft on the server sealed to another device alone are tried again from what the read kept when our own devices change, with no second request for their nodes} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set to777 [list [list 777 [dict get $other pub]]]
+        foreach {node itemId xml} [list \
+                $NS_MUTE current [pte_mutes_xml {carol@example.com 1}] \
+                $NS_PINS current [pte_pins_xml carol@example.com {m1}] \
+                $NS_DRAFT bob@example.com [::drafts_h::draftXml [pte_later] hello]] {
+            ::drafts_srv put $acc $node $itemId [::xmpp::client::pte::wrap $acc $NS_SEALED1 \
+                [::xmpp::client::pte_seal::seal [list $node $itemId] [pte_later] $xml $to777 [dict get $other h] $NS_SEALED1]]
+        }
+        $::_client bus publish <Disconnect>
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        set pats {"chatsync: the mute list on the server is not readable here: *"
+            "chatsync: the pins list on the server is not readable here: *"
+            "chatsync: draft for bob@example.com not readable here: *"}
+        set before [lmap p $pats { llength [pte_logged $p] }]
+        $::_client conn clear
+        $::_client bus publish omemo:<TrustList> -jid $acc -trustList {}
+        update
+        ::drafts_h::settle $acc
+        set fetches 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] in [list $NS_MUTE $NS_PINS $NS_DRAFT]} { incr fetches }
+        }
+        list [lmap b $before { expr {$b >= 1} }] $fetches [lmap p $pats b $before { expr {[llength [pte_logged $p]] - $b} }] \
+            [pte_muted carol@example.com]
+    } -result {{1 1 1} 0 {1 1 1} 0}
+
