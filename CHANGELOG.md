@@ -192,6 +192,15 @@ Startup
   temporary file: permission denied", the store opening only at the
   fingerprint's promotion.
 
+Certificates
+- A certificate pinned with `trust_certificate` (or accepted with
+  `ignore_certificate_errors`) holds after a restart: the client a start,
+  an unlock or the call tier builds for the account dials with the
+  account's answers, where until now only an `enable` or an answer handed
+  them over, and the next process refused the pinned certificate as
+  `UnknownIssuer` and retried every five seconds while `certificates`
+  still listed the pin.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
