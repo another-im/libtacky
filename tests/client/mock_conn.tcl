@@ -280,6 +280,15 @@ snit::type mock_conn {
     variable mockInline {}
     method inline {args} { return $mockInline }
     method set_inline {list} { set mockInline $list }
+    # The old session's room joins the fresh session held back (the real
+    # conn's TakeRejoins); a test sets them before firing ready.
+    variable mockRejoins {}
+    method set_rejoins {nodes} { set mockRejoins $nodes }
+    method TakeRejoins {} {
+        set r $mockRejoins
+        set mockRejoins {}
+        return $r
+    }
 
     # Mirrors tacky_connection pull. `tacky observe` calls it, so a widget that
     # observes conn cannot be built against the mock without this.

@@ -165,6 +165,13 @@ proc ::tacky::xmpp::session::sm::Unconfirmed {S} {
 }
 
 # Forget the resume id: the host closed, or the session cannot be resumed.
+# The unacknowledged queue stays, for the next fresh session (FreshReplay):
+# a close is the host's sign-out (`account disable`, a lock that shuts the
+# main tier), not a word that what it sent may be lost, and the server may
+# not have had a message of it -- the next session sends it again, and a
+# duplicate the server did have is the receiver's to drop (its id). What
+# the replay leaves out is what a fresh session says afresh: its own
+# presence, the answered requests, the room joins (held for muc.tcl).
 proc ::tacky::xmpp::session::sm::Drop {S} { P $S id "" }
 
 # What the host has made durable, in the current session's count: what an
@@ -673,23 +680,77 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # hands the offline store to a session at its initial presence unless the
 # session has asked the archive before, so a dead stream's presence
 # replayed at the head of the new one had the whole offline store flushed
-# live ahead of the catch-up that was to bring it (2026-10-26). A
-# directed presence (a room's join) is the old session's to repeat.
+# live ahead of the catch-up that was to bring it (2026-10-26). Other
+# directed presence (to a contact, a room's status, a nick change, a
+# room's leave) is the old session's to repeat.
+#
+# Nor a room's join (a directed presence with XEP-0045's <x/>), when
+# $holdJoins (a client stream): it is held, not replayed, and handed up
+# with the ready event (`rejoins`, oldest first), for the client's room
+# module to judge. The fresh session joins its rooms itself (bookmarks,
+# with the history rule of muc.tcl's join), so the raw join repeated was a
+# second join, for which the room replayed its history again -- 20 lines
+# of up to 50 KB in a busy room, at every unlock of a phone whose stream
+# closes at each lock (2026-11-06). A leave in the queue after a join to
+# the same room takes the join back: the leave is replayed and the join
+# never handed up.
 #
 # Nor a request (an IQ get or set) the old stream already had answered
 # (Count noted the answer's id, $answered): its answer reached the host,
 # and asking again only makes the server do it twice -- a second MAM page, a
 # second upload slot, a second publish (the coordinator, 2026-10-26).
-proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}}} {
-    lmap e $replay {
+#
+# Messages are always replayed. Returns {replay rejoins}, both lists of
+# {node op} pairs.
+proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}} {
+    set out {}
+    set held {}
+    foreach e $replay {
         set node [lindex $e 0]
         set tag [dict get $node tag]
         set attrs [dict get $node attrs]
         if {$tag eq "presence" && ![dict exists $attrs to]} continue
         if {$tag eq "iq" && [dict getdef $attrs type ""] in {get set}
                 && [dict exists $answered [dict getdef $attrs id ""]]} continue
-        set e
+        if {$holdJoins && $tag eq "presence"} {
+            set room [string tolower [lindex [split [dict get $attrs to] /] 0]]
+            switch -- [RoomPresence $node] {
+                join {
+                    lappend held $room $e
+                    continue
+                }
+                leave {
+                    set keep {}
+                    foreach {r h} $held { if {$r ne $room} { lappend keep $r $h } }
+                    set held $keep
+                }
+            }
+        }
+        lappend out $e
     }
+    set rejoins {}
+    foreach {- h} $held { lappend rejoins $h }
+    return [list $out $rejoins]
+}
+
+# join for a directed available presence to room/nick carrying XEP-0045's
+# <x xmlns='http://jabber.org/protocol/muc'/>, leave for an unavailable one
+# to a full JID, "" for anything else.
+proc ::tacky::xmpp::session::sm::RoomPresence {node} {
+    set attrs [dict get $node attrs]
+    set to [dict getdef $attrs to ""]
+    if {[string first / $to] < 0} { return "" }
+    switch -- [dict getdef $attrs type ""] {
+        "" {
+            foreach c [dict get $node children] {
+                if {[dict get $c tag] eq "x" && [dict get $c ns] eq "http://jabber.org/protocol/muc"} {
+                    return join
+                }
+            }
+        }
+        unavailable { return leave }
+    }
+    return ""
 }
 
 # The server ended the stream over a stanza of ours (a stream error
