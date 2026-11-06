@@ -29,6 +29,15 @@ Messages
   busy account). The page now spans the run's gaps, which the run fills
   behind it; with no run covering the chat the page back fills a gap
   from the archive, as before.
+- A reconnect after a short absence costs about the messages it missed: the
+  catch-up's first page of the account archive, and of each room's at the
+  join, is asked from a little before the newest message stored rather
+  than as the archive's newest 250 (or 50) rows whatever the absence, and
+  a room whose archive has been read here is joined with no history to
+  replay. Five minutes away on a busy account was 1000+ stanzas and 10 MB
+  at every connect of every device, the same room pages and the same
+  replayed history each time; the gap is closed by the stored id alone,
+  so a server clock far off costs a walk, never a message.
 - A message the server held for us that is stored below the gap a capped
   catch-up left keeps its own mark of what follows it, so the next
   connect's walk no longer sweeps that mark away and leaves the messages
@@ -40,6 +49,10 @@ Messages
   store has no rows for is replaced when the run starts.
 
 Connection
+- A synced list of the account (trust decisions, encrypted chats, pinned
+  chats, tags) that could not be opened when it was read at the connect is
+  opened again when our own devices change, not fetched from the server
+  again: the trust list alone was 47 KB twice at every connect of a desktop.
 - `account unregister` is answered as success only by the ends a removal
   comes with (the footer, `conflict`, `not-authorized`); any other stream
   error in that round trip (a server's restart, a timeout, a reset, a

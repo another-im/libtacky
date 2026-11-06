@@ -4613,6 +4613,41 @@ test message-muc-catchup-dedups-join-replay {a replayed message already stored i
 # A forward walk that stopped short leaves a bracket right after the anchor;
 # the next walk proves the archive contiguous from the anchor up, so its
 # page sweeps the bracket even though the anchor itself is not on the page.
+# The join of a room whose archive has been read here asks the room for no
+# history: the catch-up reads what the absence missed from the archive by
+# id, and the history the room replays by default (20 messages, the same at
+# every join, 50 KB each in the user's room of 139 OMEMO devices) was those
+# bytes again (muc.tcl ArchiveRead; the user, 2026-11-06).
+proc msg_join_presence {room} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[dict get $stanza tag] eq "presence" && [string match $room/* [xsearch $stanza -get @to]]} {
+            set found $stanza
+        }
+    }
+    return $found
+}
+
+test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id is joined with <history maxstanzas='0'/>; a room with none is joined with the room's default; a -history the host gives stands} \
+    {*}$msg_common -body {
+        set room r1@muc.example.com
+        msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c1 body old \
+            timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
+        $::_client muc join -jid $room -nick me
+        set read [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+        $::_client muc join -jid r2@muc.example.com -nick me
+        set unread [llength [xsearch [msg_join_presence r2@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
+        $::_client muc join -jid r3@muc.example.com -nick me -history {maxstanzas 7}
+        set given [xsearch [msg_join_presence r3@muc.example.com] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+        # A row of the room without the room's id (a live row of a room
+        # that stamps none) is no archive read.
+        msg_store [list [msg_msg chat_jid r4@muc.example.com?join from_jid r4@muc.example.com/alice body live \
+            timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
+        $::_client muc join -jid r4@muc.example.com -nick me
+        set plain [llength [xsearch [msg_join_presence r4@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
+        list $read $unread $given $plain
+    } -result {0 0 7 0}
+
 test message-catchup-overlap-clears-reconnect-hole {the next forward walk sweeps the reconnect hole} \
     {*}$msg_common \
     -body {
@@ -4624,8 +4659,13 @@ test message-catchup-overlap-clears-reconnect-hole {the next forward walk sweeps
         set sentBefore [llength [$::_client message messagestore hole list \
             alice@example.com]]
         msg_ready
+        # The peek reaches below the anchor (PeekStart): its row is on the
+        # page, and the page closes the gap.
         set qid [xsearch [msg_last_mam_iq] query -ns urn:xmpp:mam:2 -get @queryid]
         msg_mam_finish [msg_last_mam_iq] [list \
+            [mam_result id s_old queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body anchor stamp 2024-01-01T09:00:00Z] \
             [mam_result id s_new queryid $qid \
                 from alice@example.com/phone to user@test.example.com \
                 body "new live" stamp 2024-01-01T11:00:00Z]]
@@ -4689,6 +4729,9 @@ test message-reconnect-complete-walk-clears-the-anchor-bracket {a complete forwa
         msg_ready
         msg_catchup_stop_short
         msg_ready
+        # The peek, empty and complete, holds no anchor id: the walk from
+        # the id follows, and its complete page clears the bracket.
+        msg_mam_finish [msg_last_mam_iq] {} true
         msg_mam_finish [msg_last_mam_iq] {} true
         list [llength [$::_client message messagestore hole list \
                   alice@example.com]] \
@@ -8039,6 +8082,8 @@ test message-quiet-archived-thumbnail-held-across-a-drop \
         msg_ready
         $::_client conn feed [j presence -from alice@example.com/phone]
         set atReady [msg_bob_asks alice@example.com/phone]
+        # The peek (no anchor id on its empty page), then the walk.
+        msg_mam_finish [msg_last_mam_iq] {}
         msg_mam_finish [msg_last_mam_iq] {}
         list $atDrop $atReady [msg_bob_asks alice@example.com/phone]
     } -result {0 0 1}
@@ -9919,7 +9964,7 @@ proc msg_listen_done {} {
     }}}
 }
 
-test message-catchup-peek-draws-before-the-walk {with an anchor the run asks the newest page first; its rows are stored and the chat told its <CatchupDone> before the walk's first query is answered, and the walk's copies of them are duplicates} \
+test message-catchup-peek-draws-before-the-walk {with an anchor the run asks the newest page first, from five minutes before the anchor's stamp; its rows are stored and the chat told its <CatchupDone> before the walk's first query is answered, and the walk's copies of them are duplicates} \
     {*}$msg_common -body {
         msg_listen_done
         msg_store [list \
@@ -9944,7 +9989,7 @@ test message-catchup-peek-draws-before-the-walk {with an anchor the run asks the
         tacky unlisten peekdone
         list $shape $drawn $told $cursor [msg_mam_query_count] $::_events \
             [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
-    } -result {{1 0 {} 250} {one two} alice@example.com:2 {s0 0 250} 2 {alice@example.com:2 :2} {anchor one two}}
+    } -result {{1 0 2024-01-01T08:55:00Z 250} {one two} alice@example.com:2 {s0 0 250} 2 {alice@example.com:2 :2} {anchor one two}}
 
 test message-catchup-peek-closes-the-gap {a peek page that holds the anchor's id ends the run: no walk query, the anchor's bracket cleared, the total told} \
     {*}$msg_common -body {
@@ -9963,15 +10008,33 @@ test message-catchup-peek-closes-the-gap {a peek page that holds the anchor's id
             [llength [$::_client message messagestore hole list alice@example.com]]
     } -result {1 {bob@example.com:1 :1} 1 0}
 
-test message-catchup-peek-complete-archive-closes-the-gap {a peek the archive calls complete ends the run with one query} \
+test message-catchup-peek-complete-archive-walks-without-the-anchor-id {a peek the archive calls complete but that lacks the anchor's id walks from the id all the same: under the page's start bound, our clock's, `complete` proves nothing below the bound (a server an hour behind answers an empty complete page to a bound past its now)} \
     {*}$msg_common -body {
         msg_listen_done
         msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
-        msg_mam_finish [msg_last_mam_iq] {} true
+        set peek [msg_last_mam_iq]
+        msg_mam_finish $peek {} true
+        set walk [msg_last_mam_iq]
+        msg_mam_finish $walk {} true
         tacky unlisten peekdone
-        list [msg_mam_query_count] $::_events
-    } -result {1 :0}
+        list [msg_mam_query_count] [mam_iq_field $peek start] [mam_iq_rsm $walk after] \
+            [mam_iq_has_rsm $walk before] $::_events
+    } -result {2 1970-01-01T00:00:00Z s0 0 :0}
+
+test message-catchup-peek-bounded-below-the-anchor {the peek's page is asked from AnchorMarginUs before the anchor's stamp, so a short absence costs the rows it missed and the anchor's own, not the archive's newest PeekPageMax; the pages before it (a page that drew nothing) keep the bound} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-06-01T12:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        # Our own marker alone: no peer's row drawn, so the page before is asked.
+        msg_mam_finish $peek [list [mam_result id s2 queryid $qid from user@test.example.com/other \
+            to alice@example.com stamp 2024-06-01T12:03:00Z]] false
+        set peek2 [msg_last_mam_iq]
+        list [mam_iq_field $peek start] [mam_iq_has_rsm $peek before] [mam_iq_rsm $peek max] \
+            [mam_iq_field $peek2 start] [mam_iq_rsm $peek2 before]
+    } -result {2024-06-01T11:55:00Z 1 250 2024-06-01T11:55:00Z s2}
 
 test message-catchup-peek-with-a-pending-send-never-closes {with a send pending from before the anchor the walk from the start bound runs though the peek holds the anchor} \
     {*}$msg_common -body {
@@ -10508,14 +10571,16 @@ test message-room-walks-wait-for-the-account-and-go-two-at-a-time-newest-first \
         }
         set during [msg_room_walks]
         msg_catchup_finish {}
+        set afterPeek [msg_room_walks]
+        msg_mam_finish [msg_last_account_iq] {}
         set first [msg_room_walks]
         msg_mam_finish [msg_room_walk_iq r3@muc.example.com] {}
         set second [msg_room_walks]
         msg_mam_finish [msg_room_walk_iq r5@muc.example.com] {}
         msg_mam_finish [msg_room_walk_iq r1@muc.example.com] {}
         set third [msg_room_walks]
-        list $during $first $second $third [mam_iq_rsm [msg_room_walk_iq r2@muc.example.com] after]
-    } -result {{} {r3 r5} {r3 r5 r1} {r3 r5 r1 r4 r2} c2}
+        list $during $afterPeek $first $second $third [mam_iq_rsm [msg_room_walk_iq r2@muc.example.com] after]
+    } -result {{} {} {r3 r5} {r3 r5 r1} {r3 r5 r1 r4 r2} c2}
 
 test message-room-peek-draws-before-the-walk \
     {a room's peek is stored, told and closes the room's bracket before its walk, which opens one of its own and fills the gap} \
@@ -10627,8 +10692,10 @@ test message-room-walks-wait-for-a-resumed-account-walk \
         msg_ready_resumed
         set resumed [msg_room_walks]
         msg_mam_finish [msg_last_account_iq] {}
-        list $resumed [msg_room_walks]
-    } -result {{} r1}
+        set afterPeek [msg_room_walks]
+        msg_mam_finish [msg_last_account_iq] {}
+        list $resumed $afterPeek [msg_room_walks]
+    } -result {{} {} r1}
 
 test message-room-send-pending-waits-for-the-walk-in-line \
     {a room send pending at close is not sent when the account's walk settles while the room waits in line, but once the room's walk has looked for it} \
@@ -10790,6 +10857,7 @@ test message-catchup-settled-run-does-not-walk-beside-the-new-one \
         set afterOld $::_events
         msg_mam_finish $new [list [mam_result id b1 from bob@example.com body late \
             queryid [xsearch $new query -ns urn:xmpp:mam:2 -get @queryid]]]
+        msg_mam_finish [msg_last_mam_iq] {}
         tacky unlisten m14
         list [expr {$old ne $new}] $afterOld $::_events
     } -result {1 :0 {:0 bob@example.com:1 :1}}

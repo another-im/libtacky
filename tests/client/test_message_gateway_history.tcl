@@ -365,12 +365,15 @@ test gwhistory-open-during-catchup-waits-for-it \
         $::_client conn fire_ready 0
         gw_history
         set during [llength [gw_iqs $peer]]
-        # The catch-up's own archive page brings the contact's next message.
+        # The catch-up's own archive page brings the contact's next message;
+        # the walk from the anchor's id (not on that page) ends empty.
         gw_answer [lindex [gw_iqs ""] end] \
             [list [dict create id s11 mid tg-111-11 body eleven stamp [gw_stamp 11]]]
+        set between [llength [gw_iqs $peer]]
+        gw_answer [lindex [gw_iqs ""] end] {}
         set fill [lindex [gw_iqs $peer] end]
-        list $during [llength [gw_iqs $peer]] [gw_field $fill start]
-    } -result {0 1 2024-01-01T10:10:59Z}
+        list $during $between [llength [gw_iqs $peer]] [gw_field $fill start]
+    } -result {0 0 1 2024-01-01T10:10:59Z}
 
 # The first fill of a chat reads back from the contact archive's newest.
 

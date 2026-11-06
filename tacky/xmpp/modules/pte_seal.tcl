@@ -865,6 +865,10 @@ snit::type tacky_pte_list {
     # something about our own devices (not sealed to this device, its signer's
     # key not in yet, its signer not verified): read again when those change.
     variable Unread 0
+    # The item the last read or event could not open (UNREADABLE,
+    # UNVERIFIED): opened again here when our devices change, in place of
+    # a second fetch of the same bytes (Reread).
+    variable Kept ""
     # The pending re-read (after idle); "" for none.
     variable RereadToken ""
 
@@ -910,6 +914,7 @@ snit::type tacky_pte_list {
     method Read {} {
         set RereadToken ""
         set Unread 0
+        set Kept ""
         set Asked 1
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $node
@@ -917,12 +922,29 @@ snit::type tacky_pte_list {
     }
 
     # Our own devices changed (a key in, a device verified): an item not
-    # read for their sake is read again, once however many changes come in
-    # one turn, and applies if it is still the newer.
+    # read for their sake is opened again, once however many changes come
+    # in one turn, and applies if it is still the newer. The item kept from
+    # the read is opened here rather than fetched again: the server holds
+    # the same bytes (a newer item comes as the node's event, OnEvent), and
+    # six lists read twice at every connect were 74 KB of the user's
+    # desktop's 2.6 MB (2026-11-06), the trust list alone 47 KB each time.
     method OnTrustList {args} {
         if {!$Ready || !$Unread || $RereadToken ne "" || ![dict exists $args -jid]} return
         if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
-        set RereadToken [after idle [mymethod Read]]
+        set RereadToken [after idle [mymethod Reread]]
+    }
+
+    # The kept item opened again; a read when there is none to open.
+    method Reread {} {
+        set RereadToken ""
+        if {$Kept eq ""} {
+            $self Read
+            return
+        }
+        set item $Kept
+        set Kept ""
+        set Unread 0
+        if {[$self Apply $item] || [$self Ahead]} { $self publish }
     }
 
     # A resumed stream kept the node's events; the list here is what it was
@@ -999,6 +1021,7 @@ snit::type tacky_pte_list {
                     jlog debug "pte_seal: $options(-list) on the server is not readable here: $xml"
                     $self SawStamp $ts
                     set Unread 1
+                    set Kept $itemNode
                 }
                 UNVERIFIED {
                     # What changes OMEMO itself comes only from a device the
@@ -1010,6 +1033,7 @@ snit::type tacky_pte_list {
                     jlog debug "pte_seal: $options(-list) on the server was ignored: $xml"
                     $self SawStamp $ts
                     set Unread 1
+                    set Kept $itemNode
                 }
                 default { $self Refused $xml }
             }

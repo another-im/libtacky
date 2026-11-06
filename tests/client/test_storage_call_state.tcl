@@ -1151,6 +1151,16 @@ proc walktest_cursor {jid} {
     ::tacky::callinbox::cursor [t storage store] $jid
 }
 
+# The account run of $c ended complete: its peek answered empty, and the
+# walk from the anchor's id that follows it (the peek's page held no
+# anchor id to close the gap on) answered complete too.
+proc walktest_run_complete {c} {
+    set q [walktest_query $c]
+    walktest_answer $c $q {}
+    set w [walktest_query $c]
+    if {$w ne $q} { walktest_answer $c $w {} }
+}
+
 # A full client of alice whose walk has run complete over one live message
 # with archive id a0: the cursor in accounts.db is a0 when it returns.
 proc walktest_full_with_cursor {} {
@@ -1161,7 +1171,7 @@ proc walktest_full_with_cursor {} {
         j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id a0
     }]
     callstate_ready alice@example.com
-    walktest_answer $a [walktest_query $a] {}
+    walktest_run_complete $a
     return $a
 }
 
@@ -1178,7 +1188,7 @@ test walk-a-complete-walk-of-a-full-client-writes-the-cursor \
         }]
         callstate_ready alice@example.com
         set running [walktest_cursor alice@example.com]
-        walktest_answer $a [walktest_query $a] {}
+        walktest_run_complete $a
         lassign [walktest_cursor alice@example.com] id ts
         list $none $running $id [string is wide -strict $ts]
     } -result {{{} {}} {{} {}} a0 1}
@@ -1212,7 +1222,10 @@ test walk-the-call-tier-walks-the-archive-and-the-unlock-files-it \
             list [lindex $r 0] [expr {$ts == [ParseTimestamp $s1] ? "s1" : $ts == [ParseTimestamp $s2] ? "s2" : "now"}]
         }]
         set told [closetest_events message <CatchupDone>]
-        walktest_answer $full [walktest_query $full] $page
+        set peek [walktest_query $full]
+        walktest_answer $full $peek $page
+        # The walk from a0 (not on the page) ends empty: the run complete.
+        walktest_answer $full [walktest_query $full] {}
         list $bounds [expr {[llength $rows] / 2}] $clear $walk $cursor $filed $told \
             [llength [closetest_rows alice@example.com peer@example.com]] \
             [closetest_inbox alice@example.com] [lindex [walktest_cursor alice@example.com] 0]
