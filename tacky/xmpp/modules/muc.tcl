@@ -1093,6 +1093,9 @@ snit::type tacky_muc {
         array set opts {-password "" -history {} -command "" -onerror ""}
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
+        if {$opts(-history) eq "" && [$self ArchiveRead $opts(-jid)]} {
+            set opts(-history) {maxstanzas 0}
+        }
         set historyAttrs [$self HistoryAttrs $opts(-history)]
         # Not thrown: bookmarks joins every autojoin room in one loop, and
         # one bad row must not keep the others out.
@@ -1177,6 +1180,25 @@ snit::type tacky_muc {
         }]
 
         $self emit muc <Joining> -jid $opts(-jid)
+    }
+
+    # Whether the room's archive has been read here: the store holds a row
+    # of the room under the room's own id (a MAM result's, a stanza-id).
+    # Such a room's join asks for no history unless the host asks for some
+    # (XEP-0313 §6.2: a client reading the archive requests none): the
+    # catch-up fetches what the absence missed from the room's archive by
+    # id (message.tcl DoMucCatchup), and the history the room replays
+    # otherwise -- 20 messages by default, the same ones at every join, up
+    # to 50 KB each in a room whose messages carry an OMEMO header for 139
+    # devices -- is what the archive page brings again (the user,
+    # 2026-11-06). A room not read yet keeps the history: its first join's
+    # page stores it, and a room whose messages no archive holds is told
+    # only this way.
+    method ArchiveRead {roomJid} {
+        if {[catch {$client message messagestore newestArchived $roomJid?join} newest]} {
+            return 0
+        }
+        expr {$newest ne ""}
     }
 
     # -history's {maxstanzas maxchars seconds since} as <history/>

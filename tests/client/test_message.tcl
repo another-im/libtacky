@@ -4613,6 +4613,41 @@ test message-muc-catchup-dedups-join-replay {a replayed message already stored i
 # A forward walk that stopped short leaves a bracket right after the anchor;
 # the next walk proves the archive contiguous from the anchor up, so its
 # page sweeps the bracket even though the anchor itself is not on the page.
+# The join of a room whose archive has been read here asks the room for no
+# history: the catch-up reads what the absence missed from the archive by
+# id, and the history the room replays by default (20 messages, the same at
+# every join, 50 KB each in the user's room of 139 OMEMO devices) was those
+# bytes again (muc.tcl ArchiveRead; the user, 2026-11-06).
+proc msg_join_presence {room} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[dict get $stanza tag] eq "presence" && [string match $room/* [xsearch $stanza -get @to]]} {
+            set found $stanza
+        }
+    }
+    return $found
+}
+
+test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id is joined with <history maxstanzas='0'/>; a room with none is joined with the room's default; a -history the host gives stands} \
+    {*}$msg_common -body {
+        set room r1@muc.example.com
+        msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c1 body old \
+            timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
+        $::_client muc join -jid $room -nick me
+        set read [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+        $::_client muc join -jid r2@muc.example.com -nick me
+        set unread [llength [xsearch [msg_join_presence r2@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
+        $::_client muc join -jid r3@muc.example.com -nick me -history {maxstanzas 7}
+        set given [xsearch [msg_join_presence r3@muc.example.com] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+        # A row of the room without the room's id (a live row of a room
+        # that stamps none) is no archive read.
+        msg_store [list [msg_msg chat_jid r4@muc.example.com?join from_jid r4@muc.example.com/alice body live \
+            timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
+        $::_client muc join -jid r4@muc.example.com -nick me
+        set plain [llength [xsearch [msg_join_presence r4@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
+        list $read $unread $given $plain
+    } -result {0 0 7 0}
+
 test message-catchup-overlap-clears-reconnect-hole {the next forward walk sweeps the reconnect hole} \
     {*}$msg_common \
     -body {
