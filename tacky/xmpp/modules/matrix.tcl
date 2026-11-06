@@ -176,7 +176,7 @@ snit::type tacky_matrix {
     variable Resuming 0
     # 1 once the secrets list was read this connection
     variable SecretsRead 0
-    # 1 once our own user's keys were asked this connection
+    # 1 once our own user's keys were asked this connection, 2 once answered
     variable OwnQueried 0
     # The pte_seal lists ("" when there is no pte_seal).
     variable SecretsList ""
@@ -225,12 +225,12 @@ snit::type tacky_matrix {
                 -node $::tacky::xmpp::client::matrix::NS_SECRETS \
                 -what "Matrix cross-signing keys" -list "the Matrix cross-signing keys" \
                 -signer verified -stamp [mymethod SecretsTs] -snapshot [mymethod SecretsItem] \
-                -apply [mymethod ApplySecrets] -ahead [mymethod SecretsAhead]]
+                -apply [mymethod ApplySecrets] -ahead [mymethod SecretsAhead] -lazy [mymethod InUse]]
             set VerifiedList [$client pte_seal sync matrix-verified \
                 -node $::tacky::xmpp::client::matrix::NS_VERIFIED \
                 -what "verified Matrix users" -list "the verified Matrix users" \
                 -signer verified -stamp [mymethod VerifiedTs] -snapshot [mymethod VerifiedItem] \
-                -apply [mymethod ApplyVerified] -merge 1]
+                -apply [mymethod ApplyVerified] -merge 1 -lazy [mymethod InUse]]
         }
     }
 
@@ -579,6 +579,20 @@ snit::type tacky_matrix {
         $Driver OnEvent [Bare $chat] $room [dict get $f sender] $etype $content $stanza
     }
 
+    # Whether the account speaks Matrix here: a gateway registered with or
+    # seen to speak the protocol, or cross-signing seeds or verified users
+    # kept. Only then are its synced lists read at <Ready> (-lazy): an
+    # account that never had a Matrix gateway has no such nodes to ask for,
+    # and is asked them when it first finds one (Start).
+    method InUse {} {
+        if {![$self Enabled]} { return 0 }
+        if {[$self A gw] ne "" || [$self Get xsign] ne "" || [llength [$self Keys xsign_verified/*]]} {
+            return 1
+        }
+        dict for {d v} $Gw { if {$v eq "1"} { return 1 } }
+        return 0
+    }
+
     # Registration and the queue, once a gateway is known and the session up.
     method Start {} {
         if {!$Live || ![$self Enabled]} return
@@ -591,6 +605,10 @@ snit::type tacky_matrix {
         } elseif {[dict getdef $Gw $gw ""] ne "1"} {
             return
         }
+        # A gateway speaks Matrix: the account's lists are read, once a
+        # session.
+        catch {$client pte_seal want matrix-secrets}
+        catch {$client pte_seal want matrix-verified}
         if {$Acc eq "" || [$self A device_id] eq ""} {
             $self NewDevice $gw ""
         }
@@ -860,6 +878,7 @@ snit::type tacky_matrix {
     }
 
     method OnOwnQueried {ok} {
+        set OwnQueried 2
         $self MaybeBootstrap
     }
 
@@ -3581,12 +3600,15 @@ snit::type tacky_matrix {
 
     # Once our own keys are known and the secrets list read: the seeds made
     # when the account has none anywhere, the signing keys uploaded when the
-    # gateway's are not ours, this device's keys signed.
+    # gateway's are not ours, this device's keys signed. Known means the
+    # gateway answered: a list read that lands while the query is out would
+    # otherwise find no master key and make a second one.
     method MaybeBootstrap {} {
-        if {![$self A registered 0] || !$OwnQueried} return
+        if {![$self A registered 0] || $OwnQueried != 2} return
         set me [$self OwnMxid]
         set gwMaster [dict getdef [$self Get user/$me] master ""]
         set xs [$self Get xsign]
+
         if {$xs eq ""} {
             if {$gwMaster ne "" || !$SecretsRead} return
             set xs [::tacky::xmpp::matrix::xsign_new]

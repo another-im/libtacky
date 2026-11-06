@@ -164,6 +164,7 @@
 #       or an error (errorcode {TACKY_PTE_SEAL REFUSED|UNREADABLE|UNVERIFIED})
 #   $client pte_seal sync $name -node NS ... -> a tacky_pte_list
 #   $client pte_seal publish $name          (the list $name to its node)
+#   $client pte_seal want $name             (a -lazy list read now, once a session)
 #   $client pte_seal nodeTs $name           (the newest stamp its node showed)
 #   $client pte_seal resealable $node $maxItems ?usable|verified?
 #       (its items sealed again for a new recipient; `sync` declares its own)
@@ -263,6 +264,10 @@ snit::type tacky_pte_seal {
 
     method publish {name} {
         if {[dict exists $Lists $name]} { [dict get $Lists $name] publish }
+    }
+
+    method want {name} {
+        if {[dict exists $Lists $name]} { [dict get $Lists $name] want }
     }
 
     method nodeTs {name} {
@@ -796,6 +801,13 @@ snit::type tacky_pte_seal {
 # read again when those change (omemo <TrustList> for our JID). pte_seal seals
 # the item again for an own device that joins later.
 #
+# A list of a feature the account may never use (-lazy) is read at <Ready>
+# only when its owner says the account uses it, else at the owner's `want`
+# (the feature seen, say a gateway that speaks it), once a session: an
+# account without it asks nothing of a node that does not exist. A
+# `publish` before that read asks for it, and the read publishes when the
+# list here is ahead; a PEP event of the node is read whatever the state.
+#
 # A change here is published by the owner (`publish`) once the session is
 # ready; one made while it is not waits for the next <Ready>, whose read then
 # finds the node behind. An identity made after the read publishes what could
@@ -817,6 +829,9 @@ snit::type tacky_pte_seal {
 #                     the node's lacks, and it goes up again if so
 #   -ahead CMD nodeTs -> 1 when the list here should go up after a read
 #   -published CMD ts after a list sealed at $ts went to the node
+#   -lazy CMD         -> 1 when the node is read at <Ready>; "" (the
+#                     default) reads it at every <Ready>, else only then or
+#                     at `want`
 
 snit::type tacky_pte_list {
     option -client -readonly yes
@@ -830,6 +845,7 @@ snit::type tacky_pte_list {
     option -merge -readonly yes -default 0
     option -ahead -readonly yes -default ""
     option -published -readonly yes -default ""
+    option -lazy -readonly yes -default ""
 
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable ITEM current
@@ -838,6 +854,9 @@ snit::type tacky_pte_list {
     variable node
     # 1 while the session is up and the node has been asked for.
     variable Ready 0
+    # 1 while the session is up; and 1 once the node was asked for in it.
+    variable Live 0
+    variable Asked 0
     # The newest stamp the node was seen to hold this connection; 0 for none.
     variable NodeTs 0
     # 1 once this connection logged that the server keeps nothing private.
@@ -877,12 +896,21 @@ snit::type tacky_pte_list {
         set NoPepLogged 0
         set Ready 0
         set NodeTs 0
+        set Live 1
+        set Asked 0
+        if {$options(-lazy) ne "" && ![{*}$options(-lazy)]} return
         $self Read
+    }
+
+    # A -lazy list's node, read now if this session has not asked for it.
+    method want {} {
+        if {$Live && !$Asked} { $self Read }
     }
 
     method Read {} {
         set RereadToken ""
         set Unread 0
+        set Asked 1
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $node
         }] -command [mymethod OnResult]
@@ -897,13 +925,16 @@ snit::type tacky_pte_list {
         set RereadToken [after idle [mymethod Read]]
     }
 
-    # A resumed stream kept the node's events; the list here is what it was.
+    # A resumed stream kept the node's events; the list here is what it was
+    # (a -lazy list's node not asked for yet still waits for its `want`).
     method OnResumed {args} {
-        set Ready 1
+        set Live 1
+        if {$Asked || $options(-lazy) eq ""} { set Ready 1 }
     }
 
     method OnDown {args} {
         set Ready 0
+        set Live 0
     }
 
     # An identity made after the read: the list could not be sealed then.
@@ -1004,9 +1035,13 @@ snit::type tacky_pte_list {
 
     # The list here to the node, sealed; nothing while the session is down
     # (the next <Ready> catches up), before it has a stamp, or without an
-    # identity to seal with.
+    # identity to seal with. A -lazy list not read yet this session is read
+    # first, and goes up from there when it is ahead.
     method publish {} {
-        if {!$Ready} return
+        if {!$Ready} {
+            $self want
+            return
+        }
         lassign [{*}$options(-snapshot)] ts xml
         if {![string is entier -strict $ts] || $ts <= 0} return
         set sealed [$client pte_seal sealFor $options(-what) $node $ITEM $ts $xml]

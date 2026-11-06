@@ -26,6 +26,8 @@ namespace eval ::storm {
     variable GW tg.example
     variable N 6
     variable M 12
+    # What the gateway is: telegram, or matrix (speaking urn:tacky:matrix-e2e:0).
+    variable GwType telegram
     # How many written stanzas serve has answered.
     variable Seen 0
 }
@@ -62,9 +64,10 @@ proc ::storm::info {to} {
             j identity -category conference -type text
             j feature -var http://jabber.org/protocol/muc
         } elseif {$to eq $GW} {
-            j identity -category gateway -type telegram
+            j identity -category gateway -type $::storm::GwType
             j identity -category conference -type text
             j feature -var jabber:iq:register
+            if {$::storm::GwType eq "matrix"} { j feature -var urn:tacky:matrix-e2e:0 }
         } elseif {[string match *@* $to]} {
             j identity -category conference -type text
             foreach f {http://jabber.org/protocol/muc muc_public muc_open muc_semianonymous
@@ -150,6 +153,14 @@ proc ::storm::answer {} {
                 ::storm::conn feed [j iq -type result -id $id -from $from -to $ME {
                     j fin -ns urn:xmpp:mam:2 -complete true {
                         j set -ns http://jabber.org/protocol/rsm { j count -body 0 }
+                    }
+                }]
+            }
+            urn:tacky:matrix-e2e:0 {
+                # The gateway's own protocol is not played here.
+                ::storm::conn feed [j iq -type error -id $id -from $from -to $ME {
+                    j error -type cancel {
+                        j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
                     }
                 }]
             }
@@ -249,7 +260,19 @@ set storm_env [tacky_env -mock conn -account $ACC -extra-setup {
     set ::storm::Seen 0
 } -extra-cleanup {
     set ::storm::Seen 0
+    set ::storm::GwType telegram
 }]
+
+# The account's own nodes asked for (pubsub items gets with no `to`), in order.
+proc ::storm::own_nodes {stanzas} {
+    set out {}
+    foreach st [::storm::iqs $stanzas] {
+        if {[xsearch $st -get @type] ne "get" || [xsearch $st -get @to] ne ""} continue
+        set node [xsearch $st pubsub items -get @node]
+        if {$node ne ""} { lappend out $node }
+    }
+    return $out
+}
 
 test storm-presence-follows-the-must-haves-only \
     {a fresh bind writes the roster, carbons, the blocklist and the archive's catch-up before its initial presence, and everything else the modules ask after it} \
@@ -293,5 +316,66 @@ test storm-the-same-push-target-is-not-enabled-twice \
         tacky push set_target -acc $ACC -serviceJid push.example.test -node tok2
         list $same [expr {[llength [::storm::conn get_written]] - $n0}]
     } -result {0 1}
+
+# The archive's peek is what the user waits for: on a fresh bind with an
+# archive position it is written ahead of every list of the account's own
+# nodes, whose answers (an OMEMO trust list of 47 KB in a dump of
+# 2026-11-06) would otherwise stand in front of the page.
+test storm-the-peek-goes-ahead-of-the-account-nodes \
+    {with an archive position, the account's catch-up query is written before any of the account's own urn:tacky nodes is asked for} \
+    {*}$storm_env -body {
+        $::_client message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid alice@example.com from_jid alice@example.com/phone body hello \
+            server_id s1 own_id "" raw_xml ""]]
+        set out [::storm::connect]
+        set mam -1
+        set tacky -1
+        set i 0
+        foreach st $out {
+            if {$mam < 0 && [xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq ""} {
+                set mam $i
+            }
+            if {$tacky < 0 && [string match urn:tacky:* [xsearch $st pubsub items -get @node]]} {
+                set tacky $i
+            }
+            incr i
+        }
+        list [expr {$mam >= 0}] [expr {$tacky > $mam}]
+    } -result {1 1}
+
+test storm-no-matrix-lists-without-a-matrix-gateway \
+    {an account whose server and roster have no Matrix gateway asks for none of the Matrix lists at a fresh bind, nor at the next} \
+    {*}$storm_env -body {
+        set first [::storm::own_nodes [::storm::connect]]
+        ::storm::conn fire_disconnect "gone"
+        set second [::storm::own_nodes [::storm::connect]]
+        list [lsearch -all -inline -glob $first urn:tacky:matrix-*] \
+            [lsearch -all -inline -glob $second urn:tacky:matrix-*] \
+            [expr {"urn:tacky:omemo-trust:0" in $first}]
+    } -result {{} {} 1}
+
+test storm-matrix-lists-once-a-matrix-gateway-is-seen \
+    {an account with a Matrix gateway in its roster asks for each Matrix list once a bind: at the first when the gateway answers, at the next with the <Ready>} \
+    {*}$storm_env -body {
+        set ::storm::GwType matrix
+        set first [::storm::own_nodes [::storm::connect]]
+        ::storm::conn fire_disconnect "gone"
+        set second [::storm::own_nodes [::storm::connect]]
+        list [lsearch -all -inline -glob $first urn:tacky:matrix-*] \
+            [lsearch -all -inline -glob $second urn:tacky:matrix-*]
+    } -result {{urn:tacky:matrix-secrets:0 urn:tacky:matrix-verified:0} {urn:tacky:matrix-secrets:0 urn:tacky:matrix-verified:0}}
+
+test storm-a-lazy-list-is-read-on-its-first-use \
+    {a Matrix list not read at the <Ready> is asked for once, at its first publish of the session, and nothing goes up over a node not read} \
+    {*}$storm_env -body {
+        ::storm::connect
+        set from [llength [::storm::conn get_written]]
+        $::_client pte_seal publish matrix-verified
+        $::_client pte_seal publish matrix-verified
+        ::storm::serve
+        set out [lrange [::storm::conn get_written] $from end]
+        list [::storm::own_nodes $out] \
+            [llength [lmap st $out { expr {[xsearch $st pubsub publish -get @node] ne "" ? $st : [continue]} }]]
+    } -result {urn:tacky:matrix-verified:0 0}
 
 cleanupTests
