@@ -103,9 +103,11 @@ Connection
   works where the server advertised pre-approval (interop 2026-11-05,
   XEP-0237, RFC 6121 2.6 and 3.4).
 - A gateway just registered with, or an inviter whose invitation was
-  accepted, is approved without a question when its subscribe reaches the
-  server before our pre-approval does: the expectation is kept beside the
-  server's pre-approval (interop 2026-11-05, RFC 6121 3.4).
+  accepted, is approved when its subscribe arrives, never through the
+  server's pre-approval, now that a Bind 2 session sees pre-approval
+  advertised: a gateway's subscribe beats it, and ejabberd 26.09 then
+  leaves the gateway at `to` (interop 2026-11-05, RFC 6121 3.4).
+  `roster preapprove` still uses it where advertised.
 
 vCard and backup
 - No echo of a converted vCard4 item (interop 2026-11-05, XEP-0054 on

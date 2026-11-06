@@ -134,9 +134,9 @@ lib_ensure_port_free() {
   local prefix="${container_name%-*}-"
   local cid
   for cid in $("$CTR" ps -a --filter "name=${prefix}" --format '{{.ID}}' 2>/dev/null || true); do
-    "$CTR" rm -f "$cid" >/dev/null 2>&1 || true
+    "$CTR" rm -f -v "$cid" >/dev/null 2>&1 || true
   done
-  "$CTR" rm -f "$container_name" >/dev/null 2>&1 || true
+  "$CTR" rm -f -v "$container_name" >/dev/null 2>&1 || true
   local entry port var
   for entry in "XMPP_PORT:${PORT_HOST}" "XMPP_HTTP_PORT:${HTTP_PORT_HOST}" \
                "XMPP_COMPONENT_PORT:${COMPONENT_PORT_HOST}"; do
@@ -162,7 +162,7 @@ lib_cleanup() {
   local container_name="$1"
   local test_dir="$2"
   local display_name="$3"
-  "$CTR" rm -f "$container_name" >/dev/null 2>&1 || true
+  "$CTR" rm -f -v "$container_name" >/dev/null 2>&1 || true
   rm -rf "$test_dir"
 }
 

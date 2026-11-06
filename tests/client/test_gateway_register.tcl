@@ -295,7 +295,7 @@ test gateway-register-plain-error-goes-to-onerror {an error without a form reach
         list $::got $::err
     } -result {NONE {Linking failed: wrong code}}
 
-test gateway-register-adds-the-gateway-and-expects-its-subscribe {once registered with a gateway it is added to the roster, asked for its presence, and its subscribe is approved ahead through pre-approval (XEP-0100 4.1 steps 10, 11)} \
+test gateway-register-adds-the-gateway-and-expects-its-subscribe {once registered with a gateway it is added to the roster and asked for its presence; no pre-approval goes to the server even where it is offered (XEP-0100 4.1 steps 10, 11)} \
     {*}$gwreg_common \
     -body {
         $_client.conn set_features {urn:xmpp:features:pre-approval}
@@ -304,9 +304,9 @@ test gateway-register-adds-the-gateway-and-expects-its-subscribe {once registere
         gwreg_answer {}
         gwreg_answer_disco [list $::GW]
         gwreg_written
-    } -result {{presence subscribed tg.example.com} {roster tg.example.com {}} {presence subscribe tg.example.com}}
+    } -result {{roster tg.example.com {}} {presence subscribe tg.example.com}}
 
-test gateway-register-with-pre-approval-still-approves-a-subscribe-that-beat-it {with pre-approval the gateway's subscribe may reach the server before our pre-approving subscribed does (it asks as soon as it answers the register), and the server then delivers it: approved on arrival, no question to the host} \
+test gateway-register-with-pre-approval-approves-the-delivered-subscribe-once {where the server offers pre-approval Expect still sends none (ejabberd would mark the item approved and leave it at to); the gateway's delivered subscribe is approved once, no question to the host, so it ends at both} \
     {*}$gwreg_common \
     -body {
         $_client.conn set_features {urn:xmpp:features:pre-approval}
@@ -314,13 +314,14 @@ test gateway-register-with-pre-approval-still-approves-a-subscribe-that-beat-it 
         $_client gateway register -jid $::GW -form $form -command {apply {{r} {}}}
         gwreg_answer {}
         gwreg_answer_disco [list $::GW]
+        set before [lsearch -all -inline -index 1 [gwreg_written] subscribed]
         set ::evs {}
         tacky listen roster <Subscribe> {apply {{ev} { lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth]] }}}
         $_client.conn clear
         $_client.conn feed [j presence -type subscribe -from $::GW]
         update idletasks
-        list [gwreg_written] $::evs
-    } -result {{{presence subscribed tg.example.com}} {{tg.example.com 1}}}
+        list $before [gwreg_written] $::evs
+    } -result {{} {{presence subscribed tg.example.com}} {{tg.example.com 1}}}
 
 test gateway-register-without-pre-approval-approves-the-gateway-on-arrival {without pre-approval the gateway's own subscribe is approved when it comes, and a stranger's is still asked} \
     {*}$gwreg_common \
@@ -358,7 +359,7 @@ test gateway-register-already-subscribed-adds-nothing {a gateway already subscri
         gwreg_answer {}
         gwreg_answer_disco [list $::GW]
         gwreg_written
-    } -result {{presence subscribed tg.example.com}}
+    } -result {}
 
 # -- unregister: <remove/> -----------------------------------------------------
 
