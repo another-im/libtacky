@@ -216,6 +216,27 @@ test pte-reseal-heals-at-ready {a key that arrived while this device was offline
         lmap i [rs_items] { expr {888 in [lindex $i 1]} }
     } -result {1 1 1 1}
 
+# ejabberd writes an error's <text/> ahead of its condition. A node never
+# published (the tags, the Matrix lists of an account without them) answers
+# item-not-found that way, and a pass that took it for a failure never wrote
+# down the recipients it covered: every <Ready> then read every node again.
+test pte-reseal-covered-kept-on-ejabberd-not-found {a pass whose unpublished nodes answer item-not-found with the <text/> first, as ejabberd does, still keeps the recipients it covered: the next <Ready> reads each node once, for its own list, and seals nothing again} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_srv ejabberd 1
+        ::drafts_h::up $::_client $acc laptop
+        set mine [dict get [::drafts_h::self $::_client] dev]
+        set covered [[$::_client store] module_get_text [$::_client account_id] chatsync reseal_covered]
+        $::_client conn clear
+        ::drafts_h::up $::_client $acc laptop
+        set reads [llength [lmap st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] ne $NS_MUTE} continue
+            set st
+        }]]
+        list [expr {[lsort -integer $covered] eq [lsort -integer [list 777 $mine]]}] $reads
+    } -result {1 1}
+
 # -- a device that cannot read the account's lists yet --------------------------
 
 test pte-reseal-fresh-device-holds-its-mute-list {a device the account's mute list is not sealed to does not publish its own over it; once the list comes sealed to it, the list applies with the chat muted here meanwhile kept, and that goes up} \

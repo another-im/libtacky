@@ -1058,11 +1058,11 @@ proc ::xmpp::client::pte_seal::privateOptions {maxItems} {
         pubsub#send_last_published_item never pubsub#access_model whitelist]
 }
 
-# The defined condition of an error answer, `unknown` for none.
+# The defined condition of an error answer, `unknown` for none: the
+# <error/> child that is not <text/> (stanza_error), since ejabberd writes
+# the <text/> first.
 proc ::xmpp::client::pte_seal::errorCondition {stanza} {
-    set condition [xsearch $stanza error * -get tag]
-    if {$condition eq ""} { return unknown }
-    return $condition
+    return [dict get [stanza_error $stanza] condition]
 }
 
 # What a device's OMEMO identity signs to vouch for its seal key.
