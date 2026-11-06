@@ -863,6 +863,39 @@ test messagestore-get-latest-newer-cluster-only {get latest with mid-timeline ho
         list $bodies [ms_bounded $r]
     } -result {{c d} 1}
 
+test messagestore-get-newest-spans-holes {get newest returns the newest rows across a mid-timeline hole, bounded while one lies below the newest row} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 100 server_id s1 body a] \
+            [ms_msg timestamp 200 server_id s2 body b]]
+        store hole add alice@example.com newer 200
+        ms_batch [list \
+            [ms_msg timestamp 500 server_id s5 body c] \
+            [ms_msg timestamp 600 server_id s6 body d]]
+        set r [store get newest alice@example.com]
+        set bodies {}
+        foreach m [ms_msgs $r] { lappend bodies [dict get $m content body] }
+        set r2 [store get newest alice@example.com 3]
+        set three {}
+        foreach m [ms_msgs $r2] { lappend three [dict get $m content body] }
+        list $bodies [ms_bounded $r] $three [ms_bounded $r2]
+    } -result {{a b c d} 1 {b c d} 1}
+
+test messagestore-get-newest-without-a-hole-below {get newest is unbounded with no hole under its newest row, a hole above it included; nothing stored is nothing} \
+    {*}$ms_common \
+    -body {
+        set none [store get newest alice@example.com]
+        ms_batch [list \
+            [ms_msg timestamp 100 server_id s1 body a] \
+            [ms_msg timestamp 200 server_id s2 body b]]
+        store hole add alice@example.com newer 200
+        set r [store get newest alice@example.com]
+        set bodies {}
+        foreach m [ms_msgs $r] { lappend bodies [dict get $m content body] }
+        list [llength [ms_msgs $none]] [ms_bounded $none] $bodies [ms_bounded $r]
+    } -result {0 0 {a b} 0}
+
 # =============================================================================
 # Hole: bounded flag
 # =============================================================================

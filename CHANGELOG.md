@@ -21,6 +21,14 @@ Backup
   PEP items.
 
 Messages
+- A chat opened while the catch-up runs draws every message stored for it
+  at once. The run's first page brackets each chat's rows on it with a
+  gap below, and the chat's newest page ended at that gap: after an
+  unlock the open chat showed "Loading" over its one newest message, its
+  known history gone until the walk had read through (ten seconds on a
+  busy account). The page now spans the run's gaps, which the run fills
+  behind it; with no run covering the chat the page back fills a gap
+  from the archive, as before.
 - A message the server held for us that is stored below the gap a capped
   catch-up left keeps its own mark of what follows it, so the next
   connect's walk no longer sweeps that mark away and leaves the messages
