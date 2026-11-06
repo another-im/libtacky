@@ -23,6 +23,15 @@
 # retried with the same resource; only the answer to the bind's own iq is
 # taken for it.
 #
+# A SASL2 sign-in has no restart, so what the server offered before it is
+# still the stream's: the namespaces there that are not negotiation's own
+# (TLS, SASL, SASL2, register, the IAP version), such as roster versioning
+# and pre-approval, are `carried` (sasl.tcl's Begin; iap.tcl's Features on
+# a pipelined stream), and session::Features adds them to whatever list is
+# in force, the inline one or the server's own after it. ejabberd
+# advertises those before authentication, and its own features after the
+# bind may come after the roster is fetched.
+#
 # The `bind` key holds {carbons 0|1 csi 0|1 bound {NS ...} id ID}.
 
 namespace eval ::tacky::xmpp::session::bind {
@@ -34,6 +43,13 @@ namespace eval ::tacky::xmpp::session::bind {
     variable NS_CARBONS urn:xmpp:carbons:2
     variable NS_CSI urn:xmpp:csi:0
     variable DEFAULT_SOFTWARE libtacky
+    # What only negotiation reads among the pre-authentication features.
+    variable NEGOTIATION {
+        urn:ietf:params:xml:ns:xmpp-tls urn:ietf:params:xml:ns:xmpp-sasl
+        urn:xmpp:sasl:2 urn:xmpp:sasl-cb:0 urn:ietf:params:xml:ns:xmpp-bind
+        urn:ietf:params:xml:ns:xmpp-session http://jabber.org/features/iq-register
+        http://jabber.org/features/compress urn:xmpp:iap:0
+    }
 }
 
 # The node builder and lookup are sasl.tcl's.
@@ -65,6 +81,19 @@ proc ::tacky::xmpp::session::bind::OfferedInline {offer} {
         if {[dict get $f tag] eq "feature" && [dict exists $f attrs var]} {
             lappend out [dict get $f attrs var]
         }
+    }
+    return $out
+}
+
+# The namespaces of the pre-authentication FEATURES (the node) that are the
+# session's rather than negotiation's.
+proc ::tacky::xmpp::session::bind::Carried {features} {
+    variable NEGOTIATION
+    set out {}
+    if {$features eq "" || [catch {dict get $features children} kids]} { return $out }
+    foreach c $kids {
+        set ns [dict get $c ns]
+        if {$ns ni $NEGOTIATION && $ns ni $out} { lappend out $ns }
     }
     return $out
 }

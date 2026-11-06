@@ -52,10 +52,11 @@
 #   features               conn only: the namespaces the server's post-auth
 #                          <stream:features/> offered on the current session
 #                          ({} before ready) as Ready carried them -- over
-#                          SASL2 + Bind 2, the bind's inline features;
-#                          `csi_supported` is the one test of them a module
-#                          asks for, and also sees features the server sent
-#                          after Ready (through `status`)
+#                          SASL2 + Bind 2, the bind's inline features and
+#                          what the pre-auth ones offered the session --
+#                          and as the server's own replace them when they
+#                          come after Ready; `csi_supported` is the one
+#                          test of them a module asks for
 #   isReady                True when stanzas may be sent
 #   status                 conn only: the session's status dict (sm_enabled,
 #                          encrypted, resumable, unacked, ..., and `link`: the
@@ -282,7 +283,8 @@
 # -message -relink (relink 1: the account's only credential, its FAST token,
 # was refused as dead and kept -- the device needs linking again; 0 for any
 # other refusal), conn <Features> -features (the server's post-auth feature
-# namespaces, on every ready), conn <Bound> -jid (the bound full JID, on
+# namespaces, on every ready and again when the server's own come after
+# it), conn <Bound> -jid (the bound full JID, on
 # every ready, and "" when the stream goes; see bound_jid above), sm <Ack> -stanzas (the stanzas the server
 # just acknowledged, which message.tcl turns into delivery status), and sm
 # <Refused> -stanzas -too_large -error -condition (a stanza queued while no
@@ -956,10 +958,9 @@ snit::type conn {
     }
 
     # Whether the current session's server offered XEP-0352. $Features is
-    # what Ready carried (over SASL2 + Bind 2, the bind's inline features);
-    # a <stream:features/> the server sends once the stream is ready comes
-    # with no event, so the session's status, which reads the stream's
-    # current list, is asked as well.
+    # the last list the session reported (over SASL2 + Bind 2, the bind's
+    # inline features until the server's own come), and the session's
+    # status, which reads the stream's current list, is asked as well.
     method csi_supported {args} {
         if {"urn:xmpp:csi:0" in $Features} { return 1 }
         if {$connState ne "connected" || $Handle eq ""} { return 0 }
@@ -1119,6 +1120,14 @@ snit::type conn {
                 }
                 if {$options(-onready) ne ""} {
                     {*}$options(-onready) $resumed
+                }
+            }
+            features {
+                # The server's own features once the stream is ready (Bind 2
+                # signs in before them): they replace what Ready carried.
+                set Features [dict get $ev features]
+                if {$options(-emit) ne ""} {
+                    {*}$options(-emit) conn <Features> -features $Features
                 }
             }
             stanza {

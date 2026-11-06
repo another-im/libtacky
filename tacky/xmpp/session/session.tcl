@@ -139,7 +139,7 @@ proc ::tacky::xmpp::session::open {args} {
     set S tackysession[incr N]
     set State($S) [dict create \
         cmd $command config {} stream "" generation 0 link {} phase "" \
-        features {} provisional 0 jid "" sm {} fast {} liveness {} console {} \
+        features {} provisional 0 carried {} jid "" sm {} fast {} liveness {} console {} \
         inline {} auth {} mode client encrypted 0 \
         state disconnected events {} evhead 0 deliver "" \
         pending {} opseq 0 attempt 0 last_error "" \
@@ -598,6 +598,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     Set $S phase ""
     Set $S features {}
     Set $S provisional 0
+    Set $S carried {}
     Set $S inline {}
     Set $S auth {}
     Set $S link {}
@@ -934,20 +935,30 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
 # The namespaces the stream's features offer: the server's own
 # <stream:features/>, or the Bind 2 inline list while that stands in, with
 # CSI in it or not as the server's own said earlier in the session
-# (csi.tcl's `server`; ejabberd lists it only there).
+# (csi.tcl's `server`; ejabberd lists it only there); and after a SASL2
+# sign-in, which restarts nothing, what the features before it offered the
+# session (bind.tcl's `carried`).
 proc ::tacky::xmpp::session::session::Features {S} {
     set f [Get $S features]
     if {[Get $S provisional]} {
         set known [csi::Known $S]
-        if {$known eq ""} { return $f }
-        set ns $::tacky::xmpp::session::csi::NS
-        set f [lsearch -all -inline -exact -not $f $ns]
-        if {$known} { lappend f $ns }
-        return $f
+        if {$known ne ""} {
+            set ns $::tacky::xmpp::session::csi::NS
+            set f [lsearch -all -inline -exact -not $f $ns]
+            if {$known} { lappend f $ns }
+        }
+        set out $f
+    } elseif {$f eq "" || [catch {dict get $f children} kids]} {
+        set out {}
+    } else {
+        set out {}
+        foreach c $kids { lappend out [dict get $c ns] }
     }
-    if {$f eq "" || [catch {dict get $f children} kids]} { return {} }
-    set out {}
-    foreach c $kids { lappend out [dict get $c ns] }
+    if {[Get $S authenticated]} {
+        foreach ns [Get $S carried] {
+            if {$ns ni $out} { lappend out $ns }
+        }
+    }
     return $out
 }
 

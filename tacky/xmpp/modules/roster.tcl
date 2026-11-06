@@ -24,7 +24,8 @@
 # tacky roster accept_invite -acc $jid -uri $uri ?-name ...? ?-nick ...?
 #   Adds the inviter to the roster and sends subscribe with the token, and
 #   approves the inviter's own subscribe ahead (pre-approval where the
-#   server offers it, else when it arrives: -preauth 1 on <Subscribe>).
+#   server offers it, and when it arrives all the same: -preauth 1 on
+#   <Subscribe>).
 #   Returns the inviter's bare JID. Errors on a URI that is not a roster
 #   query, names no account, or does not decode.
 #
@@ -253,9 +254,15 @@ snit::type tacky_roster {
         expr {$ns in $have}
     }
 
-    # Whether the features known are the pre-authentication ones (a SASL
-    # offer among them), which say nothing of the session's features.
+    # Whether the server's own post-authentication features may not be
+    # known yet: a session bound inside SASL2 (XEP-0386 Bind 2), whose
+    # features after the bind come after Ready if at all, or a list that is
+    # the pre-authentication one (a SASL offer among them).
     method PostAuthFeaturesUnknown {} {
+        if {![catch {$client conn status} st] && [dict exists $st link bind2]
+                && [string is true -strict [dict get $st link bind2]]} {
+            return 1
+        }
         if {[catch {$client conn features} have]} { return 0 }
         foreach ns {urn:xmpp:sasl:2 urn:ietf:params:xml:ns:xmpp-sasl} {
             if {$ns in $have} { return 1 }
@@ -267,13 +274,12 @@ snit::type tacky_roster {
     # server that advertised roster versioning, and it is "" when nothing
     # is stored yet (2.6.2), which asks for the whole roster and a version.
     #
-    # A session bound inside SASL2 (XEP-0386 Bind 2) may get no
-    # post-authentication features at all, and then the list known is the
-    # pre-authentication one (SASL mechanisms, no rosterver: Prosody and
-    # ejabberd advertise it only after authentication). There whether the
-    # server versions is unknown, and `ver` is sent anyway, as a server
-    # that does not version ignores it; otherwise every login fetched,
-    # cleared and re-announced the whole roster.
+    # A session bound inside SASL2 (XEP-0386 Bind 2) is ready before the
+    # server's own post-authentication features, which Prosody sends right
+    # behind the <success/> and ejabberd after the bind, often after this
+    # get. There whether the server versions is unknown, and `ver` is sent
+    # anyway, as a server that does not version ignores it; otherwise
+    # every login fetched, cleared and re-announced the whole roster.
     method request {args} {
         set verAttr {}
         if {[$self StreamHas urn:xmpp:features:rosterver]
@@ -775,8 +781,8 @@ snit::type tacky_roster {
 
     # The inviters whose invitation we accepted, whose own subscribe back
     # (XEP-0379 3: the inviter asks for ours in return) is approved without
-    # asking: bare JID -> when that stops (seconds), in module state. Used
-    # when the server offers no pre-approval (RFC 6121 3.4) to do it for us.
+    # asking: bare JID -> when that stops (seconds), in module state, beside
+    # the server's pre-approval (RFC 6121 3.4) where it offers one.
     typevariable EXPECT_TTL 604800
 
     method Expected {} {
@@ -821,17 +827,19 @@ snit::type tacky_roster {
 
     # A subscribe from $jid that is expected (an inviter asking back, a
     # gateway just registered with, XEP-0100 4.1 step 10) is approved ahead:
-    # through the server when it can hold that (pre-approval), else here
-    # when the request arrives, within EXPECT_TTL.
+    # through the server when it can hold that (pre-approval), and here
+    # when the request arrives all the same, within EXPECT_TTL. A gateway
+    # asks as soon as it answers the register, so its subscribe can reach
+    # the server before our pre-approving subscribed does, and is then
+    # delivered as any other.
     method Expect {args} {
         set jid [jid norm [dict get $args -jid]]
         if {[$self StreamHas urn:xmpp:features:pre-approval]} {
             $client write [j presence -type subscribed -to $jid]
-        } else {
-            set expected [$self Expected]
-            dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
-            $self SaveExpected $expected
         }
+        set expected [$self Expected]
+        dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
+        $self SaveExpected $expected
     }
 
     # Store one roster <item/> node, committed on its own.

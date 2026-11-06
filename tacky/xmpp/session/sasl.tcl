@@ -517,6 +517,9 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
     set offer [Child $features authentication $NS_SASL2]
     set cbtypes [CbTypes $features]
     Put $S cbtypes $cbtypes
+    # No restart follows a SASL2 sign-in: what else these offer stays the
+    # stream's (bind.tcl).
+    Set $S carried [expr {$offer eq "" ? {} : [bind::Carried $features]}]
     if {$offer ne ""} {
         Start2 $S $offer 1
         return 1

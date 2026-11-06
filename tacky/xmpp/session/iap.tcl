@@ -140,6 +140,7 @@ proc ::tacky::xmpp::session::iap::Carried {S} {
 proc ::tacky::xmpp::session::iap::Features {S features} {
     Set $S features $features
     Set $S provisional 0
+    Set $S carried [bind::Carried $features]
     stream::Limits $S $features
     Dset $S iap features $features
     Learn $S $features

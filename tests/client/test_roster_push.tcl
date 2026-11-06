@@ -143,6 +143,35 @@ test roster-request-after-a-bind2-login-sends-ver \
         xsearch [lindex [$::_client.conn get_written] end] query -get @ver
     } -result v42
 
+# Two sessions signed in with SASL2 + Bind 2, the conn's features at the
+# get being $features: the ver of each get, a push stamping v1 between them.
+proc rp_two_bind2_sessions {features} {
+    $::_client.conn set_link {sasl2 1 bind2 1}
+    set vers {}
+    foreach push {v1 ""} {
+        $::_client.conn set_features $features
+        $::_client.conn clear
+        $::_client roster request
+        set get [lindex [$::_client.conn get_written] end]
+        lappend vers [dict getdef [dict get [xsearch $get query -get node] attrs] ver MISSING]
+        $::_client.conn feed [j iq -type result -id [xsearch $get -get @id]]
+        if {$push ne ""} { rp_push p1 {{-jid alice@example.com -subscription both}} -ver $push }
+    }
+    return $vers
+}
+
+test roster-request-bind2-ejabberd-shape {ejabberd's shape: the pre-auth features stand for the session, rosterver among them: ver "" on the first get, the push's ver on the next session's} \
+    {*}$roster_common \
+    -body {
+        rp_two_bind2_sessions {urn:xmpp:sm:3 urn:xmpp:carbons:2 urn:xmpp:features:pre-approval urn:xmpp:features:rosterver}
+    } -result {{} v1}
+
+test roster-request-bind2-prosody-shape {Prosody's shape: the get goes at ready, before the server's own features, the conn naming only the inline list: still ver "" on the first get and the push's ver on the next session's} \
+    {*}$roster_common \
+    -body {
+        rp_two_bind2_sessions {urn:xmpp:carbons:2 urn:xmpp:csi:0 urn:xmpp:sm:3}
+    } -result {{} v1}
+
 test roster-request-first-fetch-sends-empty-ver {with roster versioning and nothing stored, the first fetch says ver="" (2.6.2)} \
     {*}$roster_common \
     -body {
@@ -225,6 +254,19 @@ test roster-preapprove-sends-subscribed {preapprove sends subscribed to a contac
         set p [lindex [$::_client.conn get_written] end]
         list [dict get $p tag] [xsearch $p -get @type] [xsearch $p -get @to]
     } -result {presence subscribed bob@example.com}
+
+test roster-preapprove-after-the-servers-own-features {Prosody's shape: pre-approval named only in the server's own features after a Bind 2 ready; once the conn reports them, preapprove sends the subscribed} \
+    {*}$roster_common \
+    -body {
+        $::_client.conn set_link {sasl2 1 bind2 1}
+        $::_client.conn set_features {urn:xmpp:carbons:2 urn:xmpp:sm:3}
+        $::_client.conn clear
+        set before [catch {tacky roster preapprove -acc user@example.com -jid bob@example.com}]
+        $::_client.conn set_features {urn:xmpp:features:rosterver urn:xmpp:features:pre-approval}
+        tacky roster preapprove -acc user@example.com -jid bob@example.com
+        set p [lindex [$::_client.conn get_written] end]
+        list $before [llength [$::_client.conn get_written]] [dict get $p tag] [xsearch $p -get @type] [xsearch $p -get @to]
+    } -result {1 1 presence subscribed bob@example.com}
 
 test roster-preapprove-refused-without-the-feature {a server that did not advertise pre-approval is sent nothing and the call fails (3.4.1)} \
     {*}$roster_common \

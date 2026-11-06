@@ -4654,7 +4654,7 @@
           }
         },
         "Features": {
-          "doc": "The server's post-auth features, on every ready.",
+          "doc": "The server's post-auth features, on every ready, and again when the server's own come after it (a SASL2 + Bind 2 sign-in, where the ready carries the bind's inline features and what the pre-auth features offered the session).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

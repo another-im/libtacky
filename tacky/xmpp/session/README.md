@@ -46,6 +46,7 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
     CB is called as {*}CB H EVENT, EVENT one of
       {type state state S}
       {type ready jid J resumed 0|1 features {..} inline {..}}
+      {type features features {..}}   the server's own, after Ready
       {type stanza h N node NODE}
       {type acked stanzas {NODE ..} ops {..}}
       {type refused node NODE op OP too_large 0|1 text T condition C}

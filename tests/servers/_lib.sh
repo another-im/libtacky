@@ -104,6 +104,8 @@ USERS=(
   # and the peer that watches its presence.
   "tierkeepa:tierkeepapass"
   "tierkeepb:tierkeepbpass"
+  # test_roster.tcl: an account whose roster versions only that suite moves.
+  "rosterver:rosterverpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
   # omemo-bot smoke test's three clients (one per OMEMO mode).
   "omemo2:omemo2pass"

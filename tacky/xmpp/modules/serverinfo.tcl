@@ -604,11 +604,10 @@ snit::type tacky_serverinfo {
     # session already has; see the header.
     # Whether the server versions this account's roster as far as it has
     # shown: a roster version it handed us is stored (roster.tcl OnResult).
-    # A session bound inside SASL2 (XEP-0386 Bind 2) may get no
-    # post-authentication stream features, so the rosterver feature is never
-    # seen there although the server versions the roster -- roster.tcl sends
-    # `ver` for that case anyway -- and the line read unsupported on such a
-    # server (ejabberd with mod_roster versioning on, the user's report).
+    # A session bound inside SASL2 (XEP-0386 Bind 2) may see the rosterver
+    # feature late or not at all although the server versions the roster --
+    # roster.tcl sends `ver` for that case anyway -- and the line read
+    # unsupported on such a server (ejabberd with mod_roster versioning on).
     method RosterVersioned {} {
         expr {![catch {[$client store] roster_version [$client account_id]} v] && $v ne ""}
     }

@@ -263,7 +263,37 @@ test bind2-features-after-bound-replace-the-inline-list {features the server sen
     events
     feats "<csi xmlns='$NS_CSI'/><ver xmlns='urn:xmpp:features:rosterver'/>"
     list [types] [::tacky::xmpp::session::session::Features $::arig::S] [::tacky::xmpp::session::Get $::arig::S provisional] [st csi]
-} -result {{} {urn:xmpp:csi:0 urn:xmpp:features:rosterver} 0 1}
+} -result {features {urn:xmpp:csi:0 urn:xmpp:features:rosterver} 0 1}
+
+# The pre-authentication features in ejabberd's shape: the SASL2 offer, and
+# beside it what the session will have (pre-approval, roster versioning)
+# with what only negotiation reads (STARTTLS done, the SASL list, register).
+proc preauth_ejabberd {} {
+    return "[sasl2 0]<register xmlns='http://jabber.org/features/iq-register'/>\
+        <sub xmlns='urn:xmpp:features:pre-approval'/><ver xmlns='urn:xmpp:features:rosterver'/>"
+}
+
+test bind2-preauth-features-stand-for-the-session {ejabberd's shape: pre-approval and roster versioning offered before authentication and nothing sent after the Bind 2 <success/>: the ready names them beside the inline list, and none of SASL, SASL2 or register} -body {
+    arig::new
+    arig::open
+    feats [preauth_ejabberd]
+    out
+    el [bound_success]
+    set ev [lindex [of [notable] ready] 0]
+    lsort [dict get $ev features]
+} -result {urn:xmpp:carbons:2 urn:xmpp:features:pre-approval urn:xmpp:features:rosterver urn:xmpp:sm:3}
+
+test bind2-own-features-after-ready-are-an-event {Prosody's shape: the server's own features right after the Bind 2 <success/> come once the stream is ready, as a features event naming them; they replace the inline list, and what the pre-auth features carried is added behind them} -body {
+    arig::new
+    arig::open
+    feats [preauth_ejabberd]
+    out
+    el [bound_success]
+    events
+    feats "<ver xmlns='urn:xmpp:features:rosterver'/><csi xmlns='$NS_CSI'/>"
+    set ev [lindex [of [notable] features] 0]
+    list [dict get $ev features] [::tacky::xmpp::session::session::Features $::arig::S]
+} -result {{urn:xmpp:features:rosterver urn:xmpp:csi:0 urn:xmpp:features:pre-approval} {urn:xmpp:features:rosterver urn:xmpp:csi:0 urn:xmpp:features:pre-approval}}
 
 # A SASL2 bind on OFFER, the server's own features OWN after Ready (none
 # when "-"), the host away, the link lost, and an inline resume: the CSI
