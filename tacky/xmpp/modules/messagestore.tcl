@@ -298,13 +298,20 @@ snit::type tacky_messagestore {
 
     # The stamp of $jid's newest archived message when a hole stands above
     # it (the archive past it is unknown), else "".
+    # Read on every open of a chat, so from the chat's newest hole down
+    # (the hole index) rather than over the chat's rows: none, or an
+    # archived row above the newest, means no hole stands above them.
     method "hole above" {jid} {
-        set top [One $db {SELECT MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-              AND server_id != ''}]
-        if {$top eq ""} { return "" }
-        if {![Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
-                AND chat_jid=$jid AND kind='hole' AND timestamp > $top}]} { return "" }
+        set hole [One $db {SELECT MAX(timestamp) FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='hole'}]
+        if {$hole eq ""} { return "" }
+        if {[Exists $db {SELECT 1 FROM chat_message
+                WHERE account_id=$account AND chat_jid=$jid AND timestamp > $hole
+                  AND kind='message' AND server_id != '' LIMIT 1}]} { return "" }
+        set top [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND timestamp < $hole
+              AND kind='message' AND server_id != ''
+            ORDER BY timestamp DESC LIMIT 1}]
         return $top
     }
 

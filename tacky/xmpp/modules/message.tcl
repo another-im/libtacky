@@ -91,6 +91,9 @@ snit::type tacky_message {
     # apart, and they stop there rather than walk on beside the new run.
     variable CatchupInFlight
     variable CatchupSeq 0
+    # Chats whose top-hole fetch (`history` on opening a chat) is in
+    # flight, chat jid -> 1.
+    variable TopFetching {}
     # 1 while a peek page (the account archive's newest, or a joined
     # room's, read before the walk brings what came before it) is filed:
     # its rows are the newest and come before the older ones the walk
@@ -800,10 +803,11 @@ snit::type tacky_message {
     }
 
     # Where the account walk has read the archive to, kept in the store
-    # (module_state message/walk_frontier) from the peek's settle until the
-    # walk ends complete: {chatJid serverId timestamp from}, the anchor the
-    # walk continues after and then each page's last id and top stamp; the
-    # chat is "" once a page has moved it. $from is where the walks since
+    # (module_state message/walk_frontier) from the run's start (DoCatchup,
+    # before the peek is asked) until the walk ends complete: {chatJid
+    # serverId timestamp from}, the anchor the walk continues after and
+    # then each page's last id and top stamp; the chat is "" once a page
+    # has moved it. $from is where the walks since
     # the last complete one began proving the archive (the first of them's
     # anchor), carried unchanged from run to run: the complete end takes
     # back every bracket above it, the spans those walks proved before
@@ -844,7 +848,8 @@ snit::type tacky_message {
 
     # Where a room's forward walk has read the room's archive to, kept in
     # the store (module_state message/walk_frontier/<room chat>) from the
-    # room peek's settle that leaves a gap until the walk ends complete:
+    # room's catch-up start (DoMucCatchup, before its peek is asked) until
+    # the walk ends complete, or its peek finds no gap:
     # the walk's start as MucWalkStart shapes it, {mode after|start value
     # sweepFloor}, then each stored page's last id and top stamp. Without
     # it a drop between the peek and the walk's end would let the next
@@ -892,7 +897,12 @@ snit::type tacky_message {
         # that came in live meanwhile were the newest stored at the next
         # connect, and that run anchored above the archive still to read --
         # nothing asked for it again, nothing marked it.
-        if {$anchorSid ne "" && ![llength [$self WalkFrontier get]]} {
+        # A stored frontier CatchupAnchor refused (stamped above every row
+        # the store holds: its rows are gone) is rewritten too, or live
+        # rows that later rise above it would let it anchor a later run
+        # past the span this one starts from.
+        if {$anchorSid ne "" && [$self WalkFrontier get]
+                ne [list $anchorJid $anchorSid $anchorTs $provenFrom]} {
             $self WalkFrontier set $anchorJid $anchorSid $anchorTs $provenFrom
         }
         # The walk proves the archive contiguous from the anchor up for
@@ -1639,8 +1649,11 @@ snit::type tacky_message {
                     && [lsearch -exact [lmap r [dict get $mamResult messages] {
                         xsearch $r -get @id}] [dict get $start value]] < 0}]
             } else {
-                set gap [expr {![dict get $mamResult complete] && $floor ne ""
-                    && $floor > [dict get $start sweepFloor]}]
+                # From a stamp (a pending send's, a wake's, a stored
+                # frontier's): that stamp is our clock's too, so the page
+                # closes nothing short of the archive's start; the walk
+                # reads on from it and decides.
+                set gap [expr {![dict get $mamResult complete] && $floor ne ""}]
             }
             if {$gap} {
                 $self PlaceCatchupFloorHoles $mins
@@ -1869,6 +1882,22 @@ snit::type tacky_message {
         $self OnMucCatchupForward $roomChatJid $run $page $count $after $seen $mamResult
     }
 
+    # How far past a chat's own rows on a page its sweep reaches: to $far
+    # (the page's floor below them; now above them, for the newest page),
+    # the reconnect hole below the chat's new arrivals with it; but no
+    # further than $edge, the chat's own end of the page, when the chat
+    # holds an archived row between the two that the page did not bring.
+    # Were that row's stamp the archive's it would be on the page; it is
+    # ours, stored at arrival (a live row, an offline one whose stamp the
+    # floor refused), and the hole beside it may mark what the page never
+    # reached.
+    method PageSweepEdge {jid far edge} {
+        if {$far eq "" || $far == $edge} { return $edge }
+        lassign [lsort -integer [list $far $edge]] lo hi
+        if {[$messagestore citizenBetween $jid $lo $hi]} { return $edge }
+        return $far
+    }
+
     # Per-message walk over one catchup page. Stores without emitting <New>
     # (backfill is not an arrival); the in-place patch verdicts still fire,
     # since they correct rows that may already be on screen.
@@ -1905,22 +1934,6 @@ snit::type tacky_message {
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
-    # How far past a chat's own rows on a page its sweep reaches: to $far
-    # (the page's floor below them; now above them, for the newest page),
-    # the reconnect hole below the chat's new arrivals with it; but no
-    # further than $edge, the chat's own end of the page, when the chat
-    # holds an archived row between the two that the page did not bring.
-    # Were that row's stamp the archive's it would be on the page; it is
-    # ours, stored at arrival (a live row, an offline one whose stamp the
-    # floor refused), and the hole beside it may mark what the page never
-    # reached.
-    method PageSweepEdge {jid far edge} {
-        if {$far eq "" || $far == $edge} { return $edge }
-        lassign [lsort -integer [list $far $edge]] lo hi
-        if {[$messagestore citizenBetween $jid $lo $hi]} { return $edge }
-        return $far
-    }
-
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]
@@ -2889,7 +2902,15 @@ snit::type tacky_message {
             set sid [dict getdef [dict get $verdict msg] server_id ""]
             if {$sid ne ""} {
                 set at [$messagestore serverIdTs $chatJid $sid]
-                if {$at ne ""} { $messagestore hole add $chatJid newer $at }
+                # Moved down to just above it when the gap already holds
+                # one (an `older` hole a capped walk left below the row
+                # above): a sweep judges a hole by its own stamp, and one
+                # from a floor between the two would take the only mark
+                # of what lies just above this row.
+                if {$at ne ""} {
+                    $messagestore hole remove $chatJid newer $at
+                    $messagestore hole add $chatJid newer $at
+                }
             }
         }
     }
@@ -8451,14 +8472,19 @@ snit::type tacky_message {
                 && (!$bounded || !$hasCursor))} {
             {*}$callback $localMessages
             # A hole above the chat's newest message is no older page to
-            # scroll into, and the catch-up that left it is over: opening
+            # scroll into: once the catch-up that left it is over, opening
             # the chat asks the archive for what follows, which the chat's
-            # <Tail> then brings to the view.
-            if {!$hasCursor && [GatewayScope $scope]} {
+            # <Tail> then brings to the view. While a catch-up covering the
+            # chat runs it is that run's to read, in order; and one such
+            # query per chat at a time.
+            if {!$hasCursor && [GatewayScope $scope]
+                    && ![$self Syncing $chatJid]
+                    && ![dict exists $TopFetching $chatJid]} {
                 set top [$messagestore hole above $chatJid]
                 if {$top ne ""} {
-                    $self QueryServer $chatJid "" $top $limit \
-                        [list apply {{args} {}}] "" "" 1 0 $scope
+                    dict set TopFetching $chatJid 1
+                    set done [mymethod TopFetched $chatJid]
+                    $self QueryServer $chatJid "" $top $limit $done $done "" 1 0 $scope
                 }
             }
             return
@@ -8485,6 +8511,12 @@ snit::type tacky_message {
 
         $self QueryServer $chatJid $before $after $limit $callback $onerror \
             $tag $bounded 0 $scope
+    }
+
+    # The answer to a top-hole fetch (`history`): the next open may ask
+    # again.
+    method TopFetched {chatJid args} {
+        dict unset TopFetching $chatJid
     }
 
     # Whether a `history` scope takes the contact's archive: every row, or

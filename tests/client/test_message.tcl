@@ -2510,6 +2510,22 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
 
+test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
+    {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
+    {*}$msg_common \
+    -body {
+        msg_room_pending_then_newer oid-room-behind
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T11:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        list [expr {$iq ne ""}] [mam_iq_field $iq start] \
+            [llength [$::_client message messagestore hole list room@conf.example.com?join]]
+    } -result {1 2024-06-01T11:30:00Z 1}
+
 test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
     {a room's walk with no send of ours pending in the room reads no row by its results' ids, and one with a send pending does} \
     {*}$msg_common \
@@ -3419,6 +3435,38 @@ test message-history-mam-after-timestamp {-after with no at-or-before citizen pa
         set hasAfter [expr {[xsearch $qnode set after] ne ""}]
         list $hasStart $hasEnd $hasAfter
     } -result {1 0 0}
+
+test message-history-top-hole-fetched-once-at-a-time {opening a chat twice with a hole above its newest row asks the archive once; the answer lets the next open ask again} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-06-15T12:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com \
+            server_id s-top body top]]
+        $::_client message messagestore hole add alice@example.com newer $ts
+        set n0 [msg_mam_query_count]
+        msg_history -chat alice@example.com -limit 10
+        msg_history -chat alice@example.com -limit 10
+        set iq [msg_last_mam_iq]
+        set first [list [expr {[msg_mam_query_count] - $n0}] \
+            [mam_iq_rsm $iq after]]
+        # A short page that does not reach the end leaves the hole.
+        msg_mam_finish $iq {} false
+        msg_history -chat alice@example.com -limit 10
+        list {*}$first [expr {[msg_mam_query_count] - $n0}]
+    } -result {1 s-top 2}
+
+test message-history-top-hole-left-to-a-running-catchup {opening a chat while the account's catch-up runs asks the archive nothing for the hole above its newest row: the walk reads it in order} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-06-15T12:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com \
+            server_id s-top body top]]
+        $::_client message messagestore hole add alice@example.com newer $ts
+        $::_client message CatchupStart ""
+        set n0 [msg_mam_query_count]
+        set shown [llength [msg_history -chat alice@example.com -limit 10]]
+        list $shown [expr {[msg_mam_query_count] - $n0}]
+    } -result {1 0}
 
 test message-history-mam-default-cursor {default (no timestamp) uses cursor-based -before} \
     {*}$msg_common \
@@ -5072,7 +5120,7 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
-test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
+test message-muc-catchup-unknown-id-after-a-peek-starts-from-the-archive-start {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \
     -body {
         msg_store [list \
@@ -11424,6 +11472,16 @@ test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
         list $cursor2 $frontier [mam_iq_rsm [msg_last_mam_iq] after]
     } -result {s2 {} s5}
 
+test message-catchup-refused-frontier-is-rewritten-at-the-start \
+    {a stored frontier stamped above every stored row (its rows gone) is refused as the anchor and rewritten as the run's own, so live rows that later rise above it cannot make it the next run's anchor} \
+    {*}$msg_common -body {
+        set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
+        $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}]
+        msg_ready
+        expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $t0]}
+    } -result 1
+
 test message-room-peek-answered-after-a-leave-settles \
     {the answer to a room's peek after the room was left settles the room's bracket with nothing, rather than raise and leave the room syncing until the next stream} \
     {*}$msg_common -body {
@@ -11582,7 +11640,7 @@ test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
         list $queued [expr {$walk ne ""}] [mam_iq_rsm $walk after]
     } -result {{} 1 c1}
 
-test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
+test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-start \
     {item-not-found on the id a room's walk continues after falls back to the archive's start, as the account's walk does} \
     {*}$msg_common -body {
         msg_room_with_cursor r1@muc.example.com c1

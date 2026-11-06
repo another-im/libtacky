@@ -73,13 +73,23 @@ namespace eval sim {
     proc fail {msg} { variable errors; say "ERROR $msg"; lappend errors $msg }
 }
 
-rename ::clock ::_realclock
-proc ::clock {sub args} {
+# The virtual clock stands in for ::clock only while a seed runs
+# (sim::seed): a test runner timing the suite reads the real one.
+proc sim::virtualClock {sub args} {
     switch -- $sub {
         microseconds { incr ::sim::now }
         milliseconds { expr {[incr ::sim::now] / 1000} }
         seconds { expr {[incr ::sim::now] / 1000000} }
         default { tailcall ::_realclock $sub {*}$args }
+    }
+}
+proc sim::useClock {virtual} {
+    if {$virtual} {
+        rename ::clock ::_realclock
+        rename ::sim::virtualClock ::clock
+    } else {
+        rename ::clock ::sim::virtualClock
+        rename ::_realclock ::clock
     }
 }
 
@@ -696,16 +706,21 @@ proc sim::run {seed nEvents} {
 # {lost {...} inversions N}, lost listing what is missing and any error.
 proc sim::seed {seed nEvents {force {}}} {
     set ::sim::force $force
-    set tenv [tacky_env -mock conn -account $::ACC]
-    uplevel #0 [dict get $tenv -setup]
-    if {[catch {sim::run $seed $nEvents} err]} {
-        set lost [list ERROR $err $::errorInfo]
-        set inv 0
-    } else {
-        set lost [sim::check]
-        set inv [sim::inversions]
+    sim::useClock 1
+    try {
+        set tenv [tacky_env -mock conn -account $::ACC]
+        uplevel #0 [dict get $tenv -setup]
+        if {[catch {sim::run $seed $nEvents} err]} {
+            set lost [list ERROR $err $::errorInfo]
+            set inv 0
+        } else {
+            set lost [sim::check]
+            set inv [sim::inversions]
+        }
+        uplevel #0 [dict get $tenv -cleanup]
+    } finally {
+        sim::useClock 0
     }
-    uplevel #0 [dict get $tenv -cleanup]
     dict create lost [concat $lost $::sim::errors] inversions $inv
 }
 

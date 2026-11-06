@@ -616,6 +616,21 @@ test messagestore-hole-add-dedup-per-gap {repeated adds to the same gap are no-o
         llength [store hole list alice@example.com]
     } -result {1}
 
+test messagestore-hole-above-newest {hole above names the newest archived row only when a hole stands above it} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 100 server_id s1 body a] \
+            [ms_msg timestamp 300 body local] \
+            [ms_msg timestamp 500 server_id s5 body e]]
+        set none [store hole above alice@example.com]
+        store hole add alice@example.com older 500
+        set below [store hole above alice@example.com]
+        store hole add alice@example.com newer 500
+        set above [store hole above alice@example.com]
+        list $none $below $above
+    } -result {{} {} 500}
+
 test messagestore-hole-add-different-gaps {holes in different gaps both stored} \
     {*}$ms_common \
     -body {
