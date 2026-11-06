@@ -1049,7 +1049,15 @@ snit::type tacky_type {
                 # what a crash leaves of it -- and deleted with the client
                 # (-store-throwaway).
                 set tier call
-                close [file tempfile tmp tacky-call-.aps]
+                # In the cache directory when there is one: the system's
+                # temporary directory is not always the app's to write
+                # (an Android app has no TMPDIR, and Tcl's fallback is
+                # not writable there).
+                set template tacky-call-.aps
+                if {$options(-cache-dir) ne "" && [file isdirectory $options(-cache-dir)]} {
+                    set template [file join $options(-cache-dir) $template]
+                }
+                close [file tempfile tmp $template]
                 lappend extra -tier call -store-path $tmp -store-throwaway 1 \
                     -rawkey [::tacky::core::keyring::random 32]
             } elseif {!$options(-transient)} {
