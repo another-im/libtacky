@@ -242,3 +242,28 @@ test jidcase-migrate-by-account-and-twice-in-one-spelling {rows move per account
             db eval {SELECT account_id, chat_jid, timestamp, body, from_jid FROM chat_message ORDER BY account_id, timestamp}
         }
     } -result {1 bob@example.com 10 first {} 1 bob@example.com 30 other bob@example.com 2 bob@example.com 10 zed bob@example.com}
+
+test jidcase-migrate-revisions-follow-their-message {a message's earlier forms go with it when its stamp moves, and to the copy kept when it is merged; the other message at the old stamp keeps only its own} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            # Moved: 200 is taken by another message in bob@example.com.
+            jm_msg Bob@Example.com 200 moved origin_id o1
+            jm_msg bob@example.com 200 stays origin_id o2
+            # Merged: the later copy of o3 goes, its forms to the kept one.
+            jm_msg Bob@Example.com 300 kept origin_id o3
+            jm_msg bob@example.com 310 copy origin_id o3
+            foreach {chat ts body} {Bob@Example.com 200 moved-was bob@example.com 200 stays-was
+                                    bob@example.com 310 copy-was} {
+                db eval {INSERT INTO message_revision (account_id, chat_jid, target_ts, ts, kind, body)
+                         VALUES (1, $chat, $ts, 1, 'original', $body)}
+            }
+        }
+        jm_open_and_read $path {
+            list [db eval {SELECT timestamp, body FROM chat_message ORDER BY timestamp}] \
+                [db eval {SELECT chat_jid, target_ts, body FROM message_revision ORDER BY target_ts}]
+        }
+    } -result {{200 stays 201 moved 300 kept} {bob@example.com 200 stays-was bob@example.com 201 moved-was bob@example.com 300 copy-was}}

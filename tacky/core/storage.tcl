@@ -1260,7 +1260,9 @@ proc ::tacky::core::storage::Quote {v} {
 # spelling at that stamp is no clash.
 proc ::tacky::core::storage::MoveMessage {db table r n} {
     set cols [$db eval {SELECT name FROM pragma_table_info($table)}]
-    $db eval "SELECT account_id AS a, timestamp AS ts FROM \"$table\" WHERE rowid = \$r" {}
+    $db eval "SELECT account_id AS a, chat_jid AS c, timestamp AS ts FROM \"$table\" WHERE rowid = \$r" {}
+    set from $ts
+    set merged ""
     foreach id {origin_id server_id own_id} {
         if {$id ni $cols} continue
         set v [$db onecolumn "SELECT \"$id\" FROM \"$table\" WHERE rowid = \$r"]
@@ -1271,15 +1273,30 @@ proc ::tacky::core::storage::MoveMessage {db table r n} {
         lassign $other orow ots
         if {$ots <= $ts} {
             $db eval "DELETE FROM \"$table\" WHERE rowid = \$r"
+            FollowRevisions $db $table $a $c $from $n $ots
             return
         }
         $db eval "DELETE FROM \"$table\" WHERE rowid = \$orow"
+        set merged $ots
         break
     }
     while {[$db exists "SELECT 1 FROM \"$table\" WHERE account_id = \$a AND chat_jid = \$n AND timestamp = \$ts"]} {
         incr ts
     }
     $db eval "UPDATE \"$table\" SET chat_jid = \$n, timestamp = \$ts WHERE rowid = \$r"
+    if {$merged ne ""} { FollowRevisions $db $table $a $n $merged $n $ts }
+    FollowRevisions $db $table $a $c $from $n $ts
+}
+
+# A chat_message row's earlier forms (message_revision, keyed by its stamp)
+# go where the row went, or to the copy it was merged into; one the target
+# has already is the target's.
+proc ::tacky::core::storage::FollowRevisions {db table a c ts n nts} {
+    if {$table ne "chat_message" || ($c eq $n && $ts == $nts)
+            || ![HasColumn $db message_revision target_ts]} return
+    $db eval {UPDATE OR IGNORE message_revision SET chat_jid = $n, target_ts = $nts
+              WHERE account_id = $a AND chat_jid = $c AND target_ts = $ts}
+    $db eval {DELETE FROM message_revision WHERE account_id = $a AND chat_jid = $c AND target_ts = $ts}
 }
 
 # module_state's keys and values that name a chat, an occupant's room or a
