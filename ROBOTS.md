@@ -387,9 +387,10 @@ chats with Matrix users through a gateway that holds no key, is the crate
 `tacky-olm/NOTICE`), bound by `ext/olm` as `tacky::olm`. A crate of its own,
 not part of tacky-omemo (the OMEMO ratchet over tacky-crypto alone, a
 publication candidate) nor of tacky-crypto (stateless primitives): one
-native part, one binding. vodozemac is pinned at 0.10.0 because 0.11
-needed Rust 1.89 where the floor was 1.85; the floor is 1.91 since 1.2.0, so 0.11 is within it, its API changes a port of its own. Its
-`Ed25519PublicKey::from_base64` panics on 44 characters of unpadded base64,
+native part, one binding. vodozemac is pinned at 0.11.2, the fix of
+RUSTSEC-2026-0451 (the Olm root ratchet's keys left in freed heap); it was
+0.10.0 until the 1.91 toolchain floor allowed 0.11. Up to 0.11.1 its
+`Ed25519PublicKey::from_base64` panicked on 44 characters of unpadded base64,
 so `tacky_olm_verify` decodes keys itself (the fuzz target `olm` found
 it). Pickles are vodozemac's JSON with no pickle key: secrets at rest are
 the store's encryption, as OMEMO's. The ABI is frozen with the Matrix

@@ -16,16 +16,16 @@
 # no Cargo workspace here since the restructure of 2026-10-07, and deps.mk
 # builds this one by its own manifest into the shared CARGO_TARGET_DIR.
 #
-# vodozemac 0.10.0, not yet the 0.11 line. 0.11 needs Rust 1.89 (for the
-# aes 0.9 crate and the RustCrypto releases with it), which was above the
-# 1.85 floor when this crate came in; the floor is 1.91 since 1.2.0 (the
-# rust-version below), so 0.11 is within it. The pin stays because the move
-# is a change of its own: a new RustCrypto stack in Cargo.lock to review and
-# audit, for nothing this crate calls (0.11 added HPKE, a skip-3DH session
-# constructor, a `precomputed-tables` switch and a libolm-pickle import fix;
-# libolm-compat is off and there are no libolm pickles to read). Nor does it
-# mend the one fault src/ffi.rs works around: Ed25519PublicKey::from_base64
-# panics on 44 unpadded characters in 0.11.1 as in 0.10.0.
+# vodozemac 0.11 since RUSTSEC-2026-0451 (GHSA-v27v-f96q-qhjq): up to
+# 0.11.1 the Olm root ratchet's HKDF output (the next root and chain keys)
+# stayed unzeroized in freed heap; 0.11.2 wipes it. 0.11 needs Rust 1.89,
+# within the 1.91 floor below. Nothing this crate calls changed in the move
+# from 0.10 (0.11 added HPKE, a skip-3DH session constructor, a
+# `precomputed-tables` switch -- off here with the other defaults -- and a
+# libolm-pickle import fix; libolm-compat is off and there are no libolm
+# pickles to read). 0.11.2 also mends the fault src/ffi.rs works around
+# (Ed25519PublicKey::from_base64 panicking on 44 unpadded characters); the
+# workaround stays, it costs nothing.
 [workspace]
 
 [package]
@@ -52,7 +52,7 @@ capi = []
 [dependencies]
 # Without libolm-compat (its default): no libolm pickles to import, and
 # not the old SAS MAC with the broken base64, which this ABI does not offer.
-vodozemac = { version = "=0.10.0", default-features = false }
+vodozemac = { version = "=0.11.2", default-features = false }
 # The pickles: vodozemac's pickle structs as JSON (serde for the trait
 # bounds; both already in the tree through vodozemac).
 serde = "1"
@@ -79,11 +79,11 @@ indexing_slicing = "warn"
 # with vodozemac's own importer: libolm-compat in the test build only, never
 # in the library (a dev-dependency's features reach the tests' build alone).
 [dev-dependencies]
-vodozemac = { version = "=0.10.0", default-features = false, features = ["libolm-compat"] }
+vodozemac = { version = "=0.11.2", default-features = false, features = ["libolm-compat"] }
 # The SAS of the spec, written out in tests/fixtures.rs to hold ours against
 # libolm's: the same RustCrypto crates vodozemac already pulls in, no new
 # entries in Cargo.lock.
-x25519-dalek = { version = "2", features = ["static_secrets"] }
-hkdf = "0.12"
-hmac = "0.12"
-sha2 = "0.10"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"

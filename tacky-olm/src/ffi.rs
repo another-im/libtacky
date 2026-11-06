@@ -865,8 +865,9 @@ pub unsafe extern "C" fn tacky_olm_verify(key: *const c_char, message: *const u8
         let (key, message, signature) = unsafe { (cstr(key)?, bytes(message, len)?, cstr(signature)?) };
         // Not Ed25519PublicKey::from_base64: it lets 44 characters of
         // unpadded base64 through its length check and then copies their 33
-        // bytes into 32, a panic (vodozemac 0.10.0 and 0.11.1 alike; the fuzz
-        // target found it, fuzz/regressions/olm/ed25519-44).
+        // bytes into 32, a panic (vodozemac 0.10.0 to 0.11.1; mended in
+        // 0.11.2, kept here all the same; the fuzz target found it,
+        // fuzz/regressions/olm/ed25519-44).
         let key = base64_decode(key).map_err(|_| TACKY_OLM_E_ENCODING)?;
         let key = <&[u8; 32]>::try_from(key.as_slice()).map_err(|_| TACKY_OLM_E_ENCODING)?;
         let key = Ed25519PublicKey::from_slice(key).map_err(|_| TACKY_OLM_E_ENCODING)?;

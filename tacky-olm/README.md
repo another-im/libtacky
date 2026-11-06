@@ -54,22 +54,24 @@ The ABI is the design's (`matrix-e2ee-design.md` at the workspace, section
 Ed25519 keypair from a 32-byte seed for the cross-signing keys, which belong
 to no device's account.
 
-## vodozemac 0.10, not 0.11
+## vodozemac 0.11
 
-The crate pins vodozemac 0.10.0. 0.11 needs Rust 1.89 (its aes 0.9 and the
-RustCrypto releases with it), above the 1.85 floor when this crate came in;
-the floor is 1.91 since libtacky 1.2.0, so 0.11 is within it. The pin stays
-because the move is a change of its own (a new RustCrypto stack in
-Cargo.lock to review and audit) for nothing this crate calls: 0.11 added
-HPKE, a skip-3DH session constructor and a `precomputed-tables` switch, and
-fixed a libolm-pickle import this crate does not do (`libolm-compat` is off
-in the library).
+The crate pins vodozemac 0.11.2, the first release out of RUSTSEC-2026-0451
+(GHSA-v27v-f96q-qhjq: up to 0.11.1 every Olm root-ratchet step left the new
+root and chain key unzeroized in freed heap). It was on 0.10.0 until then,
+0.11 needing Rust 1.89 where the floor was 1.85; the floor is 1.91 since
+libtacky 1.2.0. Nothing this crate calls changed from 0.10: 0.11 added HPKE,
+a skip-3DH session constructor and a `precomputed-tables` switch (off here
+with the other default features), and fixed a libolm-pickle import that only
+the tests do (`libolm-compat` is off in the library): the account pickles in
+`tests/fixtures/pickles.txt` were written again for it, their next one-time
+key id one higher.
 
-One fault of both, which the fuzz target found:
-`Ed25519PublicKey::from_base64` lets 44 characters of unpadded base64 through
-its length check and copies their 33 bytes into 32, a panic.
-`tacky_olm_verify` decodes the key itself and refuses anything but 32 bytes
-(`fuzz/regressions/olm/ed25519-44`).
+One fault up to 0.11.1, which the fuzz target found:
+`Ed25519PublicKey::from_base64` let 44 characters of unpadded base64 through
+its length check and copied their 33 bytes into 32, a panic. 0.11.2 mends it;
+`tacky_olm_verify` still decodes the key itself and refuses anything but 32
+bytes (`fuzz/regressions/olm/ed25519-44`).
 
 ## Building and testing
 
