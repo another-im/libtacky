@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+Startup
+- The call tier's throwaway store is made in the cache directory
+  (`-cache-dir`) rather than the system's temporary directory: an Android
+  app has no TMPDIR, and where Tcl's fallback was not the app's to write
+  every start of a split store failed its first unlock with "can't create
+  temporary file: permission denied", the store opening only at the
+  fingerprint's promotion.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.

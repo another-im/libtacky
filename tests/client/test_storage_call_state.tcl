@@ -127,6 +127,22 @@ test callstate-call-state-builds-call-tier-clients \
             [file exists [file join $data alice@example.com.aps]]
     } -result {call 0 1 32 0}
 
+test callstate-call-tier-store-in-the-cache-dir \
+    {the call tier's throwaway store is made in the cache directory, so a system temporary directory the process may not write (an Android app's) does not stop the client} \
+    {*}$callstate_env -body {
+        set ::callstate_fake call
+        set was [expr {[info exists ::env(TMPDIR)] ? $::env(TMPDIR) : ""}]
+        set ::env(TMPDIR) [file join $cfg no-such-dir]
+        try {
+            t account add -acc alice@example.com -password pw
+            set c [t client alice@example.com]
+            set path [[$c store] cget -path]
+        } finally {
+            if {$was eq ""} { unset ::env(TMPDIR) } else { set ::env(TMPDIR) $was }
+        }
+        list [$c tier] [expr {[file dirname $path] eq $cache}] [string match tacky-call-*.aps [file tail $path]]
+    } -result {call 1 1}
+
 test callstate-unlocked-builds-full-clients {out of `call` a client is built full over its own <jid>.aps, as before} \
     {*}$callstate_env -body {
         t account add -acc alice@example.com -password pw
