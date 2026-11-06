@@ -64,6 +64,9 @@
 #
 #   ::tacky::core::storage::new_message_id DB   a fresh chat_message.id, made
 #                                               with DB's randomness
+#   ::tacky::core::storage::prepare_jids DB     every JID of DB's rows in its
+#                                               prepared form (MigrateJids),
+#                                               whether or not it was done
 #   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
 #                                               one of ARG OPEN WRONG_KEY CORRUPT
 #                                               SCHEMA BACKEND NOT_FOUND
@@ -1112,6 +1115,17 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
         foreach {r n} $ids { RekeyRow $db chat_reader reader $r $n kept }
     }
     MigrateModuleState $db
+}
+
+# MigrateJids again over a store this build wrote but filled with rows from
+# elsewhere (a restored backup's, as an older build exported them): the
+# mark a new file is born with is taken away first. In the caller's
+# transaction.
+proc ::tacky::core::storage::prepare_jids {db} {
+    variable JID_MARK
+    lassign $JID_MARK mm mk
+    $db eval {DELETE FROM app_state WHERE module = $mm AND key = $mk}
+    MigrateJids $db
 }
 
 # Accounts whose JIDs prepare to one: the oldest kept, the others' rows
