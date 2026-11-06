@@ -1079,6 +1079,11 @@ snit::type tacky_type {
             # The row's endpoint comes after connOptions: an account that
             # names its host outranks the process-wide -connect-host.
             lappend extra {*}[$account endpointOptions $row]
+            # The certificates the user accepted for the account (account.tcl's
+            # CERTPIN), from accounts.db, which the call tier has open too:
+            # every client dials with them, not only one an `enable` or an
+            # answer configured, so a pin outlives the process it was taken in.
+            lappend extra -tls-overrides [$account TlsOverrides $jid]
             # The stream the account's previous client handed over.
             set adopted [dict exists $Handovers $jid]
             if {$adopted} {
