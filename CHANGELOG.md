@@ -1,30 +1,32 @@
 # Changes
 
-## Unreleased
+## 1.2.0-rc5 — 2026-11-07
 
-Addresses
-- The migration of capitalised JIDs no longer fails the open where a
-  moved message's new stamp was taken in the old spelling (every later
-  open failing the same way); should it fail for any reason, it is
-  undone, logged, and the store opens unmigrated for the next open to
-  try again. A message's earlier forms go with it when it is moved or
-  merged.
-- The first open after the upgrade is faster: a store of 200 chats and
-  60,000 messages, half the chats in capitals, migrates in 440 ms rather
-  than 1,520 ms on a desktop (about 4.5 s rather than 15 s on a phone
-  ten times slower), with the same rows.
-- A store file that cannot take its prepared name at the start (on
-  Windows a file another program holds open) no longer stops the
-  backend: the failure is logged, the store opens under its old name
-  with its sidecars, and the next start renames it.
+Built on 1.2.0-rc4 (6f79790c), with the same toolchain.
 
-Backup
-- A document an older build exported for an account or chats spelt in
-  capitals restores under the prepared JIDs: the store's file, the
-  account the API finds, one chat for both spellings, the roster and the
-  PEP items.
-
-Messages
+Catch-up
+- The catch-up no longer loses messages under clock skew, drops and
+  trims: the walk's frontier is written when the run starts and a room's
+  start is stored, so a link cut before the peek answers leaves the next
+  connect anchored below what was still to read; a room's peek gap is
+  judged by the start's id, not by stamps from two clocks; a walk whose
+  anchor the archive trimmed reads from the archive's start; a capped
+  first walk brackets the chats it did not reach, and a message the
+  server held for us gets a hole above it; history sweeps where its rows
+  are stored, stops at rows its page did not bring, and opening a chat
+  fetches what lies above its top hole. A model-based fuzzer
+  (tests/client/catchup_fuzz.tcl: random absences, drops, late answers,
+  trims and skew on a virtual clock) checks that no archived message is
+  lost; test_catchup_fuzz replays the seeds that lost messages before.
+- A message the server held for us that is stored below the gap a capped
+  catch-up left keeps its own mark of what follows it, so the next
+  connect's walk no longer sweeps that mark away and leaves the messages
+  just above it unfetched and unmarked.
+- Opening a chat asks the archive for what lies above its newest message
+  only when no catch-up covering it runs, once at a time; a room's walk
+  from a pending send or a wake is judged by the archive's start, not by
+  comparing the server's clock with ours; a stored walk frontier the
+  store has no rows for is replaced when the run starts.
 - A walk whose archive refuses the id it continues after (item-not-found:
   the room's newest stored message moderated away, or retracted from an
   archive that drops it) goes on after the stored message before it, up
@@ -40,6 +42,8 @@ Messages
   busy account). The page now spans the run's gaps, which the run fills
   behind it; with no run covering the chat the page back fills a gap
   from the archive, as before.
+
+Connect volume
 - A reconnect after a short absence costs about the messages it missed: the
   catch-up's first page of the account archive, and of each room's at the
   join, is asked from a little before the newest message stored rather
@@ -49,17 +53,14 @@ Messages
   at every connect of every device, the same room pages and the same
   replayed history each time; the gap is closed by the stored id alone,
   so a server clock far off costs a walk, never a message.
-- A message the server held for us that is stored below the gap a capped
-  catch-up left keeps its own mark of what follows it, so the next
-  connect's walk no longer sweeps that mark away and leaves the messages
-  just above it unfetched and unmarked.
-- Opening a chat asks the archive for what lies above its newest message
-  only when no catch-up covering it runs, once at a time; a room's walk
-  from a pending send or a wake is judged by the archive's start, not by
-  comparing the server's clock with ours; a stored walk frontier the
-  store has no rows for is replaced when the run starts.
-
-Connection
+- A room's join still unacknowledged when a session ended (`account
+  disable`, a phone's lock) is no longer repeated raw by the next fresh
+  session beside the join bookmarks makes, which had the room replay its
+  history again (20 lines of up to 50 KB at every unlock): the session
+  hands such joins to the room module, which drops one for an autojoin
+  room or a room it is already in or joining and joins any other through
+  `muc join`, history rule included. A leave and the messages are still
+  replayed.
 - A synced list of the account (trust decisions, encrypted chats, pinned
   chats, tags) that could not be opened when it was read at the connect is
   opened again when our own devices change, not fetched from the server
@@ -75,6 +76,8 @@ Connection
   though none was read. Our own devices still follow each other live through
   an explicit subscription to our own node; a contact's pack is fetched on
   demand, and `stickers fetch_pack` keeps what it read for the session.
+
+Connection
 - `account unregister` is answered as success only by the ends a removal
   comes with (the footer, `conflict`, `not-authorized`); any other stream
   error in that round trip (a server's restart, a timeout, a reset, a
@@ -82,16 +85,13 @@ Connection
   of disabling an account the server still has.
 - A `policy-violation` over the server's own queue to us ("Too many
   unacked stanzas") drops none of our stanzas; the queue is replayed.
-- A room's join still unacknowledged when a session ended (`account
-  disable`, a phone's lock) is no longer repeated raw by the next fresh
-  session beside the join bookmarks makes, which had the room replay its
-  history again (20 lines of up to 50 KB at every unlock): the session
-  hands such joins to the room module, which drops one for an autojoin
-  room or a room it is already in or joining and joins any other through
-  `muc join`, history rule included. A leave and the messages are still
-  replayed.
 
-Notifications
+Matrix
+- tacky-olm moves to vodozemac 0.11.2 (from 0.10.0) for RUSTSEC-2026-0451:
+  every Olm ratchet step left the new root and chain key in freed memory.
+  The commands and the pickles are unchanged.
+
+Read points
 - A chat read on another device while this one heard nothing of it (its
   stream down, the XEP-0490 event lost with the session) is told as
   `notify <SealedRead>` once the main tier closes: the call tier starts
@@ -101,10 +101,25 @@ Notifications
   user, 2026-11-06). A point the node gained since a whole fetch counts
   as moved too.
 
-Matrix
-- tacky-olm moves to vodozemac 0.11.2 (from 0.10.0) for RUSTSEC-2026-0451:
-  every Olm ratchet step left the new root and chain key in freed memory.
-  The commands and the pickles are unchanged.
+Stores
+- The migration of capitalised JIDs no longer fails the open where a
+  moved message's new stamp was taken in the old spelling (every later
+  open failing the same way); should it fail for any reason, it is
+  undone, logged, and the store opens unmigrated for the next open to
+  try again. A message's earlier forms go with it when it is moved or
+  merged.
+- The first open after the upgrade is faster: a store of 200 chats and
+  60,000 messages, half the chats in capitals, migrates in 440 ms rather
+  than 1,520 ms on a desktop (about 4.5 s rather than 15 s on a phone
+  ten times slower), with the same rows.
+- A store file that cannot take its prepared name at the start (on
+  Windows a file another program holds open) no longer stops the
+  backend: the failure is logged, the store opens under its old name
+  with its sidecars, and the next start renames it.
+- A document an older build exported for an account or chats spelt in
+  capitals restores under the prepared JIDs: the store's file, the
+  account the API finds, one chat for both spellings, the roster and the
+  PEP items.
 
 ## 1.2.0-rc4 — 2026-11-06
 
