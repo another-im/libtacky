@@ -194,7 +194,7 @@ test jidcase-migrate-stamp-clash-in-both-spellings {a moved message's new stamp,
             list [db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY timestamp}] \
                 [db eval {SELECT count(*) FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}]
         }
-    } -result {{bob@example.com 200 clash-b bob@example.com 201 clash-a bob@example.com 202 clash-c} 1}
+    } -result {{bob@example.com 200 clash-b bob@example.com 201 clash-c bob@example.com 202 clash-a} 1}
 
 test jidcase-migrate-failure-opens-unmigrated {an error inside the step undoes it: the store opens as it was, unmarked, and the next open migrates it} \
     -setup {
@@ -223,3 +223,22 @@ test jidcase-migrate-failure-opens-unmigrated {an error inside the step undoes i
         }]
         list $first $second
     } -result {{Ivan@Example.com Bob@Example.com draft:Bob@Example.com 0 id} {ivan@example.com bob@example.com}}
+
+test jidcase-migrate-by-account-and-twice-in-one-spelling {rows move per account, and a message one old spelling holds twice is kept once, the earlier} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (2, 'zed@example.com', 2)}
+            jm_msg Bob@Example.com 10 first origin_id o9
+            jm_msg Bob@Example.com 20 again origin_id o9
+            jm_msg Bob@Example.com 30 other from_jid Bob@Example.com
+            db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, origin_id, from_jid)
+                     VALUES (2, 'Bob@Example.com', 10, 'zed', 'o9', 'Bob@Example.com')}
+        }
+        jm_open_and_read $path {
+            db eval {SELECT account_id, chat_jid, timestamp, body, from_jid FROM chat_message ORDER BY account_id, timestamp}
+        }
+    } -result {1 bob@example.com 10 first {} 1 bob@example.com 30 other bob@example.com 2 bob@example.com 10 zed bob@example.com}

@@ -1026,13 +1026,19 @@ set ::tacky::core::storage::MIGRATIONS [dict create \
 
 namespace eval ::tacky::core::storage {
     variable JID_MARK {storage jids_prepared}
+    # JidKey's answers during one MigrateJids: a store names a few hundred
+    # JIDs in a hundred thousand places, and stringprep is Tcl's work.
+    variable JidMemo {}
 }
 
 # The key $s as JIDs are prepared, or $s when it is no JID (an occupant id,
 # a nick, a Matrix id): `jid norm`, the localpart and the domain without
 # case, the resource and a room's ?join as written.
 proc ::tacky::core::storage::JidKey {s} {
-    if {$s eq "" || ![jid valid $s] || [catch {jid norm $s} n]} { return $s }
+    variable JidMemo
+    if {[dict exists $JidMemo $s]} { return [dict get $JidMemo $s] }
+    if {$s eq "" || ![jid valid $s] || [catch {jid norm $s} n]} { set n $s }
+    dict set JidMemo $s $n
     return $n
 }
 
@@ -1047,6 +1053,16 @@ proc ::tacky::core::storage::MigrateJids {db} {
     # The `jid` command (tacky::xmpp's jid.tcl): what prepares a JID is
     # the protocol's, not the store's.
     if {[info commands ::jid] eq ""} { package require tacky::xmpp }
+    variable JidMemo {}
+    try {
+        MigrateJidsOnce $db
+    } finally {
+        set JidMemo {}
+    }
+    $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
+}
+
+proc ::tacky::core::storage::MigrateJidsOnce {db} {
     MergeAccounts $db
     # Plain columns: no key, rewritten where they differ.
     foreach {t c} {
@@ -1096,7 +1112,6 @@ proc ::tacky::core::storage::MigrateJids {db} {
         foreach {r n} $ids { RekeyRow $db chat_reader reader $r $n kept }
     }
     MigrateModuleState $db
-    $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
 }
 
 # Accounts whose JIDs prepare to one: the oldest kept, the others' rows
@@ -1124,14 +1139,59 @@ proc ::tacky::core::storage::MergeAccounts {db} {
 }
 
 # Every row of $table whose $col is not in its prepared form, moved to it
-# under $rule (see the section's header).
+# under $rule (see the section's header). By value, not by row: each
+# distinct value is prepared once. A plain column is rewritten in one
+# statement over a map of the values that change; a key, per account and
+# value through the table's key, the rows that meet nothing under the
+# prepared value in one statement and only those that do one by one.
 proc ::tacky::core::storage::RekeyColumn {db table col rule} {
-    set moves {}
-    $db eval "SELECT rowid AS r, \"$col\" AS v FROM \"$table\"" {
-        set n [JidKey $v]
-        if {$n ne $v} { lappend moves $r $n }
+    if {$rule eq "plain"} {
+        set moves {}
+        foreach v [$db eval "SELECT DISTINCT \"$col\" FROM \"$table\""] {
+            set n [JidKey $v]
+            if {$n ne $v} { lappend moves $v $n }
+        }
+        if {![llength $moves]} return
+        $db eval {CREATE TEMP TABLE IF NOT EXISTS tacky_jid_map (v TEXT PRIMARY KEY, n TEXT NOT NULL)}
+        $db eval {DELETE FROM tacky_jid_map}
+        foreach {v n} $moves { $db eval {INSERT INTO tacky_jid_map (v, n) VALUES ($v, $n)} }
+        $db eval "UPDATE OR IGNORE \"$table\" SET \"$col\" = (SELECT n FROM tacky_jid_map WHERE v = \"$table\".\"$col\")
+                  WHERE \"$col\" IN (SELECT v FROM tacky_jid_map)"
+        $db eval {DROP TABLE tacky_jid_map}
+        return
     }
-    foreach {r n} $moves { RekeyRow $db $table $col $r $n $rule }
+    set moves {}
+    foreach {a v} [$db eval "SELECT DISTINCT account_id, \"$col\" FROM \"$table\""] {
+        set n [JidKey $v]
+        if {$n ne $v} { lappend moves $a $v $n }
+    }
+    foreach {a v n} $moves {
+        if {$rule eq "message"} {
+            MoveMessages $db $table $a $v $n
+        } else {
+            $db eval "UPDATE OR IGNORE \"$table\" SET \"$col\" = \$n WHERE account_id = \$a AND \"$col\" = \$v"
+        }
+        set rest [$db eval "SELECT rowid FROM \"$table\" WHERE account_id = \$a AND \"$col\" = \$v ORDER BY rowid"]
+        foreach r $rest { RekeyRow $db $table $col $r $n $rule }
+    }
+}
+
+# The message rows of account $a's chat $v that meet nothing in chat $n, moved to it in
+# one statement: no row of $n at their instant, and none of $n or of $v
+# with one of their ids (a message both hold, or $v holds twice, is
+# MoveMessage's to keep once). Their stamps stay.
+proc ::tacky::core::storage::MoveMessages {db table a v n} {
+    set cols [$db eval {SELECT name FROM pragma_table_info($table)}]
+    set where {NOT EXISTS (SELECT 1 FROM "@T@" o WHERE o.account_id = $a
+                           AND o.chat_jid = $n AND o.timestamp = m.timestamp)}
+    foreach id {origin_id server_id own_id} {
+        if {$id ni $cols} continue
+        append where [string map [list @C@ $id] {
+            AND (m."@C@" = '' OR NOT EXISTS (SELECT 1 FROM "@T@" o WHERE o.account_id = $a
+                 AND o.chat_jid IN ($n, $v) AND o."@C@" != '' AND o."@C@" = m."@C@" AND o.rowid != m.rowid))}]
+    }
+    $db eval [string map [list @T@ $table] \
+        "UPDATE \"@T@\" AS m SET chat_jid = \$n WHERE m.account_id = \$a AND m.chat_jid = \$v AND $where"]
 }
 
 proc ::tacky::core::storage::RekeyRow {db table col r n rule} {
@@ -1419,14 +1479,17 @@ proc ::tacky::core::storage::new_message_id {db} {
 # Give every message row that has no id one: the rows of a file from before
 # the column, and those a build from before it wrote since. Idempotent, and
 # on a file with none to fill one probe of chat_message_id_missing.
+# One statement: the id new_message_id makes, from SQLite's randomness
+# through a function of the connection for the base64url SQLite lacks.
 proc ::tacky::core::storage::FillMessageIds {db} {
-    set rows [$db eval {SELECT rowid FROM chat_message INDEXED BY chat_message_id_missing
-                        WHERE id = '' AND kind = 'message'}]
-    foreach rowid $rows {
-        set id [new_message_id $db]
-        $db eval {UPDATE chat_message SET id = $id WHERE rowid = $rowid}
-    }
-    return [llength $rows]
+    $db function tacky_message_id -argcount 1 ::tacky::core::storage::MessageIdOf
+    $db eval {UPDATE chat_message INDEXED BY chat_message_id_missing
+              SET id = tacky_message_id(randomblob(16)) WHERE id = '' AND kind = 'message'}
+    return [$db changes]
+}
+
+proc ::tacky::core::storage::MessageIdOf {bytes} {
+    string map {+ - / _ = ""} [binary encode base64 $bytes]
 }
 
 # Create the schema in a fresh file, or refuse a file that is not at this
