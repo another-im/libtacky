@@ -11781,14 +11781,17 @@ test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-s
 # dropped it, and answers item-not-found to the walk after it. From the
 # archive's start the walk read the whole room (8,780 rows, the user's
 # team@, 2026-11-06); the row stored before it is one the archive still
-# knows, and the walk reads on from there (ProbeIds).
+# knows, and the walk reads on from there (ProbeIds); a row stamped within
+# ProbeMarginUs of it is passed over, as one the archive may hold after it.
 test message-room-walk-anchor-moderated-walks-after-the-row-before \
-    {item-not-found on a room's newest stored id walks after the stored row before it, not from the archive's start} \
+    {item-not-found on a room's newest stored id walks after the newest stored row half an hour or more below it, not from the archive's start} \
     {*}$msg_common -body {
         set t0 [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]
         msg_store [list \
             [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
-                server_id c0 body older timestamp [expr {$t0 - 60000000}]] \
+                server_id c0 body older timestamp [expr {$t0 - 3600000000}]] \
+            [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
+                server_id c-1 body near timestamp [expr {$t0 - 60000000}]] \
             [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
                 server_id c1 body moderated timestamp $t0]]
         msg_ready
@@ -11815,7 +11818,7 @@ test message-room-walk-anchor-and-the-rows-before-unknown-starts-from-the-archiv
         set t0 [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]
         msg_store [list \
             [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
-                server_id c0 body older timestamp [expr {$t0 - 60000000}]] \
+                server_id c0 body older timestamp [expr {$t0 - 3600000000}]] \
             [msg_msg chat_jid r1@muc.example.com?join from_jid r1@muc.example.com/alice \
                 server_id c1 body newest timestamp $t0]]
         msg_ready

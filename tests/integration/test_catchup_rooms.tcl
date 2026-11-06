@@ -553,7 +553,7 @@ namespace eval ::test::catchup_rooms {
     # room (8,780 rows, the user's team@, 2026-11-06); it now walks after
     # the stored row before it, and the room answers with the rows since.
     test catchup-rooms-moderated-newest-walks-after-the-row-before \
-        {a room whose newest stored row a moderator removed: the walk refused after it goes on after the stored row before it, never from the room's archive start, and the room ends whole} \
+        {a room whose newest stored row a moderator removed: the walk goes on after its id or, refused, after the stored row before it, never from the room's archive start, and the room ends whole} \
         {*}$common -constraints {withServer notProsody} -body {
             variable Wire
             variable Rooms
@@ -591,6 +591,15 @@ namespace eval ::test::catchup_rooms {
                 -command {apply {args { set ::test::catchup_rooms::modded ok }}} \
                 -onerror {apply {{e} { set ::test::catchup_rooms::modded "error: $e" }}}
             vwait ::test::catchup_rooms::modded
+            # Whether the room's archive still holds the moderated row's id
+            # (a tombstone) or dropped it.
+            set ::test::catchup_rooms::tail ""
+            $owner mam queryChat $room -before {} -max 5 -command {apply {{r} {
+                set ::test::catchup_rooms::tail [lmap m [dict getdef $r messages {}] {
+                    xsearch $m -get @id}]
+            }}}
+            vwait ::test::catchup_rooms::tail
+            set kept [expr {[dict get $newest server_id] in $::test::catchup_rooms::tail}]
             set want [lrange $Sent($room) 0 end-1]
             for {set i 0} {$i < 3} {incr i} {
                 set line "$Tag 0 after $i"
@@ -598,7 +607,12 @@ namespace eval ::test::catchup_rooms {
                 lappend want $line
             }
             flush [list $OWNER]
-            comeBack
+            # The rig's rows are seconds old: the half hour a probe keeps
+            # below the refused id's stamp (ProbeMarginUs, for clocks apart)
+            # would pass over all of them.
+            set margin $::tacky_message::ProbeMarginUs
+            set ::tacky_message::ProbeMarginUs 0
+            try { comeBack } finally { set ::tacky_message::ProbeMarginUs $margin }
             set walks {}
             set opened 0
             foreach e $Wire {
@@ -618,10 +632,15 @@ namespace eval ::test::catchup_rooms {
                     }
                 }
             }
-            # The walk's cursors: the moderated row's id, refused, then the
-            # one before it's.
+            # The walk's cursors: the moderated row's id first; refused
+            # (item-not-found), the one before it's next. ejabberd's ids
+            # are its stamps and `after` compares them, so it answers the
+            # rows after a dropped id rather than refusing it: then the
+            # first is all. Never the archive's start.
             set moderatedSid [dict get $newest server_id]
             set prevSid [dict get $prev server_id]
+            set cursors [expr {[lindex $walks 0] eq $moderatedSid
+                && ([llength $walks] == 1 || [lindex $walks 1] eq $prevSid)}]
             # The room whole: every line but the moderated one (which the
             # store keeps, retracted or not, as it was read), the three
             # after it, in order.
@@ -630,10 +649,8 @@ namespace eval ::test::catchup_rooms {
                 set text [::test::helpers::msgText $m]
                 if {[string match "$Tag 0 *" $text] && $text ne $body} { lappend got $text }
             }
-            puts "moderated newest: moderate $::test::catchup_rooms::modded; walks after $walks (moderated $moderatedSid, before it $prevSid); $opened from the start"
-            list $::test::catchup_rooms::modded \
-                [expr {[lrange $walks 0 1] eq [list $moderatedSid $prevSid]}] $opened \
-                [expr {$got eq $want}]
+            puts "moderated newest: moderate $::test::catchup_rooms::modded; archive kept its id: $kept; walks after $walks (moderated $moderatedSid, before it $prevSid); $opened from the start"
+            list $::test::catchup_rooms::modded $cursors $opened [expr {$got eq $want}]
         } -result {ok 1 0 1}
 
     # The link killed while room walks run and others wait: the next

@@ -198,6 +198,12 @@ snit::type tacky_message {
     # longer knows the one it continues after (ProbeIds), before it reads
     # from the archive's start.
     typevariable RewalkProbesMax 20
+    # How far below the refused id's stamp the first of them is (ProbeIds):
+    # a stored row stamped just under it may be one the archive holds
+    # after it, ours and the server's clocks apart, and a walk after that
+    # one would skip what lies between. As PendingMarginUs, the skew the
+    # walk forgives; what it costs is the rows of that span read again.
+    typevariable ProbeMarginUs [expr {30 * 60 * 1000000}]
     # How far before the oldest send still pending a forward walk (the
     # account's, a room's) starts. A pending row is stamped by this
     # device's clock and its archive copy by the server's, so the margin
@@ -1107,22 +1113,6 @@ snit::type tacky_message {
         return $oldest
     }
 
-    # The stored ids a walk tries when the archive answers item-not-found
-    # to the one it continues after, as a flat {serverId timestamp ...}
-    # list, the first to try first: $chatJid's rows below $ts, the ten
-    # newest one by one, then further down at a widening step in time,
-    # the chat's oldest stored id last, RewalkProbesMax in all. The id refused is
-    # nearly always one row the archive dropped -- the room's newest,
-    # moderated (XEP-0425), or one retracted -- and the row before it is
-    # one the archive still knows: the walk then reads from there, a page
-    # of rows it holds already, where from the archive's start it read the
-    # whole room (8,780 rows, the user's team@ room, 2026-11-06). A spam
-    # burst a moderator cleared takes the widening steps. Only when the
-    # archive knows none of them, the oldest included, does the walk read
-    # from its start: the archive was trimmed past everything stored here,
-    # so it starts above it (or it is another archive). No stamp bound
-    # instead: a live row's stamp is our clock's, and a server an hour
-    # behind would have the walk start an hour past what it missed.
     # The chat an account walk's probes come from (ProbeIds): the anchor's,
     # or, for a frontier a page moved (its chat ""), the chat whose newest
     # stored row is the newest at or under the frontier's stamp.
@@ -1141,8 +1131,28 @@ snit::type tacky_message {
         return $jid
     }
 
+    # The stored ids a walk tries when the archive answers item-not-found
+    # to the one it continues after, as a flat {serverId timestamp ...}
+    # list, the first to try first: $chatJid's rows ProbeMarginUs and more
+    # below $ts, the ten newest one by one, then further down at a
+    # widening step in time, the chat's oldest stored id last,
+    # RewalkProbesMax at most. The id refused is nearly always one row the
+    # archive dropped -- the room's newest, moderated (XEP-0425), or one
+    # retracted -- and the row before it is one the archive still knows:
+    # the walk then reads from there, a page of rows it holds already,
+    # where from the archive's start it read the whole room (8,780 rows
+    # for the user's team@ room, CATCHUP3-REPORT §4). A spam burst a
+    # moderator cleared takes the widening steps. Only when the archive
+    # knows none of them, the oldest included, does the walk read from its
+    # start: the archive was trimmed past everything stored here, so it
+    # starts above it (or it is another archive). ejabberd (26.09) never
+    # refuses: its ids are its stamps, and it answers the rows after a
+    # dropped one. No stamp bound instead of the start: a live row's stamp
+    # is our clock's, and a server an hour behind would have the walk start
+    # an hour past what it missed (79956efd).
     method ProbeIds {chatJid ts} {
         if {$chatJid eq "" || ![string is wide -strict $ts]} { return {} }
+        set ts [expr {$ts - $ProbeMarginUs}]
         set out [$messagestore archivedIdsBelow $chatJid $ts 10]
         # Then the newest row a minute below the tenth, four minutes below
         # that, and so on: one indexed read each, a burst of any length

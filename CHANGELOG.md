@@ -21,13 +21,13 @@ Backup
   PEP items.
 
 Messages
-- A room whose newest stored message a moderator removed (or that was
-  retracted from the archive) no longer reads the room's whole archive at
-  the next connect: the archive refuses the walk after the removed
-  message's id, and the walk now goes on after the stored message before
-  it (up to twenty tried, the chat's oldest last) and reads from the
-  archive's start only when it knows none of them (8,780 rows for the
-  user's team@ room). The account's walk does the same.
+- A walk whose archive refuses the id it continues after (item-not-found:
+  the room's newest stored message moderated away, or retracted from an
+  archive that drops it) goes on after the stored message before it, up
+  to twenty tried, the chat's oldest last, rather than reading the whole
+  archive from its start (8,780 rows for the user's team@ room). The
+  account's walk does the same. ejabberd 26.09 drops a moderated message
+  too but answers after its id by its stamp, so it never refused.
 - A chat opened while the catch-up runs draws every message stored for it
   at once. The run's first page brackets each chat's rows on it with a
   gap below, and the chat's newest page ended at that gap: after an
