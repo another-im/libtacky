@@ -803,10 +803,11 @@ snit::type tacky_message {
     }
 
     # Where the account walk has read the archive to, kept in the store
-    # (module_state message/walk_frontier) from the peek's settle until the
-    # walk ends complete: {chatJid serverId timestamp from}, the anchor the
-    # walk continues after and then each page's last id and top stamp; the
-    # chat is "" once a page has moved it. $from is where the walks since
+    # (module_state message/walk_frontier) from the run's start (DoCatchup,
+    # before the peek is asked) until the walk ends complete: {chatJid
+    # serverId timestamp from}, the anchor the walk continues after and
+    # then each page's last id and top stamp; the chat is "" once a page
+    # has moved it. $from is where the walks since
     # the last complete one began proving the archive (the first of them's
     # anchor), carried unchanged from run to run: the complete end takes
     # back every bracket above it, the spans those walks proved before
@@ -847,7 +848,8 @@ snit::type tacky_message {
 
     # Where a room's forward walk has read the room's archive to, kept in
     # the store (module_state message/walk_frontier/<room chat>) from the
-    # room peek's settle that leaves a gap until the walk ends complete:
+    # room's catch-up start (DoMucCatchup, before its peek is asked) until
+    # the walk ends complete, or its peek finds no gap:
     # the walk's start as MucWalkStart shapes it, {mode after|start value
     # sweepFloor}, then each stored page's last id and top stamp. Without
     # it a drop between the peek and the walk's end would let the next
@@ -1880,6 +1882,22 @@ snit::type tacky_message {
         $self OnMucCatchupForward $roomChatJid $run $page $count $after $seen $mamResult
     }
 
+    # How far past a chat's own rows on a page its sweep reaches: to $far
+    # (the page's floor below them; now above them, for the newest page),
+    # the reconnect hole below the chat's new arrivals with it; but no
+    # further than $edge, the chat's own end of the page, when the chat
+    # holds an archived row between the two that the page did not bring.
+    # Were that row's stamp the archive's it would be on the page; it is
+    # ours, stored at arrival (a live row, an offline one whose stamp the
+    # floor refused), and the hole beside it may mark what the page never
+    # reached.
+    method PageSweepEdge {jid far edge} {
+        if {$far eq "" || $far == $edge} { return $edge }
+        lassign [lsort -integer [list $far $edge]] lo hi
+        if {[$messagestore citizenBetween $jid $lo $hi]} { return $edge }
+        return $far
+    }
+
     # Per-message walk over one catchup page. Stores without emitting <New>
     # (backfill is not an arrival); the in-place patch verdicts still fire,
     # since they correct rows that may already be on screen.
@@ -1916,22 +1934,6 @@ snit::type tacky_message {
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
-    # How far past a chat's own rows on a page its sweep reaches: to $far
-    # (the page's floor below them; now above them, for the newest page),
-    # the reconnect hole below the chat's new arrivals with it; but no
-    # further than $edge, the chat's own end of the page, when the chat
-    # holds an archived row between the two that the page did not bring.
-    # Were that row's stamp the archive's it would be on the page; it is
-    # ours, stored at arrival (a live row, an offline one whose stamp the
-    # floor refused), and the hole beside it may mark what the page never
-    # reached.
-    method PageSweepEdge {jid far edge} {
-        if {$far eq "" || $far == $edge} { return $edge }
-        lassign [lsort -integer [list $far $edge]] lo hi
-        if {[$messagestore citizenBetween $jid $lo $hi]} { return $edge }
-        return $far
-    }
-
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]

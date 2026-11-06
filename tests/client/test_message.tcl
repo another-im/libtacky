@@ -5120,7 +5120,7 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
-test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
+test message-muc-catchup-unknown-id-after-a-peek-starts-from-the-archive-start {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \
     -body {
         msg_store [list \
@@ -11640,7 +11640,7 @@ test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
         list $queued [expr {$walk ne ""}] [mam_iq_rsm $walk after]
     } -result {{} 1 c1}
 
-test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
+test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-start \
     {item-not-found on the id a room's walk continues after falls back to the archive's start, as the account's walk does} \
     {*}$msg_common -body {
         msg_room_with_cursor r1@muc.example.com c1
