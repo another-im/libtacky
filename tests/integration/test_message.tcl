@@ -187,17 +187,24 @@ namespace eval ::test::message_int {
             set back [awaitEvent message <New> -acc romeo@$HOST -jid juliet@$HOST {
                 tacky message send -acc juliet@$HOST -chat ROMEO@EXAMPLE.LOCAL -body "to romeo"
             }]
+            # The rig's archive may hold other suites' rows for these two
+            # accounts (test_otr's, on a shared rig): only this case's
+            # bodies are counted, and every chat stored must be in one
+            # spelling, juliet's among them.
             set bodies {}
             foreach m [historyWait -acc ROMEO@example.local -chat Juliet@EXAMPLE.local -limit 50] {
-                lappend bodies [::test::helpers::msgText $m]
+                set text [::test::helpers::msgText $m]
+                if {$text in {{to juliet} {to romeo}}} { lappend bodies $text }
             }
+            set chats [lsort -unique [lmap r [[tacky client romeo@$HOST] message messagestore rows] {
+                dict get $r chat_jid }]]
             list [tacky account list] [lsort -unique $::test::message_int::accs] \
                 [::test::helpers::msgText [dict get $heard -message]] \
                 [::test::helpers::msgText [dict get $back -message]] \
                 [lsort $bodies] \
-                [lsort -unique [lmap r [[tacky client romeo@$HOST] message messagestore rows] {
-                    dict get $r chat_jid }]]
-        } -result {{romeo@example.local juliet@example.local} {juliet@example.local romeo@example.local} {to juliet} {to romeo} {{to juliet} {to romeo}} juliet@example.local}
+                [expr {"juliet@$HOST" in $chats}] \
+                [lmap c $chats { if {$c eq [string tolower $c]} continue; set c }]
+        } -result {{romeo@example.local juliet@example.local} {juliet@example.local romeo@example.local} {to juliet} {to romeo} {{to juliet} {to romeo}} 1 {}}
 
     # -- Basic: history returns messages after send ---
 
