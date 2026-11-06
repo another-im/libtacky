@@ -377,13 +377,13 @@ test roster-idn-contact-stored-by-alpha1-is-still-found \
             [tacky roster subscription -acc user@example.com -jid User@XN--MNCHEN-3YA.DE]
     } -result {both both}
 
-test roster-accept-invite-preapproves-the-inviter {with pre-approval offered, accepting an invitation also sends subscribed to the inviter} \
+test roster-accept-invite-sends-no-pre-approval {with pre-approval offered, accepting an invitation still sends no subscribed ahead: the inviter's subscribe back is approved when it comes} \
     {*}$roster_common \
     -body {
         $_client.conn set_features {urn:xmpp:features:pre-approval}
         tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?roster;preauth=T"
         roster_written_types
-    } -result {{iq set {}} {presence subscribe alice@example.com} {presence subscribed alice@example.com}}
+    } -result {{iq set {}} {presence subscribe alice@example.com}}
 
 test roster-accept-invite-approves-the-inviters-request {without pre-approval, the inviter's subscribe back is approved on arrival, once, and a stranger's is not} \
     {*}$roster_common \

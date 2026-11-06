@@ -23,8 +23,7 @@
 # tacky roster revoke_invite -acc $jid -token T
 # tacky roster accept_invite -acc $jid -uri $uri ?-name ...? ?-nick ...?
 #   Adds the inviter to the roster and sends subscribe with the token, and
-#   approves the inviter's own subscribe ahead (pre-approval where the
-#   server offers it, and when it arrives all the same: -preauth 1 on
+#   approves the inviter's own subscribe when it arrives (-preauth 1 on
 #   <Subscribe>).
 #   Returns the inviter's bare JID. Errors on a URI that is not a roster
 #   query, names no account, or does not decode.
@@ -781,8 +780,7 @@ snit::type tacky_roster {
 
     # The inviters whose invitation we accepted, whose own subscribe back
     # (XEP-0379 3: the inviter asks for ours in return) is approved without
-    # asking: bare JID -> when that stops (seconds), in module state, beside
-    # the server's pre-approval (RFC 6121 3.4) where it offers one.
+    # asking: bare JID -> when that stops (seconds), in module state.
     typevariable EXPECT_TTL 604800
 
     method Expected {} {
@@ -826,17 +824,15 @@ snit::type tacky_roster {
     }
 
     # A subscribe from $jid that is expected (an inviter asking back, a
-    # gateway just registered with, XEP-0100 4.1 step 10) is approved ahead:
-    # through the server when it can hold that (pre-approval), and here
-    # when the request arrives all the same, within EXPECT_TTL. A gateway
-    # asks as soon as it answers the register, so its subscribe can reach
-    # the server before our pre-approving subscribed does, and is then
-    # delivered as any other.
+    # gateway just registered with, XEP-0100 4.1 step 10) is approved here
+    # when it arrives, within EXPECT_TTL. Never through the server's
+    # pre-approval: a gateway asks as soon as it answers the register, so
+    # its subscribe beats our pre-approving subscribed, and ejabberd then
+    # marks the item approved without ever setting `from`, ignoring the
+    # subscribed we answer the delivered subscribe with; the gateway stays
+    # at `to`.
     method Expect {args} {
         set jid [jid norm [dict get $args -jid]]
-        if {[$self StreamHas urn:xmpp:features:pre-approval]} {
-            $client write [j presence -type subscribed -to $jid]
-        }
         set expected [$self Expected]
         dict set expected $jid [expr {[clock seconds] + $EXPECT_TTL}]
         $self SaveExpected $expected

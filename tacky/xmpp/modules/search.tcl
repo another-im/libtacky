@@ -71,7 +71,7 @@
 #       A result is {registered 1}; then, for a gateway (disco identity
 #       category gateway), XEP-0100 4.1 steps 10 and 11: the gateway is
 #       added to the roster and its presence asked for, and its subscribe
-#       is approved ahead (RFC 6121 3.4 pre-approval, else when it comes).
+#       is approved when it comes, without asking the host.
 #       An error that carries the next form in its query (XEP-0077 3.3's
 #       shape: a service whose registration takes more than one round,
 #       such as a login code sent once the first form is in) is
