@@ -1073,6 +1073,17 @@ test sm-serr-other-conditions-keep-the-queue {a stream error that says nothing o
     lappend out [regexp {id='m1'.*id='m2'} $w]
 } -result {{} 1}
 
+test sm-serr-unacked-queue-policy-violation-keeps-the-queue {a policy-violation over the server's own queue to us ("Too many unacked stanzas") names no stanza of ours: nothing is dropped, the whole queue is replayed} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    serr policy-violation "Too many unacked stanzas"
+    set out [list [refused_of [rig::events]]]
+    redial_fresh 100
+    set w [rig::wire]
+    lappend out [regexp {id='m1'.*id='m2'} $w]
+} -result {{} 1}
+
 test sm-serr-the-backoff-grows-across-the-same-stream-error {the same stream error again soon after each bind: the waits climb the backoff instead of starting over at every bind, and the instant-failure cap does not shorten them; a stream that outlived the settle time, or another condition, starts over} -body {
     set S [ready -autoreconnect 1 -backoff {100 200 6000 9000} -ping-interval 0]
     set out {}

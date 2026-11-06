@@ -1578,7 +1578,9 @@ proc ::tacky_backup::SurveyNode {path event {node ""}} {
                 if {![jid valid-account $full] || [llength [file split "$full.aps"]] != 1} {
                     Format "`$full` is not a JID"
                 }
-                set st(user) [list $full $node ""]
+                # Keyed as account add keys it, whatever spelling the
+                # exporting server or an older build wrote.
+                set st(user) [list [jid norm $full] $node ""]
             }
         }
         node {
@@ -1886,7 +1888,7 @@ proc ::tacky_backup::ImportNode {path event {node ""}} {
             if {$depth == 2 && $here eq [list $NS_PIE host]} {
                 set st(host) [Attr $node jid]
             } elseif {$depth == 3 && $here eq [list $NS_PIE user]} {
-                set jid "[Attr $node name]@$st(host)"
+                set jid [jid norm "[Attr $node name]@$st(host)"]
                 set st(me) $jid
                 set st(store) [tacky_store %AUTO% -path [file join $st(stage) "$jid.aps"] -rawkey $st(dek)]
                 set st(db) [$st(store) db]
@@ -1903,6 +1905,9 @@ proc ::tacky_backup::ImportNode {path event {node ""}} {
                 ImportVCard $st(vcard)
             }
             if {$depth == 3 && $here eq [list $NS_PIE user]} {
+                # The chats, senders, roster and PEP items as written, in
+                # the one spelling this build keys them by.
+                ::tacky::core::storage::prepare_jids $st(db)
                 $st(db) eval {COMMIT}
                 $st(store) destroy
                 set st(store) ""
@@ -2089,6 +2094,12 @@ proc ::tacky_backup::EmptyRow {} {
     return $row
 }
 
+# A JID as `me` is kept (jid norm), to tell our own address in another
+# program's spelling; anything that is no JID as it is.
+proc ::tacky_backup::Prepared {jid} {
+    if {$jid eq "" || [catch {jid norm $jid} n]} { return $jid }
+    return $n
+}
 proc ::tacky_backup::BareOf {jid} { lindex [split $jid /] 0 }
 proc ::tacky_backup::ResourceOf {jid} {
     set i [string first / $jid]
@@ -2258,7 +2269,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     set from [Attr $message from]
     set to [Attr $message to]
     set groupchat [expr {[Attr $message type] eq "groupchat"}]
-    set own [expr {[BareOf $from] eq $me || $from eq ""}]
+    set own [expr {[Prepared [BareOf $from]] eq $me || $from eq ""}]
     if {$groupchat} {
         set room [BareOf $from]
         set chat "$room?join"; set fromJid $from; set fromResource ""
@@ -2271,7 +2282,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     set serverId $resultId
     foreach pair $stanzaIds {
         lassign $pair by id
-        if {($groupchat && $by eq [RoomOf $chat]) || (!$groupchat && $by eq $me)} {
+        if {($groupchat && $by eq [RoomOf $chat]) || (!$groupchat && [Prepared $by] eq $me)} {
             set serverId $id
             break
         }

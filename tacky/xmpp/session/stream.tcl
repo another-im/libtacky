@@ -525,7 +525,7 @@ proc ::tacky::xmpp::session::stream::StreamError {S node} {
     # Over a stanza of ours: what it was is not written again on the next
     # stream (sm.tcl StreamError), and the redial backs off when the next
     # stream ends the same way soon after its bind (liveness.tcl Ended).
-    if {[Get $S ready] && [sm::StanzaCondition $condition]} {
+    if {[Get $S ready] && [sm::StanzaCondition $condition $text]} {
         session::Offending $S $condition $reason
     }
     Set $S serr $condition

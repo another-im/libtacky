@@ -731,8 +731,12 @@ proc ::tacky::xmpp::session::sm::StreamError {S} {
 
 # The stream error conditions a server ends a stream with over what one
 # stanza of ours said (RFC 6120 §4.9.3); the others (a shutdown, a
-# timeout, a reset) are no word on what was written.
-proc ::tacky::xmpp::session::sm::StanzaCondition {condition} {
+# timeout, a reset) are no word on what was written. A policy-violation
+# whose text says the server's own queue to us overflowed (ejabberd's "Too
+# many unacked stanzas", over its max_ack_queue) is about what it sent, not
+# what we wrote: our last stanza may well have been delivered.
+proc ::tacky::xmpp::session::sm::StanzaCondition {condition {text ""}} {
+    if {$condition eq "policy-violation" && [string match -nocase *unacked* $text]} { return 0 }
     return [expr {$condition in {bad-format improper-addressing invalid-from
         invalid-namespace invalid-xml not-well-formed policy-violation
         restricted-xml unsupported-stanza-type}}]

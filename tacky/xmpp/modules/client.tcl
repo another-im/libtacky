@@ -1320,12 +1320,19 @@ snit::type tacky_client {
         }
     }
 
-    # Whether a connection's end, by its reason, is the server's: a stream
-    # error or its footer (stream.tcl's words), not a link that dropped.
-    # While a removal is out that is the server's answer to it.
+    # Whether a connection's end, by its reason (stream.tcl's words), is
+    # how a server ends the stream of an account it has just removed: the
+    # footer alone, <conflict/> (ejabberd, "User removed") or
+    # <not-authorized/> (Prosody, "Account deleted"). While a removal is out
+    # that is its answer. Any other stream error (a restart's
+    # system-shutdown, a timeout, a reset, see-other-host) says nothing of
+    # the account, and taking it for one would disable and wipe an account
+    # the server still has: the request waits, as it does over a link that
+    # dropped.
     method ServerEnded {msg} {
-        return [expr {[string match "stream error: *" $msg]
-            || $msg eq "stream closed by the server"}]
+        if {$msg eq "stream closed by the server"} { return 1 }
+        if {![regexp {^stream error: ([^:[:space:]]+)} $msg -> condition]} { return 0 }
+        expr {$condition in {conflict not-authorized}}
     }
 
     method UnregisterEnded {msg} {

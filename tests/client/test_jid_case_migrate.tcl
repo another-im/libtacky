@@ -176,3 +176,94 @@ test jidcase-migrate-install-renames-the-store {an install whose account was add
         list [t account list] [lsort [glob -nocomplain -directory $data -tails *]] $rows \
             [$c cget -jid]
     } -result {ivan@example.com {ivan@example.com.aps ivan@example.com.aps-journal ivan@example.com.aps-shm ivan@example.com.aps-wal zed@example.com.aps-shm} {{bob@example.com out} {bob@example.com back}} ivan@example.com}
+
+# A stamp free in the target chat may still be taken in the chat the row
+# leaves: Bob@Example.com holds 200 and 201, bob@example.com 200.
+test jidcase-migrate-stamp-clash-in-both-spellings {a moved message's new stamp, free in the prepared chat, held by a neighbour in the old spelling: every message kept, the store opens} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            jm_msg Bob@Example.com 200 clash-a origin_id o3
+            jm_msg Bob@Example.com 201 clash-c origin_id o5
+            jm_msg bob@example.com 200 clash-b origin_id o4
+        }
+        jm_open_and_read $path {
+            list [db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY timestamp}] \
+                [db eval {SELECT count(*) FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}]
+        }
+    } -result {{bob@example.com 200 clash-b bob@example.com 201 clash-c bob@example.com 202 clash-a} 1}
+
+test jidcase-migrate-failure-opens-unmigrated {an error inside the step undoes it: the store opens as it was, unmarked, and the next open migrates it} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            jm_msg Bob@Example.com 100 a origin_id o1
+            jm_setting draft:Bob@Example.com {5 text}
+            db eval {CREATE TRIGGER jm_refuse BEFORE UPDATE OF chat_jid ON chat_message
+                     BEGIN SELECT RAISE(ABORT, 'refused by the test'); END}
+        }
+        set first [jm_open_and_read $path {
+            list [db eval {SELECT bare_jid FROM accounts}] \
+                [db eval {SELECT chat_jid FROM chat_message}] \
+                [db eval {SELECT key FROM module_state WHERE module = 'setting'}] \
+                [db eval {SELECT count(*) FROM app_state WHERE module = 'storage' AND key = 'jids_prepared'}] \
+                [db eval {SELECT name FROM pragma_table_info('chat_message') WHERE name = 'id'}]
+        }]
+        sqlite3 db $path
+        db eval {DROP TRIGGER jm_refuse}
+        db close
+        set second [jm_open_and_read $path {
+            list [db eval {SELECT bare_jid FROM accounts}] [db eval {SELECT chat_jid FROM chat_message}]
+        }]
+        list $first $second
+    } -result {{Ivan@Example.com Bob@Example.com draft:Bob@Example.com 0 id} {ivan@example.com bob@example.com}}
+
+test jidcase-migrate-by-account-and-twice-in-one-spelling {rows move per account, and a message one old spelling holds twice is kept once, the earlier} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (2, 'zed@example.com', 2)}
+            jm_msg Bob@Example.com 10 first origin_id o9
+            jm_msg Bob@Example.com 20 again origin_id o9
+            jm_msg Bob@Example.com 30 other from_jid Bob@Example.com
+            db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, origin_id, from_jid)
+                     VALUES (2, 'Bob@Example.com', 10, 'zed', 'o9', 'Bob@Example.com')}
+        }
+        jm_open_and_read $path {
+            db eval {SELECT account_id, chat_jid, timestamp, body, from_jid FROM chat_message ORDER BY account_id, timestamp}
+        }
+    } -result {1 bob@example.com 10 first {} 1 bob@example.com 30 other bob@example.com 2 bob@example.com 10 zed bob@example.com}
+
+test jidcase-migrate-revisions-follow-their-message {a message's earlier forms go with it when its stamp moves, and to the copy kept when it is merged; the other message at the old stamp keeps only its own} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            # Moved: 200 is taken by another message in bob@example.com.
+            jm_msg Bob@Example.com 200 moved origin_id o1
+            jm_msg bob@example.com 200 stays origin_id o2
+            # Merged: the later copy of o3 goes, its forms to the kept one.
+            jm_msg Bob@Example.com 300 kept origin_id o3
+            jm_msg bob@example.com 310 copy origin_id o3
+            foreach {chat ts body} {Bob@Example.com 200 moved-was bob@example.com 200 stays-was
+                                    bob@example.com 310 copy-was} {
+                db eval {INSERT INTO message_revision (account_id, chat_jid, target_ts, ts, kind, body)
+                         VALUES (1, $chat, $ts, 1, 'original', $body)}
+            }
+        }
+        jm_open_and_read $path {
+            list [db eval {SELECT timestamp, body FROM chat_message ORDER BY timestamp}] \
+                [db eval {SELECT chat_jid, target_ts, body FROM message_revision ORDER BY target_ts}]
+        }
+    } -result {{200 stays 201 moved 300 kept} {bob@example.com 200 stays-was bob@example.com 201 moved-was bob@example.com 300 copy-was}}

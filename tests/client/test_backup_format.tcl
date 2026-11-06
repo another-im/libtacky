@@ -1113,6 +1113,83 @@ test backup-format-document-from-another-program-imports-as-far-as-the-specifica
         {room=theplay@conference.shakespeare.lit?join theplay@conference.shakespeare.lit/Romeo room-1 0e3141cd80894871a68e6cc0b7606b1e e0ffe42b28561960c6b12b944a092794b9683a38} \
         raw=1 body=1]
 
+# A document as a build before every JID was prepared exported it for an
+# account added as Juliet@Capulet.com: the user, its chats and senders in
+# the host's spelling, a roster item and a bookmark in capitals, one row of
+# ours and one stanza as another program would write it, from both
+# spellings of one chat.
+set bf_MIXED {<?xml version='1.0' encoding='UTF-8'?>
+<server-data xmlns='urn:xmpp:pie:0'>
+  <host jid='Capulet.com'>
+    <user name='Juliet' password='s3crEt'>
+      <query xmlns='jabber:iq:roster'>
+        <item jid='Romeo@Montague.lit' name='Romeo' subscription='both'/>
+      </query>
+      <pubsub xmlns='http://jabber.org/protocol/pubsub'>
+        <items node='urn:xmpp:bookmarks:1'>
+          <item id='ThePlay@Conference.Shakespeare.lit'>
+            <conference xmlns='urn:xmpp:bookmarks:1' name='The Play' autojoin='true'/>
+          </item>
+        </items>
+      </pubsub>
+      <archive xmlns='urn:xmpp:pie:0#mam'>
+        <result xmlns='urn:xmpp:mam:2' id='1a'>
+          <forwarded xmlns='urn:xmpp:forward:0'>
+            <delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>
+            <message xmlns='jabber:client' to='Romeo@Montague.lit/orchard' from='Juliet@Capulet.com/balcony' type='chat' id='m1'>
+              <body>sent as Juliet</body>
+            </message>
+          </forwarded>
+          <row xmlns='urn:tacky:pie:0' chat='Romeo@Montague.lit' ts='1278803305000000' from='Juliet@Capulet.com' own-id='m1' origin-id='m1' server-id='1a'/>
+        </result>
+        <result xmlns='urn:xmpp:mam:2' id='2b'>
+          <forwarded xmlns='urn:xmpp:forward:0'>
+            <delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:09:32Z'/>
+            <message xmlns='jabber:client' to='juliet@capulet.com/balcony' from='romeo@montague.lit/orchard' type='chat'>
+              <body>answered to juliet</body>
+            </message>
+          </forwarded>
+        </result>
+        <result xmlns='urn:xmpp:mam:2' id='3c'>
+          <forwarded xmlns='urn:xmpp:forward:0'>
+            <delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:10:00Z'/>
+            <message xmlns='jabber:client' to='romeo@montague.lit' from='JULIET@capulet.com/balcony' type='chat' id='m3'>
+              <body>sent by another program</body>
+            </message>
+          </forwarded>
+        </result>
+      </archive>
+    </user>
+  </host>
+</server-data>
+}
+
+test backup-format-older-document-in-capitals-restores-prepared \
+    {a document an older build exported for an account and chats in capitals restores under the prepared JIDs: the store's file, the account row the store finds by its JID, one chat for both spellings, the senders, the roster and the bookmark} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set file [file join $root juliet.xml]
+        bf_write_text $file $bf_MIXED
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set results {}
+        set t [bf_fresh $root restored]
+        set s [tacky_backup import $file "" {*}$t [list [dict create kind passphrase secret pw]]]
+        lappend results accounts=[dict get $s accounts] files=[lsort [glob -nocomplain -tails -directory [lindex $t 1] *.aps]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        set st [tacky_store %AUTO% -path [lindex $t 0] -rawkey $dek]
+        lappend results found=[expr {[$st account_find juliet@capulet.com] ne ""}] [llength [$st account_list]]
+        $st destroy
+        bf_with_db [file join [lindex $t 1] juliet@capulet.com.aps] $dek {
+            lappend results own=[$db eval {SELECT bare_jid FROM accounts}]
+            lappend results rows=[$db eval {SELECT chat_jid, from_jid, own_id, body FROM chat_message ORDER BY timestamp}]
+            lappend results roster=[$db eval {SELECT bare_jid FROM roster}]
+            lappend results pep=[$db eval {SELECT publisher, item_id FROM pep_items}]
+        }
+        set results
+    } -result {accounts=juliet@capulet.com files=juliet@capulet.com.aps found=1 1 own=juliet@capulet.com {rows=romeo@montague.lit juliet@capulet.com m1 {sent as Juliet} romeo@montague.lit romeo@montague.lit {} {answered to juliet} romeo@montague.lit juliet@capulet.com m3 {sent by another program}} roster=romeo@montague.lit {pep=juliet@capulet.com theplay@conference.shakespeare.lit}}
+
 # -- every facet of a row ----------------------------------------------------------
 
 test backup-format-every-facet-of-a-stored-row-survives \
