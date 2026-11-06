@@ -293,11 +293,11 @@ test stickers-own-node-events-follow-other-devices {an item published to our nod
         list $stranger $taken [tacky stickers packs -acc $acc] [st_changed]
     } -result [list 0 [list $XEP_ID] {} 2]
 
-test stickers-disco-advertises-the-namespace-and-notify {our caps carry urn:xmpp:stickers:0 and its +notify} \
+test stickers-disco-advertises-the-namespace-not-notify {our caps carry urn:xmpp:stickers:0 but not its +notify: with it every contact's packs came at every sign-in, 11 events and 84 KB on the user's account, none read (2026-11-06)} \
     {*}$common -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         list [expr {"urn:xmpp:stickers:0" in $vars}] [expr {"urn:xmpp:stickers:0+notify" in $vars}]
-    } -result {1 1}
+    } -result {1 0}
 
 # -- adding ----------------------------------------------------------------------
 
@@ -940,6 +940,44 @@ test stickers-fetch-pack-previews-without-keeping {fetch_pack reads the item the
         https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_thumbs_up.png 0 {} 0 \
         ok $XEP_ID {Marsey the Cat} [st_uri romeo@montague.lit $XEP_ID] 1 2 \
         https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_thumbs_up.png]]
+
+# Whether fetch_pack asked the server for the pack at $uri: answers the
+# fetch when it did, and gives its answer.
+proc st_fetch_counted {uri} {
+    $::_client conn clear
+    st_call $::_client stickers fetch_pack -acc $::acc -uri $uri
+    set get [st_last_iq items]
+    if {$get ne ""} {
+        st_answer $get result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+            }
+        }
+    }
+    list [expr {$get ne ""}] [lindex $::st_r 0] [dict get [lindex $::st_r 1] id]
+}
+
+test stickers-fetch-pack-is-kept-for-the-session {a contact's pack fetch_pack read is answered from what it kept when asked again, with no fetch; an event of that contact's sticker node, or a new session, has it fetched again; an event of another JID's does not, and changes nothing held} \
+    {*}$common -body {
+        set uri [st_uri romeo@montague.lit $XEP_ID]
+        set out [list [st_fetch_counted $uri] [st_fetch_counted $uri]]
+        $::_client conn feed [j message -from juliet@capulet.lit {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+            }
+        }]
+        lappend out [st_fetch_counted $uri] [llength [tacky stickers packs -acc $acc]]
+        $::_client conn feed [j message -from romeo@montague.lit {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+            }
+        }]
+        lappend out [st_fetch_counted $uri]
+        $::_client conn fire_ready 0
+        lappend out [st_fetch_counted $uri] [st_fetch_counted $uri]
+    } -result [list {1 ok N6zJI4PTGfFfSJbwakmBihwB} {0 ok N6zJI4PTGfFfSJbwakmBihwB} \
+        {0 ok N6zJI4PTGfFfSJbwakmBihwB} 0 {1 ok N6zJI4PTGfFfSJbwakmBihwB} \
+        {1 ok N6zJI4PTGfFfSJbwakmBihwB} {0 ok N6zJI4PTGfFfSJbwakmBihwB}]
 
 test stickers-fetch-pack-errors-as-import {fetch_pack refuses a URI that names no item at once, and a pack served under an id its hash does not make, or an error answer, is the error} \
     {*}$common -body {

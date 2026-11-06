@@ -59,6 +59,10 @@ Connection
   user verified or refused it, which is kept for ever; at the first connect
   after the upgrade the same goes for JIDs that are no contact, gateway user
   or room member. A list of 200 devices' history with 10 left keeps 39.
+- Sticker packs: the account no longer advertises urn:xmpp:stickers:0+notify,
+  which had every contact's packs pushed at every sign-in (11 events, 84 KB)
+  though none was read. Another device's pack change now comes at the next
+  sign-in; `stickers fetch_pack` keeps what it read for the session.
 - `account unregister` is answered as success only by the ends a removal
   comes with (the footer, `conflict`, `not-authorized`); any other stream
   error in that round trip (a server's restart, a timeout, a reset, a
