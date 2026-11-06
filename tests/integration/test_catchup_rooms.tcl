@@ -155,9 +155,13 @@ namespace eval ::test::catchup_rooms {
             waitUntil {[llength [::test::catchup_rooms::roomRows $room]] > 0}
         }
         waitUntil {[llength [dict get [$me message messagestore get latest $PEER 1] messages]] > 0}
-        # Its own bookmark publishes answered before it goes: one still out
-        # is published again at the next enable and joins its room early.
+        # Everything the recipient wrote acknowledged before it goes: what
+        # its session still holds unacknowledged at the close -- the last
+        # rooms' join presences, an own publish -- is the next session's to
+        # repeat (sm.tcl FreshReplay: a directed presence is replayed), and
+        # a join repeated is a join the room replays its history for.
         flush [list $ME]
+        waitUntil {[dict getdef [$me conn status] unacked 0] == 0} $TIMEOUT
         tacky account disable -acc $ME
         # $lines: one count for every room, or one per room.
         if {[llength $lines] == 1} { set lines [lrepeat [llength $Rooms] $lines] }
