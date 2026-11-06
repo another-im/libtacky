@@ -1,0 +1,39 @@
+# The message catch-up and history under catchup_fuzz.tcl's simulated
+# server: the seeds that once lost messages -- at random settings, and
+# with the server's clock an hour behind and an hour ahead with
+# whole-second stamps -- lose none. A failure names each seed and what it
+# lost; `tclsh9.0 tests/client/catchup_fuzz.tcl -seed N -v 1` (with the
+# same -skew and -sec) replays it with its event log.
+package require tcltest
+namespace import ::tcltest::*
+
+set ::FUZZ_LIB 1
+source [file join [file dirname [info script]] catchup_fuzz.tcl]
+
+namespace eval ::catchupFuzz {}
+
+# The seeds of $seeds that lose anything under $force, each with its losses.
+proc ::catchupFuzz::losses {seeds {force {}}} {
+    set out {}
+    foreach seed $seeds {
+        set lost [dict get [sim::seed $seed 80 $force] lost]
+        if {[llength $lost]} { lappend out $seed [lrange $lost 0 5] }
+    }
+    return $out
+}
+
+test catchup-fuzz-random-seeds-lose-nothing {the seeds that lost messages at random settings lose none} -body {
+    ::catchupFuzz::losses {85 589 595 656 700 777 785 850 1182 1234 1262 1311
+        1322 1332 1476 1544 1550 1693}
+} -result {}
+
+test catchup-fuzz-server-behind-loses-nothing {with the server an hour behind, stamping whole seconds, the seeds that lost messages lose none} -body {
+    ::catchupFuzz::losses {85 106} \
+        {-skew -3600000000 -sec 1}
+} -result {}
+
+test catchup-fuzz-server-ahead-loses-nothing {with the server an hour ahead, stamping whole seconds, the seeds that lost messages lose none} -body {
+    ::catchupFuzz::losses {85 88} {-skew 3600000000 -sec 1}
+} -result {}
+
+cleanupTests
