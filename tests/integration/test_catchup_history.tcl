@@ -49,6 +49,7 @@ namespace eval ::test::catchup_hist {
     variable Listeners {}
     # Scripts the listeners run once: at the first <Tail>, at a page.
     variable OnFirstTail ""
+    variable OnFirstChatDone ""
     variable OnPage {}
 
     proc pass {user} { return ${user}pass }
@@ -274,9 +275,11 @@ namespace eval ::test::catchup_hist {
     proc cleanup {} {
         variable Proxy
         variable OnFirstTail
+        variable OnFirstChatDone
         variable OnPage
         disarm
         set OnFirstTail ""
+        set OnFirstChatDone ""
         set OnPage {}
         catch {server_tacky_destroy}
         if {$Proxy ne ""} {
@@ -333,9 +336,13 @@ namespace eval ::test::catchup_hist {
             set Run(firstChatDone) [dict create pages [answered] chat $chat bounded ""]
             # The chat's newest page as a host asking for it on this event
             # reads it: in a later turn, once the page's holes are placed.
+            # Then the case's own script, if it set one (OnFirstChatDone).
             after 0 [list apply {{chat} {
                 dict set ::test::catchup_hist::Run(firstChatDone) bounded \
                     [dict get [::test::catchup_hist::store get latest $chat 50] bounded]
+                set script $::test::catchup_hist::OnFirstChatDone
+                set ::test::catchup_hist::OnFirstChatDone ""
+                if {$script ne ""} { uplevel #0 $script }
             }} $chat]
         }
     }
@@ -676,6 +683,51 @@ namespace eval ::test::catchup_hist {
                 [expr {[llength [lsort -unique $Run(alerts)]] == [llength $Run(alerts)]}] \
                 [verify]
         } -result {1 1 1 1 1 1 1 {}}
+
+    # The open chat under the run (the user, 2026-11-06, Android, after an
+    # unlock: "Loading" over the chat's one newest bubble for ten seconds,
+    # its known history gone until the walk was through). At the first
+    # chat's <CatchupDone> -- the peek's page filed and its holes placed,
+    # the walk's first query on the wire and unanswered -- a host's
+    # `history` for catchup0's chat is answered in the same turn, with no
+    # archive query of its own, holding the row stored before the absence
+    # (the anchor, below the peek's hole) beside the page's newest rows.
+    # The time the read took goes to stderr; nothing is asserted about it.
+    test catchup-hist-open-chat-draws-its-stored-rows-under-the-run \
+        {at the first chat's <CatchupDone> of a 600-message absence, the chat's newest page is answered at once, without an archive query, with the anchor stored before the absence beside the page's rows; the run then ends whole} \
+        {*}$common -constraints {withServer lane_F1} -body {
+            set senders [start 10]
+            fill [concat {*}[lmap u $senders { list $u 60 plain }]]
+            arm
+            set ::test::catchup_hist::Probe {}
+            set OnFirstChatDone {
+                set chat catchup0@$::test::catchup_hist::HOST
+                set c [tacky client $::test::catchup_hist::ME]
+                set before [llength [::test::catchup_hist::accountQueries]]
+                set ::test::catchup_hist::probeAnswer ""
+                set t0 [clock microseconds]
+                $c message history -chat $chat -limit 50 -command {apply {{msgs} {
+                    set ::test::catchup_hist::probeAnswer [list ok $msgs]
+                }}} -onerror {apply {{args} { set ::test::catchup_hist::probeAnswer [list err $args] }}}
+                set took [expr {[clock microseconds] - $t0}]
+                set sameTurn [expr {$::test::catchup_hist::probeAnswer ne ""}]
+                if {$::test::catchup_hist::probeAnswer eq ""} { vwait ::test::catchup_hist::probeAnswer }
+                lassign $::test::catchup_hist::probeAnswer how msgs
+                set texts [lmap m $msgs { ::test::helpers::msgText $m }]
+                puts stderr "bench: history for the open chat under the run: [llength $msgs] rows in $took us, same turn $sameTurn, archive queries before/after [list $before [llength [::test::catchup_hist::accountQueries]]]"
+                set ::test::catchup_hist::Probe [dict create how $how sameTurn $sameTurn \
+                    anchor [expr {"anchor $::test::catchup_hist::Tag" in $texts}] \
+                    newest [expr {[lindex $::test::catchup_hist::Sent($chat) end] in $texts}] \
+                    rows [llength $msgs] \
+                    queried [expr {[llength [::test::catchup_hist::accountQueries]] - $before}] \
+                    syncing [[tacky client $::test::catchup_hist::ME] message Syncing $chat]]
+            }
+            comeBack
+            set p $::test::catchup_hist::Probe
+            list [dict get $p how] [dict get $p sameTurn] [dict get $p anchor] [dict get $p newest] \
+                [expr {[dict get $p rows] > 1}] [dict get $p queried] [dict get $p syncing] \
+                [dict get $Run(firstChatDone) bounded] [verify]
+        } -result {ok 1 1 1 1 0 1 1 {}}
 
     # Fewer missed messages than the peek's page: the peek reaches the
     # anchor, the gap is closed, and no walk follows.
