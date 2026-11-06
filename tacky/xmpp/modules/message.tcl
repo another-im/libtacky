@@ -895,7 +895,12 @@ snit::type tacky_message {
         # that came in live meanwhile were the newest stored at the next
         # connect, and that run anchored above the archive still to read --
         # nothing asked for it again, nothing marked it.
-        if {$anchorSid ne "" && ![llength [$self WalkFrontier get]]} {
+        # A stored frontier CatchupAnchor refused (stamped above every row
+        # the store holds: its rows are gone) is rewritten too, or live
+        # rows that later rise above it would let it anchor a later run
+        # past the span this one starts from.
+        if {$anchorSid ne "" && [$self WalkFrontier get]
+                ne [list $anchorJid $anchorSid $anchorTs $provenFrom]} {
             $self WalkFrontier set $anchorJid $anchorSid $anchorTs $provenFrom
         }
         # The walk proves the archive contiguous from the anchor up for

@@ -11472,6 +11472,16 @@ test message-catchup-stale-frontier-goes-with-a-walk-whose-peek-errored \
         list $cursor2 $frontier [mam_iq_rsm [msg_last_mam_iq] after]
     } -result {s2 {} s5}
 
+test message-catchup-refused-frontier-is-rewritten-at-the-start \
+    {a stored frontier stamped above every stored row (its rows gone) is refused as the anchor and rewritten as the run's own, so live rows that later rise above it cannot make it the next run's anchor} \
+    {*}$msg_common -body {
+        set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
+        msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
+        $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}]
+        msg_ready
+        expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $t0]}
+    } -result 1
+
 test message-room-peek-answered-after-a-leave-settles \
     {the answer to a room's peek after the room was left settles the room's bracket with nothing, rather than raise and leave the room syncing until the next stream} \
     {*}$msg_common -body {
