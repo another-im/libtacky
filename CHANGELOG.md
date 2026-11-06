@@ -53,6 +53,11 @@ Connection
   chats, tags) that could not be opened when it was read at the connect is
   opened again when our own devices change, not fetched from the server
   again: the trust list alone was 47 KB twice at every connect of a desktop.
+- The OMEMO trust list no longer grows for good: a decision about a device
+  on none of its owner's lists goes once those lists are read, unless the
+  user verified or refused it, which is kept for ever; at the first connect
+  after the upgrade the same goes for JIDs that are no contact, gateway user
+  or room member. A list of 200 devices' history with 10 left keeps 39.
 - `account unregister` is answered as success only by the ends a removal
   comes with (the footer, `conflict`, `not-authorized`); any other stream
   error in that round trip (a server's restart, a timeout, a reset, a

@@ -242,6 +242,10 @@ namespace eval ::xmpp::client::omemo {
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
     # other devices (urn:tacky:omemo-trust:0).
     variable DECISION_MODULE omemo_decision
+    # The decisions a compaction dropped go up this long after the last
+    # drop, so the device lists that answer one after another at a connect
+    # make one publish of the list, not one each (CompactDecisions).
+    variable DECISION_COMPACT_MS 3000
     # <DecryptFailed>'s `reason` per way a message fails to open, and the
     # placeholder shown in its place (the event's `text`, the row's body); the
     # schema lists the same words.
@@ -1307,6 +1311,7 @@ snit::type tacky_omemo {
         after cancel $SpkForgetToken
         after cancel $NewDeviceRetry
         after cancel $DecisionRetryToken
+        after cancel $DecisionCompactToken
         foreach t $AtmTimers { after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
@@ -1597,6 +1602,7 @@ snit::type tacky_omemo {
         }
         $self LoadHeld
         $self Maintain
+        $self CompactDecisionsOnce
         # The bundle before the list: a list that must be republished with
         # this device on it waits for the bundle (ListHeld).
         foreach p $::xmpp::client::omemo::PROFILES {
@@ -2083,7 +2089,10 @@ snit::type tacky_omemo {
         dict set Lists $key $devices
         $self SettleProvisional $jid $p $devices
         $self PromptListed $jid $devices
-        if {$changed} { $self DropUnlistedRefusals $jid $p $devices }
+        if {$changed} {
+            $self DropUnlistedRefusals $jid $p $devices
+            $self CompactDecisions $jid
+        }
 
         if {$jid eq $accountJid} {
             if {$Device ni $devices && !$Retired} {
@@ -7424,22 +7433,37 @@ snit::type tacky_omemo {
     # {jid dev} -> 1: waiting decisions to try again at idle.
     variable DecisionRetry {}
     variable DecisionRetryToken ""
+    # {jid dev} -> the stamp of the decision a compaction dropped: an entry
+    # no newer from the node does not bring it back.
+    variable DecisionStones {}
+    # The pending publish after a compaction (CompactDecisions).
+    variable DecisionCompactToken ""
 
     method LoadDecisions {} {
         if {$DecisionsLoaded} return
         set DecisionsLoaded 1
         set Decisions {}
         if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::DECISION_MODULE ""} rows]} return
+        set DecisionStones {}
         foreach {key value} $rows {
             set d [encoding convertfrom utf-8 $value]
+            if {[llength $key] == 3 && [lindex $key 0] eq "gone"} {
+                if {[string is entier -strict $d]} { dict set DecisionStones [lrange $key 1 2] $d }
+                continue
+            }
             if {[catch {dict get $d ts}] || [llength $key] != 2} continue
             dict set Decisions $key $d
         }
     }
 
     method PutDecision {jid dev d} {
-        dict set Decisions [list $jid $dev] $d
-        catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE [list $jid $dev] $d}
+        set k [list $jid $dev]
+        dict set Decisions $k $d
+        catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE $k $d}
+        if {[dict exists $DecisionStones $k]} {
+            dict unset DecisionStones $k
+            catch {$self DeleteRows $::xmpp::client::omemo::DECISION_MODULE [list [list gone $jid $dev]]}
+        }
     }
 
     # The user decided $state about $jid's device $dev here: kept, in force,
@@ -7494,9 +7518,19 @@ snit::type tacky_omemo {
             set k [list $jid $dev]
             dict set seen $k [dict get $e ts]
             if {[dict exists $Decisions $k] && [dict get $Decisions $k ts] >= [dict get $e ts]} continue
+            # Dropped here (a stone no older), or one that would be: not
+            # taken back in. Nor does that put our list up: a device of an
+            # older version that carries it would put it back each time, and
+            # the two would take turns; ours goes up after our own drop.
+            set d [dict create fp [dict get $e fingerprint] state [dict get $e state] \
+                ts [dict get $e ts] done 0]
+            if {(![dict exists $Decisions $k] && [dict exists $DecisionStones $k]
+                    && [dict get $DecisionStones $k] >= [dict get $e ts])
+                    || [$self DecisionDroppable $jid $dev $d]} {
+                continue
+            }
             set own [expr {$jid eq $accountJid && $dev == $Device}]
-            $self PutDecision $jid $dev [dict create fp [dict get $e fingerprint] \
-                state [dict get $e state] ts [dict get $e ts] done $own]
+            $self PutDecision $jid $dev [dict replace $d done $own]
             if {!$own} { $self TryDecision $jid $dev }
         }
         dict for {k d} $Decisions {
@@ -7520,6 +7554,106 @@ snit::type tacky_omemo {
     # decision in it; a decision here is stamped past the last list, so one
     # newer than it was taken here since and goes up at the next read.
 
+    # -- What the list keeps -------------------------------------------------
+    #
+    # Each decision is kept on every device for good, so the list only grew:
+    # ~220 entries on the user's account, 47 KB at each read (2026-11-06),
+    # most of them about devices long gone from their owners' lists, of
+    # contacts no longer in the roster, or our own pruned ones. Now a
+    # decision the user made by hand that still says something -- trusted
+    # (verified) or untrusted -- is kept for good; an undecided one (a
+    # decision taken back) or an accepted key only while its device is on
+    # one of its owner's lists. Judged when the owner's lists are all known
+    # this connection and one of them changed (ApplyDevicelist; the first
+    # answer of a connection counts as a change), and once at the upgrade
+    # (CompactDecisionsOnce) for those of JIDs that are no peer at all.
+    # What is dropped leaves a stone ({gone J D} -> the dropped stamp), so
+    # the node's copy, or another device's list that still carries it, does
+    # not bring it back unless newer; and the list goes up without it
+    # (omemo.trust_compact_pending, until published).
+
+    # Whether the decision $d about $jid's device $dev may go.
+    method DecisionDroppable {jid dev d} {
+        if {[dict get $d state] in {trusted untrusted}} { return 0 }
+        if {$jid eq $accountJid && $dev == $Device} { return 0 }
+        foreach p $::xmpp::client::omemo::PROFILES {
+            if {![dict exists $Lists [list $jid $p]]} { return 0 }
+        }
+        expr {![llength [$self ListedProfiles $jid $dev]]}
+    }
+
+    # $jid's decisions that may go, gone; the list goes up after a while.
+    method CompactDecisions {jid} {
+        if {$Keys eq ""} return
+        $self LoadDecisions
+        set gone {}
+        dict for {k d} $Decisions {
+            lassign $k j v
+            if {$j eq $jid && [$self DecisionDroppable $j $v $d]} { lappend gone $k }
+        }
+        if {![$self DropDecisions $gone]} return
+        after cancel $DecisionCompactToken
+        set DecisionCompactToken [after $::xmpp::client::omemo::DECISION_COMPACT_MS \
+            [mymethod PublishCompacted]]
+    }
+
+    method PublishCompacted {} {
+        set DecisionCompactToken ""
+        catch {$client pte_seal publish omemo-trust}
+    }
+
+    # Once, at the first connect of a version that compacts (the mark
+    # omemo.trust_compacted, when it ran): what may go of the decisions
+    # about JIDs that are no peer at all -- not our own, no roster contact
+    # we share presence with, no transport's user, no member of a room we
+    # know -- since their lists are never read again to judge them by. Put
+    # off while the stored roster is empty (a fresh install, whose roster
+    # has not come yet).
+    method CompactDecisionsOnce {} {
+        if {$Keys eq "" || [$self Setting omemo.trust_compacted] ne ""} return
+        if {[catch {$client roster get} items] || ![llength $items]} return
+        $self LoadDecisions
+        set gone {}
+        dict for {k d} $Decisions {
+            lassign $k j v
+            if {[dict get $d state] in {trusted untrusted} || $j eq $accountJid} continue
+            if {[$self DecisionPeer $j]} continue
+            lappend gone $k
+        }
+        $client setting set -key omemo.trust_compacted -value [clock microseconds]
+        $self DropDecisions $gone
+    }
+
+    method DecisionPeer {jid} {
+        if {![catch {$client roster subscription -jid $jid} sub] && $sub in {to from both}} { return 1 }
+        if {![catch {$client roster transportUser $jid} tu] && $tu eq "1"} { return 1 }
+        $self RoomPeer $jid
+    }
+
+    # The decisions $keys gone here, each leaving its stone; the count.
+    method DropDecisions {keys} {
+        if {![llength $keys]} { return 0 }
+        set stones {}
+        foreach k $keys {
+            set ts [dict get $Decisions $k ts]
+            dict unset Decisions $k
+            dict unset DecisionRetry $k
+            dict set DecisionStones $k $ts
+            lappend stones [list gone {*}$k] $ts
+        }
+        catch {
+            $self DeleteRows $::xmpp::client::omemo::DECISION_MODULE $keys
+            $store commit [lmap {key ts} $stones {
+                ::tacky::core::storage::op_module_put_text $accountId \
+                    $::xmpp::client::omemo::DECISION_MODULE $key $ts
+            }]
+        }
+        $client setting set -key omemo.trust_compact_pending -value 1
+        jlog debug "OMEMO trust list: [llength $keys] decision(s) about devices no longer listed dropped,\
+            [dict size $Decisions] kept"
+        return [llength $keys]
+    }
+
     # The newest list stamp this device applied or published.
     method TrustSyncTs {} {
         set v [$self Setting omemo.trust_sync_ts]
@@ -7528,12 +7662,16 @@ snit::type tacky_omemo {
 
     method TrustPublished {ts} {
         $client setting set -key omemo.trust_sync_ts -value $ts
+        if {[$self Setting omemo.trust_compact_pending] ne ""} {
+            $client setting set -key omemo.trust_compact_pending -value ""
+        }
     }
 
     # {ts xml}: every decision kept, stamped now; nothing (0) with none.
     method DecisionsItem {} {
         set entries [$self decisionsSnapshot]
-        if {![llength $entries]} { return {0 ""} }
+        # A compaction that left none still puts the empty list up.
+        if {![llength $entries] && [$self Setting omemo.trust_compact_pending] eq ""} { return {0 ""} }
         set ts [clock microseconds]
         foreach floor [list [$self TrustSyncTs] [$client pte_seal nodeTs omemo-trust] [NewestDecision $entries]] {
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
@@ -7554,8 +7692,9 @@ snit::type tacky_omemo {
 
     # Whether the list goes up after the node's read: the node showed
     # nothing, or older than the last list here, or a decision was taken
-    # here since that list.
+    # here since that list, or a compaction dropped some since.
     method DecisionsAhead {nodeTs} {
+        if {$Keys ne "" && [$self Setting omemo.trust_compact_pending] ne ""} { return 1 }
         set entries [$self decisionsSnapshot]
         if {![llength $entries]} { return 0 }
         set last [$self TrustSyncTs]
