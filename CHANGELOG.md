@@ -20,6 +20,17 @@ Backup
   account the API finds, one chat for both spellings, the roster and the
   PEP items.
 
+Messages
+- A message the server held for us that is stored below the gap a capped
+  catch-up left keeps its own mark of what follows it, so the next
+  connect's walk no longer sweeps that mark away and leaves the messages
+  just above it unfetched and unmarked.
+- Opening a chat asks the archive for what lies above its newest message
+  only when no catch-up covering it runs, once at a time; a room's walk
+  from a pending send or a wake is judged by the archive's start, not by
+  comparing the server's clock with ours; a stored walk frontier the
+  store has no rows for is replaced when the run starts.
+
 Connection
 - `account unregister` is answered as success only by the ends a removal
   comes with (the footer, `conflict`, `not-authorized`); any other stream
