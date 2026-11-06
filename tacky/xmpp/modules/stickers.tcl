@@ -163,7 +163,8 @@ snit::type tacky_stickers {
         # No +notify (2026-11-06): with it every contact's packs came at
         # every initial presence, 11 events and 84 KB on the user's
         # account, none of them read. A contact's pack is fetched when the
-        # host asks for it (fetch_pack); our own node is read at <Ready>.
+        # host asks for it (fetch_pack); our own node is read at <Ready>
+        # and followed live by an explicit subscription (SubscribeOwn).
         $client caps addFeature $NS
         $client bus subscribe $self <Ready> [mymethod OnReady]
     }
@@ -936,6 +937,28 @@ snit::type tacky_stickers {
         $client iq request -type get \
             -payload [j pubsub -ns $NS_PUBSUB { j items -node $::tacky_stickers::NS }] \
             -command [mymethod OnOwnItems]
+        $self SubscribeOwn
+    }
+
+    # Our other devices' changes live: with no +notify in our caps the
+    # server no longer pushes our own node's events, so this session
+    # subscribes to it explicitly (XEP-0060 6.1, to our bare JID), once
+    # per <Ready>. A server that refuses PEP subscriptions leaves it to
+    # the next sign-in's read; contacts' nodes are never subscribed to.
+    method SubscribeOwn {} {
+        set own [jid bare [$client cget -jid]]
+        $client iq request -type set -to $own \
+            -payload [j pubsub -ns $NS_PUBSUB {
+                j subscribe -node $::tacky_stickers::NS -jid $own
+            }] \
+            -command [mymethod OnSubscribed]
+    }
+
+    method OnSubscribed {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set condition [dict get [stanza_error $stanza] condition]
+        if {$condition in {feature-not-implemented forbidden service-unavailable not-allowed}} return
+        jlog debug "stickers: our own node could not be subscribed to ($condition); packs follow at the next sign-in"
     }
 
     # The node is the account's list: its packs this store lacks are

@@ -299,6 +299,48 @@ test stickers-disco-advertises-the-namespace-not-notify {our caps carry urn:xmpp
         list [expr {"urn:xmpp:stickers:0" in $vars}] [expr {"urn:xmpp:stickers:0+notify" in $vars}]
     } -result {1 0}
 
+# The subscribe to our own node this session sent, "" for none.
+proc st_subscribe_iq {} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq"
+                && [llength [xsearch $st pubsub subscribe @node urn:xmpp:stickers:0]]} { return $st }
+    }
+    return ""
+}
+
+test stickers-own-node-subscribed-after-ready {with no +notify, each fresh session subscribes to our own node (to our bare JID, for our bare JID), so another device's pack still comes live and says PacksChanged; a refusal (feature-not-implemented, forbidden) changes nothing and is not logged above debug} \
+    {*}$common -body {
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        set sub [st_subscribe_iq]
+        set shape [list [xsearch $sub -get @type] [xsearch $sub -get @to] \
+            [xsearch $sub pubsub subscribe -get @jid]]
+        st_answer $sub result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j subscription -node urn:xmpp:stickers:0 -jid user@test.example.com -subscription subscribed
+            }
+        }
+        set before [st_changed]
+        $::_client conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+            }
+        }]
+        set live [list [expr {[st_changed] - $before}] [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]]
+        # Refused, twice over: nothing changes.
+        set refused {}
+        foreach cond {feature-not-implemented forbidden} {
+            $::_client conn clear
+            $::_client conn fire_ready 0
+            set n [st_changed]
+            st_answer [st_subscribe_iq] error {
+                j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            lappend refused [expr {[st_changed] - $n}] [llength [tacky stickers packs -acc $acc]]
+        }
+        list $shape $live $refused
+    } -result [list {set user@test.example.com user@test.example.com} [list 1 [list $XEP_ID]] {0 1 0 1}]
+
 # -- adding ----------------------------------------------------------------------
 
 test stickers-add-makes-my-stickers {add fetches the image, hashes it, reads WebP's media type and size, and adds it to a new "My stickers" pack that is published and listed} \
