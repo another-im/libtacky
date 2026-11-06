@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+Catch-up
+- A start on ejabberd no longer reads the account's synced nodes twice.
+  The pass that seals them again for a new device of ours took
+  ejabberd's item-not-found (its `<text/>` written first) for a failure,
+  never kept the devices it covered, and so ran at every start, 0.5 to
+  5 s after `<Ready>`: 20 gets of urn:tacky nodes and 142 KB of answers
+  per start with a 47 KB trust list, now 9 and 71 KB. The archive's peek
+  was, and stays, written ahead of all of them.
+
+Matrix
+- `urn:tacky:matrix-secrets:0` and `urn:tacky:matrix-verified:0` are read
+  only when the account speaks Matrix: a gateway registered with or found
+  to speak the protocol, or Matrix keys kept. An account without one asks
+  nothing of nodes it never had; one that finds a gateway reads them then.
+
 ## 1.2.0-rc3 — 2026-11-05
 
 Built on 1.2.0-rc2 (fe57dd98), with the same toolchain.
