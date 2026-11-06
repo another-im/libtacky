@@ -10022,6 +10022,58 @@ test message-catchup-peek-reaching-a-chats-newest-places-no-hole {a chat the pee
         list [msg_mam_query_count] [llength [$::_client message messagestore hole list alice@example.com]]
     } -result {2 0}
 
+test message-history-under-a-catchup-shows-the-rows-below-the-peeks-hole {a chat opened while the account's run is in flight draws its stored rows at once, the peek's hole among them (the user, 2026-11-06: after an unlock the open chat showed "Loading" over its one newest row for the length of the catch-up); the walk fills the gap and the settled chat reads the same} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T08:00:00Z] chat_jid alice@example.com server_id s-old body old] \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T08:30:00Z] chat_jid alice@example.com server_id s-older body older] \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        # The page's floor (11:05) is above the chat's newest stored row
+        # (09:00): an older hole goes under `five`.
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] false
+        set holed [llength [$::_client message messagestore hole list alice@example.com]]
+        set n0 [msg_mam_query_count]
+        set during [lmap m [msg_history -chat alice@example.com -limit 50] {dict get $m content body}]
+        set asked [expr {[msg_mam_query_count] - $n0}]
+        set walk [msg_last_mam_iq]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [msg_peek_rows $qid {
+            {s1 alice@example.com 2024-01-01T11:01:00Z one}
+            {s5 alice@example.com 2024-01-01T11:05:00Z five}}] true
+        set after [lmap m [msg_history -chat alice@example.com -limit 50] {dict get $m content body}]
+        list $holed $during $asked $after
+    } -result {1 {old older anchor five} 0 {old older anchor one five}}
+
+test message-history-under-a-catchup-keeps-the-page-to-its-limit {the rows below the peek's hole fill the page only up to its limit, newest first} \
+    {*}$msg_common -body {
+        set rows {}
+        for {set i 0} {$i < 8} {incr i} {
+            lappend rows [msg_msg timestamp [expr {[ParseTimestamp 2024-01-01T08:00:00Z] + $i * 60000000}] \
+                chat_jid alice@example.com server_id s$i body r$i]
+        }
+        msg_store $rows
+        msg_ready
+        set peek [msg_last_mam_iq]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $peek [msg_peek_rows $qid {
+            {s5x alice@example.com 2024-01-01T11:05:00Z five}}] false
+        lmap m [msg_history -chat alice@example.com -limit 4] {dict get $m content body}
+    } -result {r5 r6 r7 five}
+
+test message-history-with-no-run-in-flight-stops-at-the-hole {with no catch-up covering the chat the newest page still ends at the hole below it, which the page back fills from the archive} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T08:00:00Z] chat_jid alice@example.com server_id s-old body old]]
+        $::_client message messagestore hole add alice@example.com newer [ParseTimestamp 2024-01-01T08:00:00Z]
+        msg_store [list \
+            [msg_msg timestamp [ParseTimestamp 2024-01-01T11:00:00Z] chat_jid alice@example.com server_id s-new body new]]
+        lmap m [msg_history -chat alice@example.com -limit 50] {dict get $m content body}
+    } -result {new}
+
 test message-catchup-drop-after-the-peek-walks-from-the-anchor-next {a drop between the peek and the walk's end tells the chats nothing twice, and the next connect's walk continues after the anchor, not after the peek's newest row} \
     {*}$msg_common -body {
         msg_listen_done

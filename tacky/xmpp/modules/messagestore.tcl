@@ -58,7 +58,10 @@
 #
 # `get before`/`after`/`latest` return {messages bounded}; bounded=1 means a
 # hole truncated the queried side, so fall through to MAM. `get around`
-# returns {messages anchor bounded_before bounded_after}.
+# returns {messages anchor bounded_before bounded_after}. `get newest` is
+# the chat's newest page whatever holes lie among its rows (bounded=1 when
+# any does): what a chat opened while a catch-up covers it draws, the run
+# filling the gaps behind it.
 #
 
 
@@ -762,6 +765,28 @@ snit::type tacky_messagestore {
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         }
         $self Page [list $rows [expr {$anyHole && [llength $rows] < $limit ? 1 : 0}]]
+    }
+
+    # The newest $limit messages whatever holes lie among or below them:
+    # the page a chat draws while a catch-up covers it, whose run reads the
+    # archive behind every hole it placed and sweeps them in order (the
+    # host hears <CatchupDone> and reads the page again). bounded=1 iff a
+    # hole stands below the newest row: a gap may sit among the rows or
+    # under them. Not for a chat no run covers: there `get latest` ends the
+    # page at the hole, and the page back fills it from the archive.
+    method "get newest" {jid {limit 50} args} {
+        set limit [Int $limit]
+        set scope [ThreadScope {*}$args]
+        if {[llength $scope]} { set thread [lindex $scope 0] }
+        set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
+              AND IN_SCOPE
+            ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+        if {![llength $rows]} { return [dict create messages {} bounded 0] }
+        set latest [dict get [lindex $rows end] timestamp]
+        set holed [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$jid AND kind='hole' AND timestamp < $latest LIMIT 1}]
+        $self Page [list $rows [expr {$holed ? 1 : 0}]]
     }
 
     # The chat's XEP-0201 threads, newest activity first: dicts {thread parent

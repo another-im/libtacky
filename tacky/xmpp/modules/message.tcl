@@ -8407,7 +8407,9 @@ snit::type tacky_message {
     # Local-first: tries the local store before the server. messagestore
     # get methods truncate at holes and signal `bounded=1` when a
     # hole forced truncation and the limit wasn't satisfied; the
-    # MAM fill kicks in to fetch what's on the far side of the gap.
+    # MAM fill kicks in to fetch what's on the far side of the gap. A
+    # chat's newest page while a catch-up covers the chat spans the holes
+    # instead (`get newest`): the run fills them.
 
     # Shared local-store query: dispatches to get before/after/latest.
     # Returns dict {messages bounded} (forwarded from messagestore.get).
@@ -8456,6 +8458,23 @@ snit::type tacky_message {
         set localMessages [dict get $local messages]
         set bounded [dict get $local bounded]
         set hasCursor [expr {$before ne "" || $after ne ""}]
+        # A chat opened while a catch-up covers it draws every stored row
+        # at once, the holes the run placed among them notwithstanding:
+        # the run's newest page (the peek) brackets each chat's rows on it
+        # with a hole below, which `get latest` would end the page at --
+        # the one newest row on screen, the chat's known history gone
+        # until the walk swept the hole (the user, 2026-11-06, after an
+        # unlock: "Loading" over one bubble for ten seconds). The run
+        # reads the archive behind the hole in order and the host reads
+        # the page again at its <CatchupDone>. With no run covering the
+        # chat the page ends at the hole as before: nothing else would
+        # fill it, and the page back does, from the archive.
+        if {!$hasCursor && $bounded && [llength $localMessages] < $limit
+                && ([$self Syncing $chatJid] || [$self RoomSyncing $chatJid])} {
+            set opt [expr {[llength $scope] ? [list -thread [lindex $scope 0]] : {}}]
+            set local [$messagestore get newest $chatJid $limit {*}$opt]
+            set localMessages [dict get $local messages]
+        }
         # A chat opened: what its contact's archive holds past our newest
         # row fills in (gwhistory.tcl).
         if {!$hasCursor && [GatewayScope $scope]} { $gwhistory opened $chatJid }
