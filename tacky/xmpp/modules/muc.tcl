@@ -170,6 +170,17 @@ snit::type tacky_muc {
     variable PingTimer ""
     # The leave of the rooms a fresh stream found us in (OnFreshStream).
     variable StaleTimer ""
+    # The old session's room joins a fresh stream held back, as judged
+    # (OnFreshStream), waiting for the turn after the <Ready>; the stream
+    # they were judged for (StreamSerial, moved by every fresh stream and
+    # every disconnect).
+    variable RejoinTimer ""
+    variable StreamSerial 0
+    # Rooms ever joined hidden in this process (JoinHidden): room -> 1. Not
+    # the room's state, so neither OnDisconnect nor a plain join clears it:
+    # a group call's room the old session joined is never rejoined as a
+    # room of the host's from the replay (OnFreshStream).
+    variable HiddenEver -array {}
 
     # Tells one join of a room from the next, for answers still in flight.
     variable JoinSerial 0
@@ -258,9 +269,13 @@ snit::type tacky_muc {
         foreach r [array names PeopleDue] { after cancel $PeopleDue($r) }
         if {$PingTimer ne ""} { after cancel $PingTimer }
         after cancel $StaleTimer
+        after cancel $RejoinTimer
     }
 
     method OnDisconnect {args} {
+        incr StreamSerial
+        after cancel $RejoinTimer
+        set RejoinTimer ""
         $self CancelPingTimer
         foreach room [array names JoinCallbacks] {
             $self FailJoin $room "Disconnected"
@@ -294,7 +309,36 @@ snit::type tacky_muc {
     # the <Ready> is through, so the modules that drop their own room state
     # on it (groupcall) have done so, quietly, before they hear <Left>. A
     # join still pending was asked on this stream or times out as any other.
+    #
+    # The old session's room joins the fresh stream held back rather than
+    # replaying them (sm.tcl FreshReplay: a join repeated raw was a second
+    # join beside the one bookmarks makes, and the room replayed its history
+    # for it, without the history rule of `join`) are judged here, against
+    # the rooms as the old session left them, and done in the turn after
+    # the <Ready>, the initial presence out:
+    #   a join still pending here under the same nick: our own, its answer
+    #       still awaited; written again as it was (its <history/> chose
+    #       by the same rule)
+    #   a room we are in or joining under another nick here, a room joined
+    #       hidden in this process (a group call's), an autojoin bookmark
+    #       (bookmarks joins it this session): dropped
+    #   any other room: joined through `join`, so the history rule applies
+    #       and the room is tracked -- unless a join of this session got to
+    #       it first
     method OnFreshStream {args} {
+        incr StreamSerial
+        after cancel $RejoinTimer
+        set RejoinTimer ""
+        set actions {}
+        if {![catch {$client conn TakeRejoins} held]} {
+            foreach node $held {
+                set action [$self JudgeRejoin $node]
+                if {$action ne ""} { lappend actions $action }
+            }
+        }
+        if {[llength $actions]} {
+            set RejoinTimer [after idle [mymethod Rejoin $StreamSerial $actions]]
+        }
         set stale {}
         foreach roomJid [array names Rooms] {
             if {[dict get $Rooms($roomJid) joined]} {
@@ -304,6 +348,60 @@ snit::type tacky_muc {
         if {$stale eq ""} return
         after cancel $StaleTimer
         set StaleTimer [after idle [mymethod LeaveStale $stale]]
+    }
+
+    # What to do with one held join (OnFreshStream): {resend room serial
+    # node}, {join room nick password}, or "" to drop it.
+    method JudgeRejoin {node} {
+        set to [xsearch $node -get @to]
+        set room [jid norm [jid bare $to]]
+        set nick [jid resource $to]
+        if {$room eq "" || $nick eq ""} { return "" }
+        if {[info exists Rooms($room)]} {
+            if {![dict get $Rooms($room) joined] && [dict get $Rooms($room) nick] eq $nick} {
+                jlog debug "$room: the old session's join is still awaited; sent again"
+                return [list resend $room [dict get $Rooms($room) serial] $node]
+            }
+            jlog debug "$room: the old session's join dropped (the room is ours already)"
+            return ""
+        }
+        if {[info exists HiddenEver($room)]} {
+            jlog debug "$room: the old session's hidden join dropped"
+            return ""
+        }
+        if {![catch {$client bookmarks autojoin -jid $room} auto] && $auto in {1 true}} {
+            jlog debug "$room: the old session's join dropped (bookmarks joins the room)"
+            return ""
+        }
+        set x [lindex [xsearch $node x -ns http://jabber.org/protocol/muc] 0]
+        set password [expr {$x eq "" ? "" : [xsearch $x password -get body]}]
+        return [list join $room $nick $password]
+    }
+
+    method Rejoin {serial actions} {
+        set RejoinTimer ""
+        if {$serial != $StreamSerial} return
+        foreach action $actions {
+            switch -- [lindex $action 0] {
+                resend {
+                    lassign $action - room joinSerial node
+                    if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
+                            && [dict get $Rooms($room) serial] == $joinSerial} {
+                        $client write $node
+                    }
+                }
+                join {
+                    lassign $action - room nick password
+                    if {[info exists Rooms($room)]} continue
+                    jlog inform "$room: joined again for the old session's join"
+                    if {$password ne ""} {
+                        $self join -jid $room -nick $nick -password $password
+                    } else {
+                        $self join -jid $room -nick $nick
+                    }
+                }
+            }
+        }
     }
 
     method LeaveStale {stale} {
@@ -1130,6 +1228,8 @@ snit::type tacky_muc {
         $self CancelJoinTimer $opts(-jid)
         if {$JoiningHidden} {
             set Hidden($opts(-jid)) 1
+            if {[array size HiddenEver] >= 1024} { array unset HiddenEver * }
+            set HiddenEver($opts(-jid)) 1
         } else {
             unset -nocomplain Hidden($opts(-jid))
             unset -nocomplain JoinResults($opts(-jid))

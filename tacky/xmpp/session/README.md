@@ -45,7 +45,7 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
 
     CB is called as {*}CB H EVENT, EVENT one of
       {type state state S}
-      {type ready jid J resumed 0|1 features {..} inline {..}}
+      {type ready jid J resumed 0|1 features {..} inline {..} rejoins {NODE ..}}
       {type features features {..}}   the server's own, after Ready
       {type stanza h N node NODE}
       {type acked stanzas {NODE ..} ops {..}}
@@ -62,6 +62,18 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type certificate_untrusted host H reason R sha256 S subject S issuer I
             not_before N not_after N detail D}
       {type console dir in|out xml X bytes N ts T}
+
+`close` (a host's sign-out, `account disable`) and a resume the server
+refuses drop the resume id, never the unacknowledged queue: what the server
+may not have had -- a message above all -- goes out again on the next fresh
+session, as a message is never dropped. Not all of it: not the presence the
+old session broadcast, nor a request the old stream had answered, nor a
+room's join on a client stream: the joins are held and handed up as the
+ready event's `rejoins` (oldest first; a leave queued after a join to the
+same room takes it back and is replayed), for the room module to judge
+(muc.tcl OnFreshStream), since the fresh session joins its rooms itself
+and a second join has the room replay its history once more (sm.tcl
+FreshReplay).
 
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,

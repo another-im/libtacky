@@ -702,6 +702,10 @@ snit::type conn {
     variable Features {}
     # What Bind 2 enabled inline on the current session (see the header).
     variable Inline {}
+    # The old session's room joins a fresh session held back instead of
+    # replaying them (sm.tcl FreshReplay), as its ready event had them, for
+    # muc.tcl to take at <Ready> (TakeRejoins).
+    variable Rejoins {}
     # Whether -oninterrupted has been told about the interruption under way:
     # the conn_error says it first, the `waiting` state that follows must
     # not say it again, and an extension that skips the error still says it
@@ -938,6 +942,14 @@ snit::type conn {
     method features {args} { return $Features }
     method inline {args} { return $Inline }
 
+    # The room joins the fresh session held back (Rejoins), taken off: each
+    # is handed to the room module once.
+    method TakeRejoins {} {
+        set r $Rejoins
+        set Rejoins {}
+        return $r
+    }
+
     # The full JID the current session is bound to, "" with no stream (see
     # the header). A request on the wire: -command gets the answer.
     method bound_jid {args} {
@@ -1112,6 +1124,7 @@ snit::type conn {
                 if {[dict exists $ev inline]} {
                     set Inline [dict get $ev inline]
                 }
+                set Rejoins [dict getdef $ev rejoins {}]
                 if {$options(-emit) ne ""} {
                     {*}$options(-emit) conn <Features> -features $Features
                 }

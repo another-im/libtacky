@@ -2419,6 +2419,90 @@ test muc-fresh-stream-rejoins-a-room-rejoined-before \
         list $first [muc_join_presences room@muc.example.com me]
     } -result {1 1}
 
+# The old session's join, as the session held it back (sm.tcl FreshReplay)
+# and conn hands it over (TakeRejoins): the raw presence an older join
+# wrote, with no <history/>.
+proc muc_held_join {room nick {password ""}} {
+    j presence -to $room/$nick {
+        j x -ns http://jabber.org/protocol/muc {
+            if {$password ne ""} { j password -body $password }
+        }
+    }
+}
+
+test muc-held-join-of-a-read-room-joins-without-history \
+    {the old session's join of a room no one rejoins, its archive read here, is joined through join: one join on the wire, with <history maxstanzas='0'/>, the password kept, the room tracked} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id srv1 -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "read here"
+        }]
+        c.conn fire_disconnect gone
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_join room@muc.example.com me pw]]
+        muc_stream_up 0
+        set p ""
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence"} { set p $st }
+        }
+        set x [lindex [xsearch $p x -ns http://jabber.org/protocol/muc] 0]
+        list [muc_join_presences room@muc.example.com me] [xsearch $x history -get @maxstanzas] \
+            [xsearch $x password -get body] [c muc IsJoining room@muc.example.com]
+    } -result {1 0 pw 1}
+
+test muc-held-join-of-an-autojoin-room-is-dropped \
+    {the old session's join of an autojoin room is dropped: bookmarks' own rejoin is the one join on the wire} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a} me
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_join room@muc.example.com me]]
+        muc_stream_up 0
+        muc_join_presences room@muc.example.com me
+    } -result 1
+
+test muc-held-join-of-a-pending-join-is-sent-again \
+    {the old session's join still awaited here under the same nick is written again as it was, once} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me -history {maxstanzas 3}
+        set mine [lindex [c.conn get_written] end]
+        c.conn clear
+        c.conn set_rejoins [list $mine]
+        muc_stream_up 0
+        list [muc_join_presences room@muc.example.com me] \
+            [xsearch [lindex [c.conn get_written] end] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+    } -result {1 3}
+
+test muc-held-join-of-a-hidden-room-is-dropped \
+    {the old session's join of a room joined hidden (a group call's) is never joined again as the host's room} \
+    {*}$muc_common \
+    -body {
+        c muc JoinHidden -jid call@muc.example.com -nick h1 -history {maxstanzas 0}
+        c.conn fire_disconnect gone
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_join call@muc.example.com h1]]
+        muc_stream_up 0
+        list [muc_join_presences call@muc.example.com h1] [c muc IsJoining call@muc.example.com]
+    } -result {0 0}
+
+test muc-held-join-after-a-host-join-is-dropped \
+    {a join the host makes in the <Ready> turn gets to the room first: the held join adds none} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_join room@muc.example.com me]]
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_ready 0
+        c muc join -jid room@muc.example.com -nick me
+        update
+        muc_join_presences room@muc.example.com me
+    } -result 1
+
 test muc-fresh-stream-keeps-pending-join \
     {a join asked while the stream was down is answered on the fresh one} \
     {*}$muc_common \

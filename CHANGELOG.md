@@ -75,6 +75,14 @@ Connection
   of disabling an account the server still has.
 - A `policy-violation` over the server's own queue to us ("Too many
   unacked stanzas") drops none of our stanzas; the queue is replayed.
+- A room's join still unacknowledged when a session ended (`account
+  disable`, a phone's lock) is no longer repeated raw by the next fresh
+  session beside the join bookmarks makes, which had the room replay its
+  history again (20 lines of up to 50 KB at every unlock): the session
+  hands such joins to the room module, which drops one for an autojoin
+  room or a room it is already in or joining and joins any other through
+  `muc join`, history rule included. A leave and the messages are still
+  replayed.
 
 Notifications
 - A chat read on another device while this one heard nothing of it (its

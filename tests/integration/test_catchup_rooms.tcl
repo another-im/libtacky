@@ -95,7 +95,14 @@ namespace eval ::test::catchup_rooms {
     # autojoin, so it rejoins and walks them when it comes back) and its
     # 1:1 anchor stored; then signed out while $lines lines go to every
     # room and $direct messages to the 1:1.
-    proc setup {lines direct {proxied 0}} {
+    #
+    # $stale: the recipient's session ends with a join of each room still
+    # unacknowledged, written raw as an older join was (no <history/>):
+    # what a lock or a disable leaves in the XEP-0198 queue for the next
+    # fresh session (sm.tcl FreshReplay); StaleUnacked is the queue's
+    # length at the disable.
+    variable StaleUnacked 0
+    proc setup {lines direct {proxied 0} {stale 0}} {
         variable HOST
         variable MUC
         variable ME
@@ -107,6 +114,7 @@ namespace eval ::test::catchup_rooms {
         variable Tag
         variable Sent
         variable Proxy
+        variable StaleUnacked
         array unset Sent
         array set Sent {}
         set Tag r[clock microseconds]
@@ -162,6 +170,14 @@ namespace eval ::test::catchup_rooms {
         # a join repeated is a join the room replays its history for.
         flush [list $ME]
         waitUntil {[dict getdef [$me conn status] unacked 0] == 0} $TIMEOUT
+        if {$stale} {
+            foreach room $Rooms {
+                $me conn writeImmediate [j presence -to $room/me {
+                    j x -ns http://jabber.org/protocol/muc
+                }]
+            }
+            set StaleUnacked [dict getdef [$me conn status] unacked 0]
+        }
         tacky account disable -acc $ME
         # $lines: one count for every room, or one per room.
         if {[llength $lines] == 1} { set lines [lrepeat [llength $Rooms] $lines] }
@@ -418,6 +434,70 @@ namespace eval ::test::catchup_rooms {
         return $out
     }
 
+    # What a comeBack's wire shows for this setup's rooms and the account:
+    # archive results and bytes (all, the rooms'), peeks (bounded), walks,
+    # room history replayed live, joins (without history); printed under
+    # $label.
+    proc tally {label} {
+        variable Wire
+        variable Rooms
+        variable ME
+        set results 0
+        set bytes 0
+        set roomResults 0
+        set roomBytes 0
+        set replay 0
+        set walks 0
+        set peeks 0
+        set bounded 0
+        set joins 0
+        set noHistory 0
+        set streams 0
+        set asked {}
+        # Only this setup's rooms and the account count: the recipient's
+        # bookmarks still autojoin the earlier cases' rooms, whose
+        # first-join pages and history are theirs.
+        set mine [list $ME {*}$Rooms]
+        foreach e $Wire {
+            if {$e eq "stream"} { incr streams; continue }
+            lassign $e dir xml
+            if {$dir eq "in"} {
+                set from ""
+                regexp {^<[a-z]+\s[^>]*?\sfrom=['"]([^'"/]+)} $xml -> from
+                if {$from ni $mine} continue
+                if {[string match *<result* $xml] && [string match *urn:xmpp:mam:2* $xml]} {
+                    incr results
+                    incr bytes [string length $xml]
+                    if {$from in $Rooms} {
+                        incr roomResults
+                        incr roomBytes [string length $xml]
+                    }
+                } elseif {[regexp {^<message\M} $xml] && [string match *type=?groupchat* $xml]
+                        && [string match *urn:xmpp:delay* $xml]} {
+                    incr replay
+                }
+            } elseif {$dir eq "out"} {
+                set to ""
+                regexp {^<[a-z]+\s[^>]*?\sto=['"]([^'"/]+)} $xml -> to
+                if {$to ne "" && $to ni $mine} continue
+                if {[regexp {^<iq\M} $xml] && [string match *urn:xmpp:mam:2* $xml]
+                        && [string match *<query* $xml]} {
+                    set short [lindex [split $to @] 0]
+                    if {[regexp {<after\M} $xml]} { incr walks; lappend asked walk:$short } else {
+                        incr peeks
+                        if {[string match {*var=?start?*} $xml]} { incr bounded; lappend asked peek:$short } else { lappend asked open:$short }
+                    }
+                } elseif {[regexp {^<presence\M} $xml] && $to in $Rooms} {
+                    incr joins
+                    if {[regexp {<history\M[^>]*maxstanzas=['"]0['"]} $xml]} { incr noHistory }
+                }
+            }
+        }
+        puts "$label: $streams stream(s); $results archive results, $bytes bytes, of them the rooms' $roomResults / $roomBytes; $peeks peeks ($bounded bounded), $walks walks; $replay replayed; $joins joins ($noHistory without history); asked: $asked"
+        dict create results $results bytes $bytes roomResults $roomResults roomBytes $roomBytes \
+            peeks $peeks bounded $bounded walks $walks replay $replay joins $joins noHistory $noHistory
+    }
+
     set common {
         -cleanup { ::test::catchup_rooms::cleanup }
     }
@@ -488,62 +568,10 @@ namespace eval ::test::catchup_rooms {
     test catchup-rooms-short-absence-costs-the-missed-rows \
         {five rooms with three new lines each and three 1:1 messages missed: the reconnect asks every archive from just below its anchor, walks nothing, replays no join history, and the rooms answer with about the missed rows and the anchors (under 40 results, under 60 KB of them); every room and the 1:1 end whole} \
         {*}$common -constraints {withServer notProsody} -body {
-            variable Wire
-            variable Rooms
             setup 3 3
             comeBack
-            set results 0
-            set bytes 0
-            set roomResults 0
-            set roomBytes 0
-            set replay 0
-            set walks 0
-            set peeks 0
-            set bounded 0
-            set joins 0
-            set noHistory 0
-            set streams 0
-            set asked {}
-            # Only this setup's rooms and the account count: the recipient's
-            # bookmarks still autojoin the earlier cases' rooms, whose
-            # first-join pages and history are theirs.
-            set mine [list $ME {*}$Rooms]
-            foreach e $Wire {
-                if {$e eq "stream"} { incr streams; continue }
-                lassign $e dir xml
-                if {$dir eq "in"} {
-                    set from ""
-                    regexp {^<[a-z]+\s[^>]*?\sfrom=['"]([^'"/]+)} $xml -> from
-                    if {$from ni $mine} continue
-                    if {[string match *<result* $xml] && [string match *urn:xmpp:mam:2* $xml]} {
-                        incr results
-                        incr bytes [string length $xml]
-                        if {$from in $Rooms} {
-                            incr roomResults
-                            incr roomBytes [string length $xml]
-                        }
-                    } elseif {[regexp {^<message\M} $xml] && [string match *type=?groupchat* $xml]
-                            && [string match *urn:xmpp:delay* $xml]} {
-                        incr replay
-                    }
-                } elseif {$dir eq "out"} {
-                    set to ""
-                    regexp {^<[a-z]+\s[^>]*?\sto=['"]([^'"/]+)} $xml -> to
-                    if {$to ne "" && $to ni $mine} continue
-                    if {[regexp {^<iq\M} $xml] && [string match *urn:xmpp:mam:2* $xml]
-                            && [string match *<query* $xml]} {
-                        set short [lindex [split $to @] 0]
-                        if {[regexp {<after\M} $xml]} { incr walks; lappend asked walk:$short } else {
-                            incr peeks
-                            if {[string match {*var=?start?*} $xml]} { incr bounded; lappend asked peek:$short } else { lappend asked open:$short }
-                        }
-                    } elseif {[regexp {^<presence\M} $xml] && $to in $Rooms} {
-                        incr joins
-                        if {[regexp {<history\M[^>]*maxstanzas=['"]0['"]} $xml]} { incr noHistory }
-                    }
-                }
-            }
-            puts "short absence: $streams stream(s); $results archive results, $bytes bytes, of them the rooms' $roomResults / $roomBytes; $peeks peeks ($bounded bounded), $walks walks; $replay replayed; $joins joins ($noHistory without history); asked: $asked"
+            set t [tally "short absence"]
+            dict with t {}
             # The account's page is judged by its bound alone: this rig's
             # earlier cases wrote their 1:1 backlogs minutes ago, inside the
             # five minutes below the anchor, so the page here is full where
@@ -551,6 +579,25 @@ namespace eval ::test::catchup_rooms {
             list [expr {$roomResults < 40}] [expr {$roomBytes < 60000}] [expr {$peeks == 6 && $bounded == 6}] \
                 $walks $replay [expr {$joins == 5 && $noHistory == 5}] [verify]
         } -result {1 1 1 0 0 1 {}}
+
+    # The same short absence, ended by a disable with each room's join still
+    # unacknowledged (written raw, no <history/>, as an older join was): the
+    # next fresh session repeats none of them -- the rooms are autojoin
+    # bookmarks, so bookmarks' join is the one join of each, without
+    # history -- and no room replays its history. Until 2026-11-06 the raw
+    # joins went out again at the head of the session: ten joins, five of
+    # them asking the room's default history (CATCHUP3-REPORT §5).
+    test catchup-rooms-stale-joins-are-not-replayed \
+        {a disable with five room joins unacknowledged: the next enable joins each room once, all five without history, and no room replays its history} \
+        {*}$common -constraints {withServer notProsody} -body {
+            variable StaleUnacked
+            setup 3 3 0 1
+            comeBack
+            set t [tally "stale joins"]
+            dict with t {}
+            list [expr {$StaleUnacked >= 5}] $joins $noHistory $replay [verify]
+        } -result {1 5 5 0 {}}
+
     # The link killed while room walks run and others wait: the next
     # stream brings every room to its end, each message once, in order.
     # Waits for lane O2's per-room walk frontier: without it the walk the

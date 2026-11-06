@@ -587,6 +587,75 @@ test sm-r14-a-fresh-session-replays-no-broadcast-presence {a refused resume repl
         [string match *id='m1'* $w]
 } -result {0 1 1}
 
+proc join_to {to} {
+    j presence -to $to { j x -ns http://jabber.org/protocol/muc { j history -maxstanzas 20 } }
+}
+proc rejoins_of {evs} {
+    set e [lsearch -inline -index 1 $evs ready]
+    lmap n [dict getdef $e rejoins {}] { dict get $n attrs to }
+}
+
+test sm-r14-a-fresh-session-holds-the-room-joins {a refused resume replays no room join: the joins go up with the ready event, oldest first, for the room module; a message, a nick change and a status to a room are replayed as before} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [join_to b@muc.example.test/me]
+    tacky::xmpp::session::send $S [j presence -to c@muc.example.test/newnick]
+    tacky::xmpp::session::send $S [j presence -to d@muc.example.test/me { j show -body away }]
+    rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [rig::count $w {<presence[^>]*to='[ab]@muc}] [string match *<history* $w] [string match *id='m1'* $w] \
+        [string match *to='c@muc.example.test/newnick'* $w] [string match *to='d@muc.example.test/me'* $w] \
+        [rejoins_of [rig::notable]] [rig::st unacked]
+} -result {0 0 1 1 1 {a@muc.example.test/me b@muc.example.test/me} 3}
+
+test sm-r14-a-queued-leave-takes-the-join-back {a join and then a leave of the same room in the old queue: the leave is replayed, the join not handed up; another room's join still is} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    tacky::xmpp::session::send $S [join_to b@muc.example.test/me]
+    tacky::xmpp::session::send $S [j presence -type unavailable -to a@muc.example.test/me]
+    rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [rig::count $w {<presence[^>]*type='unavailable'[^>]*to='a@muc|<presence[^>]*to='a@muc[^>]*type='unavailable'}] \
+        [string match *<history* $w] [rejoins_of [rig::notable]]
+} -result {1 0 b@muc.example.test/me}
+
+test sm-r14-a-close-holds-the-joins-and-replays-the-messages {close (a host's sign-out, account disable) keeps the queue: the next connect replays the message and hands the room join up instead of writing it} -body {
+    set S [ready]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::close $S
+    rig::wire
+    rig::events
+    rig::connect
+    set w [rig::wire]
+    list [string match *a@muc* $w] [string match *id='m1'* $w] [rejoins_of [rig::notable]]
+} -result {0 1 a@muc.example.test/me}
+
+test sm-r14-a-resume-replays-the-joins {a resumed stream replays the joins as everything else: the server's session is the same one} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    rig::wire
+    drop
+    rig::advance 100
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [string match *to='a@muc.example.test/me'* $w] [rejoins_of [rig::notable]]
+} -result {1 {}}
+
 test sm-r14-a-fresh-session-replays-no-answered-request {a refused resume does not replay a request the old stream had answered, and replays one it had not} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     tacky::xmpp::session::send $S [j iq -type get -id q1 -to example.test { j ping -ns urn:xmpp:ping }]

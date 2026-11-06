@@ -914,7 +914,10 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     # stream was not ready, all counted afresh.
     set replay [sm::TakeUnacked $S]
     set answered [sm::TakeAnswered $S]
-    if {!$resumed} { set replay [sm::FreshReplay $replay $answered] }
+    set rejoins {}
+    if {!$resumed} {
+        lassign [sm::FreshReplay $replay $answered [expr {$mode eq "client"}]] replay rejoins
+    }
     if {[llength $replay]} { Set $S pending [concat $replay [Get $S pending]] }
     Flush $S
     if {![Get $S ready]} return
@@ -925,7 +928,8 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     set features [Features $S]
     SetState $S connected
     Emit $S [dict create type ready jid $effective resumed [expr {$resumed ? 1 : 0}] \
-        features $features inline [Get $S inline]]
+        features $features inline [Get $S inline] \
+        rejoins [lmap e $rejoins { lindex $e 0 }]]
     set shown [expr {$effective eq "" ? "(no jid)" : $effective}]
     Log $S info "ready as $shown ([expr {$resumed ? "resumed" : "fresh bind"}]); sm\
         [expr {[sm::Enabled $S] ? "on" : "off"}], encrypted\
