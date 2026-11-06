@@ -2889,7 +2889,15 @@ snit::type tacky_message {
             set sid [dict getdef [dict get $verdict msg] server_id ""]
             if {$sid ne ""} {
                 set at [$messagestore serverIdTs $chatJid $sid]
-                if {$at ne ""} { $messagestore hole add $chatJid newer $at }
+                # Moved down to just above it when the gap already holds
+                # one (an `older` hole a capped walk left below the row
+                # above): a sweep judges a hole by its own stamp, and one
+                # from a floor between the two would take the only mark
+                # of what lies just above this row.
+                if {$at ne ""} {
+                    $messagestore hole remove $chatJid newer $at
+                    $messagestore hole add $chatJid newer $at
+                }
             }
         }
     }

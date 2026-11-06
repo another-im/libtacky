@@ -36,4 +36,8 @@ test catchup-fuzz-server-ahead-loses-nothing {with the server an hour ahead, sta
     ::catchupFuzz::losses {85 88} {-skew 3600000000 -sec 1}
 } -result {}
 
+test catchup-fuzz-one-page-walks-lose-nothing {with every walk capped at one page, the seeds that lost messages lose none} -body {
+    ::catchupFuzz::losses {114} {-pages 1}
+} -result {}
+
 cleanupTests
