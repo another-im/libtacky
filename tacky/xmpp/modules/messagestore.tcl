@@ -3366,6 +3366,54 @@ snit::type tacky_messagestore {
             ORDER BY timestamp ASC LIMIT 1}
     }
 
+    # A chat's stored archive ids strictly below $ts, newest first, at
+    # most $limit, as a flat {serverId timestamp ...} list: the rows a
+    # catch-up may continue after when the archive no longer knows the one
+    # it anchored on (message.tcl ProbeIds). A row we hold as retracted is
+    # left out (a moderated row's id is the one the archive dropped), as is
+    # a hole; a counted unreadable row is the archive's as much as a
+    # stored one (newestArchived).
+    method archivedIdsBelow {chatJid ts limit} {
+        set ts [Int $ts]
+        set limit [Int $limit]
+        set out {}
+        $db eval {SELECT server_id, timestamp FROM (
+                SELECT * FROM (SELECT server_id, timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND server_id != '' AND retracted=0 AND timestamp < $ts
+                    ORDER BY timestamp DESC LIMIT $limit)
+                UNION ALL
+                SELECT * FROM (SELECT server_id, timestamp FROM chat_unreadable_msg
+                    WHERE account_id=$account AND chat_jid=$chatJid
+                      AND server_id != '' AND timestamp < $ts
+                    ORDER BY timestamp DESC LIMIT $limit))
+            ORDER BY timestamp DESC LIMIT $limit} {
+            lappend out $server_id $timestamp
+        }
+        return $out
+    }
+
+    # A chat's oldest stored archive id below $ts, as {serverId timestamp},
+    # {} for none; the same rows as archivedIdsBelow.
+    method archivedIdOldest {chatJid ts} {
+        set ts [Int $ts]
+        set out {}
+        $db eval {SELECT server_id, timestamp FROM (
+                SELECT * FROM (SELECT server_id, timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND server_id != '' AND retracted=0 AND timestamp < $ts
+                    ORDER BY timestamp ASC LIMIT 1)
+                UNION ALL
+                SELECT * FROM (SELECT server_id, timestamp FROM chat_unreadable_msg
+                    WHERE account_id=$account AND chat_jid=$chatJid
+                      AND server_id != '' AND timestamp < $ts
+                    ORDER BY timestamp ASC LIMIT 1))
+            ORDER BY timestamp ASC LIMIT 1} {
+            set out [list $server_id $timestamp]
+        }
+        return $out
+    }
+
     # Pending sends, oldest first, optionally narrowed by encryption and chat.
     method pendingSends {{encryption ""} {chatJid ""}} {
         if {$encryption eq ""} { unset encryption }

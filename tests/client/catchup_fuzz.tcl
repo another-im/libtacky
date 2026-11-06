@@ -2,18 +2,21 @@
 # server (account archive, offline store, MAM paging, a room, live delivery)
 # drives one client through random absences, drops, late or lost answers,
 # trims and scrolls, its clock skewed from ours and its stamps whole seconds
-# or not. At the end, after a fresh connect and every chat scrolled to its
-# start, every archived message with a body must be stored, and each of our
-# sends once. Stored rows out of archive order are counted, not failed.
+# or not; under -moderate 1 the newest rows go from the archives too. At the
+# end, after a fresh connect and every chat scrolled to its start, every
+# archived message with a body must be stored, and each of our sends once.
+# Stored rows out of archive order are counted, not failed.
 #
 # test_catchup_fuzz.tcl runs the seeds that once lost messages. By hand,
 # for a longer sweep (one line per losing seed, then a total):
 #
 #   tclsh9.0 tests/client/catchup_fuzz.tcl ?-from 1 -to 200? ?-events 80?
-#       ?-skew US? ?-sec 0|1? ?-pages N? ?-seed N -v 1?
+#       ?-skew US? ?-sec 0|1? ?-pages N? ?-moderate 0|1? ?-seed N -v 1?
 #
 # -skew fixes the server's clock offset in microseconds, -sec whole-second
-# stamps, -pages MaxCatchupPages; -seed N -v 1 replays one seed with its
+# stamps, -pages MaxCatchupPages, -moderate 1 adds the moderated anchor
+# (sim::moderate, sim::dropNewest; off, every seed replays as it did before
+# they were added); -seed N -v 1 replays one seed with its
 # event log. Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
 # at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
@@ -126,6 +129,7 @@ proc sim::reset {seed} {
     if {[dict exists $force -skew]} { set skew [dict get $force -skew] }
     if {[dict exists $force -sec]} { set secondStamps [dict get $force -sec] }
     if {[dict exists $force -pages]} { set maxPages [dict get $force -pages] }
+    variable moderating [dict getdef $force -moderate 0]
     set ::tacky_message::MaxCatchupPages $maxPages
     say "seed $seed skew $skew secStamps $secondStamps cap $pageCap neverComplete $neverComplete sidLive $stanzaIdLive late $lateAnswers auto $autoAnswer maxPages $maxPages"
 }
@@ -238,6 +242,31 @@ proc sim::trim {} {
     set n [between 1 5]
     set archive [lrange $archive $n end]
     say "trim $n"
+}
+
+# A moderator removes the room's newest few (XEP-0425), or a contact's
+# newest message goes from the account's archive: the archive forgets
+# their ids, and a walk anchored on one is refused (item-not-found). No
+# notice reaches the client: the worst case, its stored row stays the
+# anchor.
+proc sim::moderate {} {
+    variable roomArchive
+    if {![llength $roomArchive]} return
+    set n [pick {1 1 1 2 3 12}]
+    set gone [lmap m [lrange $roomArchive end-[expr {$n - 1}] end] {dict get $m id}]
+    set roomArchive [lrange $roomArchive 0 end-$n]
+    say "moderate room $gone"
+}
+
+proc sim::dropNewest {} {
+    variable archive
+    for {set i [expr {[llength $archive] - 1}]} {$i >= 0} {incr i -1} {
+        set m [lindex $archive $i]
+        if {[string match $::ACC* [dict get $m from]]} continue
+        set archive [lreplace $archive $i $i]
+        say "drop from the archive [dict get $m id]"
+        return
+    }
 }
 
 # --- our own sends ------------------------------------------------------
@@ -655,13 +684,19 @@ set ::sim::events {
      1 kick
      2 joinRoom
 }
+# Under -moderate 1 (sim::reset).
+set ::sim::moderateEvents {
+     3 moderate
+     2 dropNewest
+}
 
 proc sim::nextEvent {} {
-    variable events
+    variable events; variable moderateEvents; variable moderating
+    set all [expr {$moderating ? [concat $events $moderateEvents] : $events}]
     set total 0
-    foreach {w e} $events { incr total $w }
+    foreach {w e} $all { incr total $w }
     set r [expr {[rnd] % $total}]
-    foreach {w e} $events {
+    foreach {w e} $all {
         if {$r < $w} { return $e }
         incr r -$w
     }
@@ -732,7 +767,7 @@ if {[info exists ::FUZZ_LIB]} return
 
 set opts $::FUZZ_OPTS
 set ::sim::verbose [dict get $opts -v]
-set force [dict filter $opts key -skew -sec -pages]
+set force [dict filter $opts key -skew -sec -pages -moderate]
 set seeds [expr {[dict get $opts -seed] ne "" ? [list [dict get $opts -seed]] \
     : [lseq [dict get $opts -from] [dict get $opts -to]]}]
 set fails 0
