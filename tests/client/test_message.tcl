@@ -835,7 +835,7 @@ test message-live-rows-read-at-a-wake-move-to-the-archive-stamp \
         list $startsBefore $noAfter [expr {$stored >= $wake}] \
             [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}] \
             [expr {$::_moves eq [list removed $stored new [ParseTimestamp $stamp]]}] \
-            [llength [$::_client message messagestore rows]]
+            [$::_client message messagestore count "" message]
     } -result {1 1 1 1 1 2}
 
 test message-live-the-flush-copy-moves-a-row-read-at-a-wake \
@@ -1904,13 +1904,12 @@ test message-catchup-displayless-confirms-send \
             body [dict get [lindex $rows 0] content body]
     } -result {nrows 1 status {} body secret}
 
-# A reconnect brackets every chat with a `newer` hole. One archive answered the
-# catchup page, so RSM proves that span contiguous for every chat it covers -
-# including chats whose messages all happen to be new. Sweeping only the chats
-# that dedup leaves the others bracketed mid-history, where `get latest` truncates
-# and the chat repaints as if its history were gone.
-test message-catchup-floor-sweeps-undeduped-chat \
-    {a catchup page lifts a reconnect bracket without a per-chat duplicate} \
+# A row of a chat stored between the page's floor and the chat's own rows on
+# the page, which the page did not bring, was stamped at arrival on our clock:
+# with the archive's stamp it would be on the page. Where it sits in the
+# archive is unknown, and so is what follows it: its bracket stays.
+test message-catchup-floor-spares-a-bracket-beside-a-row-it-skipped \
+    {a catchup page keeps the bracket above a row inside its span it did not bring} \
     {*}$msg_common \
     -body {
         # alice's newest sits above the page floor, bob's below it.
@@ -1926,13 +1925,11 @@ test message-catchup-floor-sweeps-undeduped-chat \
                 stamp 2024-01-01T00:00:00Z body new-bob] \
             [mam_result id sa2 from alice@example.com \
                 stamp 2024-01-01T00:01:00Z body new-alice]]]
-        # alice's bracket sat inside the covered span; bob's sits below it, where
-        # the page says nothing, so it stays.
         list alice [llength [$::_client message messagestore hole list \
                 alice@example.com]] \
              bob [llength [$::_client message messagestore hole list \
                 bob@example.com]]
-    } -result {alice 0 bob 1}
+    } -result {alice 1 bob 1}
 
 # A room-relayed invite as the account archive holds it: from the room's bare
 # JID, with the person who asked inside <invite>.
@@ -4740,7 +4737,11 @@ test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pag
         [expr {$::tacky_message::MaxCatchupPages + 6}] [expr {$::tacky_message::MaxCatchupPages + 5}] \
         [expr {$::tacky_message::MaxCatchupPages + 6}]]
 
-test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from five minutes before its time, oldest first} \
+# The anchor trimmed, all before it went with it: the archive starts after
+# it, and the walk reads from there. The anchor's stamp would do only were it
+# the server's; a live row's is ours, and a server an hour behind would have
+# the walk start an hour past what it missed.
+test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from the archive's start, oldest first} \
     {*}$msg_common \
     -body {
         set ts [ParseTimestamp 2024-01-01T09:00:00Z]
@@ -4759,7 +4760,7 @@ test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the 
         set next [msg_last_mam_iq]
         list $start [mam_iq_has_rsm $iq after] [mam_iq_has_rsm $iq before] \
             [mam_iq_rsm $next after] [mam_iq_field $next start]
-    } -result {2024-01-01T08:55:00Z 0 0 n1 2024-01-01T08:55:00Z}
+    } -result {{} 0 0 n1 {}}
 
 test message-catchup-interrupted-clears-the-guard {an interruption settles the run so the next connect walks again} \
     {*}$msg_common \
@@ -5071,7 +5072,7 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
-test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from its time (a start bound) rather than the newest page asked again} \
+test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \
     -body {
         msg_store [list \
@@ -5090,7 +5091,7 @@ test message-muc-catchup-unknown-id-after-a-peek-starts-from-its-time {a room id
             [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
             [llength [$::_client message messagestore hole list room@muc.example.com?join]] \
             [mam_iq_has_rsm $again before] [mam_iq_has_rsm $again after] [expr {[mam_iq_field $again start] ne ""}]
-    } -result {1 1 1 0 0 1}
+    } -result {1 1 1 0 0 0}
 
 # The room's newest page (its peek at the join, an empty <before/>) is the
 # archive's tail: nothing newer was archived when it answered. So the `newer` hole an involuntary
@@ -11305,7 +11306,7 @@ proc msg_with_ratchet_standin {script body} {
 }
 
 test message-catchup-peek-page-holes-and-frontier-are-one-commit \
-    {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier, and its next walk starts at the anchor, not at the page's newest row} \
+    {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier past the anchor (the one written when the run began), and its next walk starts at the anchor, not at the page's newest row} \
     {*}$msg_common -body {
         rename ::tacky_message::Snit_methodPlacePeekHoles ::tacky_message::Snit_methodPlacePeekHoles.real
         proc ::tacky_message::Snit_methodPlacePeekHoles {type selfns win self args} { error "killed here" }
@@ -11322,13 +11323,13 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             rename ::tacky_message::Snit_methodPlacePeekHoles.real ::tacky_message::Snit_methodPlacePeekHoles
         }
         set stored [llength [msg_store_latest alice@example.com 10]]
-        set frontier [expr {[$::_client message WalkFrontier get] ne ""}]
+        set frontier [lindex [$::_client message WalkFrontier get] 1]
         $::_client conn fire_disconnect gone
         msg_ready
         msg_peek_empty
         list $stored $frontier [mam_iq_rsm [msg_last_mam_iq] after] \
             [llength [$::_client message messagestore hole list alice@example.com]]
-    } -result {1 0 s0 0}
+    } -result {1 s0 s0 0}
 
 test message-catchup-frontier-walk-takes-back-the-anchors-bracket \
     {a run anchored at the frontier (a drop mid-walk) that completes takes back the bracket an earlier run left after the anchor the peek started from, as a run anchored there would} \
@@ -11582,7 +11583,7 @@ test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
     } -result {{} 1 c1}
 
 test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
-    {item-not-found on the id a room's walk continues after falls back to a start bound at the frontier's time, as the account's walk does} \
+    {item-not-found on the id a room's walk continues after falls back to the archive's start, as the account's walk does} \
     {*}$msg_common -body {
         msg_room_with_cursor r1@muc.example.com c1
         msg_ready
@@ -11596,7 +11597,7 @@ test message-room-walk-frontier-unknown-to-the-archive-starts-from-its-time \
         list [xsearch $again -get @to] [mam_iq_has_rsm $again after] \
             [expr {[mam_iq_field $again start] ne ""}] \
             [expr {[$::_client message CatchupRun r1@muc.example.com?join] ne ""}]
-    } -result {r1@muc.example.com 0 1 1}
+    } -result {r1@muc.example.com 0 0 1}
 
 test message-room-left-forgets-the-walk-frontier \
     {a voluntary leave forgets the room's walk frontier, a kick keeps it for the rejoin} \

@@ -887,6 +887,14 @@ snit::type tacky_message {
             $self FirstWalk
             return
         }
+        # Where this run starts, written before anything is asked: a run the
+        # link cuts before the peek answers wrote no frontier, the messages
+        # that came in live meanwhile were the newest stored at the next
+        # connect, and that run anchored above the archive still to read --
+        # nothing asked for it again, nothing marked it.
+        if {$anchorSid ne "" && ![llength [$self WalkFrontier get]]} {
+            $self WalkFrontier set $anchorJid $anchorSid $anchorTs $provenFrom
+        }
         # The walk proves the archive contiguous from the anchor up for
         # every chat it covers, so the sweep of each page reaches down to
         # the anchor, not only to the page's own oldest (a reconnect hole
@@ -1251,11 +1259,18 @@ snit::type tacky_message {
             if {[dict exists $mamResult error_condition]} {
                 set cond [dict get $mamResult error_condition]
             }
-            # The anchor is an id this archive does not know (it was
-            # trimmed, or came from another archive): from its time then.
+            # The anchor is an id this archive does not know: trimmed, and
+            # all before it with it, so the archive now starts after it;
+            # or from another archive. From the archive's start then: the
+            # anchor's stamp would do only were it the server's, and a
+            # live row's is ours -- an hour off, the walk would start an
+            # hour past what it missed and sweep the holes that marked it.
             if {$mode eq "forward" && $cond eq "item-not-found"
                     && [dict exists $acc after]} {
-                $self CatchupQuery [$self CatchupFromStart $acc] $page
+                dict unset acc after
+                dict set acc start ""
+                dict set acc sweepFloor 0
+                $self CatchupQuery $acc $page
                 return
             }
             # One more try at the same page: a timeout on a link that is
@@ -1398,6 +1413,7 @@ snit::type tacky_message {
                     [dict getdef $acc top ""] [dict getdef $acc peekFloor ""]
             } else {
                 $self PlaceCatchupFloorHoles [dict get $acc mins]
+                $self BracketBelowFloor [dict get $acc mins] [dict get $acc floor]
             }
         } elseif {$forward} {
             # The run's pages returned every archived row from where it
@@ -1456,6 +1472,19 @@ snit::type tacky_message {
         $self FlushAttachTails
     }
 
+    # A walk back that stopped short reached no chat whose newest row is
+    # below where it stopped: the offline store's messages, say, which came
+    # in while it ran. What the archive holds between such a row and the
+    # walk's floor is unknown, and nothing else says so -- the next run
+    # anchors above it. A `newer` hole above each such chat's newest row.
+    method BracketBelowFloor {mins floor} {
+        if {$floor eq ""} return
+        foreach {jid ts} [$messagestore newestArchived] {
+            if {[string match {*\?join} $jid] || [dict exists $mins $jid]} continue
+            if {$ts < $floor} { $messagestore hole add $jid newer $ts }
+        }
+    }
+
     # Bound the older edge of what a run that stopped short actually fetched.
     # Belongs to the run, not a page: an intermediate page's oldest sits inside
     # the range the next page goes on to prove contiguous.
@@ -1492,6 +1521,12 @@ snit::type tacky_message {
             return
         }
         dict set RoomWalkStart $roomChatJid $start
+        # Kept before anything lands: the join's history, or a peek a drop
+        # cuts off, stores rows above the start, and the next stream's
+        # MucWalkStart would read those as where the room was read to.
+        if {[$self RoomFrontier $roomChatJid get] eq ""} {
+            $self RoomFrontier $roomChatJid set $start
+        }
         $client mam queryChat $roomChatJid -before {} -max 50 \
             -command [mymethod OnMucPeek $roomChatJid $run]
     }
@@ -1596,11 +1631,22 @@ snit::type tacky_message {
             } finally {
                 set PeekLive 0
             }
-            set gap [expr {![dict get $mamResult complete] && $floor ne ""
-                && $floor > [dict get $start sweepFloor]}]
+            # From a stored id the page closes the gap by holding it: a
+            # live row's stamp is our clock's, and the page's floor the
+            # server's, so the two say nothing of order between them.
+            if {[dict get $start mode] eq "after"} {
+                set gap [expr {![dict get $mamResult complete]
+                    && [lsearch -exact [lmap r [dict get $mamResult messages] {
+                        xsearch $r -get @id}] [dict get $start value]] < 0}]
+            } else {
+                set gap [expr {![dict get $mamResult complete] && $floor ne ""
+                    && $floor > [dict get $start sweepFloor]}]
+            }
             if {$gap} {
                 $self PlaceCatchupFloorHoles $mins
                 $self RoomFrontier $roomChatJid set $start
+            } else {
+                $self RoomFrontier $roomChatJid clear
             }
         }
         set n [dict getdef $perChatCount $roomChatJid 0]
@@ -1734,16 +1780,14 @@ snit::type tacky_message {
                 }
                 # The id the walk continues after is one the room's
                 # archive does not know (trimmed, or the frontier's from
-                # another archive): from its time then, as the account's
-                # walk does (CatchupFromStart); from a time already, the
-                # walk is over, the peek being the newest page.
+                # another archive): from the archive's start then, as the
+                # account's walk does (OnCatchup); from a time already,
+                # the walk is over, the peek being the newest page.
                 set start [dict get $RoomWalking $roomChatJid]
                 if {[dict get $start mode] eq "after"} {
-                    set from [expr {max([dict get $start sweepFloor] - $AnchorMarginUs, 0)}]
                     dict set RoomWalking $roomChatJid [dict replace $start \
-                        mode start value $from sweepFloor $from]
-                    $client mam queryChat $roomChatJid \
-                        -start [FormatTimestampISO $from] -max $ForwardPageMax \
+                        mode start value 0 sweepFloor 0]
+                    $client mam queryChat $roomChatJid -max $ForwardPageMax \
                         -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
                     return
                 }
@@ -1861,6 +1905,22 @@ snit::type tacky_message {
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
+    # How far past a chat's own rows on a page its sweep reaches: to $far
+    # (the page's floor below them; now above them, for the newest page),
+    # the reconnect hole below the chat's new arrivals with it; but no
+    # further than $edge, the chat's own end of the page, when the chat
+    # holds an archived row between the two that the page did not bring.
+    # Were that row's stamp the archive's it would be on the page; it is
+    # ours, stored at arrival (a live row, an offline one whose stamp the
+    # floor refused), and the hole beside it may mark what the page never
+    # reached.
+    method PageSweepEdge {jid far edge} {
+        if {$far eq "" || $far == $edge} { return $edge }
+        lassign [lsort -integer [list $far $edge]] lo hi
+        if {[$messagestore citizenBetween $jid $lo $hi]} { return $edge }
+        return $far
+    }
+
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]
@@ -2084,14 +2144,18 @@ snit::type tacky_message {
             # newest message, and when that is the page's newest too (what
             # followed came in live, not archived yet) the page's own span is
             # empty.
-            set sweepFrom $archiveFloor
-            if {$sweepFloor ne "" && ($sweepFrom eq "" || $sweepFloor < $sweepFrom)} {
-                set sweepFrom $sweepFloor
-            }
             set now [clock microseconds]
             dict for {jid maxTs} $perChatMax {
-                $messagestore hole removeBetween $jid $sweepFrom \
-                    [expr {$tail ? max($maxTs, $now) : $maxTs}]
+                set minTs [dict get $perChatMin $jid]
+                set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
+                if {$sweepFloor ne "" && $sweepFloor < $sweepFrom} {
+                    set sweepFrom $sweepFloor
+                }
+                set sweepTo $maxTs
+                if {$tail && $now > $maxTs} {
+                    set sweepTo [$self PageSweepEdge $jid $now $maxTs]
+                }
+                $messagestore hole removeBetween $jid $sweepFrom $sweepTo
             }
 
             # A message of ours in the archive -- sent from this device or any
@@ -2805,7 +2869,8 @@ snit::type tacky_message {
         # Realtime data of a WebXDC app and a meeting invitation are told
         # only as they arrive, never from a stanza the server held (any
         # <delay/>).
-        set LiveUndelayed [expr {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]}]
+        set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
+        set LiveUndelayed [expr {!$held}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         set LiveUndelayed 0
         # History a room replays on join, or what the server kept while we
@@ -2814,6 +2879,19 @@ snit::type tacky_message {
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed [expr {$trusted ne ""}]
         $self DispatchLive $chatJid $verdict
+        # A message the server held for us (its offline store; any
+        # <delay/>, whatever stamp it carries) is from the past: what the
+        # archive took in after it, sent while another of our devices was
+        # online, is unknown until a catch-up or a page reaches past it.
+        # A hole above it says so; the next stored row bounds it.
+        if {[dict get $verdict verdict] eq "new" && $held
+                && ![IsRoomChatJid $chatJid]} {
+            set sid [dict getdef [dict get $verdict msg] server_id ""]
+            if {$sid ne ""} {
+                set at [$messagestore serverIdTs $chatJid $sid]
+                if {$at ne ""} { $messagestore hole add $chatJid newer $at }
+            }
+        }
     }
 
     # MUC/Sub (ejabberd, urn:xmpp:mucsub:0): a message of a room we are
@@ -8372,6 +8450,17 @@ snit::type tacky_message {
             || ([llength $localMessages] > 0
                 && (!$bounded || !$hasCursor))} {
             {*}$callback $localMessages
+            # A hole above the chat's newest message is no older page to
+            # scroll into, and the catch-up that left it is over: opening
+            # the chat asks the archive for what follows, which the chat's
+            # <Tail> then brings to the view.
+            if {!$hasCursor && [GatewayScope $scope]} {
+                set top [$messagestore hole above $chatJid]
+                if {$top ne ""} {
+                    $self QueryServer $chatJid "" $top $limit \
+                        [list apply {{args} {}}] "" "" 1 0 $scope
+                }
+            }
             return
         }
 
@@ -8498,6 +8587,10 @@ snit::type tacky_message {
             set stored [$messagestore store $toStore]
             if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
+        # The page's span as its rows are stored: a row the store already
+        # held keeps the stamp it got then (ours, for a live one), which
+        # the archive's own stamp - another clock - may sit far from.
+        set parsed [$self StoredSpan $chatJid $parsed]
         $self SweepFetchedRange $chatJid $parsed $direction $before $after
 
         set cancelled [expr {$tag ne "" && ![info exists ActiveTags($tag)]}]
@@ -8553,6 +8646,10 @@ snit::type tacky_message {
             }
         } else {
             $self PlaceFarEdgeHole $chatJid $parsed $direction
+            # The page answered stops at that hole: read before it was
+            # placed, it ran on past the archive still to fetch, and the
+            # caller, paging on from its far end, never came back for it.
+            set local [$self GetLocal $chatJid $before $after $limit $scope]
         }
 
         if {$cancelled} return
@@ -8592,6 +8689,27 @@ snit::type tacky_message {
         } else {
             $messagestore hole add $chatJid newer [tcl::mathfunc::max {*}$tsList]
         }
+    }
+
+    # A page's verdicts ($parsed, IngestMamBatch's) as {timestamp T} of the
+    # rows they are stored as, after the page is stored: a duplicate's row
+    # the one already there, a new one's the row it got, a confirmation's
+    # the stamp it was moved to. Verdicts that are no row are left out.
+    method StoredSpan {chatJid parsed} {
+        set out {}
+        foreach r $parsed {
+            set ts ""
+            switch -- [dict get $r verdict] {
+                duplicate { set ts [dict getdef $r stored_ts ""] }
+                confirmed { set ts [dict getdef [dict getdef $r reconciled {}] newtimestamp ""] }
+                new {
+                    set sid [dict getdef [dict get $r msg] server_id ""]
+                    if {$sid ne ""} { set ts [$messagestore serverIdTs $chatJid $sid] }
+                }
+            }
+            if {$ts ne ""} { lappend out [dict create timestamp $ts] }
+        }
+        return $out
     }
 
     # Cursorless sibling of SweepFetchedRange: an anchorless page still spans
@@ -8714,6 +8832,7 @@ snit::type tacky_message {
         if {[llength $toStore] > 0} {
             $messagestore store $toStore
         }
+        set parsed [$self StoredSpan $chatJid $parsed]
         # The page is an island: contiguous within itself, unfetched on both
         # edges - `-start $date` covers nothing older, a short page leaves
         # archive above.
@@ -8749,6 +8868,7 @@ snit::type tacky_message {
         if {![llength $keep]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
         if {[llength $toStore]} { $messagestore store $toStore }
+        set parsed [$self StoredSpan $chatJid $parsed]
         $self PlaceFarEdgeHole $chatJid $parsed older
         $self PlaceFarEdgeHole $chatJid $parsed newer
     }
