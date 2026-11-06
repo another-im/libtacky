@@ -3420,6 +3420,38 @@ test message-history-mam-after-timestamp {-after with no at-or-before citizen pa
         list $hasStart $hasEnd $hasAfter
     } -result {1 0 0}
 
+test message-history-top-hole-fetched-once-at-a-time {opening a chat twice with a hole above its newest row asks the archive once; the answer lets the next open ask again} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-06-15T12:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com \
+            server_id s-top body top]]
+        $::_client message messagestore hole add alice@example.com newer $ts
+        set n0 [msg_mam_query_count]
+        msg_history -chat alice@example.com -limit 10
+        msg_history -chat alice@example.com -limit 10
+        set iq [msg_last_mam_iq]
+        set first [list [expr {[msg_mam_query_count] - $n0}] \
+            [mam_iq_rsm $iq after]]
+        # A short page that does not reach the end leaves the hole.
+        msg_mam_finish $iq {} false
+        msg_history -chat alice@example.com -limit 10
+        list {*}$first [expr {[msg_mam_query_count] - $n0}]
+    } -result {1 s-top 2}
+
+test message-history-top-hole-left-to-a-running-catchup {opening a chat while the account's catch-up runs asks the archive nothing for the hole above its newest row: the walk reads it in order} \
+    {*}$msg_common \
+    -body {
+        set ts [ParseTimestamp 2024-06-15T12:00:00Z]
+        msg_store [list [msg_msg timestamp $ts chat_jid alice@example.com \
+            server_id s-top body top]]
+        $::_client message messagestore hole add alice@example.com newer $ts
+        $::_client message CatchupStart ""
+        set n0 [msg_mam_query_count]
+        set shown [llength [msg_history -chat alice@example.com -limit 10]]
+        list $shown [expr {[msg_mam_query_count] - $n0}]
+    } -result {1 0}
+
 test message-history-mam-default-cursor {default (no timestamp) uses cursor-based -before} \
     {*}$msg_common \
     -body {

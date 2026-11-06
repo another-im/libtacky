@@ -91,6 +91,9 @@ snit::type tacky_message {
     # apart, and they stop there rather than walk on beside the new run.
     variable CatchupInFlight
     variable CatchupSeq 0
+    # Chats whose top-hole fetch (`history` on opening a chat) is in
+    # flight, chat jid -> 1.
+    variable TopFetching {}
     # 1 while a peek page (the account archive's newest, or a joined
     # room's, read before the walk brings what came before it) is filed:
     # its rows are the newest and come before the older ones the walk
@@ -8459,14 +8462,19 @@ snit::type tacky_message {
                 && (!$bounded || !$hasCursor))} {
             {*}$callback $localMessages
             # A hole above the chat's newest message is no older page to
-            # scroll into, and the catch-up that left it is over: opening
+            # scroll into: once the catch-up that left it is over, opening
             # the chat asks the archive for what follows, which the chat's
-            # <Tail> then brings to the view.
-            if {!$hasCursor && [GatewayScope $scope]} {
+            # <Tail> then brings to the view. While a catch-up covering the
+            # chat runs it is that run's to read, in order; and one such
+            # query per chat at a time.
+            if {!$hasCursor && [GatewayScope $scope]
+                    && ![$self Syncing $chatJid]
+                    && ![dict exists $TopFetching $chatJid]} {
                 set top [$messagestore hole above $chatJid]
                 if {$top ne ""} {
-                    $self QueryServer $chatJid "" $top $limit \
-                        [list apply {{args} {}}] "" "" 1 0 $scope
+                    dict set TopFetching $chatJid 1
+                    set done [mymethod TopFetched $chatJid]
+                    $self QueryServer $chatJid "" $top $limit $done $done "" 1 0 $scope
                 }
             }
             return
@@ -8493,6 +8501,12 @@ snit::type tacky_message {
 
         $self QueryServer $chatJid $before $after $limit $callback $onerror \
             $tag $bounded 0 $scope
+    }
+
+    # The answer to a top-hole fetch (`history`): the next open may ask
+    # again.
+    method TopFetched {chatJid args} {
+        dict unset TopFetching $chatJid
     }
 
     # Whether a `history` scope takes the contact's archive: every row, or
