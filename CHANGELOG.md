@@ -15,6 +15,10 @@ Connection
   none did on Prosody, ejabberd or anotherim-server; `roster preapprove`
   works where the server advertised pre-approval (interop 2026-11-05,
   XEP-0237, RFC 6121 2.6 and 3.4).
+- A gateway just registered with, or an inviter whose invitation was
+  accepted, is approved without a question when its subscribe reaches the
+  server before our pre-approval does: the expectation is kept beside the
+  server's pre-approval (interop 2026-11-05, RFC 6121 3.4).
 
 ## 1.2.0-rc3 — 2026-11-05
 
