@@ -336,6 +336,21 @@ test pte-mutes-older-list-is-not-applied {a sealed mute list is applied only whe
             [expr {[$::_client setting get -key chatsync_mutes_ts] == $ts + 1}]
     } -result {{1 1} {1 0} 0 1 1}
 
+test pte-mutes-an-older-or-equal-list-is-logged {M18: a sealed list not applied because its stamp is older than, or the same as, the one here leaves a debug line, as the other drops do} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [pte_later]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current $ts [pte_mutes_xml {bob@example.com 1}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current [expr {$ts - 1}] [pte_mutes_xml {carol@example.com 1}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current $ts [pte_mutes_xml {carol@example.com 1}]]
+        list [llength [pte_logged "chatsync: the mute list on the server is older than the one here (stamp [expr {$ts - 1}]), not applied"]] \
+            [llength [pte_logged "chatsync: the mute list on the server is the one here (stamp $ts), not applied again"]]
+    } -result {1 1}
+
 test pte-mutes-replay-under-our-own-change-is-ignored {a list this account sealed before a change made here -- an "unmute" the server hands back after the mute -- does not undo it} \
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]

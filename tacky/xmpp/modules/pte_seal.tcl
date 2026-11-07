@@ -1036,7 +1036,14 @@ snit::type tacky_pte_list {
             $self Refused "no stamp"
             return 0
         }
-        if {$ts <= [{*}$options(-stamp)]} {
+        set here [{*}$options(-stamp)]
+        if {$ts <= $here} {
+            # Logged, as every other drop is (interop issue 1, M18).
+            if {$ts < $here} {
+                jlog debug "pte_seal: $options(-list) on the server is older than the one here (stamp $ts), not applied"
+            } else {
+                jlog debug "pte_seal: $options(-list) on the server is the one here (stamp $ts), not applied again"
+            }
             $self SawStamp $ts
             return 0
         }
