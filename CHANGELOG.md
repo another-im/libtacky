@@ -14,6 +14,9 @@ Security
   once prepared; `jid valid` and `valid-account` judge the prepared form too.
 
 OMEMO
+- Our own other device is written in OMEMO 2 when a send to a 0.3-only
+  peer finds its legacy bundle failed this connection; until now it was
+  left out of every such send, and its copy was unreadable.
 - A verification taken back (`undecided`) is kept across the trust-list
   compaction, so an own device offline across it cannot bring the older
   `trusted` back onto the node.

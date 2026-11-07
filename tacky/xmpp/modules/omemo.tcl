@@ -3356,11 +3356,34 @@ snit::type tacky_omemo {
                 # a device not proven to speak :2 whose :2 bundle could not be
                 # had.
                 set p ""
-                foreach q $order {
-                    if {$dev ni [dict get $Lists [list $jid $q]]} continue
-                    set p $q
-                    if {$q ne "v2" || [$self Session $jid $dev v2] ne ""
-                            || ![dict getdef $Bundles [list $jid $dev v2] failed 0]} break
+                if {$jid eq $accountJid} {
+                    # Our own device: the first profile in order it is
+                    # listed under whose slot has a session or a bundle not
+                    # failed this connection, so a device on both lists is
+                    # written in :2 when the peers' 0.3 slot of it timed
+                    # out or is stale -- until 1.2.0 the peers' profile was
+                    # taken outright and the device skipped as failed, every
+                    # send to that contact unreadable on it (the review of
+                    # 2026-11-07, M8). None usable: the first listed, which
+                    # the failed check below skips as before.
+                    set first ""
+                    foreach q $order {
+                        if {$dev ni [dict get $Lists [list $jid $q]]} continue
+                        if {$first eq ""} { set first $q }
+                        if {[$self Session $jid $dev $q] ne ""
+                                || ![dict getdef $Bundles [list $jid $dev $q] failed 0]} {
+                            set p $q
+                            break
+                        }
+                    }
+                    if {$p eq ""} { set p $first }
+                } else {
+                    foreach q $order {
+                        if {$dev ni [dict get $Lists [list $jid $q]]} continue
+                        set p $q
+                        if {$q ne "v2" || [$self Session $jid $dev v2] ne ""
+                                || ![dict getdef $Bundles [list $jid $dev v2] failed 0]} break
+                    }
                 }
                 if {$p eq "legacy" && "v2" in $ps && [$self Downgraded $jid $dev]} {
                     lappend left [list $jid $dev downgrade]
