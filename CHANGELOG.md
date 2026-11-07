@@ -11,6 +11,13 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Native
+- webrtc: attaching a video sender, or switching to or from the screen, on
+  a pc whose video sender failed to be made or was taken away by a
+  renegotiation no longer crashes the process through a NULL sender, nor
+  holds the camera open with nothing sent; it is `error op
+  attachVideoSender fatal 0` (C review M1, L4).
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.
