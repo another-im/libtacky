@@ -187,6 +187,11 @@ Native
   Cargo.lock as rustls-webpki's optional dependency, which nothing enables:
   it is not compiled on any target or feature set; tacky-core/Cargo.toml
   says why (Rust review L3).
+- tacky_core.h: the wake may also run on the host's thread inside
+  tacky_stream_send and tacky_stream_open, when an element would take the
+  unwritten bytes past 8 MiB and so ends the connection, and
+  TACKY_STREAM_E_CLOSED lists every call that still answers (release,
+  set_max_bytes and finish were missing; Rust review A-L3, A-N4).
 
 OMEMO
 - A new-device question already answered on another device of ours is no
