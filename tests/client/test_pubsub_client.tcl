@@ -376,6 +376,39 @@ test pubsub-client-configuration-reads-the-form-and-set-configuration-fills-it \
             [lmap f [xsearch $sub pubsub configure x field] { list [xsearch $f -get @var] [xsearch $f value -get body] }] $r2
     } -result {{{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#title Old} {pubsub#access_model presence}} {{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#title New} {pubsub#access_model presence} {pubsub#type urn:xmpp:pubsub-social-feed:1}} {ok {}}}
 
+# Openfire 5.1 refuses its own node form back (not-acceptable, over the
+# empty pubsub#collection it offers): the values are sent once more alone,
+# which the service merges (XEP-0060 §8.2.4); a second refusal is the
+# caller's error.
+test pubsub-client-set-configuration-own-form-refused-sends-the-values-alone \
+    {a node form refused back as not-acceptable is followed by a submit of the values alone, whose answer is the call's} \
+    {*}$common -body {
+        set form {
+            j pubsub -ns $::PSO {
+                j configure -node news {
+                    j x -ns jabber:x:data -type form {
+                        j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#node_config }
+                        j field -var pubsub#collection -type text-single
+                        j field -var pubsub#access_model -type list-single { j value -body open }
+                    }
+                }
+            }
+        }
+        pc_call pubsub set_configuration -acc $acc -jid pubsub.test.example.com -node news \
+            -values {pubsub#access_model presence}
+        pc_answer result $form
+        pc_error not-acceptable
+        set alone [pc_last]
+        set ok [pc_answer]
+        pc_call pubsub set_configuration -acc $acc -jid pubsub.test.example.com -node news \
+            -values {pubsub#access_model presence}
+        pc_answer result $form
+        pc_error not-acceptable
+        pc_error not-acceptable
+        list [lmap f [xsearch $alone pubsub configure x field] { list [xsearch $f -get @var] [xsearch $f value -get body] }] \
+            $ok [lindex $::pc_r 0]
+    } -result {{{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#access_model presence}} {ok {}} error}
+
 test pubsub-client-affiliations-are-read-and-set-by-the-owner \
     {affiliations lists {jid affiliation}; set_affiliations sends each, and refuses an affiliation XEP-0060 does not name} \
     {*}$common -body {

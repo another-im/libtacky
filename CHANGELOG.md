@@ -109,6 +109,14 @@ Catch-up
   otherwise the join asks for the time since its newest stored message.
 
 Rooms
+- In a room that vouches for no XEP-0421 occupant ids (MongooseIM), a live
+  correction, author's retraction or reaction from an occupant is taken by
+  its nick, as XEP-0308 §5, XEP-0424 and XEP-0444 have it there: a
+  correction or retraction only for a message that came while the same
+  occupant was present (a nick that left and came back, or another one,
+  may not); history and the archive still cannot say who held a nick, and
+  stay dropped. Until now all three were dropped there, and the other
+  occupants never saw an edit, a retraction or a reaction.
 - A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
   from an earlier connection) is joined with no history to replay even
   before anything of it is stored here: the catch-up's first archive page
@@ -116,6 +124,12 @@ Rooms
   the second and its archive to the microsecond, the two together filed
   the newest messages ahead of older ones from the same second, and a read
   point set on another device left those older ones unread.
+
+PEP
+- `pubsub set_configuration` sends its values alone when the service
+  refuses the node's own form back (not-acceptable or bad-request; Openfire
+  5.1 over the empty pubsub#collection it offers), as the publish path
+  already did: a node's access model could not be changed on Openfire.
 
 Strangers
 - The archive catch-up judges the written-to rule over a page as a whole

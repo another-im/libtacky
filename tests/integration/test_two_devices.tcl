@@ -127,9 +127,12 @@ namespace eval ::test::two_devices_int {
                 [dict get [row $B $PEER $text] is_outgoing]
         } -result {0 0}
 
+    # Not on Openfire (`notOpenfire`): 5.1.2 carbon-copies a <private/>
+    # message to the other resource all the same (XEP-0280 §6 says it MUST
+    # NOT), with the <private/> taken out of the copy.
     test two-devices-int-a-private-message-stays-on-its-device \
         {a message marked private and no-copy goes to the contact but is not carbon-copied to the other device} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable ME
             variable PEER
