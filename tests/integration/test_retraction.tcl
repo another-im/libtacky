@@ -290,10 +290,11 @@ namespace eval ::test::retraction_int {
     # and why, and both rows are tombstones. Not on Prosody: the rig's MUC
     # loads no mod_muc_moderation, so its rooms advertise neither
     # urn:xmpp:message-moderate:1 nor :0 ("The room does not support
-    # moderation").
+    # moderation"), nor on Openfire 5.1.2 (`notOpenfire`), which has no
+    # XEP-0425 either.
     test retraction-int-a-moderator-retracts-anothers-line-with-a-reason \
         {the room's moderation of an occupant's message reaches both, naming the moderator and the reason} \
-        {*}$common -constraints {withServer notProsody} \
+        {*}$common -constraints {withServer notProsody notOpenfire} \
         -body {
             variable A
             variable B

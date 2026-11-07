@@ -79,9 +79,13 @@ namespace eval ::test::delete_int {
         }
     }
 
+    # Not on Openfire (`notOpenfire`): a one-to-one message there gets no
+    # XEP-0359 stanza-id live, and these carry no id of their own, so
+    # nothing names the archive's copy of a row deleted here (nor of any
+    # row: 5.1.2's archive also answers each of them twice).
     test delete-int-deleted-row-not-back-after-a-reconnect \
         {messages deleted here, the chat's newest among them, are not brought back by the catch-up of the next sign-in; what came meanwhile is} \
-        -constraints withServer \
+        -constraints {withServer notOpenfire} \
         -setup { ::test::delete_int::connect } \
         -cleanup { ::test::delete_int::cleanup } \
         -body {

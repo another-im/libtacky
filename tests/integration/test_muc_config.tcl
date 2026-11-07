@@ -193,9 +193,12 @@ namespace eval ::test::muc_config_int {
                 [expr {[jid bare $C] in [lmap i $items { jid bare [dict get $i jid] }]}]
         } -result {ok {registration-required 0} ok 1 1}
 
+    # Not on Openfire (`notOpenfire`): 5.1.2 answers a visitor's voice
+    # request (XEP-0045 §8.6, the muc#request form exactly as §7.13's
+    # example has it) with bad-request, "Unable to process message".
     test muc-config-int-a-moderated-room-hears-a-voice-request \
         {in a moderated room a newcomer is a visitor; its voice request reaches the owner, whose yes gives it voice} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable A
             variable C
