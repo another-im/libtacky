@@ -241,6 +241,12 @@ Bookmarks
   of type wait (the request's own timeout) and an undefined-condition (our
   own answer for a request given up at `account disable`) are tried again.
 
+Avatars
+- An avatar image is fetched once per contact and hash: the same XEP-0084
+  metadata told again before the bytes land asks the data node nothing
+  more. Prosody notifies a contact's publish twice (to our bare and our
+  full JID), and each made its own identical data fetch.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.
