@@ -31,7 +31,7 @@
     </repository>
     <release>
       <Version>
-        <revision>1.2.0</revision>
+        <revision>1.2.1</revision>
       </Version>
     </release>
     <implements>
@@ -408,6 +408,14 @@
         <xmpp:status>complete</xmpp:status>
         <xmpp:version>1.0</xmpp:version>
         <xmpp:note>Data Forms Media Element</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0222.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:version>1.0</xmpp:version>
+        <xmpp:note>Persistent Storage of Public Data via PubSub</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>

@@ -1,5 +1,104 @@
 # Changes
 
+## 1.2.1 — 2026-11-08
+
+Built on 1.2.0 (1dae0a6c), with the same toolchain. A patch of the 1.2
+line: the forge issues #20-#23, modern XMPP's asks, the interop issue 1
+(the AI interop runs against slixmpp of 2026-11-04 to 2026-11-07) and the
+duplicates the 1.2.0 rigs left open.
+
+Host-visible
+- `message forward` answers the forwarded row's timestamp in the target
+  chat (`timestamp_us`), as `send` does; before, the answer meant nothing.
+- `bookmarks item` and `remove`: a write still waiting behind the room's
+  write on the wire is superseded by a newer one of the same room and its
+  caller answered "".
+- `groupcall start` and `invite` in a chat whose OMEMO is on and has no
+  OMEMO 2 device: errorcode `{TACKY GROUPCALL ENCRYPTED}`; an answer there
+  is withheld with a groupcall `<Warning>`. `meetings` in such a chat:
+  `MEETINGS ENCRYPTED`.
+- `MucSubscriber` jid and `<SubscriberChanged>` user_jid are "" in a room
+  that names its subscribers by nick alone.
+- `call_invite` state: our own invite reads `joined` only while this
+  device is in the call; another device's reads `elsewhere`, one sent
+  while not in it `pending`.
+- `avatar publish` refuses an image over 72 KiB
+  (`{TACKY AVATAR TOO_LARGE}`); `mam query` answers the RSM `count`;
+  `roster <Subscribe> -reason`; `ChatEntry` name from a room's disco#info.
+- New: `vcard set_visibility` / `visibility` (contacts, basic, public over
+  XEP-0222 access models); installation setting `legacy_file_metadata`.
+- The software version answered (XEP-0092, XEP-0232) is the release, not
+  0.1; the caps node is the library's home.
+
+Issues
+- #20: a receipt or marker naming a bounced row of ours clears its
+  failure; a bounce after the peer's receipt fails nothing.
+- #21: a room whose bookmark names none is named by its disco#info.
+- #22: `<Subscribe> -reason` says why a subscribe came pre-approved.
+- #23: a chat list row follows `<Expired>` and a tail's `<Removed>`.
+- A room mention's notification no longer fails on a stored row without
+  an author.
+
+Modern XMPP
+- Presence leaves out `<priority/>` when it is 0.
+- Avatar images capped at 72 KiB each; profile visibility (above).
+
+Security (interop issue 1)
+- S1: call invites and answers ride inside the OMEMO 2 envelope in a chat
+  whose OMEMO is on, refused where nothing can read them sealed; meeting
+  messages refused there (the URL is a bearer secret).
+- S2: an OMEMO 2 message's `<active/>`, receipt request and `<markable/>`
+  go inside its envelope.
+- S3: `legacy_file_metadata` 0 keeps an upload's SIMS from beside an
+  OMEMO 0.3 ciphertext (unset is 1, as before).
+- S4 a JID answering as no room keeps no room features (a fake join could
+  turn 1:1 OMEMO off); S5 CAPTCHA inline images checked; S6 spans strip
+  only a hidden link's own fallback; S7 no roster steps for a gateway JID
+  with a node or resource; S8 a stale geoloc republish never overtakes a
+  stop; S9 OTR ssid, fingerprints and SMP question built without `expr`;
+  S10 a link address with a port or a decoded query refused; S13 no
+  credentials in sm `<Ack>` or the XML console. S11, S12 were fixed in 1.2.0.
+
+Correctness (interop issue 1)
+- C1-C20: a jinglepub with a bad from keeps its message; IBB errors close
+  the stream; mentions keep their words past stripped characters; a
+  subject-only reply fallback keeps the body; service notices raise no
+  `<Notify>`; room captions fold by stanza-id; XEP-0482 rejects by the
+  right id; XEP-0492 `<advanced/>` kept on a rewrite; our own geoloc node
+  delete is no stop; the attachments node made with max_items max; ids
+  never through `expr`; the XEP-0153 deviation documented; SIMS carries
+  hash and desc; album sources mark the fallback; thumbnails capped at
+  64 KiB; vcard-4.0 and eme:0 advertised; the microblog asks
+  notify_retract; two messages with different ids are not deduplicated; a
+  :0 moderation outside a room dropped.
+- Minor items M2-M25: adhoc nodes of another JID left out, thread parent
+  not the thread, XEP-0470 namespace only, payment asks disco first,
+  microblog comments node, story author, roster pushes from strangers
+  answered with an error, resumed self-pings after the replay, RSM count,
+  software version, OTR whitespace tag cut, one vCard get in flight,
+  bookmark nick only for new ones, sealed-list drops logged, tags reload
+  after an import, a refused invite's bookmark taken back, unsigned OMEMO 2
+  labels kept, link descriptions whole links only, pep-expiry bounds,
+  live-location corrections, poll fallback `<body/>`, nick-only MUC/Sub.
+- Docs brought up to date (RFC 5929, XEP-0493 issuer check, XEP-0450,
+  token linking, XEP-0441, room passwords, vCard conversion on ejabberd).
+
+Duplicates and ordering
+- Matrix: a send on the wire is marked wired, so a catch-up walk ending
+  before the gateway's `<sent/>` no longer sends it again (the peer read
+  it twice).
+- Catch-up: a 1:1 message MongooseIM archives twice (a closing session's
+  unacked copy re-routed) is a duplicate of the first copy's row.
+- Bookmarks: one write of a room on the wire at a time; a newer write
+  supersedes a waiting one and cuts a publish chain short, so an older
+  write cannot land after a newer one; a retract answered item-not-found
+  is the removal done.
+- Replies find a 1:1 message by its id attribute (wire_id), and backups
+  carry wire_id (`wire-id` on `<row/>`).
+- A store rename that fails halfway never opens a main file apart from
+  its -wal (copied back, else the store is held split until the next
+  start).
+
 ## 1.2.0 — 2026-11-07
 
 Built on 1.2.0-rc5 (fba31ad7), with the same toolchain. The final of 1.2.
