@@ -104,6 +104,10 @@ USERS=(
   # and the peer that watches its presence.
   "tierkeepa:tierkeepapass"
   "tierkeepb:tierkeepbpass"
+  # test_strangers.tcl: a pair that are no contacts of each other, on no
+  # other suite's roster or archive.
+  "strangera:strangerapass"
+  "strangerb:strangerbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
