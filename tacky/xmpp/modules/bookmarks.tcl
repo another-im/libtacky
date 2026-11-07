@@ -329,14 +329,17 @@ snit::type tacky_bookmarks {
     }
 
     # A write of $jid asked while another is on the wire: it waits for that
-    # one's answer, and supersedes any write already waiting.
-    method Queue {jid op seq command onerror} {
+    # one's answer, and supersedes any write already waiting. A publish
+    # keeps the row it was asked with ($row): the room's own events of the
+    # writes before it may come back meanwhile, and are not what it says.
+    method Queue {jid op seq command onerror {row ""}} {
         if {[dict exists $Next $jid]} {
             set old [dict get $Next $jid]
             dict unset Next $jid
             if {[dict get $old command] ne ""} { {*}[dict get $old command] "" }
         }
-        dict set Next $jid [dict create op $op seq $seq command $command onerror $onerror]
+        dict set Next $jid [dict create op $op seq $seq command $command onerror $onerror \
+            row $row]
     }
 
     # Whether publish $seq of $jid goes on with its chain: it is still the
@@ -357,13 +360,8 @@ snit::type tacky_bookmarks {
             $self SendRetract $jid [dict get $w seq] [dict get $w command] [dict get $w onerror]
             return
         }
-        # The local row is the truth: what the room has now goes.
-        set row [$self Row $jid]
-        if {$row eq ""} {
-            if {[dict get $w command] ne ""} { {*}[dict get $w command] "" }
-            return
-        }
-        $self SendPublish $row [dict get $w seq] [dict get $w command] [dict get $w onerror]
+        $self SendPublish [dict get $w row] [dict get $w seq] [dict get $w command] \
+            [dict get $w onerror]
     }
 
     # XEP-0402: a server that keeps XEP-0048 clients' bookmarks in step
@@ -505,7 +503,7 @@ snit::type tacky_bookmarks {
             return
         }
         if {[dict exists $Busy $bm(jid)]} {
-            $self Queue $bm(jid) publish $seq $command $onerror
+            $self Queue $bm(jid) publish $seq $command $onerror [array get bm]
             return
         }
         $self SendPublish [array get bm] $seq $command $onerror
@@ -905,10 +903,13 @@ snit::type tacky_bookmarks {
             return
         }
 
-        # Handle item publications
+        # Handle item publications. A room with a write of ours waiting
+        # (Next) keeps its local row: that write is newer than any event
+        # of the room, our own earlier writes' coming back included, and
+        # puts the server right.
         xsearch $eventNode items item -script itemNode {
             set jid [ItemJid $itemNode]
-            if {$jid eq ""} continue
+            if {$jid eq "" || [dict exists $Next $jid]} continue
 
             set old [$self Row $jid]
             $self StoreItem $jid $itemNode
@@ -935,7 +936,7 @@ snit::type tacky_bookmarks {
         # and its echo leaves nothing -- `remove -leave 0` stays.
         xsearch $eventNode items retract -script retractNode {
             set jid [ItemJid $retractNode]
-            if {$jid eq ""} continue
+            if {$jid eq "" || [dict exists $Next $jid]} continue
             if {[$self Row $jid] eq ""} continue
 
             $self Delete $jid

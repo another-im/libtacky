@@ -752,6 +752,29 @@ test bookmarks-a-second-publish-waits-for-the-chain-of-the-room \
     } \
     -result {{{publish A} {configure get}} {{publish A} {configure get} {publish B}} {A-ok B-ok} {}}
 
+test bookmarks-a-waiting-publish-is-not-undone-by-the-earlier-ones-event \
+    {the event of the room's earlier publish, coming back before its answer (Prosody), neither changes the local row nor what the waiting publish sends} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name A -onerror {apply {{m} {}}}
+        set first [lindex [bma_written iq] end]
+        c bookmarks item -jid room@muc.example.com -name B -onerror {apply {{m} {}}}
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin false -name A
+                    }
+                }
+            }
+        }]
+        set row [dict get [bma_row room@muc.example.com] name]
+        bma_answer_iq $first result {}
+        list $row [bma_order] [dict get [bma_row room@muc.example.com] name]
+    } -result {B {{publish A} {publish B}} B}
+
 test bookmarks-a-publish-waits-for-the-retract-of-the-room \
     {a publish of a room whose retract is on the wire goes once the retract has its answer} \
     {*}$bookmarks_common \
