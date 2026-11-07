@@ -431,3 +431,22 @@ test omemo-strangers-a-device-list-names-at-most-MAX_LIST_DEVICES \
         list [llength $got] [lindex $got 0] [lindex $got end]
     } -result [list $::xmpp::client::omemo::MAX_LIST_DEVICES $::os::RDEV \
         [expr {10000 + $::xmpp::client::omemo::MAX_LIST_DEVICES - 1}]]
+
+test omemo-strangers-a-device-list-from-someone-we-wrote-to-is-taken \
+    {a device-list notification from someone with no subscription whom this account wrote to (the stranger rule's written-to case) is taken, as their messages are} \
+    {*}$::os::common -body {
+        ::os::up
+        set before [$::_client omemo DevicelistFrom $::os::ROMEO]
+        $::_client conn feed [j message -from $::os::JBARE -to $::os::JFULL {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from $::os::JBARE/phone -to $::os::ROMEO -type chat -id own1 {
+                        j body -body hi
+                        j origin-id -ns urn:xmpp:sid:0 -id own1
+                    }
+                }
+            }
+        }]
+        list $before [$::_client message messagestore hasOwn $::os::ROMEO] \
+            [$::_client omemo DevicelistFrom $::os::ROMEO]
+    } -result {0 1 1}

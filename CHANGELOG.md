@@ -331,6 +331,10 @@ Lows of the Tcl review (2026-11-07)
   the device row's pin, which a store whose rows disagree can hold, is
   told untrusted with its chain put back, instead of raising on the key
   exchange's saved state and reading as malformed (D-L1).
+- OMEMO: a device-list notification from someone with no subscription whom
+  this account wrote to (the stranger rule's written-to case since 1.2.0)
+  is taken, as their messages are; a new device of theirs was seen only at
+  our next send (D-L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 

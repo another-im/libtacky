@@ -2132,6 +2132,10 @@ snit::type tacky_omemo {
         foreach p $::xmpp::client::omemo::PROFILES {
             if {[dict exists $Lists [list $jid $p]]} { return 1 }
         }
+        # Someone this account wrote to, whom the stranger rule admits
+        # (message.tcl IsStranger: messagestore hasOwn).
+        if {![catch {$client message messagestore hasOwn [jid norm [jid bare $jid]]} wrote]
+                && $wrote} { return 1 }
         return 0
     }
 
