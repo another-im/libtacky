@@ -8039,10 +8039,10 @@ snit::type tacky_omemo {
     # touched); a key no device holds yet is kept (bykey, at most
     # ATM_MAX_BYKEY) and applied when a device with it first comes
     # (NewRowMade). Each JID whose devices changed is told as <TrustSynced>
-    # beside <TrustChanged> and <TrustList>. Not done: trust messages in the
-    # archive (a catch-up reads them as bodiless messages), and a send aimed
-    # at authenticated devices alone (encrypt_content writes for every
-    # usable one, blind-trusted included).
+    # beside <TrustChanged> and <TrustList>. A trust message we send goes to
+    # the peer's authenticated devices alone (AtmEncrypt), never to a
+    # blind-trusted one. Not done: trust messages in the archive (a catch-up
+    # reads them as bodiless messages).
     #
     # trust_uri and apply_trust_uri are XEP-0434 §8's Trust Message URI for a
     # QR code: the keys of a JID we have authenticated (ours, this device's
