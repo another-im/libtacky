@@ -129,6 +129,15 @@ plugin.restapi.enabled=true
 plugin.restapi.httpAuth=secret
 plugin.restapi.secret=${RESTAPI_SECRET}
 register.inband=true
+# No offline store, as on the other rigs (no mod_offline): MAM is what a
+# client catches up from. Openfire's flood of stored messages at the first
+# presence carries no stanza-id and comes in no fixed order within one
+# millisecond (ofOffline ORDER BY creationDate), beside the archive walk.
+xmpp.offline.type=drop
+# Romeo among the server's admins, as the ejabberd rig names him in its
+# XEP-0157 admin-addresses: Openfire lists its admins there and nothing
+# else, and test_stickers' catalogue is owned by one of them.
+admin.authorizedJIDs=admin@${DOMAIN},romeo@${DOMAIN}
 # OPENFIRE_DEBUG=true: the server's debug log (logs/openfire.log in the container).
 log.debug.enabled=${OPENFIRE_DEBUG:-false}
 PROPS
