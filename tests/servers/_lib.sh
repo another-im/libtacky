@@ -124,6 +124,32 @@ USERS=(
   "smoke-legacy:smokepass"
   "smoke-v2:smokepass"
   "smoke-dual:smokepass"
+  # COV-SUITES-B's suites, each on accounts of its own so no other suite's
+  # rosters, rooms, bookmarks or passwords meet them:
+  # test_muc_moderation.tcl, test_muc_config.tcl (owner, occupant, outsider)
+  "modera:moderapass"
+  "moderb:moderbpass"
+  "moderc:modercpass"
+  "cfga:cfgapass"
+  "cfgb:cfgbpass"
+  "cfgc:cfgcpass"
+  # test_bookmarks_autojoin.tcl: the bookmarker and the rooms' owner.
+  "bmauto:bmautopass"
+  "bmowner:bmownerpass"
+  # test_account_password.tcl: an account whose password that suite
+  # changes (and changes back).
+  "pwchange:pwchangepass"
+  # test_entity_answers.tcl: the one asked, its contact, a stranger.
+  "answera:answerapass"
+  "answerb:answerbpass"
+  "answerc:answercpass"
+  # test_two_devices.tcl: the two-device account and its contact.
+  "twodev:twodevpass"
+  "twopeer:twopeerpass"
+  # test_pep_access.tcl: a PEP node's owner, its contact, a stranger.
+  "pepa:pepapass"
+  "pepb:pepbpass"
+  "pepc:pepcpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────
