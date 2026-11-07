@@ -7307,8 +7307,8 @@
             "jid": {"type": "jid"},
             "omemo_left_out": {"type": "list<jid>", "doc": "Since 1.1.19. The row's new `omemo_left_out` (Message), with `omemo_profiles`, when a retry built it anew; empty when it now leaves out no one."},
             "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
-            "remote_status": {"type": "string"},
-            "server_status": {"type": "string"},
+            "remote_status": {"type": "string", "doc": "The row's new remote_status (Message), when a receipt or a marker moved it. A read marker covers every earlier send of ours except a failed one (since 1.2.1): a message that never left is not read because a later one was."},
+            "server_status": {"type": "string", "doc": "The row's new server_status (Message), when it changed. Since 1.2.1 a receipt or a marker naming a failed row of ours (a bounce, yet the peer had it) clears the failure: `server_status` '' and `fail_reason` '' come with the `remote_status`; a bounce after the peer's receipt or marker fails nothing."},
             "timestamp": {"type": "int"}
           }
         },

@@ -1169,6 +1169,13 @@ snit::type tacky_messagestore {
     # Returns {chat_jid timestamp remote_status} dicts for every row that moved.
     # A read marker covers everything up to the row it names; a receipt only
     # the row itself; neither moves a row backwards.
+    #
+    # A failed row is passed by a read walk: a message that never left
+    # (encrypt, upload, too large) is not read because a later one was. The
+    # row the receipt or marker names reached the peer whatever failed it
+    # (a bounce our server sent although the peer had it, anotherim-server
+    # #3): its failure is cleared back to acked (server_status ''), and its
+    # dict carries `cleared 1` (libtacky #20).
     method markRemoteStatus {chatJid targetId status} {
         if {$targetId eq ""} { return {} }
         set rows {}
@@ -1189,20 +1196,27 @@ snit::type tacky_messagestore {
                 # Every send of ours up to the target, through the index of
                 # those not read yet (OWN_UNREAD_INDEX, whose condition the
                 # statement has to spell for SQLite to take it).
-                set moved [$db eval {SELECT timestamp, remote_status FROM chat_message
+                set moved [$db eval {SELECT timestamp, remote_status, server_status FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
                       AND remote_status != 'read' AND timestamp BETWEEN 0 AND $targetTs
                     ORDER BY timestamp}]
             } else {
-                set moved [$db eval {SELECT timestamp, remote_status FROM chat_message
+                set moved [$db eval {SELECT timestamp, remote_status, server_status FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
                       AND timestamp = $targetTs AND remote_status != $status}]
             }
-            foreach {ts current} $moved {
+            foreach {ts current server} $moved {
+                set cleared [expr {$server eq "failed" && $ts == $targetTs}]
+                if {$server eq "failed" && !$cleared} continue
                 if {$rank > [RemoteRank $current]} {
                     $db eval {UPDATE chat_message SET remote_status=$status
                         WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
-                    lappend rows [dict create chat_jid $chatJid timestamp $ts remote_status $status]
+                    if {$cleared} {
+                        $db eval {UPDATE chat_message SET server_status='', fail_reason='', fail_text=''
+                            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+                    }
+                    lappend rows [dict create chat_jid $chatJid timestamp $ts remote_status $status \
+                        cleared $cleared]
                 }
             }
         }
@@ -1255,9 +1269,11 @@ snit::type tacky_messagestore {
         set ts [Int $ts]
         set rows {}
         $db transaction {
+            # A failed row of ours never reached the room (markRemoteStatus).
             set moved [$db eval {SELECT timestamp FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
                   AND remote_status != 'read' AND timestamp BETWEEN 0 AND $ts
+                  AND server_status != 'failed'
                 ORDER BY timestamp}]
             foreach t $moved {
                 $db eval {UPDATE chat_message SET remote_status='read'

@@ -759,9 +759,8 @@ snit::type tacky_message {
             }
         }
         dict for {chatJid rows} $status {
-            dict for {ts remote} $rows {
-                $client emit message <Status> -jid $chatJid \
-                    -timestamp $ts -remote_status $remote
+            dict for {ts moved} $rows {
+                $client emit message <Status> -jid $chatJid -timestamp $ts {*}$moved
             }
         }
         dict for {chatJid ts} $own {
@@ -3152,8 +3151,7 @@ snit::type tacky_message {
         if {$tier eq ""} { return 0 }
         foreach row [$messagestore markRemoteStatus $chatJid $targetId $tier] {
             $client emit message <Status> -jid $chatJid \
-                -timestamp [dict get $row timestamp] \
-                -remote_status [dict get $row remote_status]
+                -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
         }
         return 1
     }
@@ -3251,12 +3249,25 @@ snit::type tacky_message {
         }
         foreach row [$messagestore markReadUpTo $chatJid $ts] {
             if {$hold} {
-                dict set SyncStatus $chatJid [dict get $row timestamp] read
+                set t [dict get $row timestamp]
+                set was [expr {[dict exists $SyncStatus $chatJid $t]
+                    ? [dict get $SyncStatus $chatJid $t] : {}}]
+                dict set SyncStatus $chatJid $t [dict merge $was {-remote_status read}]
                 continue
             }
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] -remote_status read
         }
+    }
+
+    # The <Status> arguments of a row markRemoteStatus moved: its new
+    # remote_status, and a failure it cleared (libtacky #20).
+    proc StatusMoved {row} {
+        set out [list -remote_status [dict get $row remote_status]]
+        if {[dict getdef $row cleared 0]} {
+            lappend out -server_status "" -fail_reason ""
+        }
+        return $out
     }
 
     method EmitReader {chatJid row} {
@@ -3289,12 +3300,14 @@ snit::type tacky_message {
         }
         foreach row [$messagestore markRemoteStatus $chatJid $targetId [dict get $r tier]] {
             if {$hold} {
-                dict set SyncStatus $chatJid [dict get $row timestamp] [dict get $row remote_status]
+                set ts [dict get $row timestamp]
+                set was [expr {[dict exists $SyncStatus $chatJid $ts]
+                    ? [dict get $SyncStatus $chatJid $ts] : {}}]
+                dict set SyncStatus $chatJid $ts [dict merge $was [StatusMoved $row]]
                 continue
             }
             $client emit message <Status> -jid $chatJid \
-                -timestamp [dict get $row timestamp] \
-                -remote_status [dict get $row remote_status]
+                -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
         }
     }
 
@@ -7548,6 +7561,12 @@ snit::type tacky_message {
             if {$row ne "" && [dict get $row server_status] eq ""
                     && [dict get $row timestamp] < [clock microseconds] - $BounceWindowUs} {
                 jlog debug "message: a late bounce of $oid in $chatJid ignored"
+                return
+            }
+            # The peer had it already (a receipt or a marker came first): a
+            # bounce after that fails nothing (libtacky #20).
+            if {$row ne "" && [dict getdef $row remote_status ""] in {delivered read}} {
+                jlog debug "message: a bounce of $oid in $chatJid the peer had ignored"
                 return
             }
         }

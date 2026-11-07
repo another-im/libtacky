@@ -8274,6 +8274,75 @@ test message-late-bounce-of-an-old-acked-send-changes-nothing \
         list [dict get [msg_row {own_id oid-old}] server_status] $::st
     } -result {{} {}}
 
+# libtacky #20: a bounce of a message the peer still got. The receipt or
+# marker that names the row clears its failure; a read walk passes a row
+# that never left; a bounce after the peer's receipt fails nothing.
+proc bounce_oid {oid} {
+    $::_client conn feed [j message -type error -from alice@example.com -to $::acc -id $oid {
+        j error -type wait {
+            j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }]
+    update idletasks
+}
+
+test message-a-receipt-after-a-bounce-clears-the-failure \
+    {a receipt naming a bounced row of ours clears its failure back to acked and tells it in the <Status>} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-rb server_status "" timestamp [clock microseconds]]]
+        bounce_oid oid-rb
+        set failed [dict get [msg_row {own_id oid-rb}] server_status]
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} {
+            lappend ::st [dict getdef $ev -server_status -] [dict getdef $ev -fail_reason -] \
+                [dict get $ev -remote_status]
+        }}}
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id oid-rb
+        }]
+        set r [msg_row {own_id oid-rb}]
+        list $failed [dict get $r server_status] [dict get $r fail_reason] \
+            [dict get $r remote_status] $::st
+    } -result {failed {} {} delivered {{} {} delivered}}
+
+test message-a-read-marker-after-a-bounce-clears-the-named-row-only \
+    {a displayed marker naming a bounced row clears it and marks it read; an earlier row that failed to encrypt stays failed and unread} \
+    {*}$msg_common \
+    -body {
+        set now [clock microseconds]
+        msg_store [list [msg_msg chat_jid alice@example.com body "never left" \
+                from_jid $acc own_id oid-enc server_status failed fail_reason encrypt \
+                timestamp [expr {$now - 2000}]] \
+            [msg_msg chat_jid alice@example.com body "bounced" \
+                from_jid $acc own_id oid-rm server_status "" timestamp $now]]
+        bounce_oid oid-rm
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j displayed -ns urn:xmpp:chat-markers:0 -id oid-rm
+        }]
+        set e [msg_row {own_id oid-enc}]
+        set r [msg_row {own_id oid-rm}]
+        list [dict get $r server_status] [dict get $r remote_status] \
+            [dict get $e server_status] [dict get $e fail_reason] [dict get $e remote_status]
+    } -result {{} read failed encrypt none}
+
+test message-a-bounce-after-the-peers-receipt-fails-nothing \
+    {a bounce naming a row the peer already confirmed leaves it as it was and tells no status} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "hi" \
+            from_jid $acc own_id oid-rf server_status "" timestamp [clock microseconds]]]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id oid-rf
+        }]
+        set ::st {}
+        tacky listen message <Status> {apply {{ev} { lappend ::st [dict getdef $ev -server_status -] }}}
+        bounce_oid oid-rf
+        set r [msg_row {own_id oid-rf}]
+        list [dict get $r server_status] [dict get $r remote_status] $::st
+    } -result {{} delivered {}}
+
 test message-bounce-of-a-message-not-ours-changes-nothing \
     {an error naming the id of a message we received tells no status and leaves the row} \
     {*}$msg_common \
