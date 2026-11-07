@@ -186,8 +186,9 @@ register.inband=true
 xmpp.offline.type=drop
 # Romeo among the server's admins, as the ejabberd rig names him in its
 # XEP-0157 admin-addresses: Openfire lists its admins there and nothing
-# else, and test_stickers' catalogue is owned by one of them.
-admin.authorizedJIDs=admin@${DOMAIN},romeo@${DOMAIN}
+# else, and test_stickers' catalogue is owned by one of them; stka, its
+# own account since the rig isolation, is one too (as on the ejabberd rig).
+admin.authorizedJIDs=admin@${DOMAIN},romeo@${DOMAIN},stka@${DOMAIN}
 # OPENFIRE_DEBUG=true: the server's debug log (logs/openfire.log in the container).
 log.debug.enabled=${OPENFIRE_DEBUG:-false}
 PROPS
