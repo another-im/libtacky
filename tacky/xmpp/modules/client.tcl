@@ -237,7 +237,11 @@ snit::type tacky_client {
     # includes them, so no <a/> goes out again on this stream -- the next
     # one would ack them too, and the server would drop them (the audit of
     # 2026-10-23). The stream's resume offers the count made durable before
-    # it, and the server sends them again. Cleared on the next ready stream.
+    # it, and the server sends them again. Cleared on the next ready stream
+    # of a new connection; a stream kept across a tier switch (HandOver)
+    # carries it to the next client, since nothing rewinds the session's
+    # count on a kept stream and the next client's first Durable would ack
+    # the rolled-back stanzas (the review of 2026-11-07, A-H2).
     variable AckHeld 0
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
@@ -399,6 +403,7 @@ snit::type tacky_client {
         set WireCaps [dict get $handover wirecaps]
         set WirePresence [dict get $handover wirepresence]
         set AdoptIqCounter [dict getdef $handover iqcounter ""]
+        set AckHeld [expr {[dict getdef $handover ackheld 0] ? 1 : 0}]
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -424,7 +429,12 @@ snit::type tacky_client {
     # with the stream (iqcounter): the next client's requests are numbered
     # above this one's, so an answer to a request of ours still on its way
     # (a catch-up page, a roster get) finds no request of the next client
-    # under its id and is dropped, not handed to that client's handler.
+    # under its id and is dropped, not handed to that client's handler. So
+    # does the ack hold (ackheld): a burst whose commit failed here left
+    # the session's handled count above what is on disk, and only a new
+    # connection rewinds it, so the next client acks nothing on this
+    # stream either and the server sends the rolled-back stanzas again on
+    # the stream after it.
     method HandOver {} {
         if {$Handed || $conn eq "" || !$options(-enabled)} { return "" }
         if {[$conn state] eq "disconnected"} { return "" }
@@ -448,7 +458,7 @@ snit::type tacky_client {
         set options(-enabled) 0
         $iq configure -refuse "account handed over"
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
-            wirepresence $WirePresence iqcounter [$iq counter]]
+            wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld]
     }
 
     proc HoldStanza {c stanza} {
@@ -490,11 +500,12 @@ snit::type tacky_client {
         }
     }
 
-    # The modules' first ready on an adopted stream (see above).
+    # The modules' first ready on an adopted stream (see above). AckHeld is
+    # the stream's, not this client's: it stays as the handover said until
+    # a new connection's ready (OnReady), whose Connected rewound the count.
     method AdoptedReady {} {
         set ModulesFresh 0
         set options(-jid) [$self BoundJid]
-        set AckHeld 0
         catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
         $iq live 1
         $bus publish <Ready>
@@ -1049,7 +1060,10 @@ snit::type tacky_client {
     method OnReady {resumed} {
         if {$resumed && $ModulesFresh} {
             # An adopted stream that was on its way: its resume is the
-            # modules' first ready (TakeOver).
+            # modules' first ready (TakeOver). A new connection: the
+            # session rewound its count to what was durable, so a hold on
+            # the acks from the stream before it is over.
+            set AckHeld 0
             $self AdoptedReady
             return
         }

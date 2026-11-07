@@ -8,6 +8,11 @@ Session
   the old client's request still on its way (a catch-up page, a roster
   get) is dropped as unrequested instead of reaching a request of the new
   client made under the same id (the review of 2026-11-07, A-H1).
+- The hold on the acks after a burst whose commit failed goes with the
+  kept stream too: the next client acks nothing on it either, so the
+  rolled-back stanzas are sent again on the stream after it instead of
+  being acked by the call tier's (or the unlocked client's) first Durable
+  and lost (A-H2).
 
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to

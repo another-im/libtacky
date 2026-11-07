@@ -1598,3 +1598,34 @@ test keep-the-iq-ids-go-on-across-the-unlock-too \
         set fullId [lindex [keep_iq_ids [$f conn get_written]] end]
         list [$f tier] [expr {$fullId > $callId}]
     } -result {full 1}
+
+# The ack hold across the switch (the review of 2026-11-07, A-H2): a burst
+# whose commit failed leaves the session's handled count above what is on
+# disk, and only a new connection rewinds it; the next client on the kept
+# stream must not ack either.
+test keep-the-ack-hold-goes-with-the-stream \
+    {a burst whose commit failed in the full client holds the acks on the kept stream for the call tier too (its Durable sends no <a/>), and for the full client built at the unlock, until a new connection's ready} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set db [[$a store] db]
+        $db commit_hook {expr 1}
+        $a conn feed [closetest_chat alice@example.com peer@example.com m1 "rolled back"]
+        catch {$a Durable}
+        $db commit_hook {}
+        set held [$a ackHeld]
+        set durables [$a conn get_durables]
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com m2 "sealed"]
+        $c Durable
+        set call [list [$c tier] [$c ackHeld] [expr {[$c conn get_durables] - $durables}]]
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f Durable
+        set full [list [$f tier] [$f ackHeld] [expr {[$f conn get_durables] - $durables}]]
+        # The stream dropped and resumed: a new connection, its count rewound.
+        $f conn fire_ready 1
+        $f Durable
+        list $held $call $full [$f ackHeld] [expr {[$f conn get_durables] - $durables}]
+    } -result {1 {call 1 0} {full 1 0} 0 1}
