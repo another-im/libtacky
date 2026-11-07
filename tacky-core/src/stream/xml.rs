@@ -287,6 +287,10 @@ pub struct Reader {
     /// of its attributes are dropped (not fed to the builder, so it never
     /// grows past the cap), and its body is skipped once the head closes.
     pending_head_cap: Option<&'static str>,
+    /// Whether a start tag is being read (its name seen, its head not yet
+    /// closed): a cap breached there is deferred to the head's close, when
+    /// the element is open in the builder and its foot is one to count.
+    in_head: bool,
     /// A snapshot of `scopes.len()` and `bindings` once the stream header is
     /// read: what the namespace bookkeeping is restored to after a skipped
     /// stanza, whose own declarations were never popped (its foots were
@@ -331,6 +335,7 @@ impl Reader {
             skip_cap: None,
             skip_nest: 0,
             pending_head_cap: None,
+            in_head: false,
             root_scope_count: 0,
             root_bindings: HashMap::new(),
         }
@@ -409,6 +414,7 @@ impl Reader {
         self.skip_cap = None;
         self.skip_nest = 0;
         self.pending_head_cap = None;
+        self.in_head = false;
         self.root_scope_count = 0;
         self.root_bindings.clear();
     }
@@ -559,11 +565,13 @@ impl Reader {
             let mut drop_event = false;
             match &event {
                 RawEvent::ElementHeadOpen(..) => {
+                    self.in_head = true;
                     self.head_attrs.clear();
                     self.head_prefixed.clear();
                     self.head_decls.clear();
                 }
                 RawEvent::ElementHeadClose(..) => {
+                    self.in_head = false;
                     self.head_attrs.clear();
                     // The tag's own declarations are in scope for its
                     // attributes: bound first, then checked.
@@ -584,6 +592,11 @@ impl Reader {
                             }
                         }
                     }
+                }
+                RawEvent::Attribute(..) if self.pending_head_cap.is_some() => {
+                    // This tag already breached a cap: what is left of its
+                    // head is dropped, and its body skipped once it closes.
+                    drop_event = true;
                 }
                 RawEvent::Attribute(_, name, value) => {
                     if self.head_attrs.len() >= MAX_ATTRIBUTES {
@@ -670,9 +683,22 @@ impl Reader {
                 // inside a stanza (`depth_after > content_depth`: text between
                 // stanzas has no stanza to skip), and only below the hard
                 // ceiling, past which counting the entity is itself the DoS.
-                if self.skip_over_cap && depth_after > content_depth && self.stanza_bytes <= SKIP_CEILING {
-                    self.enter_skip(cap, depth_after);
-                    continue;
+                //
+                // Inside a start tag (the byte cap passed on its name or an
+                // attribute) the element is not open in the builder yet, and
+                // its foot would be one the skip did not count: the breach is
+                // held until the head closes, the rest of the head dropped.
+                // That holds for the stanza's own start tag as well, which is
+                // still a stanza to skip.
+                if self.skip_over_cap && self.stanza_bytes <= SKIP_CEILING {
+                    if self.in_head && depth_after >= content_depth {
+                        self.pending_head_cap.get_or_insert(cap);
+                        continue;
+                    }
+                    if depth_after > content_depth {
+                        self.enter_skip(cap, depth_after);
+                        continue;
+                    }
                 }
                 return Err(Error::Xml(format!(
                     "stanza exceeds parser limits (size {} depth {} elements {})",
@@ -757,6 +783,8 @@ impl Reader {
     /// stanza's foot is reached. `skip_nest` is the open-element count the
     /// wire's foots count back down to `content_depth`.
     fn enter_skip(&mut self, cap: &'static str, depth: usize) {
+        self.pending_head_cap = None;
+        self.in_head = false;
         self.skip_cap = Some(cap);
         self.skip_nest = depth;
     }
@@ -1060,6 +1088,52 @@ mod tests {
         assert_eq!(refused_cap(&stub).as_deref(), Some("depth"));
         assert_eq!(stub.attr("id"), Some("c1"));
         assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("ping")));
+    }
+
+    #[test]
+    fn a_byte_cap_passed_inside_a_start_tag_is_skipped_at_its_close() {
+        // The byte cap trips on an attribute of a nested tag: the tag is not
+        // open in the builder yet, so the skip starts at its head's close
+        // and counts its foot. The stanza behind still parses, and the
+        // stream root is intact (no foot taken for the root's).
+        let mut r = opened_stream();
+        let half = "x".repeat(MAX_STANZA_BYTES / 2 + 1024);
+        feed_str(
+            &mut r,
+            &format!("<message id='big'><body>{half}</body><x a='{half}' b='c'><y/></x></message>"),
+        );
+        feed_str(&mut r, "<presence id='after'/>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("bytes"));
+        assert_eq!(stub.attr("id"), Some("big"));
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after")),
+            "got {next:?}",
+        );
+        // And on the stanza's own start tag.
+        let mut tag = String::from("<message id='head'");
+        for i in 0..3 {
+            tag.push_str(&format!(" a{i}='{half}'"));
+        }
+        tag.push_str("><body>x</body></message>");
+        feed_str(&mut r, &tag);
+        feed_str(&mut r, "<presence id='after2'/>");
+        let stub = match r.next() {
+            Ok(Some(Incoming::Stanza(el))) => el,
+            other => panic!("expected a stub, got {other:?}"),
+        };
+        assert_eq!(refused_cap(&stub).as_deref(), Some("bytes"));
+        assert_eq!(stub.attr("id"), Some("head"));
+        assert!(stub.attr("a2").is_none(), "the attributes past the cap are dropped");
+        let next = r.next();
+        assert!(
+            matches!(&next, Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after2")),
+            "got {next:?}",
+        );
     }
 
     #[test]
