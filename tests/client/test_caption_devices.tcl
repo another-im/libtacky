@@ -194,6 +194,18 @@ test caption-devices-room-other-device-backwards \
         list [lsort -index 0 $shape] [llength $shape]
     } -result {{{one 1.jpg} {two 2.jpg}} 2}
 
+test caption-devices-room-caption-naming-the-origin-id-stays-text \
+    {in a room an <attach-to/> names the room's stanza-id (XEP-0367 §4.1): one naming the file's origin-id or message id is a text row, live and read backwards} \
+    {*}$common -body {
+        cd_join
+        $::_client conn feed [cd_room_file h1 SID-51 https://up.example/1.jpg]
+        $::_client conn feed [cd_room_caption h1c SID-51C h1 "one"]
+        $::_client conn feed [cd_room_caption h2c SID-52C h2 "two"]
+        $::_client conn feed [cd_room_file h2 SID-52 https://up.example/2.jpg]
+        set shape [cd_shape $::CHAT]
+        list [lsort $shape] [llength $shape]
+    } -result {{{text one} {text two} {{} 1.jpg} {{} 2.jpg}} 4}
+
 test caption-devices-one-to-one-sent-carbons \
     {another device of ours in a one-to-one: the sent carbons of two captioned files, each caption naming its file's origin-id, two rows with their own words} \
     {*}$common -body {

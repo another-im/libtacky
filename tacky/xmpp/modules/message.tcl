@@ -11250,7 +11250,11 @@ snit::type tacky_message {
     # shown again. $shown: the caption was drawn as a text row, which goes.
     # Answers the media row's stamp, or "" when nothing was folded.
     method FoldCaption {chatJid cap shown} {
+        set room [IsRoomChatJid $chatJid]
         foreach target [$messagestore rowsByTarget $chatJid [dict get $cap attach_to]] {
+            # XEP-0367 §4.1: in a room the id is the room's stanza-id, never
+            # the sender's origin-id or message id.
+            if {$room && [dict get $target server_id] ne [dict get $cap attach_to]} continue
             if {![llength [dict get $target attachments]] || [dict get $target retracted]} continue
             if {[dict get $target attached_ts] != 0} continue
             if {![$self AttachAuthorOk $chatJid $cap $target]} continue
