@@ -372,6 +372,12 @@ snit::type tacky_message {
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
+    # Every item the node's reads brought, applied or not, keyed as
+    # callinbox read_points keys one ({jid norm} of the item's id): what
+    # readPointsKnown hands the call tier beside MdsPublished, so an item
+    # ApplyMdsItems skipped (a `by` naming a third party, a secret chat's)
+    # is not new to it at every lock.
+    variable MdsSeen {}
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -575,6 +581,7 @@ snit::type tacky_message {
         set ServerOffsetAsked 0
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
+        set MdsSeen {}
         set MdsKnown 0
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -7886,7 +7893,7 @@ snit::type tacky_message {
     # the desktop).
     method readPointsKnown {} {
         if {!$MdsKnown} { return [list 0 {}] }
-        set points {}
+        set points $MdsSeen
         dict for {chatJid sid} $MdsPublished {
             regsub {\?join$} $chatJid {} item
             if {[catch {jid norm $item} item]} continue
@@ -7917,6 +7924,7 @@ snit::type tacky_message {
             set by [xsearch $sidNode -get @by]
             if {$itemId eq "" || $sid eq ""} continue
             if {[catch {jid norm $itemId} itemId]} continue
+            dict set MdsSeen $itemId $sid
             set bare [jid bare $itemId]
             set full [expr {[jid resource $itemId] ne ""}]
             if {$by eq ""} {

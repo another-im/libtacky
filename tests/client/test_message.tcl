@@ -6411,6 +6411,19 @@ test message-held-thumbnails-are-capped \
         list [llength $held] [lindex $held 0 2] [lindex $held end 2]
     } -result {200 cid50 cid249}
 
+test message-read-points-known-include-the-items-skipped \
+    {what the full client hands the call tier as the node's read points holds the items it skipped (a stanza-id by a third party), so the call tier does not read them as new at each lock (the review's B-L5)} \
+    {*}$msg_common \
+    -body {
+        set [$::_client message info vars MdsKnown] 1
+        $::_client message ApplyMdsItems [list [j item -id carol@example.com {
+            j displayed -ns urn:xmpp:mds:displayed:0 {
+                j stanza-id -ns urn:xmpp:sid:0 -id s9 -by mallory@example.com
+            }
+        }]]
+        $::_client message readPointsKnown
+    } -result {1 {carol@example.com s9}}
+
 test message-autoreceipt-none \
     {a plain message triggers no receipt} \
     {*}$msg_common \

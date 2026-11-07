@@ -387,6 +387,10 @@ Lows of the Tcl review (2026-11-07)
   adopting client has put it through its handler, so a Durable the adopter
   makes meanwhile no longer acks held stanzas it has not stored yet
   (A-L2).
+- The read points the full client hands the call tier as the main tier
+  closes include the XEP-0490 items it read and did not apply (a stanza-id
+  by a third party, a secret chat's): the call tier took them as new at
+  every lock and told a spurious notify <SealedRead> (B-L5).
 
 ## 1.2.0-rc5 — 2026-11-07
 
