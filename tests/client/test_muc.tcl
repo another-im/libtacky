@@ -2465,6 +2465,46 @@ test muc-held-join-of-an-autojoin-room-is-dropped \
         muc_join_presences room@muc.example.com me
     } -result 1
 
+proc muc_held_message {room id} {
+    j message -type groupchat -to $room -id $id { j body -body "held $id" }
+}
+proc muc_written_ids {tag} {
+    set out {}
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq $tag} { lappend out [xsearch $st -get @id] }
+    }
+    return $out
+}
+
+# A room takes a message from an occupant only: the old session's message
+# to an autojoin room waits for the fresh session to be in the room again.
+test muc-held-message-waits-for-the-rejoin \
+    {the old session's room message, held by the fresh stream, is written at the room's self-presence on it, after bookmarks' join, once} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a} me
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_message room@muc.example.com g1]]
+        muc_stream_up 0
+        set before [muc_written_ids message]
+        set joins [muc_join_presences room@muc.example.com me]
+        muc_burst room@muc.example.com {a} me
+        update
+        list $before $joins [muc_written_ids message]
+    } -result {{} 1 g1}
+
+test muc-held-message-to-a-room-not-rejoined-goes-at-once \
+    {the old session's message to a room this session does not join again is written in the turn after the <Ready>, as unheld} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_message other@muc.example.com g2]]
+        muc_stream_up 0
+        muc_written_ids message
+    } -result g2
+
 test muc-held-join-of-a-pending-join-is-sent-again \
     {the old session's join still awaited here under the same nick is written again as it was, once} \
     {*}$muc_common \

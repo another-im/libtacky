@@ -700,11 +700,20 @@ proc ::tacky::xmpp::session::sm::TakeAnswered {S} {
 # and asking again only makes the server do it twice -- a second MAM page, a
 # second upload slot, a second publish (the coordinator, 2026-10-26).
 #
-# Messages are always replayed. Returns {replay rejoins}, both lists of
-# {node op} pairs.
+# Messages are always replayed, all but a room's (type groupchat to the
+# room's bare JID) when $holdJoins: that one is held and handed up with the
+# joins, in `rejoins` too, for the room module to write once the fresh
+# session is in the room again. A room takes a message only from an
+# occupant, and the fresh session is none until it has rejoined: where the
+# server binds a new resource to every session (MongooseIM's Bind 2,
+# <tag>/<random>) the message replayed ahead of the join was refused
+# (not-acceptable) and its row failed, though the room had the first copy
+# (test_flaky_send.tcl's flaky-room-ack-lost-fresh). Returns {replay
+# rejoins}, both lists of {node op} pairs.
 proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}} {
     set out {}
     set held {}
+    set roomSends {}
     foreach e $replay {
         set node [lindex $e 0]
         set tag [dict get $node tag]
@@ -712,6 +721,11 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
         if {$tag eq "presence" && ![dict exists $attrs to]} continue
         if {$tag eq "iq" && [dict getdef $attrs type ""] in {get set}
                 && [dict exists $answered [dict getdef $attrs id ""]]} continue
+        if {$holdJoins && $tag eq "message" && [dict getdef $attrs type ""] eq "groupchat"
+                && [dict getdef $attrs to ""] ne "" && [string first / [dict get $attrs to]] < 0} {
+            lappend roomSends $e
+            continue
+        }
         if {$holdJoins && $tag eq "presence"} {
             set room [string tolower [lindex [split [dict get $attrs to] /] 0]]
             switch -- [RoomPresence $node] {
@@ -730,7 +744,7 @@ proc ::tacky::xmpp::session::sm::FreshReplay {replay {answered {}} {holdJoins 0}
     }
     set rejoins {}
     foreach {- h} $held { lappend rejoins $h }
-    return [list $out $rejoins]
+    return [list $out [concat $rejoins $roomSends]]
 }
 
 # join for a directed available presence to room/nick carrying XEP-0045's

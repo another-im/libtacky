@@ -615,6 +615,27 @@ test sm-r14-a-fresh-session-holds-the-room-joins {a refused resume replays no ro
         [rejoins_of [rig::notable]] [rig::st unacked]
 } -result {0 0 1 1 1 {a@muc.example.test/me b@muc.example.test/me} 3}
 
+# A room takes a message from an occupant only, and the fresh session is
+# none until it has joined again (a server may bind it a new resource).
+test sm-r14-a-fresh-session-holds-a-room-message {a refused resume replays no room message: it goes up with the joins, after them, for the room module to write once rejoined; a chat message and a private message in a room are replayed} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
+    tacky::xmpp::session::send $S [j message -type groupchat -to a@muc.example.test -id g1 { j body -body hi }]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    tacky::xmpp::session::send $S [j message -type chat -to a@muc.example.test/nurse -id p1 { j body -body psst }]
+    rig::wire
+    drop
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(failed_h) 0
+    rig::open
+    rig::login
+    set w [rig::wire]
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    list [string match *id='g1'* $w] [string match *id='m1'* $w] [string match *id='p1'* $w] \
+        [lmap n [dict getdef $e rejoins {}] { list [dict get $n tag] [dict get $n attrs to] }]
+} -result {0 1 1 {{presence a@muc.example.test/me} {message a@muc.example.test}}}
+
 test sm-r14-a-queued-leave-takes-the-join-back {a join and then a leave of the same room in the old queue: the leave is replayed, the join not handed up; another room's join still is} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     tacky::xmpp::session::send $S [join_to a@muc.example.test/me]

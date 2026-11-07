@@ -73,7 +73,10 @@ ready event's `rejoins` (oldest first; a leave queued after a join to the
 same room takes it back and is replayed), for the room module to judge
 (muc.tcl OnFreshStream), since the fresh session joins its rooms itself
 and a second join has the room replay its history once more (sm.tcl
-FreshReplay).
+FreshReplay). A room's message (groupchat, to the room) goes up there too,
+after the joins, for the room module to write once the session is an
+occupant again: a server may bind the fresh session a new resource, and a
+room refuses a message from a non-occupant.
 
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
