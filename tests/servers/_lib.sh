@@ -195,6 +195,12 @@ USERS=(
   # test_mucsub.tcl: the rooms' owner and the subscriber.
   "mucsa:mucsapass"
   "mucsb:mucsbpass"
+  # test_stickers.tcl (stka publishes the rig's catalogue) and
+  # test_message.tcl's mixed-case case.
+  "stka:stkapass"
+  "stkb:stkbpass"
+  "casea:caseapass"
+  "caseb:casebpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────

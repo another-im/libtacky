@@ -303,6 +303,8 @@ Tests
   setups.
 - test_mucsub too: its offline subscriber missed a line when the suite
   followed test_groupcall or test_flaky_send on an ejabberd rig.
+- test_stickers and test_message's mixed-case case too: on MongooseIM
+  they met romeo's sessions and OMEMO devices of earlier suites.
 
 ## 1.2.0-rc5 — 2026-11-07
 
