@@ -1661,3 +1661,30 @@ test backup-format-failed-swap-leaves-the-target-as-it-was \
         set ok [dict get [tacky_backup import $file "" {*}$t [list $secret]] accounts]
         list $failed $fresh $ok
     } -result {1 1 juliet@capulet.lit}
+
+test backup-format-deleted-message-ids-travel \
+    {the ids of messages the user deleted (message_deleted) are in the document and back after a restore, so the restored catch-up does not bring the messages back} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO message_deleted (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at)
+                      VALUES (1, 'romeo@montague.lit', 's-7', 'server', '', '', 11),
+                             (1, 'romeo@montague.lit', 'o-7', 'origin', 'romeo@montague.lit', 'garden', 11)}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set xml [encoding convertfrom utf-8 [bf_read $out]]
+        set inDoc [regexp {<deleted [^>]*id='o-7'[^>]*/>} $xml]
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            set rows [$db eval {SELECT chat_jid, wire_id, kind, from_jid, from_resource, deleted_at
+                FROM message_deleted ORDER BY wire_id}]
+        }
+        list $inDoc $rows
+    } -result {1 {romeo@montague.lit o-7 origin romeo@montague.lit garden 11 romeo@montague.lit s-7 server {} {} 11}}

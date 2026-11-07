@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 639 methods, 205 events, 198 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 640 methods, 206 events, 198 types.
 
 ## Contents
 
@@ -1095,6 +1095,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message chat_state {acc: jid, chat: jid, state: string}     -> string
     message clear_history {acc: jid, chat?: jid}                -> string
     message clear_reactions {acc: jid, chat: jid, id?: string, timestamp?: timestamp_us} -> string
+    message delete {acc: jid, chat: jid, ids: [string]}         -> string
     message edit {acc: jid, body: string, chat: jid, id?: string, timestamp?: timestamp_us} -> string
     message forward {acc: jid, chat: jid, to: jid, id?: string, timestamp?: timestamp_us} -> string
     message goto {acc: jid, chat: jid, date: timestamp_us, limit?: int, source?: string,
@@ -1171,6 +1172,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `chat_state`: Send a XEP-0085 chat state: in a 1:1 or a PM once the peer has shown it takes them (XEP-0085 §5.1), or in a room we are in.
 - `clear_history`: Clear a chat's local history, or every chat's: its rows leave every read, search and preview and the read watermark goes. With the installation setting `preserve_history` on (the default since 1.1.3) nothing is deleted: the rows move to the store's archive with their revisions and reactions kept. Off, they are deleted with their revisions and reactions, and turning the setting off deletes what was archived. Local only, nothing is retracted, and the next catch-up may bring back what the server still holds. Answers the count of rows that left the chat; message \<Cleared\>.
 - `clear_reactions`: Drop all our reactions to a message.
+- `delete`: Delete messages from this device's history: one or any number of rows of a chat, each with the caption folded into it. They leave every read, search, media list and preview, and the chat's preview and unread count are the rows left's (chatlist \<Item\>). The read watermark stays where it is, even when a deleted row was the one it stood at: it is a point in time, so the rows below it stay read and none above it turns unread. A send of ours still on its way (uploading, pending, held, going direct) is stopped: its upload or transfer is cancelled and nothing of it is sent. With the installation setting `preserve_history` on (the default) nothing is lost: the rows move to the store's archive as `clear_history` moves them, their revisions, reactions and downloaded files kept. Off, they are deleted with their revisions, reactions and downloaded files. Unlike `clear_history`'s rows they do not come back: the ids they went by are kept, and the copy a catch-up, a page of history, a carbon or a room's reflection brings again is dropped, as is a late correction, reaction or poll vote naming one (a message with neither a stanza-id nor an origin-id, a bridge's, can return). The kept ids travel in the portable backup. Local only: nothing is retracted and the server's archive keeps them; the never-delete rule is the wire's, and this is the user's own store. Answers the count of rows that went; message \<Deleted\>.
 - `edit`: Correct our own message (XEP-0308).
 - `forward`: Forward a message to another chat.
 - `goto`: A window of history around a date, local or from the archive.
@@ -1237,6 +1239,7 @@ Events:
     message <Cleared> {acc: jid, jid?: jid}
     message <Confirmed> {acc: jid, id?: string, jid?: jid, newtimestamp?: int,
                          server_status?: string, timestamp?: int}
+    message <Deleted> {acc: jid, ids: [string], jid: jid}
     message <Edited> {acc: jid, jid?: jid, message?: Message}
     message <Expired> {acc: jid, id?: string, jid?: jid, message_id?: string,
                        timestamp?: timestamp_us}
@@ -1264,6 +1267,7 @@ Events:
 - `<ChatState>`: A contact's, a private message partner's or a room occupant's chat state (XEP-0085).
 - `<Cleared>`: A chat's history was cleared.
 - `<Confirmed>`: A pending send was confirmed; its stamp may have moved.
+- `<Deleted>`: Since 1.2.0. Rows were deleted from this device's history (`message delete`), one event per call: a view drops each row of `ids`. Not told for a retraction (\<Retracted\>) or a cleared chat (\<Cleared\>).
 - `<Edited>`: A message was corrected.
 - `<Expired>`: A message's XEP-0466 time is up (Message.expires_at; module `ephemeral`, since 1.1.9) while the installation setting `preserve_history` is off: its row is deleted from the store with its edits, reactions, votes and downloaded files. Handle it as `<Removed>` of `timestamp`: no row is left to draw. With the setting on (the default; after 1.1.9) no row is deleted: the end is told as `<Retracted>` instead and the row stays, retracted, with its `ttl` and `expires_at`.
 - `<Mentioned>`: Someone mentioned us in a room we were not in: a XEP-0452 notification the room forwarded (it does so for an affiliated user who opted in by registering a nick, where its owner turned muc#roomconfig_forwardmentions on). The message itself comes with the room's history; this is what to show or jump to. Emitted since 1.2.0 (reserved at 0.9.9-alpha6), only from a room the account knows (joined, bookmarked or followed) and not while we are in it; a live XEP-0513 mention in a room we are in is the message's mentions_me, not this.

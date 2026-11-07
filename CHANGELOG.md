@@ -52,6 +52,28 @@ Session
   SASL not-authorized answers it; the handbook says which ends count
   (A-M3).
 
+History
+- `message delete {acc, chat, ids}` deletes chosen messages, one or any
+  number, from this device's history, beside `clear_history`: they leave
+  every read, search, media list and preview, the chat's row is
+  re-emitted, and message `<Deleted> {acc, jid, ids}` says which rows went
+  (a file's folded caption with it). With `preserve_history` on they move
+  to the store's archive with their revisions and files; off, they are
+  deleted with them (a WebXDC app with its state). A send of ours still on
+  its way is cancelled and never sent. Unlike a cleared chat's rows they
+  do not come back: their ids are kept (table message_deleted, carried by
+  the portable backup) and the copy a catch-up, a carbon or a room's
+  reflection brings again is dropped, as is a late correction, reaction or
+  vote naming one. The read watermark is left where it is. Local only,
+  nothing is retracted. Limits: the kept ids are never pruned (up to three
+  rows a message, until the account goes); turning `preserve_history` off
+  later drops a deleted row's archived copy but not the reactions, patches
+  and aliases naming it, and a correction of a correction naming only an
+  alias is held as a pending patch; a copy carrying a stanza-id a peer
+  forged to name a deleted message is dropped as that message.
+- Captions are found by their index (chat_message_attached): a chat page
+  no longer reads the whole chat once per row to look for them.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by

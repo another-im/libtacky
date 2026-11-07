@@ -5914,6 +5914,7 @@ snit::type tacky_message {
     }
 
     method MarkP2pSendFailed {chatJid oid ts reason {text ""}} {
+        if {[$messagestore rowByOwnId $chatJid $oid] eq ""} return
         $messagestore markUploadFailed $chatJid $oid $text
         $messagestore setP2pRow $chatJid $ts -fail_reason $reason
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
@@ -5954,9 +5955,12 @@ snit::type tacky_message {
     # OMEMO peer's element carries the body alone (BuildMessageStanza):
     # the row on the device that took the file is its session-initiate's.
     method SendAnnouncement {chatJid oid ts att encMode url sid peer} {
+        set ownRow [$messagestore rowByOwnId $chatJid $oid]
+        # The row is gone (`delete`): nothing of it is announced.
+        if {$ownRow eq ""} return
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        lassign [RowThread [$messagestore rowByOwnId $chatJid $oid]] thread threadParent
+        lassign [RowThread $ownRow] thread threadParent
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
@@ -6288,9 +6292,11 @@ snit::type tacky_message {
             $self FailUpload $chatJid $oid $ts $text
             return
         }
+        set ownRow [$messagestore rowByOwnId $chatJid $oid]
+        # The row is gone (`delete`): nothing of it is sent.
+        if {$ownRow eq ""} return
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set ownRow [$messagestore rowByOwnId $chatJid $oid]
         lassign [RowThread $ownRow] thread threadParent
         # A file sent as a reply (send_file -reply_to_ts with no caption).
         set replyId [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_id]}]
@@ -6965,6 +6971,11 @@ snit::type tacky_message {
         set oid     [dict get $msg own_id]
         # double check encryption desire
         set dbRow [$messagestore rowByOwnId $chatJid $oid]
+        # A row deleted here (`delete`) before it left is never sent.
+        if {$dbRow eq "" && [$messagestore deletedId $chatJid $oid]} {
+            jlog debug "RetrySend $chatJid oid=$oid: deleted here, not sent"
+            return
+        }
         # Only a row still pending goes out, and not while the current
         # stream holds it: one the server confirmed, or one already failed,
         # is past retrying (resend flips a failed row back to pending
@@ -7638,6 +7649,64 @@ snit::type tacky_message {
         $client emit message <Cleared> -jid $chatJid
         $client emit chatlist <Changed>
         return $n
+    }
+
+    # delete -chat $chatJid -ids $ids
+    # Delete messages of one chat from this device's history: the rows
+    # whose ids (Message.id) are $ids, any number of them, each
+    # with the captions folded into it (messagestore deleteRows). With
+    # `preserve_history` on (the default) they move to the store's archive,
+    # their revisions, reactions and downloaded files kept; off, they are
+    # deleted with them, their files uncached. Unlike clear_history's rows
+    # they do not come back: the ids they went by are kept, and a copy the
+    # archive, a carbon or a room's reflection brings again is dropped.
+    # Local only, nothing is retracted. Every id must name a message of the
+    # chat, or nothing is deleted. Answers the count of rows that went;
+    # emits message <Deleted> -jid $chat -ids {...} once, which the chat
+    # list hears to re-emit the chat's row (its preview and tallies).
+    tackymethod delete {args} {
+        array set opts {-chat "" -ids {}}
+        array set opts $args
+        set chatJid $opts(-chat)
+        if {$chatJid eq ""} { error "delete: -chat is required" }
+        set chatJid [jid norm $chatJid]
+        set ids {}
+        set seen {}
+        foreach id $opts(-ids) {
+            if {[dict exists $seen $id]} continue
+            dict set seen $id 1
+            lappend ids $id
+        }
+        if {![llength $ids]} { error "delete: -ids names no message" }
+        set sending {}
+        foreach id $ids {
+            set ts [$messagestore stampOf $chatJid $id]
+            set row [expr {$ts eq "" ? "" : [$self MessageRowAt $chatJid $ts]}]
+            if {$row eq ""} { error "no message $id in $chatJid" }
+            if {[dict get $row own_id] ne ""
+                    && [dict get $row server_status] in {uploading pending}} {
+                lappend sending [list $ts [dict get $row own_id]]
+            }
+        }
+        set out [$messagestore deleteRows $chatJid $ids]
+        $self UncacheUrls [dict get $out urls]
+        set gone [dict get $out ids]
+        # A send of ours still on its way stops here: its upload or direct
+        # transfer (the file module's transfer under the row's stamp) is
+        # cancelled, and it holds no later send of the chat any more (Held).
+        # What finishes anyway finds no row and sends nothing (OnUploaded,
+        # SendAnnouncement, RetrySend), so a message deleted before it left
+        # never leaves.
+        foreach s $sending {
+            lassign $s ts oid
+            dict unset Held $oid
+            catch {$client file cancel -id $ts}
+        }
+        if {[llength $sending]} { $self FlushHeld $chatJid }
+        if {[llength $gone]} {
+            $client emit message <Deleted> -jid $chatJid -ids $gone
+        }
+        return [llength $gone]
     }
 
     # mark_own_read -chat $chatJid -timestamp $ts
@@ -9952,6 +10021,14 @@ snit::type tacky_message {
                     sid_filled [dict getdef $v sid_filled 0] \
                     sealed [dict getdef $v sealed 0]]
             }
+        }
+        # A message the user deleted here (`delete`): its copy -- the
+        # archive's, a carbon, a room's reflection -- is known and dropped
+        # before anything is opened. By its stanza-id or our own id here; by
+        # an origin-id, which only its author names, once it is parsed
+        # (messagestore store).
+        if {[$messagestore isDeleted $chatJid $serverId $ownId ""]} {
+            return [dict create verdict drop timestamp $ts]
         }
         # A scheduled message of ours that its scheduler released (a carbon,
         # the archive's copy): the row this device holds, plaintext and all,

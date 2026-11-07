@@ -383,3 +383,19 @@ test jidcase-migrate-revisions-follow-their-message {a message's earlier forms g
                 [db eval {SELECT chat_jid, target_ts, body FROM message_revision ORDER BY target_ts}]
         }
     } -result {{200 stays 201 moved 300 kept} {bob@example.com 200 stays-was bob@example.com 201 moved-was bob@example.com 300 copy-was}}
+
+test jidcase-migrate-rekeys-deleted-message-ids {the ids of messages deleted here (message_deleted) follow their chat and author to the prepared spelling} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            db eval {INSERT INTO message_deleted (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at)
+                     VALUES (1, 'Bob@Example.com', 's9', 'server', '', '', 1),
+                            (1, 'Bob@Example.com', 'o9', 'origin', 'Bob@Example.com', 'phone', 1)}
+        }
+        jm_open_and_read $path {
+            db eval {SELECT chat_jid, wire_id, from_jid FROM message_deleted ORDER BY wire_id}
+        }
+    } -result {bob@example.com o9 bob@example.com bob@example.com s9 {}}

@@ -89,6 +89,7 @@ The document (`backup.tcl:WriteDocument`, `WriteUser`):
         <read chat='romeo@montague.lit' ts='1792486800000000' id='m1'/>
         <notify chat='room@conference.capulet.lit?join' muted='true' mentions='true'/>
         <reaction chat='romeo@montague.lit' target='m1' sender='romeo@montague.lit' ts='...'>👍</reaction>
+        <deleted chat='romeo@montague.lit' id='stanza-id-7' kind='server' ts='...'/>
         <module-state module='roster' key='...'>BASE64</module-state>
         <pep-item node='...' id='...' at='...'>BASE64</pep-item>
         <sticker-pack id='...' hash='...' restricted='0' position='0' published='1'>&lt;pack .../&gt;</sticker-pack>
@@ -106,7 +107,7 @@ Elements of `urn:tacky:pie:0`:
 | `<row/>` | inside a `<result/>`, after `<forwarded/>` | the stored row's facets: `chat`, `ts` (µs, required), `from`, and when set `resource`, `server-id`, `own-id`, `origin-id`, `occupant-id`, `reply-id`, `reply-to`, `thread`, `thread-parent`, `server-status`, `remote-status`, `encryption`, `sender-fp`, `fail-reason`, `media`, `invite-room`, `invite-id`, `invite-state`, `edited-ts`, `retracted='1'`, `mentions-me='1'`, `sticker='1'`, `sticker-pack`, `sticker-pack-uri`; children `<attachments/>`, `<forward/>`, `<mentions/>`, `<invite/>` holding the store's values as text (`RowExtension`) |
 | `<call chat ts from>` | in `<archive/>` | a call record, the store's value as text; it has no stanza |
 | `<hole chat ts>` | in `<archive/>` | a gap marker in a chat's history |
-| `<client/>` | last child of `<user/>` | `<account/>` (`enabled`, `resource`, `websocket-url`, `host`, `port`, `tls`), `<read chat ts id>`, `<notify chat muted mentions>`, `<reaction chat target sender ts label own>emojis</reaction>`, `<module-state module key>`, `<pep-item node id at>` (a PEP payload that would not convert to XML), `<sticker-pack id hash restricted position published replaces>` (the pack's XML as text) |
+| `<client/>` | last child of `<user/>` | `<account/>` (`enabled`, `resource`, `websocket-url`, `host`, `port`, `tls`), `<read chat ts id>`, `<notify chat muted mentions>`, `<reaction chat target sender ts label own>emojis</reaction>`, `<deleted chat id kind ts from resource>` (since 1.2.0: an id of a message the user deleted on the device, `message delete`; `kind` is `server`, `own` or `origin`, and an `origin` id names its author by `from` and `resource`; the restored store drops the message's copy when an archive brings it again), `<module-state module key>`, `<pep-item node id at>` (a PEP payload that would not convert to XML), `<sticker-pack id hash restricted position published replaces>` (the pack's XML as text) |
 
 **The sealed file** (`.aimbak`, `backup.tcl:export`):
 

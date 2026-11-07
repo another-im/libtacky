@@ -42,6 +42,7 @@
 #         <client xmlns='urn:tacky:pie:0'>
 #           <account …/> <read …/>* <notify …/>*
 #           <reaction …>…</reaction>*  (a 1.1.x <vote …/> is read and dropped)
+#           <deleted …/>*   ids of messages deleted on the device (message delete)
 #           <module-state …>base64</module-state>*
 #           <pep-item …>base64</pep-item>*
 #         </client>
@@ -804,6 +805,19 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
         if {$r(is_own)} { dict set attrs own true }
         lappend client [Node reaction $NS_AIM $attrs $r(emojis)]
+    }
+    # The ids of the messages the user deleted (message_deleted, since
+    # 1.2.0), so a restored installation's catch-up does not bring them
+    # back. A store from before the table has none to give.
+    if {[$db exists {SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_deleted'}]} {
+        $db eval {SELECT chat_jid, wire_id, kind, from_jid, from_resource, deleted_at FROM message_deleted
+                  WHERE account_id = $acc ORDER BY chat_jid, wire_id, kind} r {
+            if {$r(chat_jid) in $secret} continue
+            set attrs [dict create chat $r(chat_jid) id $r(wire_id) kind $r(kind) ts $r(deleted_at)]
+            if {$r(from_jid) ne ""} { dict set attrs from $r(from_jid) }
+            if {$r(from_resource) ne ""} { dict set attrs resource $r(from_resource) }
+            lappend client [Node deleted $NS_AIM $attrs]
+        }
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
@@ -2092,6 +2106,16 @@ proc ::tacky_backup::ImportClientChild {el} {
             set muted [BoolAttr $el muted]
             set mentions [expr {![HasAttr $el mentions] || [BoolAttr $el mentions] ? 1 : 0}]
             $db eval {INSERT OR REPLACE INTO chat_notify(account_id, chat_jid, muted, mentions) VALUES ($acc, $chat, $muted, $mentions)}
+        }
+        deleted {
+            set chat [Attr $el chat]; set wid [Attr $el id]; set kind [Attr $el kind]
+            if {$chat eq "" || $wid eq "" || $kind ni {server own origin}} return
+            set from [Attr $el from]; set res [Attr $el resource]
+            if {$kind ne "origin"} { set from ""; set res "" }
+            set ts [IntAttr $el ts 0]
+            $db eval {INSERT OR IGNORE INTO message_deleted(account_id, chat_jid, wire_id, kind,
+                          from_jid, from_resource, deleted_at)
+                VALUES ($acc, $chat, $wid, $kind, $from, $res, $ts)}
         }
         reaction {
             set chat [Attr $el chat]; set target [Attr $el target]; set sender [Attr $el sender]
