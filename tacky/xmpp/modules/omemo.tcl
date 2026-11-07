@@ -7560,10 +7560,15 @@ snit::type tacky_omemo {
     # ~220 entries on the user's account, 47 KB at each read (2026-11-06),
     # most of them about devices long gone from their owners' lists, of
     # contacts no longer in the roster, or our own pruned ones. Now a
-    # decision the user made by hand that still says something -- trusted
-    # (verified) or untrusted -- is kept for good; an undecided one (a
-    # decision taken back) or an accepted key only while its device is on
-    # one of its owner's lists. Judged when the owner's lists are all known
+    # decision the user made by hand -- trusted (verified), untrusted, or
+    # undecided (a verification taken back) -- is kept for good; an
+    # accepted key only while its device is on one of its owner's lists.
+    # The take-back stays because it outranks what another device of ours
+    # may still hold: one offline across the compaction keeps the older
+    # `trusted`, finds it missing from the node and puts it back up, and a
+    # new verified-signer device adopts it -- the device's old key, which a
+    # server could re-list, trusted again (the review of 2026-11-07, M9);
+    # the stone against that return is this device's alone. Judged when the owner's lists are all known
     # this connection and one of them changed (ApplyDevicelist; the first
     # answer of a connection counts as a change), and once at the upgrade
     # (CompactDecisionsOnce) for those of JIDs that are no peer at all.
@@ -7574,7 +7579,7 @@ snit::type tacky_omemo {
 
     # Whether the decision $d about $jid's device $dev may go.
     method DecisionDroppable {jid dev d} {
-        if {[dict get $d state] in {trusted untrusted}} { return 0 }
+        if {[dict get $d state] in {trusted untrusted undecided}} { return 0 }
         if {$jid eq $accountJid && $dev == $Device} { return 0 }
         foreach p $::xmpp::client::omemo::PROFILES {
             if {![dict exists $Lists [list $jid $p]]} { return 0 }
@@ -7616,7 +7621,7 @@ snit::type tacky_omemo {
         set gone {}
         dict for {k d} $Decisions {
             lassign $k j v
-            if {[dict get $d state] in {trusted untrusted} || $j eq $accountJid} continue
+            if {[dict get $d state] in {trusted untrusted undecided} || $j eq $accountJid} continue
             if {[$self DecisionPeer $j]} continue
             lappend gone $k
         }

@@ -13,6 +13,11 @@ Security
   name, one file name as written, became a path out of the data directory
   once prepared; `jid valid` and `valid-account` judge the prepared form too.
 
+OMEMO
+- A verification taken back (`undecided`) is kept across the trust-list
+  compaction, so an own device offline across it cannot bring the older
+  `trusted` back onto the node.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by
