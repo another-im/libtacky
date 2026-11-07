@@ -866,6 +866,7 @@
       "open": true,
       "fields": {
         "complete": {"type": "bool"},
+        "count": {"type": "string", "doc": "The archive's RSM <count/> for the query (XEP-0059 §2.6), '' when it gave none; since 1.2.1."},
         "messages": {"type": "list<string>"}
       }
     },

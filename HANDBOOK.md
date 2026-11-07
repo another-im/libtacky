@@ -1554,7 +1554,7 @@ XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiv
     MamMetadataReply = {end_timestamp?: int, start_timestamp?: int, ...}
     MamPrefs = {always: [jid], default: MamDefault, never: [jid]}
     MamDefault = "always" | "never" | "roster"
-    MamQueryReply = {complete?: bool, messages?: [string], ...}
+    MamQueryReply = {complete?: bool, count?: string, messages?: [string], ...}
 
 - `discover_fields`: Discover the archive's search form fields.
 - `form_fields`: The archive's search form fields. A refusal is an error reply with the server's text, or else its condition (it used to answer an empty list).
@@ -1570,7 +1570,7 @@ XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiv
 
 `MamDefault`: Which messages the account's archive keeps when neither of its lists names the JID (XEP-0441 MAM Preferences, since 1.1.9): `always`, `never`, or `roster` (only those with a roster contact).
 
-`MamQueryReply`: A reply or event object; fields not listed arrive as strings.
+`MamQueryReply`: A reply or event object; fields not listed arrive as strings. `count`: The archive's RSM \<count/\> for the query (XEP-0059 §2.6), '' when it gave none; since 1.2.1.
 
 Events:
 
