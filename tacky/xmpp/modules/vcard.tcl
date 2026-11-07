@@ -800,6 +800,8 @@ snit::type tacky_vcard {
         # -contacts); `get` asks anyone's.
         $client pubsub handler $NODE4 -contacts [mymethod OnV4Event]
         $client caps addFeature ${NODE4}+notify
+        # XEP-0292 7: the vCard4 namespace itself too (interop C16).
+        $client caps addFeature urn:ietf:params:xml:ns:vcard-4.0
     }
 
     destructor {

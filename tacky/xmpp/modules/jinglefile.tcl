@@ -2747,10 +2747,11 @@ snit::type tacky_jinglefile {
         $self OnTransportFailed $sid "IBB closed by the peer"
     }
 
-    method OnIbbOpened {sid result} {
+    # ibb's -command answers `ok` or `err REASON`.
+    method OnIbbOpened {sid result {reason ""}} {
         if {![dict exists $Sessions $sid]} return
         if {$result ne "ok"} {
-            $self Fail $sid "IBB open refused: $result" failed-transport 1
+            $self Fail $sid "IBB open refused: $reason" failed-transport 1
             return
         }
         dict set Sessions $sid state active
@@ -2777,10 +2778,10 @@ snit::type tacky_jinglefile {
         }
     }
 
-    method OnIbbSent {sid n result} {
+    method OnIbbSent {sid n result {reason ""}} {
         if {![dict exists $Sessions $sid]} return
         if {$result ne "ok"} {
-            $self Fail $sid "IBB block refused: $result" connectivity-error 1
+            $self Fail $sid "IBB block refused: $reason" connectivity-error 1
             return
         }
         dict set Sessions $sid sent [expr {[dict get $Sessions $sid sent] + $n}]

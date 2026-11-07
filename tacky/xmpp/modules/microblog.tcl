@@ -24,7 +24,8 @@ if 0 {
     kinds `comments` and `attachments`, kept with the post's URI), and the
     comments node of a post we comment on. Retracting a post deletes both.
     Our own microblog is published with publish-options (access model,
-    persist_items, max_items max) through pubsub publishItem's recovery.
+    persist_items, notify_retract, send_last_published_item never,
+    max_items max) through pubsub publishItem's recovery.
     Nothing is stored here: the services hold the posts, and their
     notifications are told as events.
 
@@ -671,8 +672,12 @@ snit::type tacky_microblog {
             categories [dict getdef $opts -categories {}] links $links in_reply_to $replies]
         set pubOptions {}
         if {$service eq $me} {
+            # XEP-0277 4.1: notify_retract true, so a retracted post goes
+            # from the readers' views; send_last_published_item never (a
+            # SHOULD), so a new subscriber is not handed one post alone.
             set pubOptions [list pubsub#access_model [dict getdef $opts -access presence] \
-                pubsub#persist_items true pubsub#max_items max]
+                pubsub#persist_items true pubsub#notify_retract true \
+                pubsub#send_last_published_item never pubsub#max_items max]
         }
         $client pubsub Publish $service $node $id [microblog::entry_node $entry] $pubOptions \
             [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] $command] \
@@ -681,23 +686,23 @@ snit::type tacky_microblog {
 
     # Published: its attachments node (XEP-0470 §5.1) is made where the
     # service does not make one itself (a service doing so refuses ours,
-    # which is fine), and followed; the caller has the id at once.
+    # which is fine), and followed; the caller has the id at once. The node
+    # holds one item per JID (§4.1), so it asks max_items max: Prosody's
+    # default keeps one, and our own reaction went when a peer's came
+    # (interop C10). MakeNode asks again without it when that is refused.
     method OnPostPublished {service node id access command given} {
         if {$given ne ""} { set id $given }
         set anode [AttachmentsNode $service $node $id]
         set uri [microblog::item_uri $service $node $id]
-        $client pubsub Create $service $anode \
-            [list pubsub#access_model $access pubsub#publish_model open pubsub#persist_items true] \
+        $self MakeNode $service $anode \
+            [list pubsub#access_model $access pubsub#publish_model open \
+                pubsub#persist_items true pubsub#max_items max] \
             [list apply {{self service anode uri made} {
                 $self Follow $service $anode [list attachments $uri]
             }} $self $service $anode $uri] \
-            [list apply {{self service anode uri msg} {
-                if {[string match "*: conflict" $msg]} {
-                    $self Follow $service $anode [list attachments $uri]
-                } else {
-                    jlog inform "microblog: no attachments node for $uri ($msg)"
-                }
-            }} $self $service $anode $uri]
+            [list apply {{uri msg} {
+                jlog inform "microblog: no attachments node for $uri ($msg)"
+            }} $uri]
         Answer $command $id
     }
 

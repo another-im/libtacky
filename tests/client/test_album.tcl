@@ -89,6 +89,19 @@ test album-plain-goes-in-the-desktops-form \
         {https://up.example/a.jpg https://up.example/b.png} {1 1} 1 {sources sources} \
         pending 2 {} 1]
 
+test album-source-messages-mark-their-url-body-as-the-sfs-fallback \
+    {each source message's url body is marked as XEP-0447's fallback (XEP-0447 3.3, interop C14)} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [album_files]
+        lassign [album_messages] a s1 s2
+        lmap s [list $s1 $s2] {
+            list [xsearch $s fallback -ns urn:xmpp:fallback:0 -get @for] \
+                [llength [xsearch $s fallback -ns urn:xmpp:fallback:0 body]]
+        }
+    } -result {{urn:xmpp:sfs:0 1} {urn:xmpp:sfs:0 1}}
+
 test album-caption-is-a-message-attached-to-the-announcement \
     {the caption goes last, attached to the announcement with the sfs fallback; the row shows it and the history has one row} \
     {*}$common -body {

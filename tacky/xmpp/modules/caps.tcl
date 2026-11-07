@@ -754,7 +754,7 @@ snit::type tacky_caps {
             list [expr {[dict exists $attrs category] ? [dict get $attrs category] : ""}] \
                  [expr {[dict exists $attrs type] ? [dict get $attrs type] : ""}] \
                  $lang \
-                 [expr {[dict exists $attrs name] ? [dict get $attrs name] : ""}]
+                 [dict getdef $attrs name ""]
         }]
         foreach i {3 2 1 0} { set ids [lsort -index $i $ids] }
         foreach id $ids { lappend s_parts [join $id /] }

@@ -1096,6 +1096,84 @@ test jinglefile-ibb-peer-close-mid-send-fails-the-transport {the receiver closin
     list [llength [::ftt::sids c]] $reason [dict get [::ftt::last_update c] -transport]
 } -result {0 connectivity-error http}
 
+test jinglefile-ibb-block-refused-closes-and-ends-the-session {a block the receiver refuses closes the IBB stream and ends the session at once (connectivity-error), not at the stall timer} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file notes.txt 30000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set ibbSid [dict get [::ftt::session c $sid] ibb_sid]
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+            j content -creator initiator -senders initiator -name file {
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid $ibbSid
+            }
+        }
+    }]
+    update
+    foreach s [c conn get_written] {
+        if {[xsearch $s open -ns http://jabber.org/protocol/ibb -get node] ne ""} { set openId [xsearch $s -get @id] }
+    }
+    c conn clear
+    c conn feed [j iq -type result -from $::ftt::RFULL -to $::ftt::JFULL -id $openId]
+    update
+    foreach s [c conn get_written] {
+        if {[xsearch $s data -ns http://jabber.org/protocol/ibb -get node] ne ""} { set dataId [xsearch $s -get @id] }
+    }
+    c conn clear
+    c conn feed [j iq -type error -from $::ftt::RFULL -to $::ftt::JFULL -id $dataId {
+        j error -type cancel { j unexpected-request -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+    set reason ""
+    set closed ""
+    foreach s [c conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-terminate"} {
+            set reason [xsearch $jg reason * -get tag]
+        }
+        if {[xsearch $s close -ns http://jabber.org/protocol/ibb -get @sid] eq $ibbSid} { set closed 1 }
+    }
+    list [llength [::ftt::sids c]] $closed $reason
+} -result {0 1 connectivity-error}
+
+test jinglefile-ibb-open-refused-ends-the-session {an IBB open the receiver refuses ends the session (failed-transport) at once} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+    set path [::ftt::write_file notes.txt 30000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    update
+    set sid [lindex [::ftt::sids c] 0]
+    set ibbSid [dict get [::ftt::session c $sid] ibb_sid]
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
+            j content -creator initiator -senders initiator -name file {
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid $ibbSid
+            }
+        }
+    }]
+    update
+    foreach s [c conn get_written] {
+        if {[xsearch $s open -ns http://jabber.org/protocol/ibb -get node] ne ""} { set openId [xsearch $s -get @id] }
+    }
+    c conn clear
+    c conn feed [j iq -type error -from $::ftt::RFULL -to $::ftt::JFULL -id $openId {
+        j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+    set reason ""
+    foreach s [c conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-terminate"} {
+            set reason [xsearch $jg reason * -get tag]
+        }
+    }
+    list [llength [::ftt::sids c]] $reason
+} -result {0 failed-transport}
+
 test jinglefile-ibb-responder-caps-the-block-size {an offered block-size above XEP-0047's 65535 is answered with 65535} \
     {*}$::ftt::common -body {
     ::ftt::contacts

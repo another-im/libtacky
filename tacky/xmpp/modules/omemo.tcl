@@ -4491,7 +4491,7 @@ snit::type tacky_omemo {
         set body [dict get $r body]
         set dev [dict get $r dev]
         if {$kind ne "plaintext"} {
-            set reason [expr {$body ne "" ? $body : $kind}]
+            set reason [if {$body ne ""} {string cat $body} else {string cat $kind}]
             return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp] \
                 cause [dict getdef $r status ""]]
         }
@@ -6278,8 +6278,7 @@ snit::type tacky_omemo {
         $client write [j message -to $jid -type chat {
             j #as-is [encToNode $enc]
             if {$p eq "v2"} {
-                j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO \
-                    -namespace [ns v2]
+                j encryption -ns $::xmpp::client::omemo::NS_EME -namespace [ns v2]
             }
             if {$stored} { j store -ns $::xmpp::client::omemo::NS_HINTS }
         }]
@@ -8192,7 +8191,7 @@ snit::type tacky_omemo {
         }
         $client write [j message -to $to -type chat {
             j #as-is $enc
-            j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO -namespace [ns v2]
+            j encryption -ns $::xmpp::client::omemo::NS_EME -namespace [ns v2]
             j store -ns $::xmpp::client::omemo::NS_HINTS
         }]
         jlog debug "ATM: trust message to $to ([llength $owners] key owner(s))"

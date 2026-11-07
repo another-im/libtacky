@@ -328,6 +328,42 @@ test geoloc-a-reader-taken-off-deletes-the-node-and-publishes-afresh {a member n
             [dict get [geo_options $pub2] pubsub#access_model]
     } -result {http://jabber.org/protocol/pubsub#owner http://jabber.org/protocol/geoloc ok whitelist {alice@example.com member} 10.0 whitelist}
 
+test geoloc-our-own-node-delete-event-is-no-stop {the <delete/> event our server pushes us for our own delete (taking a reader off) is no stop: the location stays ours and goes out again on the new node} \
+    {*}$geo_common -body {
+        geo_own_info 1 $::PEP_FEATURES
+        c.conn feed [geo_push user@test.example.com { j lat -body 10; j lon -body 20 }]
+        c setting set -key geoloc_allowed -value {alice@example.com carol@example.com}
+        c geoloc set_allowed -jids {alice@example.com}
+        geo_affiliations [geo_last] {user@test.example.com owner alice@example.com member carol@example.com member}
+        set del [geo_last]
+        set ::geo_events {}
+        # Prosody 13 pushes the owner's <delete/> event before the result.
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j delete -node http://jabber.org/protocol/geoloc
+            }
+        }]
+        geo_answer $del result
+        geo_item_not_found [geo_last]
+        set pub1 [geo_last]
+        geo_answer $pub1 result
+        geo_affiliations [geo_last] {user@test.example.com owner}
+        geo_answer [geo_last] result
+        set pub2 [geo_last]
+        list $::geo_events [xsearch $pub1 pubsub publish item geoloc lat -get body] \
+            [xsearch $pub2 pubsub publish item geoloc lat -get body] \
+            [dict get [c geoloc get -jid user@test.example.com] active]
+    } -result {{} 10.0 10.0 1}
+
+test geoloc-a-list-with-no-node-to-go-on-stays-to-be-applied {a list read on a node that does not exist is not marked applied: it goes on the node the next publish makes} \
+    {*}$geo_common -body {
+        geo_own_info 1 $::PEP_FEATURES
+        set ::r none
+        c geoloc set_allowed -jids {alice@example.com} -command {apply {{r} { set ::r ok }}}
+        geo_item_not_found [geo_last]
+        list $::r [c setting get -key geoloc_allowed_dirty]
+    } -result {ok 1}
+
 test geoloc-a-reader-taken-off-before-a-publish-deletes-the-node-first {a publish whose list dropped a member deletes the node before the item goes out on a new one} \
     {*}$geo_common -body {
         geo_own_info 1 $::PEP_FEATURES

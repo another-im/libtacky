@@ -2715,6 +2715,11 @@ test sims-thumbnail-cap {a thumbnail past the cap is dropped} -body {
     thumb_data_uri image/png [string repeat A [expr {[thumb_max_bytes] * 2}]]
 } -result {}
 
+test sims-outgoing-thumbnail-cap {a thumbnail past the cap never goes on the wire (XEP-0264 5, interop C15): thumb_data_parts refuses it; one at the cap passes} -body {
+    list [thumb_data_parts "data:image/png;base64,[string repeat A [expr {[thumb_max_bytes] * 2}]]"] \
+         [llength [thumb_data_parts "data:image/png;base64,[string repeat A 87380]"]]
+} -result {{} 2}
+
 test sims-thumbnail-rejects-non-base64 {a fragment that is not base64 is dropped} -body {
     list [thumb_data_uri image/png "not base64!"] \
          [thumb_data_parts "data:image/png;base64,not base64!"] \
@@ -3080,6 +3085,25 @@ test sfs-outgoing-hash-when-the-file-is-ours {a share whose file we hold carries
         list [xsearch $h file hash -ns urn:xmpp:hashes:2 -get @algo] \
             [expr {[xsearch $h file hash -ns urn:xmpp:hashes:2 -get body] eq [binary encode base64 [::tacky::omemo::sha256 $bytes]]}]
     } -result {sha-256 1}
+
+test sims-outgoing-file-carries-the-hash-and-the-desc {the SIMS <file/> beside the XEP-0447 one carries the same sha-256 and <desc/> (XEP-0385 4.1, interop C13)} \
+    {*}$file_env -body {
+        set path [makeFile "hello sims" sims-hash.txt]
+        set url https://up.example/GET/sims-hash.txt
+        set share [dict create url $url path $path type file name sims-hash.txt size 10 \
+            mime text/plain thumb "" thumb_width 0 thumb_height 0 kind "" duration 0 desc "the notes"]
+        set s [$::_client message BuildMessageStanza wire bob@example.com $url o4 \
+            chat bob@example.com "" "" "" 0 "" $url $share]
+        set fh [open $path rb]; set bytes [read $fh]; close $fh
+        removeFile sims-hash.txt
+        set f [lindex [xsearch $s reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1 \
+            file -ns urn:xmpp:jingle:apps:file-transfer:5] 0]
+        set sf [lindex [xsearch $s file-sharing -ns urn:xmpp:sfs:0 file] 0]
+        list [xsearch $f hash -ns urn:xmpp:hashes:2 -get @algo] \
+            [expr {[xsearch $f hash -ns urn:xmpp:hashes:2 -get body] eq [binary encode base64 [::tacky::omemo::sha256 $bytes]]}] \
+            [expr {[xsearch $f hash -ns urn:xmpp:hashes:2 -get body] eq [xsearch $sf hash -ns urn:xmpp:hashes:2 -get body]}] \
+            [xsearch $f desc -get body]
+    } -result {sha-256 1 1 {the notes}}
 
 # The encrypted share: what rides inside the OMEMO 2 envelope, and that it
 # reads back as the same aesgcm:// attachment.

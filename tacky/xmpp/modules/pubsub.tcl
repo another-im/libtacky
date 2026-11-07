@@ -1072,7 +1072,7 @@ snit::type tacky_pubsub {
         $self Ask set $service $payload "Could not create [expr {$node eq "" ? "a node" : $node}] on $service" \
             [list apply {{node stanza} {
                 set made [xsearch $stanza pubsub create -get @node]
-                expr {$made eq "" ? $node : $made}
+                if {$made eq ""} {string cat $node} else {string cat $made}
             }} $node] $command $onerror
     }
 
@@ -1190,7 +1190,9 @@ snit::type tacky_pubsub {
             return
         }
         set given [xsearch $stanza pubsub publish item -get @id]
-        Done $command [expr {$given ne "" ? $given : $id}]
+        # Not expr's ?:, which answers a number-looking id as a number
+        # (0x10 as 16, 70262E937439 as Inf; interop C11).
+        Done $command [if {$given ne ""} {string cat $given} else {string cat $id}]
     }
 
     # retract -jid S -node N -id I ?-notify 0|1?  -> ""

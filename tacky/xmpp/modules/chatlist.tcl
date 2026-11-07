@@ -686,7 +686,7 @@ snit::type tacky_chatlist {
             set bm [$self BookmarkEntry $roomBare]
             dict set entry room $roomBare?join
             dict set entry nick $nick
-            set roomName [expr {$bm ne "" && [dict exists $bm name] ? [dict get $bm name] : ""}]
+            set roomName [if {$bm ne ""} {dict getdef $bm name ""}]
             if {$roomName eq "" && [catch {$client muc NameOf $roomBare} roomName]} { set roomName "" }
             dict set entry room_name $roomName
             if {[dict get $entry name] eq ""} { dict set entry name $nick }

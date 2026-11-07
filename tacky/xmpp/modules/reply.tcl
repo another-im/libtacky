@@ -30,8 +30,9 @@ proc reply::parse {msgNode} {
 
 # The XEP-0428 fallback spans of a body, for the `for` namespaces in
 # `fors`, as a sorted list of disjoint {start end} pairs (codepoint indices,
-# end-exclusive) clamped to the body. A <fallback/> naming no <body/> at all
-# says the whole body is fallback (XEP-0428 §4); a <body/> with no start or
+# end-exclusive) clamped to the body. A <fallback/> with no child at all
+# says the whole body is fallback (XEP-0428 §4), one naming only a
+# <subject/> none of it; a <body/> with no start or
 # end runs from the body's start or to its end. An offset that is not a
 # non-negative integer makes its span unreadable, and it is skipped rather
 # than guessed at. Overlapping and touching spans are merged, so that every
@@ -50,7 +51,9 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         set outside [dict exists $fb outside]
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {
-            if {!$outside} { lappend ranges [list 0 $len] }
+            # Only a childless <fallback/> covers the whole body: one that
+            # names a <subject/> alone leaves the body as it is.
+            if {!$outside && ![llength [dict get $fb children]]} { lappend ranges [list 0 $len] }
             continue
         }
         foreach b $bodies {

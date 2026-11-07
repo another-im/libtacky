@@ -227,6 +227,32 @@ test messagestore-dedup-content-different-from-not-deduped {same timestamp+body 
         ms_count
     } -result {2}
 
+# Interop C19: two direct MUC invitations with the same body in one second,
+# each with its own @id and no stanza-id, are two messages. The content
+# fallback is for a stanza without ids; two that name different ids are two.
+test messagestore-dedup-content-different-ids-not-deduped {same second, sender and body but different origin-ids (or @ids) are two messages; an id-less copy of either is still the same} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 1000100 from_jid alice@example.com from_resource phone origin_id inv-a body "join us"]]
+        ms_batch [list \
+            [ms_msg timestamp 1000200 from_jid alice@example.com from_resource phone origin_id inv-b body "join us"]]
+        set two [ms_count]
+        ms_batch [list \
+            [ms_msg timestamp 1000300 from_jid alice@example.com from_resource phone body "join us"]]
+        list $two [ms_count]
+    } -result {2 2}
+
+test messagestore-dedup-content-same-id-other-field-is-deduped {a copy whose origin-id is the stored row's @id (wire_id) is the same message by content} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 1000100 from_jid alice@example.com from_resource phone origin_id o-1 wire_id w-1 body hi]]
+        ms_batch [list \
+            [ms_msg timestamp 1000200 from_jid alice@example.com from_resource laptop origin_id w-1 body hi]]
+        ms_count
+    } -result {1}
+
 # XEP-0359 origin-id (or the stanza's @id) from the same full sender: a
 # XEP-0198 replay from a server that adds no stanza-id arrives seconds later,
 # past the content check's one second.

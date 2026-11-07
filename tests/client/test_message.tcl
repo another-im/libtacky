@@ -7519,6 +7519,26 @@ test message-retract-refused-stores-no-fallback \
         list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] retracted]
     } -result {1 ours 0}
 
+test message-legacy-moderation-in-a-one-to-one-is-no-message \
+    {a XEP-0425 :0 moderation (<apply-to/> with <moderated/>) from a contact in a 1:1 chat, where nobody moderates, is dropped, its body never a row, and the message it names stays (interop C20)} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "theirs"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id f0 {
+            j apply-to -ns urn:xmpp:fasten:0 -id p1 {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                    j retract -ns urn:xmpp:message-retract:0
+                    j reason -body "forged"
+                }
+            }
+            j body -body "forged fallback 1:1 0"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] retracted]
+    } -result {1 theirs 0}
+
 test message-retract-wipes-what-raw_xml-returns \
     {once a peer retracts its message, neither the row nor message raw_xml hands back its text} \
     {*}$msg_common -body {
@@ -10398,7 +10418,7 @@ test message-omemo-correction-and-share-carry-the-fallback-body {an OMEMO correc
         }
         list {*}$out [xsearch $fix replace -get @id] [lmap b [xsearch $seen body] {dict get $b body}] \
             [dict get [lindex [ExtractAttachments $seen $legacy_pic_url] 0] url]
-    } -result [list 1 OMEMO 1 OMEMO m1 [list $legacy_pic_url] $legacy_pic_url]
+    } -result [list 1 {} 1 {} m1 [list $legacy_pic_url] $legacy_pic_url]
 
 test message-plain-sims-without-sources-is-not-an-attachment {a SIMS with no <sources/> on a plaintext message whose body is prose is no attachment; only an aesgcm or upload url body stands in for the missing source} \
     {*}$msg_common -body {
@@ -10492,6 +10512,30 @@ test message-p2p-share-of-another-account-is-no-attachment {a share whose <jingl
         list [llength [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone mallory@evil.example/x] ""]] \
              [dict get [lindex [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone bob@example.com/tablet] ""] 0] p2p_sid]
     } -result {0 ft-9}
+
+test message-p2p-share-whose-jinglepub-from-is-no-jid-keeps-the-message {a share or a bare <jinglepub/> whose from is no JID is no direct file, and the message is read, not thrown away} \
+    {*}$msg_common -body {
+        set bad {@@@/evil.invalid@@}
+        set bare [j message -type chat -from bob@example.com/phone {
+            j body -body hi
+            j jinglepub -ns urn:xmpp:jinglepub:1 -from $bad -id ft-9 {
+                j description -ns urn:xmpp:jingle:apps:file-transfer:5
+            }
+        }]
+        list [llength [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone $bad] ""]] \
+             [ParsedJinglepub $bare]
+    } -result {0 {}}
+
+test message-ids-that-read-as-numbers-are-kept-as-sent {a message id or an origin-id a number parser would take (70262E937439, 1E5, 0x10) is stored as it came, not as a number (interop C11)} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from bob@example.com/phone -id 70262E937439 { j body -body one }]
+        $::_client conn feed [j message -type chat -from bob@example.com/phone -id w2 {
+            j body -body two
+            j origin-id -ns urn:xmpp:sid:0 -id 1E5
+        }]
+        $::_client conn feed [j message -type chat -from bob@example.com/phone -id 0x10 { j body -body three }]
+        lmap m [msg_store_latest bob@example.com] { dict get $m origin_id }
+    } -result {70262E937439 1E5 0x10}
 
 test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
     {*}$msg_common -body {
@@ -11878,20 +11922,20 @@ test message-omemo-wire-asks-to-be-stored \
     } -result {1 1 0 0}
 
 test message-omemo-eme-names-omemo-2 \
-    {an OMEMO 2 message carries one XEP-0380 marker for urn:xmpp:omemo:2 named OMEMO} \
+    {an OMEMO 2 message carries one XEP-0380 marker for urn:xmpp:omemo:2, with no name: XEP-0380 lists the namespace (interop C17)} \
     {*}$msg_common -body {
         set eme [xsearch [msg_omemo_wire v2] encryption -ns urn:xmpp:eme:0]
         list [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
              [xsearch [lindex $eme 0] -get @name]
-    } -result {1 urn:xmpp:omemo:2 OMEMO}
+    } -result {1 urn:xmpp:omemo:2 {}}
 
 test message-omemo-legacy-has-its-eme \
-    {a message sent under the legacy profile alone carries one XEP-0380 marker for OMEMO 0.3 named OMEMO} \
+    {a message sent under the legacy profile alone carries one XEP-0380 marker for OMEMO 0.3, with no name: XEP-0380 lists the namespace (interop C17)} \
     {*}$msg_common -body {
         set eme [xsearch [msg_omemo_wire legacy] encryption -ns urn:xmpp:eme:0]
         list [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
              [xsearch [lindex $eme 0] -get @name]
-    } -result {1 eu.siacs.conversations.axolotl OMEMO}
+    } -result {1 eu.siacs.conversations.axolotl {}}
 
 test message-extra-refuses-the-encryptions-own-elements \
     {BuildMessageStanza refuses extra nodes that are a ciphertext, an SCE envelope, an XEP-0380 marker or an XEP-0334 hint, in the clear and under OMEMO} \

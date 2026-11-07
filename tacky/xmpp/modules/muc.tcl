@@ -2734,7 +2734,7 @@ snit::type tacky_muc {
             ? [dict get $args -occupant_id] : ""}]
         set occs [expr {[info exists Hidden($roomJid)] ? {} : [$self OccupantsOf $roomJid]}]
         # An id only the sender vouched for matches nobody here (Shown).
-        set liveId [expr {[$self TrustsOccupantId $roomJid] ? $occId : ""}]
+        set liveId [if {[$self TrustsOccupantId $roomJid]} {string cat $occId} else {string cat ""}]
         if {$nick ne "" && [dict exists $occs $nick]} {
             set occ [dict get $occs $nick]
             set theirs [dict get $occ occupant_id]

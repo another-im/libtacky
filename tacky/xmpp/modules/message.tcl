@@ -498,13 +498,15 @@ snit::type tacky_message {
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
         # since 1.1.5 captions (XEP-0367) and contact cards
         # (urn:tacky:contact:0; polls.tcl says its own); since 1.1.7
-        # XEP-0439's quick responses.
+        # XEP-0439's quick responses; since 1.2.1 XEP-0380's marker, which
+        # its 3.3 has every entity that reads it advertise.
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:tacky:silent:0 urn:xmpp:message-attaching:1
-                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response} {
+                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response
+                         urn:xmpp:eme:0} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -3456,7 +3458,7 @@ snit::type tacky_message {
         set occ [$self OccupantIdOf $stanza]
         if {$occ ne ""} {
             set myOcc [$self MyOccupantIdFor $room]
-            return [expr {$myOcc ne "" && $occ eq $myOcc ? $id : ""}]
+            return [if {$myOcc ne "" && $occ eq $myOcc} {string cat $id} else {string cat ""}]
         }
         set myNick [$self MyNickFor $room]
         if {$myNick ne "" && [jid resource [xsearch $stanza -get @from]] eq $myNick} {
@@ -4037,7 +4039,9 @@ snit::type tacky_message {
     method ApplyCallVerdict {chatJid r} {
         set tag [dict get $r tag]
         set own [dict get $r is_own]
-        foreach row [$messagestore invitesById $chatJid [dict get $r id]] {
+        set rows [$messagestore invitesById $chatJid [dict get $r id]]
+        if {![llength $rows]} { set rows [$self CallInvitesByRef $chatJid [dict get $r id]] }
+        foreach row $rows {
             lassign $row ts state room
             set to ""
             switch -- $tag {
@@ -4055,6 +4059,34 @@ snit::type tacky_message {
             }
             if {$moved} { $self EmitMessagePatch $chatJid $ts }
         }
+    }
+
+    # The id XEP-0482 0.1.0 §3.1 has an answer to the call invite at $ts
+    # name, for an invite that carries no id of its own: in a room the
+    # room's stanza-id (never the stanza's id), elsewhere its origin-id,
+    # else the id attribute it came with. "" when the row has none.
+    method CallInviteRef {chatJid ts} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq ""} { return "" }
+        if {[IsRoomChatJid $chatJid]} { return [dict get $row server_id] }
+        foreach k {origin_id own_id} {
+            if {[dict get $row $k] ne ""} { return [dict get $row $k] }
+        }
+        $messagestore wireIdAt $chatJid $ts
+    }
+
+    # The call invites an answer naming $id by CallInviteRef's rule points
+    # at, as invitesById's {ts state room}.
+    method CallInvitesByRef {chatJid id} {
+        set out {}
+        foreach row [$messagestore rowsByTarget $chatJid $id] {
+            set inv [dict get $row invite]
+            if {$inv eq "" || [dict getdef $inv kind ""] ne "call"} continue
+            set ts [dict get $row timestamp]
+            if {[$self CallInviteRef $chatJid $ts] ne $id} continue
+            lappend out [list $ts [dict get $row invite_state] [dict getdef $inv room ""]]
+        }
+        return $out
     }
 
     # Whether an answer ($r: its sender as resolveSender reads it, and its
@@ -4674,8 +4706,9 @@ snit::type tacky_message {
                 # XEP-0380: the marker naming the method, OMEMO 2's whenever
                 # the :2 element is there, else 0.3's. Our own reader goes
                 # by the <encrypted/> and never reads the marker beside it
-                # (omemo.tcl ForeignEncryption).
-                j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace \
+                # (omemo.tcl ForeignEncryption). No name: both namespaces
+                # are XEP-0380's own, for which it says none is sent.
+                j encryption -ns urn:xmpp:eme:0 -namespace \
                     [::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]]
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
@@ -4684,7 +4717,7 @@ snit::type tacky_message {
                 # known here, as nothing was encrypted) and the real text.
                 if {$omemo} {
                     j encryption -ns urn:xmpp:eme:0 \
-                        -namespace eu.siacs.conversations.axolotl -name OMEMO
+                        -namespace eu.siacs.conversations.axolotl
                 }
                 if {!$nobody} { j body -body $body }
             }
@@ -4732,7 +4765,9 @@ snit::type tacky_message {
                 # `#as-is`, because `j` accumulates into its *caller's* frame:
                 # a method emitting `j` calls of its own builds a detached node
                 # and appends nothing here. Which is what `#as-is` is for --
-                # the OMEMO payload above arrives the same way.
+                # the OMEMO payload above arrives the same way. The file's
+                # sha-256 is read once, for both <file/>s.
+                dict set share sha256 [$self ShareHash $share]
                 foreach shareNode [$self ShareNodes $share] {
                     j #as-is $shareNode
                 }
@@ -4763,18 +4798,24 @@ snit::type tacky_message {
     # is the last point before a wire, and `thumb_data_parts` refuses anything
     # that is not base64 of a type we would have rendered ourselves.
     method ShareNodes {share} {
-        set share [dict merge {thumb "" thumb_width 0 thumb_height 0} $share]
+        set share [dict merge {thumb "" thumb_width 0 thumb_height 0 desc ""} $share]
         lassign [$self ThumbParts $share] cid tMime tData
         set url  [dict get $share url]
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
+        set desc [dict get $share desc]
+        # XEP-0385 4.1: the file's hash, the one SfsNode carries (interop
+        # C13), and its description.
+        set hash [$self ShareHash $share]
         set nodes [list [j reference -ns urn:xmpp:reference:0 -type data {
             j media-sharing -ns urn:xmpp:sims:1 {
                 j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
                     if {$mime ne ""} { j media-type -body $mime }
                     if {$name ne ""} { j name -body $name }
                     if {[string is entier -strict $size]} { j size -body $size }
+                    if {$desc ne ""} { j desc -body $desc }
+                    if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
                     if {$cid ne ""} {
                         # width/height are optional in XEP-0264, so a sender
                         # that did not measure says nothing rather than 0.
@@ -4863,14 +4904,7 @@ snit::type tacky_message {
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
-        set path [dict get $share path]
-        # The hash the send took (an album's, a host's for a url file), else
-        # the file's own when it is ours to read.
-        set hash [dict getdef $share sha256 ""]
-        if {$hash eq "" && $path ne "" && [file isfile $path]} {
-            # No extension, no hash: XEP-0447 allows a share without one.
-            catch { set hash [sha256_file_b64 $path] }
-        }
+        set hash [$self ShareHash $share]
         # An album announcement's thumbnail inline as well (anotherim-desktop
         # reads data: URIs only), when it is small: at most 16 KiB.
         set dataUri ""
@@ -4942,6 +4976,18 @@ snit::type tacky_message {
                 }
             }
         }]
+    }
+
+    # A share's sha-256 (base64): the hash the send took (an album's, a
+    # host's for a url file), else the file's own when it is ours to read,
+    # else "" (XEP-0447 allows a share without one).
+    method ShareHash {share} {
+        set hash [dict getdef $share sha256 ""]
+        set path [dict getdef $share path ""]
+        if {$hash eq "" && $path ne "" && [file isfile $path]} {
+            catch { set hash [sha256_file_b64 $path] }
+        }
+        return $hash
     }
 
     # XEP-0448: the <encrypted/> source for a share whose url is aesgcm://
@@ -5094,12 +5140,12 @@ snit::type tacky_message {
         }
         set private [$self PrivateChat $opts(-chat)]
         if {$private ne ""} { return [$client $private Send {*}[array get opts]] }
+        set opts(-mentions) [XmlTextMentions $opts(-body) $opts(-mentions)]
+        set opts(-body) [XmlText $opts(-body)]
         # An encrypted Matrix chat (matrix.tcl): Megolm through its gateway.
         if {[$self MatrixRoutes $opts(-chat)]} {
-            set opts(-body) [XmlText $opts(-body)]
             return [$client matrix Send {*}[array get opts]]
         }
-        set opts(-body) [XmlText $opts(-body)]
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
@@ -5435,7 +5481,7 @@ snit::type tacky_message {
         dict set loc accuracy $acc
         set address [string range [string trim [dict getdef $args -address ""]] 0 255]
         set text [string trim [dict getdef $args -text ""]]
-        dict set loc text [expr {$address ne "" ? $address : $text}]
+        dict set loc text [if {$address ne ""} {string cat $address} else {string cat $text}]
         set name [string range [string trim [dict getdef $args -name ""]] 0 255]
         if {$name ne ""} { dict set loc description $name }
         $self send -acc [dict get $args -acc] -chat [dict get $args -jid] \
@@ -6009,6 +6055,9 @@ snit::type tacky_message {
             j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
             }
+            # XEP-0447 3.3: the url body is the share's fallback, as
+            # send_file marks it (interop C14).
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             j no-push -ns urn:tacky:push-hint:0 -kind sources
             j store -ns urn:xmpp:hints
         }]
@@ -8295,7 +8344,8 @@ snit::type tacky_message {
         # The original's ids go on the inner message (since 1.1.5,
         # content-spec.md §6.2): its own id, and in a room the room's
         # stanza-id, so a gateway can forward it natively.
-        set origId [expr {[dict get $row origin_id] ne "" ? [dict get $row origin_id] : [dict get $row own_id]}]
+        set origId [dict get $row origin_id]
+        if {$origId eq ""} { set origId [dict get $row own_id] }
         if {$origId eq ""} { set origId [dict get $row server_id] }
         set origSid ""
         set origBy ""
@@ -8485,7 +8535,7 @@ snit::type tacky_message {
         # The row keeps the forward's own words, as a forward whose url is
         # reused stores them; the url alone stands in only when it has none.
         $messagestore markUploaded $target $oid \
-            [expr {$origBody ne "" ? $origBody : $url}] \
+            [if {$origBody ne ""} {string cat $origBody} else {string cat $url}] \
             [::tacky::core::xml::write [$self BuildMessageStanza readable $target \
                 $wireBody $oid $msgType $toJid "" "" "" 0 "" $url $share $extra]] \
             [ShareAttachments $att $url] ""
@@ -8578,7 +8628,7 @@ snit::type tacky_message {
         if {[dict getdef $header orig_id ""] ne ""} { lappend innerAttrs -id [dict get $header orig_id] }
         set origSid [dict getdef $header orig_sid ""]
         set origBy [dict getdef $header orig_by ""]
-        set nameOnly [expr {$from eq "" ? [dict getdef $header name ""] : ""}]
+        set nameOnly [if {$from eq ""} {string cat [dict getdef $header name ""]} else {string cat ""}]
         return [list \
             [j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp $stamp
@@ -8708,9 +8758,12 @@ snit::type tacky_message {
         if {$row ne "" && [dict get $row own_id] ne ""} {
             foreach cap [$messagestore captionsOf $chatJid $opts(-timestamp)] {
                 if {[dict get $cap retracted] || [dict get $cap own_id] eq ""} continue
-                set capId [expr {[IsRoomChatJid $chatJid] && [dict get $cap server_id] ne ""
-                    ? [dict get $cap server_id]
-                    : [expr {[dict get $cap origin_id] ne "" ? [dict get $cap origin_id] : [dict get $cap own_id]}]}]
+                if {[IsRoomChatJid $chatJid] && [dict get $cap server_id] ne ""} {
+                    set capId [dict get $cap server_id]
+                } else {
+                    set capId [dict get $cap origin_id]
+                    if {$capId eq ""} { set capId [dict get $cap own_id] }
+                }
                 $self SendRetraction $chatJid $capId
             }
             foreach src [dict getdef [dict get $row attach] src_ids {}] {
@@ -10738,7 +10791,7 @@ snit::type tacky_message {
             set senderId $nick
         } else {
             set since [$self LiveNickSender $roomJid $nick $msgNode]
-            set senderId [expr {$since ne "" ? $nick : ""}]
+            set senderId [if {$since ne ""} {string cat $nick} else {string cat ""}]
         }
         set d [dict create sender_id $senderId is_own $isOwn]
         if {$since ne ""} { dict set d here_since $since }
@@ -10975,7 +11028,8 @@ snit::type tacky_message {
     # three servers).
     # Two forms: <retract> (a sender's own, or in a room the moderated
     # broadcast with <moderated by/> and <reason/> inside), and in a room the
-    # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>.
+    # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>;
+    # that one outside a room is {drop 1}.
     # moderated_by and reason are the room's word, kept only for a broadcast
     # from the bare room jid; RetractionAllowed says who may retract what.
     method ParseRetraction {chatJid msgNode} {
@@ -10998,6 +11052,15 @@ snit::type tacky_message {
             set by [xsearch $mod -get @by]
             set reason [xsearch $mod reason -get body]
         } else {
+            # The legacy form outside a room: nobody moderates a one-to-one
+            # chat, so it is forged, and XEP-0425 has it discarded rather
+            # than shown as the text beside it (interop C20).
+            set applyTo [lindex [xsearch $msgNode apply-to -ns urn:xmpp:fasten:0] 0]
+            if {$applyTo ne "" && [llength [xsearch $applyTo moderated \
+                    -ns urn:xmpp:message-moderate:0]]} {
+                jlog inform "a moderation in $chatJid from [xsearch $msgNode -get @from] dropped: not a room's"
+                return [dict create drop 1]
+            }
             return ""
         }
         if {$targetId eq ""} { return "" }
@@ -11250,7 +11313,11 @@ snit::type tacky_message {
     # shown again. $shown: the caption was drawn as a text row, which goes.
     # Answers the media row's stamp, or "" when nothing was folded.
     method FoldCaption {chatJid cap shown} {
+        set room [IsRoomChatJid $chatJid]
         foreach target [$messagestore rowsByTarget $chatJid [dict get $cap attach_to]] {
+            # XEP-0367 §4.1: in a room the id is the room's stanza-id, never
+            # the sender's origin-id or message id.
+            if {$room && [dict get $target server_id] ne [dict get $cap attach_to]} continue
             if {![llength [dict get $target attachments]] || [dict get $target retracted]} continue
             if {[dict get $target attached_ts] != 0} continue
             if {![$self AttachAuthorOk $chatJid $cap $target]} continue
@@ -11758,10 +11825,8 @@ snit::type tacky_message {
         # cannot read, which tacky_omemo replaced by a notice; no lock.)
         set enc [expr {[dict exists $msgNode matrix_decrypted] ? "matrix"
             : [dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
-        set senderFp [expr {[dict exists $msgNode sender_fp] \
-            ? [dict get $msgNode sender_fp] : ""}]
-        set originId [expr {[dict exists $args -origin_id] \
-            ? [dict get $args -origin_id] : ""}]
+        set senderFp [dict getdef $msgNode sender_fp ""]
+        set originId [dict getdef $args -origin_id ""]
         # The id attribute of a one-to-one or private message that is not
         # its origin-id (nor ours, own_id): XEP-0424 5.2 has a one-to-one
         # retraction name it, and a correction or a reaction may too, so the
@@ -12562,6 +12627,31 @@ proc XmlText {text} {
     regsub -all {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $text {}
 }
 
+# $mentions, offsets into $raw, as offsets into [XmlText $raw]: each
+# begin and end moved back by the characters XmlText drops before it, so
+# a mention still marks the words it marked (XEP-0426 §2 counts in the
+# body sent). Whatever is not a mention's span is left for CheckMentions.
+proc XmlTextMentions {raw mentions} {
+    set gone [regexp -all -indices -inline \
+        {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $raw]
+    if {![llength $gone] || ![llength $mentions]} { return $mentions }
+    lmap m $mentions {
+        if {![catch {dict size $m}]} {
+            foreach k {begin end} {
+                if {![dict exists $m $k] || ![string is entier -strict [dict get $m $k]]} continue
+                set at [dict get $m $k]
+                set n 0
+                foreach g $gone {
+                    if {[lindex $g 0] >= $at} break
+                    incr n
+                }
+                dict set m $k [expr {$at - $n}]
+            }
+        }
+        set m
+    }
+}
+
 # A person (kind user, or none) is {begin B end E uri xmpp:...}, as strict
 # as it always was, with an occupant_id or a jid (a bare JID) of the
 # caller's kept beside; a group, kind everyone or kind role (with role
@@ -12570,10 +12660,12 @@ proc XmlText {text} {
 # mention carries (noping, active) is dropped.
 # A caption's -mentions (send_file, send_album, set_caption; since 1.1.5)
 # as CheckMentions takes them for the caption as sent: offsets into RAW as
-# the host gave it, moved past the white space trimmed off its start; none
+# the host gave it, moved past what XmlText drops and the white space
+# trimmed off its start; none
 # for an empty caption.
 proc CaptionMentions {raw caption mentions} {
     if {$caption eq "" || ![llength $mentions]} { return {} }
+    set mentions [XmlTextMentions $raw $mentions]
     set text [XmlText $raw]
     set lead [expr {[string length $text] - [string length [string trimleft $text]]}]
     if {$lead} {
@@ -13030,7 +13122,7 @@ proc ParseSticker {msgNode body attachments} {
 # $own in a room's groupchat, whose occupants cannot tell whose node the
 # pack is on; "" everywhere else, where the sender is who we are.
 proc StickerJid {chatJid own} {
-    expr {[IsRoomChatJid $chatJid] ? $own : ""}
+    if {[IsRoomChatJid $chatJid]} {string cat $own} else {string cat ""}
 }
 
 # The XEP-0449 import URI of pack $item on node $node of $jid:
@@ -13884,14 +13976,17 @@ proc jinglepub_node {share} {
 }
 
 # {sid from} of a XEP-0447 share's or a message's own <jinglepub/> for a
-# XEP-0234 session, or {}: one with no id, or for another application.
+# XEP-0234 session, or {}: one with no id, for another application, or
+# whose from is no JID.
 proc jinglepub_of {node} {
     if {$node eq ""} { return {} }
     foreach pub [xsearch $node jinglepub -ns urn:xmpp:jinglepub:1] {
         if {[llength [xsearch $pub description -ns urn:xmpp:jingle:apps:file-transfer:5]] == 0} continue
         set sid [xsearch $pub -get @id]
         if {$sid eq ""} continue
-        return [list $sid [xsearch $pub -get @from]]
+        set from [xsearch $pub -get @from]
+        if {$from ne "" && ![jid valid $from]} continue
+        return [list $sid $from]
     }
     return {}
 }

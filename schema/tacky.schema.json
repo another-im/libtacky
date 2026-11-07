@@ -1199,7 +1199,7 @@
         "author_jid": {"type": "jid", "required": true, "doc": "The author from the Atom <author><uri/> (xmpp:), '' when none; for a comment, who wrote it, which the node's owner may not be."},
         "categories": {"type": "list<string>", "doc": "The Atom <category term/> values."},
         "comments": {"type": "string", "doc": "The comments node's xmpp: URI (<link rel='replies' title='comments'/>), '' when comments are not open."},
-        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none."},
+        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none. Content of type='html' is the HTML source as text, the publisher's, scripts included: a host shows it as text or through a sanitiser of its own (said since 1.2.1)."},
         "enclosures": {"type": "list<string>", "doc": "Since 1.2.0. The media URLs (<link rel='enclosure'/>)."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what retract, comments and comment take."},
         "jid": {"type": "jid", "required": true, "doc": "The feed's service: the bare JID of the person whose PEP node it is, a pubsub service, or for a comment the comments node's service."},
@@ -1213,7 +1213,7 @@
         "uri": {"type": "string", "required": true, "doc": "The entry's own xmpp: URI (xmpp:<jid>?;node=<node>;item=<id>), what publish's reply_to takes."},
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether author_jid is confirmed: the service stamps the item with that bare JID as publisher, or names none and author_jid is the service itself (a person's PEP node). A repost names its original author unverified; anything else unverified is only the publisher's word."},
         "via": {"type": "string", "doc": "For a repost, the original's URI (<link rel='via'/>); '' when none."},
-        "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text."}
+        "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text. It is the publisher's markup as it came, scripts, styles and links included: a host renders it only through a sanitiser of its own (said since 1.2.1)."}
       }
     },
     "MixChannel": {

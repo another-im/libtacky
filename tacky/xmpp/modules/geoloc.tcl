@@ -82,6 +82,10 @@ snit::type tacky_geoloc {
     typevariable MaxText 1024
 
     variable client
+    # 1 while our own delete of the node (SyncAllowed, to take a reader
+    # off) waits for its answer: the <delete/> event the server pushes us
+    # for it (Prosody 13 does) is ours, not "no location now".
+    variable Deleting 0
     option -client -readonly yes
 
     constructor args {
@@ -290,7 +294,7 @@ snit::type tacky_geoloc {
     # list is on the node), {absent} (no node: nothing to apply to),
     # {deleted} (the node had a reader to take off and was deleted, see
     # below) or {error TEXT}. The list is clean (geoloc_allowed_dirty 0)
-    # after ok, absent and deleted.
+    # after ok and deleted; after absent it stays to be applied.
     #
     # Members are added as affiliations. A reader is never taken off by an
     # affiliation alone: on ejabberd 26.09 a reader's own XEP-0060
@@ -309,7 +313,8 @@ snit::type tacky_geoloc {
     method OnAffiliations {command stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {[dict get [stanza_error $stanza] condition] eq "item-not-found"} {
-                $self Clean
+                # No node to apply the list to: it stays to be applied
+                # (geoloc_allowed_dirty) when one is made.
                 {*}$command absent
                 return
             }
@@ -328,6 +333,7 @@ snit::type tacky_geoloc {
         set want [$self AllowedList]
         foreach j $members {
             if {$j ni $want} {
+                set Deleting 1
                 $client iq request -type set -to $me \
                     -payload [j pubsub -ns $NS_OWNER { j delete -node $::tacky_geoloc::NS }] \
                     -command [mymethod OnDeleted $command]
@@ -353,6 +359,7 @@ snit::type tacky_geoloc {
     }
 
     method OnDeleted {command stanza} {
+        set Deleting 0
         if {[xsearch $stanza -get @type] eq "error"
                 && [dict get [stanza_error $stanza] condition] ne "item-not-found"} {
             {*}$command [list error "the node could not be deleted to take a reader off: [ErrorText $stanza]"]
@@ -449,6 +456,10 @@ snit::type tacky_geoloc {
     method OnNotification {stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
         set event [lindex [xsearch $stanza event] 0]
+        if {$Deleting && $from eq [$self Me] && [llength [xsearch $event delete]]} {
+            jlog debug "geoloc: our own node delete's event, not a stop"
+            return
+        }
         if {[llength [xsearch $event purge]] || [llength [xsearch $event delete]]
                 || [llength [xsearch $event items retract]]} {
             $self Remember $from ""

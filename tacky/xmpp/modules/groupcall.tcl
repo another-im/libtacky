@@ -396,7 +396,10 @@ snit::type tacky_groupcall {
                 || [dict get $at state] ne ""} return
         $client message messagestore setInviteState $opts(-chat) $opts(-timestamp) declined
         $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
+        # Dino's <invite id/> where it gave one; else the message's id as
+        # XEP-0482 0.1.0 §3.1 has it (message CallInviteRef).
         set id [dict getdef [dict get $at invite] id ""]
+        if {$id eq ""} { set id [$client message CallInviteRef $opts(-chat) $opts(-timestamp)] }
         if {$id ne ""} {
             $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id]
         }
@@ -478,8 +481,9 @@ snit::type tacky_groupcall {
         set to [jid norm [jid bare $opts(-to)]]
         # A hosted call's room lets in only its members.
         if {[info exists Calls($room)]} { $self Admit $room [list $to] }
-        set id [expr {[info exists Calls($room)] && [dict get $Calls($room) id] ne ""
-                      ? [dict get $Calls($room) id] : [RandomHex 16]}]
+        set id ""
+        if {[info exists Calls($room)]} { set id [dict get $Calls($room) id] }
+        if {$id eq ""} { set id [RandomHex 16] }
         $self SendToChat $to [$self InviteNode $room $id] chat
         return
     }

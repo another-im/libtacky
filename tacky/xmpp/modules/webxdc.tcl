@@ -371,7 +371,7 @@ snit::type tacky_webxdc {
         set thread [dict get $update thread]
         if {$thread eq ""} { return 1 }
         lassign $ids serverId ownId originId
-        set key [expr {$originId ne "" ? $originId : $serverId}]
+        set key [if {$originId ne ""} {string cat $originId} else {string cat $serverId}]
         $self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update
         return 1
     }

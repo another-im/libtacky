@@ -614,7 +614,7 @@ snit::type tacky_otr {
             if {$silent} { j silent -ns urn:tacky:silent:0 }
             j body -body $body
             j encryption -ns $::tacky::xmpp::client::otr::NS_EME \
-                -namespace $::tacky::xmpp::client::otr::NS_OTR -name OTR
+                -namespace $::tacky::xmpp::client::otr::NS_OTR
             foreach hint $::tacky::xmpp::client::otr::HINTS {
                 j $hint -ns $::tacky::xmpp::client::otr::NS_HINTS
             }
@@ -1070,7 +1070,7 @@ snit::type tacky_otr {
         if {$held} { $client message MarkWired $oid }
         set first 1
         foreach b $bodies {
-            $self Wire $jid $b [expr {$first ? $oid : ""}] $silent
+            $self Wire $jid $b [if {$first} {string cat $oid} else {string cat ""}] $silent
             set first 0
         }
         if {$row && !$held} { $client message ConfirmOwnIds [list $oid] }
