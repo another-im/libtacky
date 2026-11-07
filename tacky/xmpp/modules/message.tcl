@@ -10105,6 +10105,9 @@ snit::type tacky_message {
             return [dict create verdict edit timestamp $ts clock $clock {*}$edit]
         }
         set retract [$self ParseRetraction $chatJid $msgNode]
+        if {[dict exists $retract drop]} {
+            return [dict create verdict drop timestamp $ts]
+        }
         if {$retract ne ""} {
             return [dict create verdict retract timestamp $ts {*}$retract]
         }
@@ -10396,8 +10399,13 @@ snit::type tacky_message {
     }
 
     # Extract an XEP-0424/0425 retraction into {target_id from sender
-    # moderated_by reason}, or "" when the stanza carries none or it is not
-    # authorized; `pending 1` when the target is not stored yet (ParsePatch).
+    # moderated_by reason}, or "" when the stanza carries none; `pending 1`
+    # when the target is not stored yet (ParsePatch); {drop 1} when its
+    # sender may not retract the message it names. That one is no message
+    # either: XEP-0424 6.1 says a <body/> beside a <retract/> is never shown,
+    # fallback or not, and stored as a row of its own a refused retraction
+    # put its fallback text in the chat (interop 2026-11-07, XEP-0424 on all
+    # three servers).
     # Two forms: <retract> (a sender's own, or in a room the moderated
     # broadcast with <moderated by/> and <reason/> inside), and in a room the
     # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>.
@@ -10442,7 +10450,10 @@ snit::type tacky_message {
             dict set r pending 1
             return $r
         }
-        if {$row eq ""} { return "" }
+        if {$row eq ""} {
+            jlog inform "retraction of '$targetId' in $chatJid from $rawFrom refused: not its author's"
+            return [dict create drop 1]
+        }
         dict set r target_ts [dict get $row timestamp]
         return $r
     }

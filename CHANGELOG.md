@@ -106,6 +106,10 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
   the room's own, had the decline sent to the room, which told nobody.
   Such an invite's `inviter` reads `""`, as the schema has it for an
   inviter the room hides, not the room's JID.
+- Retractions: one its sender may not make (a peer naming our message, our
+  other device naming the peer's, an occupant naming another's line) is
+  dropped; it was stored as a message showing its fallback body (XEP-0424
+  6.1: such a body is never shown).
 
 ## 1.2.0-rc5 — 2026-11-07
 

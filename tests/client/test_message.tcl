@@ -6986,6 +6986,39 @@ test message-retract-incoming-1to1 {a peer self-retraction tombstones the messag
         list [dict get $m retracted] [llength [msg_store_latest alice@example.com]]
     } -result {1 1}
 
+test message-retract-refused-is-no-message \
+    {a retraction its sender may not make (a peer naming our message, our other device naming the peer's) is dropped, its fallback body never a row (XEP-0424 6.1, interop 2026-11-07)} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set own [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "theirs"
+        }]
+        set ::new 0
+        tacky listen message <New> {apply {{ev} { incr ::new }}}
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id h1 {
+            j retract -ns urn:xmpp:message-retract:1 -id $own
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            j body -body "fallback hijack"
+        }]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from user@test.example.com/other -to alice@example.com -id h2 {
+                        j retract -ns urn:xmpp:message-retract:1 -id p1
+                        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+                        j body -body "fallback own hijack"
+                    }
+                }
+            }
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] $::new [lmap m $rows {dict get $m retracted}] \
+            [lsort [lmap m $rows {dict get $m content body}]]
+    } -result {2 0 {0 0} {mine theirs}}
+
 test message-retract-wipes-what-raw_xml-returns \
     {once a peer retracts its message, neither the row nor message raw_xml hands back its text} \
     {*}$msg_common -body {
