@@ -2240,6 +2240,7 @@ snit::type tacky_file {
     method slot {args} {
         array set opts {-name "" -size 0 -mime "" -command "" -onerror "" -personal 0}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client file slot $opts(-command) $opts(-onerror)]
         set name $opts(-name)
         if {$name eq ""} {
             $self SlotFailed $opts(-onerror) "a slot needs a filename"
@@ -2294,6 +2295,7 @@ snit::type tacky_file {
     method keep {args} {
         array set opts {-url "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client file keep $opts(-command) $opts(-onerror)]
         if {$opts(-url) eq ""} {
             $self SlotFailed $opts(-onerror) "keep needs a url"
             return
