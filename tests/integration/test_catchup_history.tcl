@@ -172,16 +172,28 @@ namespace eval ::test::catchup_hist {
             foreach u $omemo {
                 # The recipient's device id is there before its device list
                 # is published: asked too early, the sender finds no device
-                # and writes in the clear. Asked again until it would encrypt.
+                # and writes in the clear. Asked again until it would encrypt
+                # to this device: a list read before the publish that still
+                # names a device an earlier case left behind (a front end
+                # killed with its device on the list, a retire cut short)
+                # reads as encrypting too, and every message then goes to
+                # that device alone -- not for this one, all folded into one
+                # unreadable run (2026-11-05 and 11-07 on loaded ejabberd
+                # rigs: catchup0, the first one asked, 1 row for 500 sent).
                 set c [tacky client $u@$HOST]
+                set mine [$me omemo device_id]
                 set deadline [expr {[clock milliseconds] + $TIMEOUT}]
                 while 1 {
                     set ::test::catchup_hist::prep 0
                     $c omemo prepare_chat -jid $ME \
                         -command {apply {args { set ::test::catchup_hist::prep 1 }}}
                     wait_value ::test::catchup_hist::prep 1 $TIMEOUT
-                    if {[dict get [$c omemo chat_state -jid $ME] enabled]} break
-                    if {[clock milliseconds] > $deadline} { error "$u never saw $ME's OMEMO device" }
+                    set listed [$c omemo device_list -jid $ME]
+                    if {[dict get [$c omemo chat_state -jid $ME] enabled] && $mine in $listed} break
+                    if {[clock milliseconds] > $deadline} { error "$u never saw $ME's OMEMO device $mine (listed: $listed)" }
+                    if {[llength $listed]} {
+                        puts stderr "note: $u listed $ME's devices $listed, not yet $mine; asking again"
+                    }
                     settle 200
                 }
                 if {$exchange} { converse $u }
