@@ -100,7 +100,7 @@ export PROSODY_MODULES_CACHE="${PROSODY_MODULES_CACHE:-$root/_build/prosody-cach
 read -r -a run_args <<< "${RUN_TCL_ARGS-}"
 
 mkdir -p "$out"
-rm -f "$out"/*.log "$out"/*.plan "$out"/COMMIT
+rm -f "$out"/*.log "$out"/*.log.start-* "$out"/*.plan "$out"/COMMIT
 git rev-parse --short=8 HEAD > "$out/COMMIT" 2>/dev/null || rm -f "$out/COMMIT"
 
 # run.tcl's name for a server (its per-server constraints and times).
@@ -112,6 +112,29 @@ for s in "${servers[@]}"; do
     docker/run.sh tclsh9.0 tests/run.tcl -integration -plan "$shards" \
       ${patterns[@]+"${patterns[@]}"} > "$out/$s.plan"
 done
+
+# One rig: the server, the bot and the suites, its whole output in $log. A
+# rig whose server never came up (its launcher's start timed out on a
+# loaded machine: no run.tcl summary in the log) is started once more, the
+# first attempt's log kept beside it as $log.start-1; a rig that ran its
+# suites is never run again, whatever they gave.
+rig() {
+  local s=$1 block=$2 log=$3 rc attempt
+  shift 3
+  for attempt in 1 2; do
+    XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
+    XMPP_COMPONENT_PORT=$((block + 347)) \
+      "tests/servers/with_$s.sh" tests/servers/omemo-bot/with_bot.sh \
+      tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -skips \
+      ${run_args[@]+"${run_args[@]}"} -integration "$@" \
+      > "$log" 2>&1 < /dev/null && rc=0 || rc=$?
+    if [ $rc = 0 ] || grep -qE '^suites +[0-9]+ found' "$log" || [ $attempt = 2 ]; then
+      return $rc
+    fi
+    mv "$log" "$log.start-$attempt"
+    echo ">>> $s rig on $((block + 222)) did not start (exit $rc, $log.start-$attempt); once more"
+  done
+}
 
 pids=() logs=()
 i=0
@@ -126,23 +149,18 @@ for s in "${servers[@]}"; do
     logs+=("$log")
     read -r -a list <<< "$suites"
     echo ">>> $s rig $k of $shards on $((block + 222)): ${#list[@]} suites -> $log"
-    XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
-    XMPP_COMPONENT_PORT=$((block + 347)) \
-      "tests/servers/with_$s.sh" tests/servers/omemo-bot/with_bot.sh \
-      tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -skips \
-      ${run_args[@]+"${run_args[@]}"} -integration "${list[@]}" \
-      > "$log" 2>&1 < /dev/null &
+    rig "$s" "$block" "$log" "${list[@]}" &
     pids+=($!)
   done < "$out/$s.plan"
 done
 
 status=0
-declare -A rc=()
+declare -A failed_rig=()
 for n in "${!pids[@]}"; do
   if ! wait "${pids[$n]}"; then
     status=1
     echo ">>> FAILED: ${logs[$n]} (exit status nonzero)"
-    s=$(basename "${logs[$n]}"); rc[${s%-*}]=1
+    s=$(basename "${logs[$n]}"); failed_rig[${s%-*}]=1
   fi
 done
 
@@ -186,7 +204,7 @@ done
 for s in "${servers[@]}"; do
   set -- "$out/$s"-*.log
   echo ""
-  echo "=== rig $s: exit ${rc[$s]:-0} ($shards rigs, $out/$s-*.log)"
+  echo "=== rig $s: exit ${failed_rig[$s]:-0} ($shards rigs, $out/$s-*.log)"
   [ -e "$1" ] || continue
   awk '
     /^suites +[0-9]+ found/ { found += $2; broken += $4 }
