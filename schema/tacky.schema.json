@@ -8277,7 +8277,7 @@
         },
         "destroy_room": {
           "kind": "request",
-          "doc": "Destroy a room we own. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
+          "doc": "Destroy a room we own. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason. Since 1.2.2 a destroy the room took leaves the room (muc <Destroyed>, told once whether or not we were in it) and clears the autojoin of its bookmark, which is kept, so no sign-in creates the room again.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8761,7 +8761,7 @@
           }
         },
         "Destroyed": {
-          "doc": "The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host.",
+          "doc": "The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host. Since 1.2.2 the room's bookmark has its autojoin cleared (the bookmark itself is kept, for the host to remove or keep), so no later sign-in joins the room and so creates it again; and our own `destroy_room` tells it once on the room's answer as well, for a room we were not in or one that sent no <destroy/> presence.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -8778,6 +8778,15 @@
             "error": {"type": "string"},
             "jid": {"type": "jid"},
             "stanza": {"type": "string"}
+          }
+        },
+        "Gone": {
+          "doc": "A room the library would have joined by itself (a bookmark's autojoin: at sign-in, after a fresh stream or a removal, or turned on by another device) was not joined: its disco#info answered item-not-found or gone, and a join presence would have created it again, empty and with the server's defaults (a destroyed room whose bookmark was left behind). The join is answered as failed and <Error> follows with the same condition; the bookmark is left as it is, for the host to show the room as gone and offer to remove it. A join the host asks for (`muc join`, `bookmarks force_join`, `bookmarks item` turning autojoin on) still creates a room that is not there.",
+          "since": "1.2.2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "error": {"type": "string", "required": true, "doc": "The disco#info's error condition: item-not-found or gone."},
+            "jid": {"type": "jid", "required": true, "doc": "The room."}
           }
         },
         "Invite": {

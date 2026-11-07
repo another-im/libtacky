@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 642 methods, 206 events, 198 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 642 methods, 207 events, 198 types.
 
 ## Contents
 
@@ -1381,7 +1381,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `decline`: Decline a room invitation.
 - `decline_invite`: Turn down the group chat invite stored as a message, named by its chat and timestamp. A relayed (XEP-0045) invite sends its inviter a decline through the room, addressed to the inviter as the room named it (since 1.2.0 an occupant JID is kept whole: before, its bare JID, the room's own, had the decline go to the room and reach nobody); a direct (XEP-0249) one has no decline to send and is only marked. The row reads `declined` (`message <Edited>`), unless that leaves a room's `room?join` chat holding nothing but declined invites -- a room never joined -- which is dropped whole (`chatlist <Remove>`). Does nothing for a row that is not an invite.
 - `destroy_hat`: Remove a XEP-0317 hat from a room, and so from everyone who wore it (its `destroy` command). Since 1.2.0. Runs the room's urn:xmpp:hats:commands:destroy command with hats#uri; answers the room's note, "" when it gives none.
-- `destroy_room`: Destroy a room we own. Answers "" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.
+- `destroy_room`: Destroy a room we own. Answers "" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason. Since 1.2.2 a destroy the room took leaves the room (muc \<Destroyed\>, told once whether or not we were in it) and clears the autojoin of its bookmark, which is kept, so no sign-in creates the room again.
 - `direct_invite`: Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`.
 - `discover_rooms`: The rooms a MUC service lists.
 - `get_config`: The room's owner configuration form.
@@ -1457,6 +1457,7 @@ Events:
     muc <Decline> {acc: jid, from?: jid, jid?: jid, reason?: string}
     muc <Destroyed> {acc: jid, altRoom?: jid, jid?: jid, reason?: string}
     muc <Error> {acc: jid, error?: string, jid?: jid, stanza?: string}
+    muc <Gone> {acc: jid, error: string, jid: jid}
     muc <Invite> {acc: jid, continue?: string, from?: jid, jid?: jid, password?: string,
                   reason?: string, request?: bool}
     muc <InviteFailed> {acc: jid, error: string, jid: jid, text: string, to: jid}
@@ -1478,8 +1479,9 @@ Events:
 - `<Banned>`: Someone was banned.
 - `<ConfigChanged>`: The room's configuration changed.
 - `<Decline>`: An invitation was declined.
-- `<Destroyed>`: The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host.
+- `<Destroyed>`: The room was destroyed (XEP-0045 10.9), and we are out of it; a room destroyed with an alternate venue (a gateway's group that moved, as a Telegram group upgraded to a supergroup) names it in altRoom. The room is not rejoined; the alternate is joined by its own bookmark or by the host. Since 1.2.2 the room's bookmark has its autojoin cleared (the bookmark itself is kept, for the host to remove or keep), so no later sign-in joins the room and so creates it again; and our own `destroy_room` tells it once on the room's answer as well, for a room we were not in or one that sent no \<destroy/\> presence.
 - `<Error>`: A room error.
+- `<Gone>`: A room the library would have joined by itself (a bookmark's autojoin: at sign-in, after a fresh stream or a removal, or turned on by another device) was not joined: its disco#info answered item-not-found or gone, and a join presence would have created it again, empty and with the server's defaults (a destroyed room whose bookmark was left behind). The join is answered as failed and \<Error\> follows with the same condition; the bookmark is left as it is, for the host to show the room as gone and offer to remove it. A join the host asks for (`muc join`, `bookmarks force_join`, `bookmarks item` turning autojoin on) still creates a room that is not there.
 - `<Invite>`: An invitation to a room: mediated (XEP-0045, relayed by a room we know or one the stranger rule admits) or direct (XEP-0249, from a contact). Since 1.0.0-beta2 the invite is also stored as a message (content type `invite`): in the inviter's chat for a direct one, in `room?join` for a relayed one, where it counts as a mention. Answer the stored message with `muc accept_invite` / `muc decline_invite`; this event stays for hosts that act on it directly (`muc join` / `muc decline`).
 - `<InviteFailed>`: The room refused a mediated invitation of ours (`invite`): its error message, matched by the invitation's id. A room lets owners and admins invite, and others only where its configuration allows (ejabberd: not-allowed, "Invitations are not allowed in this conference"). Nothing comes for an invitation the room relayed, which is the usual case.
 - `<Joined>`: We joined a room.

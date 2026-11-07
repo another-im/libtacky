@@ -2456,6 +2456,7 @@ test muc-fresh-stream-rejoins-autojoin-room \
         muc_burst room@muc.example.com {a} me
         c.conn clear
         muc_stream_up 0
+        muc_room_there room@muc.example.com
         set joins 0
         foreach st [c.conn get_written] {
             if {[dict get $st tag] eq "presence"
@@ -2492,10 +2493,12 @@ test muc-fresh-stream-rejoins-a-room-rejoined-before \
         c.conn clear
         c.conn feed [muc_presence from room@muc.example.com/me \
             type unavailable self 1 codes 332]
+        muc_room_there room@muc.example.com
         set first [muc_join_presences room@muc.example.com me]
         muc_burst room@muc.example.com {a} me
         c.conn clear
         muc_stream_up 0
+        muc_room_there room@muc.example.com
         list $first [muc_join_presences room@muc.example.com me]
     } -result {1 1}
 
@@ -2600,6 +2603,7 @@ test muc-held-join-of-an-autojoin-room-is-dropped \
         c.conn clear
         c.conn set_rejoins [list [muc_held_join room@muc.example.com me]]
         muc_stream_up 0
+        muc_room_there room@muc.example.com
         muc_join_presences room@muc.example.com me
     } -result 1
 
@@ -2627,6 +2631,7 @@ test muc-held-message-waits-for-the-rejoin \
         c.conn set_rejoins [list [muc_held_message room@muc.example.com g1]]
         muc_stream_up 0
         set before [muc_written_ids message]
+        muc_room_there room@muc.example.com
         set joins [muc_join_presences room@muc.example.com me]
         muc_burst room@muc.example.com {a} me
         update
@@ -2759,6 +2764,7 @@ test muc-gone-autojoin-room-is-tried-once \
         muc_join room@muc.example.com me
         c.conn clear
         muc_stream_up 0
+        muc_room_there room@muc.example.com
         set first [muc_join_presences room@muc.example.com me]
         c.conn feed [muc_gone_error room@muc.example.com me]
         set state [lindex [c bookmarks get] 0]
@@ -4181,6 +4187,7 @@ test muc-error-removal-rejoins-autojoin-room {being put out re-enters an autojoi
         muc_join room@muc.example.com me
         c.conn clear
         c.conn feed [muc_error from room@muc.example.com]
+        muc_room_there room@muc.example.com
         set tos {}
         foreach st [c.conn get_written] {
             if {[dict get $st tag] ne "presence"} continue
@@ -4206,6 +4213,7 @@ test muc-error-removal-rejoins-once-per-stream {a room that keeps ejecting us ge
         muc_join room@muc.example.com me
         c.conn clear
         c.conn feed [muc_error from room@muc.example.com]
+        muc_room_there room@muc.example.com
         muc_join room@muc.example.com me
         c.conn feed [muc_error from room@muc.example.com]
         set joins 0
