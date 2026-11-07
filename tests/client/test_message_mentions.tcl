@@ -53,6 +53,23 @@ test mentions-send-refuses-a-range-outside-the-body \
         list $errs [llength [mn_latest alice@example.com]] [llength [$::_client conn get_written]]
     } -result {{1 1 1 1} 0 0}
 
+test mentions-send-moves-past-the-characters-xml-cannot-carry \
+    {a mention after a control character or a U+FFFE the body loses on the way out still marks the words it marked (XEP-0426 §2)} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        set body "ctl\x01 nonchar\uFFFE @Bee end"
+        set b [string first @Bee $body]
+        tacky message send -acc $acc -chat alice@example.com -body $body \
+            -mentions [list [dict create begin $b end [expr {$b + 4}] uri xmpp:bee@example.com]]
+        set st [lindex [$::_client conn get_written] end]
+        set wire [xsearch $st body -get body]
+        set r [lindex [xsearch $st reference -ns urn:xmpp:reference:0] 0]
+        set row [lindex [mn_latest alice@example.com] 0]
+        set m [lindex [dict get $row mentions] 0]
+        list $wire [string range $wire [xsearch $r -get @begin] [expr {[xsearch $r -get @end] - 1}]] \
+             [string range [dict get $row content body] [dict get $m begin] [expr {[dict get $m end] - 1}]]
+    } -result {{ctl nonchar @Bee end} @Bee @Bee}
+
 test mentions-send-with-a-reply-moves-past-the-quote \
     {a mention in a reply is sent past the quote the wire body starts with, and kept against the body as typed} \
     {*}$common -body {

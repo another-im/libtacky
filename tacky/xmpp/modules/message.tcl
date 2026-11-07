@@ -5094,12 +5094,12 @@ snit::type tacky_message {
         }
         set private [$self PrivateChat $opts(-chat)]
         if {$private ne ""} { return [$client $private Send {*}[array get opts]] }
+        set opts(-mentions) [XmlTextMentions $opts(-body) $opts(-mentions)]
+        set opts(-body) [XmlText $opts(-body)]
         # An encrypted Matrix chat (matrix.tcl): Megolm through its gateway.
         if {[$self MatrixRoutes $opts(-chat)]} {
-            set opts(-body) [XmlText $opts(-body)]
             return [$client matrix Send {*}[array get opts]]
         }
-        set opts(-body) [XmlText $opts(-body)]
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
@@ -12562,6 +12562,31 @@ proc XmlText {text} {
     regsub -all {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $text {}
 }
 
+# $mentions, offsets into $raw, as offsets into [XmlText $raw]: each
+# begin and end moved back by the characters XmlText drops before it, so
+# a mention still marks the words it marked (XEP-0426 §2 counts in the
+# body sent). Whatever is not a mention's span is left for CheckMentions.
+proc XmlTextMentions {raw mentions} {
+    set gone [regexp -all -indices -inline \
+        {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $raw]
+    if {![llength $gone] || ![llength $mentions]} { return $mentions }
+    lmap m $mentions {
+        if {![catch {dict size $m}]} {
+            foreach k {begin end} {
+                if {![dict exists $m $k] || ![string is entier -strict [dict get $m $k]]} continue
+                set at [dict get $m $k]
+                set n 0
+                foreach g $gone {
+                    if {[lindex $g 0] >= $at} break
+                    incr n
+                }
+                dict set m $k [expr {$at - $n}]
+            }
+        }
+        set m
+    }
+}
+
 # A person (kind user, or none) is {begin B end E uri xmpp:...}, as strict
 # as it always was, with an occupant_id or a jid (a bare JID) of the
 # caller's kept beside; a group, kind everyone or kind role (with role
@@ -12570,10 +12595,12 @@ proc XmlText {text} {
 # mention carries (noping, active) is dropped.
 # A caption's -mentions (send_file, send_album, set_caption; since 1.1.5)
 # as CheckMentions takes them for the caption as sent: offsets into RAW as
-# the host gave it, moved past the white space trimmed off its start; none
+# the host gave it, moved past what XmlText drops and the white space
+# trimmed off its start; none
 # for an empty caption.
 proc CaptionMentions {raw caption mentions} {
     if {$caption eq "" || ![llength $mentions]} { return {} }
+    set mentions [XmlTextMentions $raw $mentions]
     set text [XmlText $raw]
     set lead [expr {[string length $text] - [string length [string trimleft $text]]}]
     if {$lead} {

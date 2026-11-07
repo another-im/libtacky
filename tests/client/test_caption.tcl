@@ -256,6 +256,20 @@ test caption-send-file-caption-carries-its-mentions \
              [xsearch $ref -get @begin] [xsearch $ref -get @end] [xsearch $ref -get @uri]
     } -result {{hi bob} 0 3 6 xmpp:bob@example.com}
 
+test caption-mentions-move-past-the-characters-xml-cannot-carry \
+    {a caption mention after a control character the caption loses on the way out still marks the words it marked} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/q.jpg -name q.jpg -mime image/jpeg -caption " \x1Bhi\x01 bob" \
+            -mentions {{begin 6 end 9 uri xmpp:bob@example.com}}
+        lassign [cap_written] f c
+        set ref [lindex [xsearch $c reference -ns urn:xmpp:reference:0] 0]
+        set body [xsearch $c body -get body]
+        list $body [string range $body [xsearch $ref -get @begin] [expr {[xsearch $ref -get @end] - 1}]]
+    } -result {{hi bob} bob}
+
 test caption-mentions-out-of-the-caption-send-nothing \
     {a mention outside the caption is an error, and no file goes} \
     {*}$common -body {
