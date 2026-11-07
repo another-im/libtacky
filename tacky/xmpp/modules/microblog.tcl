@@ -686,23 +686,23 @@ snit::type tacky_microblog {
 
     # Published: its attachments node (XEP-0470 §5.1) is made where the
     # service does not make one itself (a service doing so refuses ours,
-    # which is fine), and followed; the caller has the id at once.
+    # which is fine), and followed; the caller has the id at once. The node
+    # holds one item per JID (§4.1), so it asks max_items max: Prosody's
+    # default keeps one, and our own reaction went when a peer's came
+    # (interop C10). MakeNode asks again without it when that is refused.
     method OnPostPublished {service node id access command given} {
         if {$given ne ""} { set id $given }
         set anode [AttachmentsNode $service $node $id]
         set uri [microblog::item_uri $service $node $id]
-        $client pubsub Create $service $anode \
-            [list pubsub#access_model $access pubsub#publish_model open pubsub#persist_items true] \
+        $self MakeNode $service $anode \
+            [list pubsub#access_model $access pubsub#publish_model open \
+                pubsub#persist_items true pubsub#max_items max] \
             [list apply {{self service anode uri made} {
                 $self Follow $service $anode [list attachments $uri]
             }} $self $service $anode $uri] \
-            [list apply {{self service anode uri msg} {
-                if {[string match "*: conflict" $msg]} {
-                    $self Follow $service $anode [list attachments $uri]
-                } else {
-                    jlog inform "microblog: no attachments node for $uri ($msg)"
-                }
-            }} $self $service $anode $uri]
+            [list apply {{uri msg} {
+                jlog inform "microblog: no attachments node for $uri ($msg)"
+            }} $uri]
         Answer $command $id
     }
 

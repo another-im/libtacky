@@ -168,6 +168,19 @@ test microblog-publish-asks-notify-retract-and-no-last-item \
             [expr {{pubsub#send_last_published_item never} in $opts}]
     } -result {1 1}
 
+test microblog-the-attachments-node-is-made-for-many-items \
+    {the attachments node is made with max_items max (XEP-0470 holds one item per JID; Prosody's default keeps one), and asked again without it when refused (interop C10)} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title One -comments 0
+        mb_answer
+        set att [mb_last]
+        mb_refuse not-acceptable
+        set again [mb_last]
+        list [lindex [mb_what $att] 1] [xsearch $att pubsub configure x field @var pubsub#max_items value -get body] \
+            [lindex [mb_what $again] 1] [llength [xsearch $again pubsub configure x field @var pubsub#max_items]] \
+            [xsearch $again pubsub configure x field @var pubsub#publish_model value -get body]
+    } -result {create max create 0 open}
+
 test microblog-publish-without-comments-or-with-a-refusing-service-goes-without-a-replies-link \
     {-comments 0 publishes at once with no comments node; a comments service refusing its node (and refusing again without max_items) leaves the post without one} \
     {*}$common -body {

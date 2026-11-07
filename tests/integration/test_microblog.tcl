@@ -126,6 +126,26 @@ namespace eval ::test::microblog_int {
             {{{Hanging out at the Café} 1 1}} ok Indeed juliet@example.local Indeed \
             {ok {}} juliet@example.local 👍 1 {{juliet@example.local 👍}} {ok {}} *]
 
+    # Interop C10: Prosody's default node keeps one item, and the
+    # attachments node was made without max_items, so romeo's own reaction
+    # went when juliet's came.
+    test microblog-int-the-attachments-node-keeps-every-reactor \
+        {romeo's reaction to his own post and juliet's are both on its attachments node, one item per JID (XEP-0470)} \
+        {*}$common -constraints {withServer notOpenfire} -body {
+            server_befriend $ROMEO $JULIET
+            set pub [call microblog publish -acc $ROMEO -title {Two reactions} -comments 0]
+            set id [lindex $pub 1]
+            # The attachments node is made after the publish's answer.
+            after 1500 { set ::test::microblog_int::made 1 }
+            vwait ::test::microblog_int::made
+            set mine [call microblog react -acc $ROMEO -id $id -reactions {🎉}]
+            set hers [call microblog react -acc $JULIET -jid $ROMEO -id $id -reactions {👍}]
+            set atts [call microblog attachments -acc $JULIET -jid $ROMEO -id $id]
+            call microblog retract -acc $ROMEO -id $id
+            list [lindex $mine 0] [lindex $hers 0] \
+                [lsort [lmap a [lindex $atts 1] { list [dict get $a jid] [dict get $a reactions] }]]
+        } -result {ok ok {{juliet@example.local 👍} {romeo@example.local 🎉}}}
+
     test microblog-int-a-communitys-feed-made-found-followed-and-posted-to \
         {romeo makes a feed on pubsub.<domain>, juliet finds it among the service's feeds with its metadata, follows it and hears romeo's post there with its author confirmed} \
         {*}$common -constraints {withServer notMongoose} -body {
