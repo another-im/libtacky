@@ -57,6 +57,7 @@ snit::type tacky_clients {
     method list {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client clients list $opts(-command) $opts(-onerror)]
         $self Request get list {} $NS \
             [mymethod OnList $opts(-command) $opts(-onerror)]
     }
@@ -67,6 +68,7 @@ snit::type tacky_clients {
     method supported {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client clients supported $opts(-command) $opts(-onerror)]
         set feats {}
         catch {lappend feats {*}[$client pubsub ownFeatures]}
         catch {lappend feats {*}[$client caps server_features]}
@@ -86,6 +88,7 @@ snit::type tacky_clients {
     method revoke {args} {
         array set opts {-id "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client clients revoke $opts(-command) $opts(-onerror)]
         if {$opts(-id) eq ""} { error "clients revoke: -id names no client" }
         $self Request set revoke [list -id $opts(-id)] $NS \
             [mymethod OnRevoke $opts(-command) $opts(-onerror)]

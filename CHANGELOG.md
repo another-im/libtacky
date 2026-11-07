@@ -130,6 +130,25 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Calls
+- A group-call leg whose participant's OMEMO keys did not come within the
+  wait (a loaded server, a long device list) fails with `timeout`, not
+  `security-error`: neither side takes it for a seal failure, so it is
+  dialled again like a dropped leg (at most three times, each wait twice
+  the last) instead of never, and the mesh of a three-party call no longer
+  stays one leg short. It never goes out unsealed; a seal that will not
+  open, or a device undecided, declined or changed, still fails closed and
+  is not redialled.
+- A sealed fingerprint our own OMEMO session could not read (a broken or
+  missing session, which the decrypt sets healing: `[OMEMO] Could not
+  decrypt message`) no longer counts as a seal failure on our side: the
+  leg still fails with `security-error`, and we dial it again after the
+  redial wait, by when the heal has gone out, instead of leaving the
+  participant without a leg for good. A
+  seal not for this device, one whose payload fails its tag, an untrusted
+  device and every mismatch against what was announced stay seal failures,
+  not redialled.
+
 Matrix
 - `matrix_e2e_enabled` unset is now 0: Matrix end-to-end encryption is
   neither advertised nor registered until a host turns it on as an
@@ -195,9 +214,18 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
   other device naming the peer's, an occupant naming another's line) is
   dropped; it was stored as a message showing its fallback body (XEP-0424
   6.1: such a body is never shown).
-- Reactions: an error answering our reaction in a one-to-one chat puts our
-  set on the message back as it was, with `message <Reactions>` (XEP-0444
-  3.3); a newer reaction of ours since stays.
+- Reactions: an error answering our reaction puts our set on the message
+  back as it was, with `message <Reactions>` (XEP-0444 3.3), in a
+  one-to-one chat, a private message and, through the room's error, a
+  room; a newer reaction of ours since stays, and an occupant echoing the
+  reaction's id changes nothing.
+- Chat markers: XEP-0333's `received` is kept beside XEP-0184's receipt
+  (1.0.0 dropped it); features.md says why. No change on the wire.
+- Corrections, retractions and reactions naming a one-to-one message by its
+  id attribute where its `<origin-id/>` differs (slixmpp's; XEP-0424 5.2
+  has a retraction name the id attribute) land on it, live and when they
+  come before it; the row keeps that id (`chat_message.wire_id`, added in
+  place). Only the origin-id was kept, and such a patch named nothing.
 
 Catch-up
 - Messages that share one archive stamp keep their order when they are
@@ -216,6 +244,18 @@ Registration
   logged, and the caller never heard back. The same for a room's refusal
   of a XEP-0317 hats command (`muc create_hat` and the rest).
 
+Requests
+- A refusal that comes after the call returned (a server's error answer,
+  or a failure found once the call's work had started) of a call made with
+  a `-command` and no `-onerror` is now an `error <MethodError>` naming
+  the module, the method and the account, as a synchronous error is and as
+  the register and hats refusals above are; it was dropped or only logged,
+  and the caller never heard back. Modules: captcha, microblog, mood,
+  status, activity, tune, geoloc, nick, avatar, vcard, clients, meetings,
+  blocking, disco, caps, spaces, stickers, stories, search, linkmeta,
+  payment, push, mam, roster, account, adhoc, mucsub, pubsub, mtproto,
+  omemo, polls, bookmarks, muc, message, file.
+
 Rooms
 - `muc affiliation` takes our own change into the room's member list on
   the room's result, not only when the room tells its occupants about it:
@@ -228,6 +268,32 @@ PEP
   very value), the configuration goes again as our fields alone, which the
   service merges (XEP-0060 8.2.4); a node stuck at another access model
   (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
+
+Bookmarks
+- A bookmark is the local copy's until the server has answered its write:
+  each publish or retract is noted in the store until then, sent again on
+  the next stream before its fetch, and the fetch keeps the noted rooms
+  as they are here. On a server that refuses publish-options (MongooseIM's
+  mod_pubsub_old: four round trips per publish) a disconnect in the middle
+  lost the bookmark on the server, and the next stream's fetch then
+  dropped the local row too. Private XML (XEP-0048) writes the noted rooms
+  with its fetch's write-back. A refusal settles a write, as before; one
+  of type wait (the request's own timeout) and an undefined-condition (our
+  own answer for a request given up at `account disable`) are tried again.
+
+Avatars
+- An avatar image is fetched once per contact and hash: the same XEP-0084
+  metadata told again before the bytes land asks the data node nothing
+  more. Prosody notifies a contact's publish twice (to our bare and our
+  full JID), and each made its own identical data fetch.
+
+Rooms
+- A join asks the room for our reserved nick first (XEP-0045 7.12, disco#info
+  node x-roomuser-item), once a session and beside the room's disco#info,
+  so it costs the join no round trip. A join the room refuses its nick
+  (conflict, or not-acceptable from a room that locks nicks down) goes once
+  more under the reserved nick the room named, and is answered with it.
+  `muc reserved_nick` still asks on request.
 
 ## 1.2.0-rc5 — 2026-11-07
 

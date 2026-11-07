@@ -4461,7 +4461,8 @@ snit::type tacky_omemo {
     # An <encrypted/> not in a <message/> (a call's DTLS fingerprint) opened
     # with a message's rules: the same sessions, trust and heal. The result
     # names the sealing device and its trust, which a "verified" badge is made
-    # of.
+    # of; one that did not open carries the ratchet's `cause` (DoDecrypt's
+    # status: crypto and no_session are a broken session, which is healing).
     method decryptElement {encNode peerJid} {
         set peer [jid bare $peerJid]
         if {$Keys eq ""} {
@@ -4477,7 +4478,8 @@ snit::type tacky_omemo {
         set dev [dict get $r dev]
         if {$kind ne "plaintext"} {
             set reason [expr {$body ne "" ? $body : $kind}]
-            return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp]]
+            return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp] \
+                cause [dict getdef $r status ""]]
         }
         return [dict create status ok plaintext $body device $dev fingerprint [dict get $r fp] \
             trust [$self trustOf $peer $dev]]
@@ -6311,6 +6313,7 @@ snit::type tacky_omemo {
     method own_devices {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo own_devices $opts(-command) $opts(-onerror)]
         $self TakeInventory [mymethod OnOwnDevicesInventory $opts(-command) $opts(-onerror)]
     }
 
@@ -6366,6 +6369,8 @@ snit::type tacky_omemo {
     method wipe_own_device {args} {
         array set opts {-command "" -onerror "" -profile both}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo wipe_own_device \
+                $opts(-command) $opts(-onerror)]
         if {![info exists opts(-device)] || ![isDeviceId $opts(-device)]} {
             return -code error -errorcode {OMEMO BAD_ARGS} \
                 "wipe_own_device: -device must be a device id"
@@ -6380,6 +6385,8 @@ snit::type tacky_omemo {
     method wipe_own_devices {args} {
         array set opts {-command "" -onerror "" -profile both -include_self 0}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo wipe_own_devices \
+                $opts(-command) $opts(-onerror)]
         $self WipeOwn all $opts(-profile) [string is true -strict $opts(-include_self)] \
             $opts(-command) $opts(-onerror)
     }

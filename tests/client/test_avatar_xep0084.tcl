@@ -86,6 +86,20 @@ test avatar-publish-without-a-png-is-refused \
         list [llength [c.conn get_written]] [string match *image/png* $::err]
     } -result {0 1}
 
+test avatar-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a publish refused before the wire (no image/png) is an error <MethodError> naming the method and the account, never silence} \
+    {*}$av_common -body {
+        c.conn clear
+        set ::got NONE
+        set me [method_errors {
+            c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg \
+                -command {apply {{r} { set ::got $r }}}
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] \
+            [string match *image/png* [dict get $e -message]]
+    } -result {NONE 1 avatar publish user@test.example.com 1}
+
 test avatar-publish-jpeg-carries-its-png \
     {a JPEG publish with -png writes the PNG's data item first, then the JPEG's, and metadata named by the PNG's hash with both infos, the PNG first; the PNG is what we cache} \
     {*}$av_common -body {
@@ -315,3 +329,49 @@ test avatar-metadata-without-from-is-our-own \
         list [expr {[dict get [c avatar metadata -jid user@test.example.com] hash] eq $::av_hpng}] \
             [c avatar Meta ""]
     } -result {1 {}}
+
+# The data-node requests written since the last clear.
+proc av_data_asks {} {
+    lmap s [c.conn get_written] {
+        if {[xsearch $s pubsub items -get @node] ne "urn:xmpp:avatar:data"} continue
+        set s
+    }
+}
+
+test avatar-double-notification-fetches-the-image-once \
+    {the same metadata told twice before the bytes land (Prosody notifies our bare and our full JID) asks the data node once, and the image is told once} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        set ev [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+        c.conn feed [dict set ev attrs to user@test.example.com]
+        c.conn feed [dict set ev attrs to user@test.example.com/res]
+        set asks [av_data_asks]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch [lindex $asks 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data {
+                    j item -id $::av_hpng {
+                        j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_png]
+                    }
+                }
+            }
+        }]
+        list [llength $asks] [llength [lsearch -all -exact $::av_updates \
+            [list alice@example.com $::av_hpng]]]
+    } -result {1 1}
+
+test avatar-refused-fetch-is-asked-again-at-the-next-notification \
+    {a data fetch the server refused is not held: the next notification of the same image asks again} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        set ev [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+        c.conn feed $ev
+        c.conn feed [j iq -type error -from alice@example.com -id [xsearch [av_last] -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn feed $ev
+        llength [av_data_asks]
+    } -result 2

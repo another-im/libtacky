@@ -148,6 +148,20 @@ test stories-list-answers-the-kept-and-our-own-and-a-retract-drops-one \
             [st_events <Retracted>] [lmap s [lindex $::st_r 1] { dict get $s id }]
     } -result {user@test.example.com {{user@test.example.com o1 0} {alice@test.example.com a2 0} {alice@test.example.com a1 1}} {{-jid alice@test.example.com -id a2}} a1}
 
+test stories-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused read of someone's stories is an error <MethodError> naming the method and the account; it was only logged} \
+    {*}$common -body {
+        set ::st_r NONE
+        set me [method_errors {
+            $::_client stories list -acc $acc -jid alice@test.example.com \
+                -command {apply {{r} { set ::st_r [list ok $r] }}}
+            update
+            st_refuse forbidden
+        }]
+        set e [lindex $me 0]
+        list $::st_r [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result [list NONE 1 stories list $acc]
+
 test stories-list-of-one-person-reads-their-node \
     {list -jid reads that person's stories node, leaves out the expired, and a node not there is none} \
     {*}$common -body {

@@ -3130,6 +3130,43 @@ test muc-own-reaction-keyed-by-occupant-id \
         dict get [lindex $msgs 0] reactions
     } -result {👍 {reactors me mine 1}}
 
+# XEP-0444 3.3: a room that refuses our reaction (not-acceptable from a
+# room restricting reactions) answers with the reaction's id, and our set on
+# the message goes back as it was, told as <Reactions>; the one-to-one
+# revert came first (interop 2026-11-07, R18), the room's error comes here.
+test muc-reaction-refused-reverts \
+    {a room's error answering our reaction puts our reactions back and says so with <Reactions>} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/someone {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "hi all"
+        }]
+        set chat room@muc.example.com?join
+        set ts [dict get [lindex [dict get [c message messagestore get latest $chat] messages] 0] timestamp]
+        c message react -chat $chat -timestamp $ts -emoji 👍
+        set rid [xsearch [lindex [c.conn get_written] end] -get @id]
+        set ::got {}
+        tacky listen message <Reactions> {apply {{ev} { lappend ::got [dict get $ev -timestamp] }}}
+        # An occupant echoing the id is not the room: nothing changes.
+        c.conn feed [j message -type error -id $rid -from room@muc.example.com/someone {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set mid [dict keys [dict get [lindex [dict get [c message messagestore get latest $chat] messages] 0] reactions]]
+        c.conn feed [j message -type error -id $rid -from room@muc.example.com {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set m [lindex [dict get [c message messagestore get latest $chat] messages] 0]
+        list $mid [dict getdef $m reactions {}] [expr {$::got eq [list $ts]}] [dict get $m content body] \
+            [c muc is_joined -jid room@muc.example.com]
+    } -result {👍 {} 1 {hi all} 1}
+
 test muc-occupant-id-stored-on-message {a peer message persists its occupant-id} \
     {*}$muc_common \
     -body {
@@ -3912,6 +3949,26 @@ test muc-error-from-an-occupant-fails-our-private-message {an error from room/ni
             [c muc is_joined -jid room@muc.example.com]
     } -result {failed item-not-found 1}
 
+test muc-reaction-refused-in-a-private-chat-reverts \
+    {an error from room/nick answering our reaction in its private chat puts our reactions back} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set chat room@muc.example.com/bob
+        c message send -chat $chat -body "psst"
+        set ts [dict get [lindex [c message messagestore rows $chat] end] timestamp]
+        c message react -chat $chat -timestamp $ts -emoji 👍
+        set rid [xsearch [lindex [c.conn get_written] end] -get @id]
+        set mid [dict keys [dict getdef [lindex [dict get [c message messagestore get latest $chat] messages] 0] reactions {}]]
+        c.conn feed [j message -type error -from $chat -id $rid {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set m [lindex [dict get [c message messagestore get latest $chat] messages] 0]
+        list $mid [dict getdef $m reactions {}] [dict get $m server_status]
+    } -result {👍 {} pending}
+
 test muc-error-unknown-room-not-claimed {an error from a room we are not in stores nothing} \
     {*}$muc_common \
     -body {
@@ -4025,16 +4082,98 @@ test muc-error-after-leave-not-rejoined {a room answering our leave with an erro
 
 # -- Room information (disco#info on join) -------------------------------------
 
-test muc-join-asks-the-room-first {join asks the room's disco#info before sending the join presence} \
+test muc-join-asks-the-room-first {join asks the room for our reserved nick (XEP-0045 7.12) and its disco#info before sending the join presence} \
     {*}$muc_common \
     -body {
         c.conn clear
         c muc join -jid room@muc.example.com -nick me
         lmap st [c.conn get_written] {
             list [dict get $st tag] [xsearch $st -get @to] \
-                [expr {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""}]
+                [expr {[xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""}] \
+                [xsearch $st query -get @node]
         }
-    } -result {{iq room@muc.example.com 1} {presence room@muc.example.com/me 0}}
+    } -result {{iq room@muc.example.com 1 x-roomuser-item} {iq room@muc.example.com 1 {}} {presence room@muc.example.com/me 0 {}}}
+
+# The reserved-nick query written to $room since the last clear, or "".
+proc muc_reserved_query {room} {
+    set found ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room
+                && [xsearch $st query -get @node] eq "x-roomuser-item"} { set found $st }
+    }
+    return $found
+}
+
+# The room answers the reserved-nick query: $nick, or none when "".
+proc muc_reserved_answer {room nick} {
+    set q [muc_reserved_query $room]
+    c.conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info -node x-roomuser-item {
+            if {$nick ne ""} { j identity -category conference -type text -name $nick }
+        }
+    }]
+}
+
+# The room refuses the join of $nick with $condition.
+proc muc_join_refused {room nick condition} {
+    c.conn feed [j presence -from $room/$nick -type error {
+        j x -ns http://jabber.org/protocol/muc
+        j error -type cancel { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+test muc-join-asks-the-reserved-nick-once-a-session \
+    {a second join of the room in the same session asks no second reserved-nick query; a fresh stream asks again} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        muc_reserved_answer room@muc.example.com ""
+        c muc leave -jid room@muc.example.com
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        set again [muc_reserved_query room@muc.example.com]
+        c bus publish <Disconnect>
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me
+        list [expr {$again ne ""}] [expr {[muc_reserved_query room@muc.example.com] ne ""}]
+    } -result {0 1}
+
+test muc-join-refused-nick-enters-under-the-reserved-one \
+    {a join refused not-acceptable (a room locking nicks down) goes once more under the reserved nick the room named, and is answered joined as it} \
+    {*}$muc_common \
+    -body {
+        set ::res {}
+        c.conn clear
+        c muc join -jid room@muc.example.com -nick me \
+            -command {apply {{r} { set ::res [list ok $r] }}} \
+            -onerror {apply {{e} { set ::res [list err $e] }}}
+        muc_reserved_answer room@muc.example.com Romeo
+        c.conn clear
+        muc_join_refused room@muc.example.com me not-acceptable
+        set p [lindex [c.conn get_written] end]
+        set sent [list [dict get $p tag] [xsearch $p -get @to] \
+            [llength [xsearch $p x -ns http://jabber.org/protocol/muc]]]
+        c.conn feed [muc_presence from room@muc.example.com/Romeo self 1]
+        list $sent $::res [c muc my_nick -jid room@muc.example.com]
+    } -result {{presence room@muc.example.com/Romeo 1} {ok {jid room@muc.example.com nick Romeo}} Romeo}
+
+test muc-join-refused-without-a-reserved-nick-fails-as-before \
+    {a join refused with conflict where the room named no reserved nick, or refused again under it, is the refusal it was} \
+    {*}$muc_common \
+    -body {
+        set ::res {}
+        c muc join -jid room@muc.example.com -nick me \
+            -onerror {apply {{e} { lappend ::res $e }}}
+        muc_reserved_answer room@muc.example.com ""
+        muc_join_refused room@muc.example.com me conflict
+        c muc join -jid other@muc.example.com -nick me \
+            -onerror {apply {{e} { lappend ::res $e }}}
+        muc_reserved_answer other@muc.example.com Romeo
+        muc_join_refused other@muc.example.com me conflict
+        muc_join_refused other@muc.example.com Romeo conflict
+        list $::res [c muc is_joined -jid room@muc.example.com]
+    } -result {{{Nickname already in use} {Nickname already in use}} 0}
 
 test muc-room-info-reads-the-features-and-the-form \
     {the room's answer is told as <RoomInfo> and kept for room_info: its flags, name and muc#roominfo fields} \

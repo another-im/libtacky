@@ -97,6 +97,20 @@ test pubsub-client-a-refused-subscribe-is-the-error-and-nothing-is-kept \
             [$::_client pubsub subscribed pubsub.test.example.com closed]
     } -result {error 1 -}
 
+test pubsub-client-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused subscribe is an error <MethodError> naming the method and the account; it was only logged} \
+    {*}$common -body {
+        set ::pc_r NONE
+        set me [method_errors {
+            $::_client pubsub subscribe -acc $acc -jid pubsub.test.example.com -node closed \
+                -command {apply {{r} { set ::pc_r [list ok $r] }}}
+            update
+            pc_error forbidden
+        }]
+        set e [lindex $me 0]
+        list $::pc_r [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result [list NONE 1 pubsub subscribe $acc]
+
 test pubsub-client-unsubscribe-forgets-and-not-subscribed-counts-as-done \
     {unsubscribe sends <unsubscribe/> with the subid given and forgets the node; a service saying not-subscribed is done all the same} \
     {*}$common -body {

@@ -2771,6 +2771,7 @@ snit::type tacky_mtproto {
     method start {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mtproto start $opts(-command) $opts(-onerror)]
         set bare [jid norm [jid bare $opts(-jid)]]
         if {![$self Enabled]} { $self Refuse disabled "Telegram secret chats are turned off" }
         if {[string first @ $bare] >= 0 && ![$self IsTransportUser $bare]} {
@@ -2865,6 +2866,7 @@ snit::type tacky_mtproto {
     method accept {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mtproto accept $opts(-command) $opts(-onerror)]
         set jid $opts(-chat)
         if {![dict exists $Chats $jid] || [dict get $Chats $jid state] ne "offered"} {
             return -code error -errorcode {MTPROTO NO_REQUEST} "no Telegram secret chat offer $jid is pending"

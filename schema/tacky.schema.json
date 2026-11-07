@@ -688,7 +688,7 @@
       "open": true,
       "fields": {
         "device": {"type": "int", "doc": "Since 1.0.7. With `omemo`, the OMEMO device that sealed their fingerprint (calls <Security> device); null with `none`."},
-        "encryption": {"type": "string", "doc": "Since 1.0.7. The leg's verdict, as its calls <Encryption> and <Security> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), `failed` when the leg failed closed on its seal (a sealed fingerprint that would not open, or one sealed or plain against what was announced; with `leg` failed, and not dialled again), else `none`. Absent until the leg's <Security> (or <Encryption>) came, and with no leg."},
+        "encryption": {"type": "string", "doc": "Since 1.0.7. The leg's verdict, as its calls <Encryption> and <Security> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), `failed` when the leg failed closed on its seal (a sealed fingerprint that would not open, or one sealed or plain against what was announced; with `leg` failed, and not dialled again; since 1.2.0 not for a seal only our own broken OMEMO session could not read, which heals: that leg is dialled again), else `none`. Absent until the leg's <Security> (or <Encryption>) came, and with no leg."},
         "fingerprint": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's identity fingerprint, for the badge (calls <Security> fingerprint); `\"\"` with `none`."},
         "jid": {"type": "jid", "required": true, "doc": "Their real bare JID; `\"\"` in a room that hides it."},
         "joined": {"type": "bool", "required": true, "doc": "They have announced the call (past <preparing/>)."},
@@ -4840,7 +4840,7 @@
           }
         },
         "MethodError": {
-          "doc": "A method failed and the request had no -onerror.",
+          "doc": "A method failed and the request had no -onerror: an error of the call itself, or a refusal that came later (a server's error answer) of a call made with a -command.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid"},
@@ -6852,7 +6852,7 @@
         },
         "react": {
           "kind": "request",
-          "doc": "Toggle one emoji in our reactions to a message (XEP-0444). Since 1.2.0, when the peer answers the send with an error (XEP-0444 3.3, a not-acceptable from a chat that restricts reactions), our reactions on the message go back to what they were before it, told as `message <Reactions>`; a newer reaction of ours made since stays.",
+          "doc": "Toggle one emoji in our reactions to a message (XEP-0444). Since 1.2.0, when the peer, or the room, answers the send with an error (XEP-0444 3.3, a not-acceptable from a chat that restricts reactions), our reactions on the message go back to what they were before it, told as `message <Reactions>`; a newer reaction of ours made since stays.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8405,7 +8405,7 @@
         },
         "join": {
           "kind": "request",
-          "doc": "Join a room. Answers once the room has taken us in (its presence for us, status 110), or fails with the room's refusal as text, or when the room does not answer within 60 seconds (then an unavailable presence goes out and <Error> reports remote-server-timeout). Without `history`, a room whose archive was read here is asked for no history while it says it keeps an archive (urn:xmpp:mam:2 in its disco#info, this connection's or the last kept), the catch-up reading the absence from the archive; one that says it keeps none, or never said, is asked for the time since its newest stored message and five minutes more (since 1.2.0; before, every room read from its archive was joined with no history, and one that stopped archiving lost each absence).",
+          "doc": "Join a room. Answers once the room has taken us in (its presence for us, status 110), or fails with the room's refusal as text, or when the room does not answer within 60 seconds (then an unavailable presence goes out and <Error> reports remote-server-timeout). Without `history`, a room whose archive was read here is asked for no history while it says it keeps an archive (urn:xmpp:mam:2 in its disco#info, this connection's or the last kept), the catch-up reading the absence from the archive; one that says it keeps none, or never said, is asked for the time since its newest stored message and five minutes more (since 1.2.0; before, every room read from its archive was joined with no history, and one that stopped archiving lost each absence). Before the presence the room is asked for our reserved nick (XEP-0045 7.12, disco#info node x-roomuser-item, once a session); a join whose nick the room refuses (conflict, or not-acceptable from a room that locks nicks down) goes once more under that reserved nick when the room named another, and answers with the nick it entered under (since 1.2.0).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

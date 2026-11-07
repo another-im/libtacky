@@ -370,9 +370,15 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- and never changed while it lives, though its stamp may move; ''
         -- on a hole. What the API names a message by.
         id             TEXT   NOT NULL DEFAULT '',
+        -- The <message id> a one-to-one or private message came with when
+        -- it is neither its origin-id nor our own id (WIRE_ID_COLUMNS,
+        -- since 1.2.0): what XEP-0424 5.2, XEP-0308 and XEP-0444 name such
+        -- a message by; '' on every other row.
+        wire_id        TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @MESSAGE_ID_INDEX@
+    @WIRE_ID_INDEX@
 
     CREATE INDEX IF NOT EXISTS chat_message_server_id
         ON chat_message (account_id, chat_jid, server_id) WHERE server_id != '';
@@ -639,6 +645,22 @@ set ::tacky::core::storage::EPHEMERAL_COLUMNS {
 # fill, which keep that fill an index probe on every open.
 set ::tacky::core::storage::MESSAGE_ID_COLUMNS {
     id {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's wire_id (HISTORY_SQL), added in place the same way
+# (1.2.0): the id attribute of a received one-to-one or private message
+# that differs from its origin-id (message.tcl ParseMessage), which the
+# store's lookups by a wire id try after the stanza-id, our own id and the
+# origin-id (messagestore DirectTargetTs). A sender may give a message an
+# id attribute and an <origin-id/> that differ (slixmpp does); XEP-0424
+# 5.2 has a one-to-one retraction name the id attribute, and a correction
+# or a reaction may too. Before it, only the origin-id was kept, and such
+# a patch named nothing stored (interop 2026-11-07).
+set ::tacky::core::storage::WIRE_ID_COLUMNS {
+    wire_id {TEXT NOT NULL DEFAULT ''}
+}
+set ::tacky::core::storage::WIRE_ID_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_wire_id
+        ON chat_message (account_id, chat_jid, wire_id) WHERE wire_id != '';
 }
 set ::tacky::core::storage::MESSAGE_ID_INDEX {
     CREATE UNIQUE INDEX IF NOT EXISTS chat_message_id
@@ -1001,6 +1023,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @EPHEMERAL_INDEX@ $::tacky::core::storage::EPHEMERAL_INDEX \
     @SWEEP_INDEX@ $::tacky::core::storage::SWEEP_INDEX \
     @MESSAGE_ID_INDEX@ $::tacky::core::storage::MESSAGE_ID_INDEX \
+    @WIRE_ID_INDEX@ $::tacky::core::storage::WIRE_ID_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -1630,11 +1653,12 @@ proc ::tacky::core::storage::Migrate {db path} {
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
         variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
         variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
+        variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                    $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
-                                   $MESSAGE_ID_COLUMNS] {
+                                   $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
@@ -1645,6 +1669,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $EPHEMERAL_INDEX
             $db eval $SWEEP_INDEX
             $db eval $MESSAGE_ID_INDEX
+            $db eval $WIRE_ID_INDEX
             FillMessageIds $db
             $db eval $STICKER_SQL
             $db eval $SCHEDULE_SQL

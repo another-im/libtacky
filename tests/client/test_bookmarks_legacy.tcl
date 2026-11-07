@@ -364,6 +364,10 @@ test bookmarks-xep0402-server-never-asks-private-xml \
         c bookmarks remove -jid r@muc.example.com -leave 0
         lappend out [llength [bl_iqs $NS_PRIVATE]] \
             [lmap iq [bl_pep] { dict get [lindex [dict get [lindex [dict get $iq children] 0] children] 0] tag }]
+        # The server took both writes (one it never answered goes again).
+        foreach iq [bl_pep] {
+            if {[xsearch $iq -get @type] eq "set"} { bl_answer_iq $iq result {} }
+        }
         c.conn fire_disconnect gone
         bl_connect 0 [list urn:xmpp:bookmarks:1#compat]
         lappend out [llength [bl_iqs $NS_PRIVATE]] \
@@ -427,3 +431,18 @@ test bookmarks-storage-kept-across-restart \
         list [c bookmarks storage] \
             [[c store] module_get_text [c account_id] bookmarks storage]
     } -result {legacy legacy}
+
+test bookmarks-legacy-write-cut-off-is-written-with-the-next-fetch \
+    {a private XML write the server never answered is laid over the next session's fetch and written back, and its answer settles it} \
+    {*}$bl_common \
+    -body {
+        bl_legacy_session
+        c bookmarks item -jid new@muc.example.com -name New -nick romeo
+        c.conn fire_disconnect gone
+        bl_connect 0 {}
+        bl_fetched $bl_store
+        set written [lmap c [xsearch [bl_written_storage] conference] { xsearch $c -get @jid }]
+        bl_answer $NS_PRIVATE result {}
+        list [lmap r [bl_rows] { lindex $r 0 }] $written \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {{lobby@muc.example.com new@muc.example.com quiet@muc.example.com} {lobby@muc.example.com new@muc.example.com quiet@muc.example.com} {}}

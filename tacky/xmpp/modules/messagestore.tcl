@@ -461,7 +461,7 @@ snit::type tacky_messagestore {
                             omemo_left_out, unreadable, notice, location, sticker, sticker_pack,
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
-                            eph_ttl, eph_expires, id)
+                            eph_ttl, eph_expires, id, wire_id)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -472,7 +472,7 @@ snit::type tacky_messagestore {
                             $sticker, $sticker_pack, $sticker_pack_uri, $fail_text,
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
-                            $eph_ttl, $eph_expires, $id)}
+                            $eph_ttl, $eph_expires, $id, $wire_id)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -559,7 +559,7 @@ snit::type tacky_messagestore {
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles omemo_left_out unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
-                   contact spans link_metadata quick} {
+                   contact spans link_metadata quick wire_id} {
             dict set row $k [dict getdef $m $k ""]
         }
         # A caption folded into the row it names (message.tcl FoldCaption):
@@ -1379,7 +1379,7 @@ snit::type tacky_messagestore {
             if {[$self applyRetractAt $chatJid $ts $at] eq ""} { return "" }
             return [dict create row $row urls {} kept 1]
         }
-        set ids [RowWireIds $row]
+        set ids [RowWireIds $db $account $row]
         $db transaction {
             set urls [$self DropRow $chatJid $row]
             # The ids it went by, kept a while (the newest MaxGoneIds of the
@@ -1405,12 +1405,19 @@ snit::type tacky_messagestore {
     }
 
     # The wire ids a row dict goes by: its server_id, origin_id and own_id,
-    # those it has.
-    proc RowWireIds {row} {
+    # those it has, and the id attribute it came with where that is none of
+    # them (wire_id, which a row dict does not carry: read while the row is
+    # stored).
+    proc RowWireIds {db account row} {
         set ids {}
         foreach k {server_id origin_id own_id} {
             if {[dict get $row $k] ne ""} { lappend ids [dict get $row $k] }
         }
+        set chatJid [dict get $row chat_jid]
+        set ts [Int [dict get $row timestamp]]
+        set wid [One $db {SELECT wire_id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}]
+        if {$wid ne ""} { lappend ids $wid }
         return $ids
     }
 
@@ -1422,6 +1429,7 @@ snit::type tacky_messagestore {
     # which no live row still shows). expireRow's and deleteRows'.
     method DropRow {chatJid row} {
         set ts [Int [dict get $row timestamp]]
+        set ids [RowWireIds $db $account $row]
         set urls {}
         $db eval {DELETE FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND timestamp=$ts}
@@ -1434,7 +1442,7 @@ snit::type tacky_messagestore {
             AND chat_jid=$chatJid AND target_ts=$ts}
         $db eval {DELETE FROM message_archive WHERE account_id=$account
             AND chat_jid=$chatJid AND timestamp=$ts}
-        foreach id [RowWireIds $row] {
+        foreach id $ids {
             $db eval {DELETE FROM message_reaction WHERE account_id=$account
                 AND chat_jid=$chatJid AND target_id=$id}
             $db eval {DELETE FROM message_patch WHERE account_id=$account
@@ -1760,6 +1768,8 @@ snit::type tacky_messagestore {
                     AND m.chat_jid=$chatJid AND m.origin_id=r.target_id)
               AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
                     AND m.chat_jid=$chatJid AND m.own_id=r.target_id)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.wire_id != '' AND m.wire_id=r.target_id)
             ORDER BY ts DESC}
     }
     proc CapOrphanReactions {db account chatJid senderId perSender perChat} {
@@ -1772,16 +1782,18 @@ snit::type tacky_messagestore {
     }
 
     # Every wire id the message at $targetTs goes by -- its stanza-id,
-    # origin-id and own id (in a room its stanza-id only, RefTargetTs), and
+    # origin-id, own id and the id attribute it came with (wire_id; in a
+    # room its stanza-id only, RefTargetTs), and
     # the ids of its corrections -- with $given among them; just $given
     # when the message is not stored.
     proc TargetIds {db account chatJid targetTs given} {
         set ids [list $given]
         if {$targetTs ne ""} {
             set room [IsRoomChatJid $chatJid]
-            foreach {sid oid own} [$db eval {SELECT server_id, origin_id, own_id FROM chat_message
+            foreach {sid oid own wid} [$db eval {SELECT server_id, origin_id, own_id, wire_id
+                    FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
-                foreach id [expr {$room ? [list $sid] : [list $sid $oid $own]}] {
+                foreach id [expr {$room ? [list $sid] : [list $sid $oid $own $wid]}] {
                     if {$id ne ""} { lappend ids $id }
                 }
             }
@@ -1855,7 +1867,10 @@ snit::type tacky_messagestore {
     }
 
     # The row $targetId names: by its stanza-id first, then its own id,
-    # then its origin-id, the oldest of each. One lookup per id, each
+    # then its origin-id, then the id attribute a one-to-one or private
+    # message came with beside a different origin-id (wire_id: XEP-0424 5.2
+    # has a one-to-one retraction name that), the oldest of each. One
+    # lookup per id, each
     # spelling its partial index's condition (`server_id != ''` and so on):
     # SQLite takes a partial index only for a query that states it, and a
     # statement OR-ing the three ids, or one asking `server_id=$x` alone,
@@ -1873,9 +1888,13 @@ snit::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
         if {$ts ne ""} { return $ts }
+        set ts [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp LIMIT 1}]
+        if {$ts ne ""} { return $ts }
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp LIMIT 1}
+              AND wire_id != '' AND wire_id=$targetId ORDER BY +timestamp LIMIT 1}
     }
 
     # The original a wire id stands for: itself, or what the alias it is
@@ -2677,16 +2696,17 @@ snit::type tacky_messagestore {
     # The stored row at a stamp (any kind), as a plain column dict, or "".
     # What a subscriber of messagestore:<Inserted> reads off a row it was
     # told of, without the whole row (rowAt, raw_xml and all): kind, from_jid,
-    # the three ids, attach_to, attached_ts and attachments, as stored; ""
+    # the three ids and wire_id, attach_to, attached_ts and attachments, as stored; ""
     # for no row.
     method rowFacts {chatJid ts} {
         set ts [Int $ts]
         set out ""
-        $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, attach_to,
+        $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, wire_id, attach_to,
                 attached_ts, attachments, poll FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND timestamp=$ts} r {
             set out [dict create kind $r(kind) from_jid $r(from_jid) \
                 server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
+                wire_id $r(wire_id) \
                 attach_to $r(attach_to) attached_ts $r(attached_ts) \
                 attachments $r(attachments) poll $r(poll)]
         }
@@ -2739,7 +2759,8 @@ snit::type tacky_messagestore {
     }
 
     # Every row $targetId names: those by stanza-id, then by own id, then
-    # by origin-id, each oldest first and each row once (DirectTargetTs).
+    # by origin-id, then by wire_id, each oldest first and each row once
+    # (DirectTargetTs).
     proc DirectRows {db account chatJid targetId} {
         if {$targetId eq ""} { return {} }
         set out {}
@@ -2753,7 +2774,10 @@ snit::type tacky_messagestore {
                       AND own_id != '' AND own_id=$targetId ORDER BY +timestamp}] \
                 [Rows $db {SELECT COLS FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-                      AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp}]] {
+                      AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp}] \
+                [Rows $db {SELECT COLS FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND wire_id != '' AND wire_id=$targetId ORDER BY +timestamp}]] {
             set ts [dict get $row timestamp]
             if {[dict exists $seen $ts]} continue
             dict set seen $ts 1

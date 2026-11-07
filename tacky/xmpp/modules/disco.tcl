@@ -214,6 +214,7 @@ snit::type tacky_disco {
     method describe {args} {
         array set opts {-command "" -onerror "" -node ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client disco describe $opts(-command) $opts(-onerror)]
         set nodeAttr {}
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
         $client iq request -type get -to [dict get $args -jid] \
@@ -344,6 +345,7 @@ snit::type tacky_disco {
     method items {args} {
         array set opts {-command "" -onerror "" -node ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client disco items $opts(-command) $opts(-onerror)]
         $self collect [dict get $args -jid] $opts(-node) $opts(-command) $opts(-onerror)
     }
 

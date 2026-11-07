@@ -56,6 +56,11 @@ SIGTERM or SIGINT closes every session and exits.
 `observe` is `listen` plus the current value at once. This is for tests and
 development; it skips the schema's checks.
 
+A method's error reaches `-onerror`, whether the call fails at once or a
+server refuses it later. With a `-command` and no `-onerror` it is an
+`error <MethodError>` naming the module, the method and the account, so a
+caller waiting on `-command` always hears back.
+
 ## Storage layout
 
 Three directories, each overridable with `-config-dir`, `-data-dir` and

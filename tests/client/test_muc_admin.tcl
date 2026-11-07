@@ -196,6 +196,20 @@ test muc-reserved-nick-read {reserved_nick asks the x-roomuser-item node and del
         list $node $::got
     } -result {x-roomuser-item thirdwitch}
 
+test muc-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused list query is an error <MethodError> naming the method and the account, never silence} \
+    {*}$muc_common \
+    -body {
+        set ::got none
+        set me [method_errors {
+            c muc get_list -jid room@muc.example.com -what admins \
+                -command [list apply {{items} { set ::got $items }}]
+            muca_answer error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [expr {[dict get $e -acc] ne ""}] [dict get $e -message]
+    } -result {none 1 muc get_list 1 {You do not have permission to do that}}
+
 test muc-reserved-nick-error-is-empty {a room that refuses the reserved-nick query delivers ""} \
     {*}$muc_common \
     -body {

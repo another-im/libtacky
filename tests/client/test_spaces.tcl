@@ -265,6 +265,21 @@ test spaces-a-refusal-reaches-the-onerror \
         call add_room -jid pubsub.example.com/dev -room r@conference.example.com
     } -result {ERROR: The space did not take the room (forbidden)}
 
+test spaces-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, the service's forbidden is an error <MethodError> naming the method and the account; it was only logged} \
+    {*}$sp_env -body {
+        fake_node dev urn:xmpp:spaces:0 Dev
+        dict set ::fake refuse publish
+        set ::got NONE
+        set me [method_errors {
+            tacky spaces add_room -jid pubsub.example.com/dev -room r@conference.example.com -acc $::acc \
+                -command [list apply {{r} { set ::got $r }}]
+            fake_run
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result {NONE 1 spaces add_room user@example.com {The space did not take the room (forbidden)}}
+
 test spaces-a-jid-that-names-no-space-is-refused \
     {a bare service JID, or a room that is no bare JID, is refused to the caller before anything goes out} \
     {*}$sp_env -body {

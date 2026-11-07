@@ -6461,6 +6461,8 @@ snit::type tacky_message {
         array set opts {-chat "" -name "" -size 0 -mime "" \
             -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client message upload_slot \
+                $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         lassign [$self DeriveAddressing $chatJid] msgType
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
@@ -8753,6 +8755,7 @@ snit::type tacky_message {
         set args [$self RowArgs $args]
         array set opts {-reason "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client message moderate $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         if {[$self MessageRowAt $chatJid $opts(-timestamp)] eq ""} {
             error "That message is not in this chat"
@@ -8861,8 +8864,10 @@ snit::type tacky_message {
     method RevertReaction {chatJid id} {
         if {![dict exists $ReactionSends $id]} { return 0 }
         set r [dict get $ReactionSends $id]
+        # Only the chat it went to answers for it: in a room an occupant
+        # (room/nick) saw the id too and neither reverts nor spends it.
+        if {[string tolower [dict get $r chat]] ne [string tolower $chatJid]} { return 0 }
         dict unset ReactionSends $id
-        if {[jid norm [dict get $r chat]] ne [jid norm $chatJid]} { return 0 }
         if {[dict get $r at] < [clock microseconds] - $BounceWindowUs} { return 1 }
         set target [dict get $r target]
         if {[$messagestore ownReactions $chatJid $target [dict get $r sender]] ne [dict get $r sent]} {
@@ -9750,7 +9755,8 @@ snit::type tacky_message {
         # A remote search the archive refuses or cannot run fails through
         # -onerror, as `cancel` answers it; -source both falls back to the
         # store instead.
-        set onerror [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]
+        set onerror [tacky_onerror $client message search $callback \
+            [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         switch -exact -- $source {
@@ -11117,7 +11123,8 @@ snit::type tacky_message {
         foreach ts [dict get $args -timestamps] {
             set row [$messagestore rowFacts $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue
-            set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id] \
+                [dict get $row wire_id]]
             # A caption: FoldCaption reads the whole row, as it was stored.
             set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
             if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
@@ -11660,6 +11667,17 @@ snit::type tacky_message {
             ? [dict get $msgNode sender_fp] : ""}]
         set originId [expr {[dict exists $args -origin_id] \
             ? [dict get $args -origin_id] : ""}]
+        # The id attribute of a one-to-one or private message that is not
+        # its origin-id (nor ours, own_id): XEP-0424 5.2 has a one-to-one
+        # retraction name it, and a correction or a reaction may too, so the
+        # row keeps it (wire_id) to be found by (messagestore DirectTargetTs;
+        # slixmpp's ids differ, interop 2026-11-07). A room's messages are
+        # named by the room's stanza-id.
+        set wireId ""
+        if {$ownId eq "" && ![IsRoomChatJid $chatJid]} {
+            set wireId [xsearch $msgNode -get @id]
+            if {$wireId eq $originId} { set wireId "" }
+        }
         # A relayed invite in a room's chat names us, as far as alerting goes.
         # And so does someone else's call invite there.
         set mentionsMe [expr {$invite ne "" && $ownId eq "" && [IsRoomChatJid $chatJid]
@@ -11674,6 +11692,7 @@ snit::type tacky_message {
             server_id  [dict get $args -server_id] \
             own_id     $ownId \
             origin_id  $originId \
+            wire_id    $wireId \
             occupant_id [$self OccupantIdOf $msgNode] \
             reply_id   $replyId \
             reply_to   $replyTo \

@@ -381,3 +381,24 @@ $clientRef.conn fire_ready 0" {}]
 
     return [list -setup $setupBody -cleanup $cleanupBody]
 }
+
+# The error <MethodError> events $script raised (run in the caller's frame),
+# each its -key value dict: under -capture-emit from ::_emitted, else heard.
+proc method_errors {script} {
+    if {[info exists ::_emitted]} {
+        set from [llength $::_emitted]
+        uplevel 1 $script
+        return [lmap e [lrange $::_emitted $from end] {
+            if {[lrange $e 0 1] ne {error <MethodError>}} continue
+            lrange $e 2 end
+        }]
+    }
+    set ::_method_errors {}
+    set tag [tacky listen error <MethodError> [list apply {{a} { lappend ::_method_errors $a }}]]
+    try {
+        uplevel 1 $script
+    } finally {
+        tacky unlisten $tag
+    }
+    return $::_method_errors
+}

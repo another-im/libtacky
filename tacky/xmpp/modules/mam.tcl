@@ -226,6 +226,8 @@ snit::type tacky_mam {
     method fulltext_supported {args} {
         set defaults [dict create -chat "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
+        dict set opts -onerror [tacky_onerror $client mam fulltext_supported \
+                [dict get $opts -command] [dict get $opts -onerror]]
         set callback [dict get $opts -command]
         if {![regexp {(.*)\?join$} [dict get $opts -chat] -> target]} {
             set target ""
@@ -431,6 +433,8 @@ snit::type tacky_mam {
     #   set_prefs -acc A -default D ?-always {J ..}? ?-never {J ..}? -command cb ?-onerror ecb?
     method prefs {args} {
         set opts [dict merge {-command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client mam prefs \
+                [dict get $opts -command] [dict get $opts -onerror]]
         $client iq request -type get -payload [mamprefs::query] \
             -command [mymethod OnPrefs "" [dict get $opts -command] [dict get $opts -onerror]]
         return
@@ -438,6 +442,8 @@ snit::type tacky_mam {
 
     method set_prefs {args} {
         set opts [dict merge {-command "" -onerror "" -always {} -never {}} $args]
+        dict set opts -onerror [tacky_onerror $client mam set_prefs \
+                [dict get $opts -command] [dict get $opts -onerror]]
         if {![dict exists $opts -default]} { error "mam set_prefs: -default is required" }
         set lists {}
         foreach k {-always -never} {
@@ -488,6 +494,8 @@ snit::type tacky_mam {
     method metadata {args} {
         set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
+        dict set opts -onerror [tacky_onerror $client mam metadata \
+                [dict get $opts -command] [dict get $opts -onerror]]
 
         set payload [j metadata -ns urn:xmpp:mam:2]
 
@@ -546,6 +554,8 @@ snit::type tacky_mam {
     method form_fields {args} {
         set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
+        dict set opts -onerror [tacky_onerror $client mam form_fields \
+                [dict get $opts -command] [dict get $opts -onerror]]
         $self RequestFields [dict get $opts -to] \
             [dict get $opts -command] [dict get $opts -onerror]
     }

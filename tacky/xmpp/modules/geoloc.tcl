@@ -131,14 +131,16 @@ snit::type tacky_geoloc {
         dict set loc timestamp [expr {[dict get $loc timestamp] / 1000000 * 1000000}]
         set why [$self Refusal]
         if {$why ne ""} { error "geoloc publish: $why" }
-        $self Share $loc [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Share $loc [dict getdef $args -command ""] [tacky_onerror $client geoloc publish \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method stop {args} {
         set why [$self Refusal]
         if {$why ne ""} { error "geoloc stop: $why" }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client geoloc stop \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client pubsub publishPrivate $NS [ItemFor ""] $FIELDS \
             [mymethod OnPublished "" 0 $command $onerror]
     }
@@ -227,7 +229,8 @@ snit::type tacky_geoloc {
         $client setting set -key geoloc_allowed -value $jids
         $client setting set -key geoloc_allowed_dirty -value 1
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client geoloc set_allowed \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         if {[$client conn state] ne "connected" || [$client pubsub pep] eq "unsupported"} {
             # Applied at the next sign-in, and before any publish.
             if {$command ne ""} { {*}$command "" }
@@ -544,7 +547,8 @@ snit::type tacky_geoloc {
         $client iq request -type get -to $jid \
             -payload [j pubsub -ns $NS_PUBSUB { j items -node $::tacky_geoloc::NS -max_items 1 }] \
             -command [mymethod OnFetched $jid [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]]
+                [tacky_onerror $client geoloc fetch \
+                        [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
 
     method OnFetched {jid command onerror stanza} {

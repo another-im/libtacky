@@ -125,11 +125,13 @@ snit::type tacky_tune {
         if {[Empty $st]} {
             error "tune set: give at least one of -[join $FIELDS {, -}] (`tune clear` ends a tune)"
         }
-        $self Queue $st [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Queue $st [dict getdef $args -command ""] [tacky_onerror $client tune set \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method clear {args} {
-        $self Queue "" [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Queue "" [dict getdef $args -command ""] [tacky_onerror $client tune clear \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     proc Empty {st} {

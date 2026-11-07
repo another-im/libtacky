@@ -82,7 +82,9 @@
 # Redials. A leg that ends while both of us still announce the call (ICE
 # failed, the setup timed out, our initiate was refused) is dialled again,
 # by the same rule (MaybeRedial), up to MAX_REDIALS times in a row; one
-# that failed closed on its seal is not (Sealed legs).
+# that failed closed on its seal is not (Sealed legs). One whose
+# participant's OMEMO keys did not come in time failed on no seal: calls
+# ends it with timeout, not security-error, and it is redialled.
 #
 # Held initiates. A joiner's session-initiate can reach us before the MUC
 # broadcast of the presence that announces them: the two travel different
@@ -132,6 +134,9 @@
 # failed with encryption `failed` and what was known of the device, for
 # the host to show as not verified and the person to decide; a new leg
 # comes only from the participant's own initiate or their next arrival.
+# A seal only our own OMEMO session could not read (broken or missing,
+# which the decrypt sets healing) is no such failure: we say
+# security-error, and dial the leg again as a dropped one.
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since

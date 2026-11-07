@@ -304,6 +304,8 @@ snit::type tacky_meetings {
 
     method services {args} {
         set opts [dict merge {-command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client meetings services \
+                [dict get $opts -command] [dict get $opts -onerror]]
         $client iq request -type get -to [$self Domain] \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
             -command [mymethod OnServices [dict get $opts -command] [dict get $opts -onerror]]
@@ -322,6 +324,8 @@ snit::type tacky_meetings {
 
     method create {args} {
         set opts [dict merge {-id "" -desc "" -command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client meetings create \
+                [dict get $opts -command] [dict get $opts -onerror]]
         set type [string trim [dict get $opts -type]]
         if {$type eq "" || ![regexp {^[A-Za-z0-9._-]{1,64}$} $type]} {
             error "meetings create: -type is a meeting service type such as jitsi"

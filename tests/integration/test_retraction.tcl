@@ -218,6 +218,53 @@ namespace eval ::test::retraction_int {
                 }]]
         } -result {{0 1} {still here} 0}
 
+    # A sender whose <message id> differs from its <origin-id/> (slixmpp's
+    # shape; the interop runs of 2026-11-07): XEP-0424 5.2 has a 1:1
+    # retraction name the id attribute, and a correction and a reaction may
+    # too. retrb writes such a message by hand and then corrects, reacts to
+    # and retracts it by its id attribute; each lands on retra's row.
+    test retraction-int-patches-naming-the-id-attribute \
+        {a correction, a reaction and a retraction naming a 1:1 message's id attribute, not its origin-id, land on it} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            set n [incr [namespace current]::Seq]
+            set mid slix-$n-[clock milliseconds]
+            set new [awaitEvent message <New> -acc $A -jid $B {
+                [tacky client $B] conn writeImmediate [j message -type chat -to $A -id $mid {
+                    j origin-id -ns urn:xmpp:sid:0 -id $mid-o
+                    j body -body "said once"
+                    j store -ns urn:xmpp:hints
+                }]
+            }]
+            set rid [dict get $new -message id]
+            awaitEvent message <Edited> -acc $A -jid $B {
+                [tacky client $B] conn writeImmediate [j message -type chat -to $A -id $mid-c {
+                    j replace -ns urn:xmpp:message-correct:0 -id $mid
+                    j body -body "said twice"
+                    j store -ns urn:xmpp:hints
+                }]
+            }
+            awaitEvent message <Reactions> -acc $A -jid $B {
+                [tacky client $B] conn writeImmediate [j message -type chat -to $A -id $mid-x {
+                    j reactions -ns urn:xmpp:reactions:0 -id $mid { j reaction -body 👍 }
+                    j store -ns urn:xmpp:hints
+                }]
+            }
+            set mid1 [rowById $A $B $rid]
+            set ev [awaitEvent message <Retracted> -acc $A -jid $B {
+                [tacky client $B] conn writeImmediate [j message -type chat -to $A -id $mid-r {
+                    j retract -ns urn:xmpp:message-retract:1 -id $mid
+                    j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+                    j body -body "retracted"
+                    j store -ns urn:xmpp:hints
+                }]
+            }]
+            list [::test::helpers::msgText $mid1] [dict keys [dict getdef $mid1 reactions {}]] \
+                [expr {[dict get $ev -id] eq $rid}] [tomb [rowById $A $B $rid]]
+        } -result {{said twice} 👍 1 {1 0}}
+
     # In a room the author's retraction names the room's stanza-id; the
     # other occupant's row turns into a tombstone, with its history.
     test retraction-int-a-room-retraction-by-its-author \

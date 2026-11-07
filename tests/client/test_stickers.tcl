@@ -957,6 +957,21 @@ test stickers-packs-say-held-and-their-uri {packs lists each pack held, with its
             [string match {*"held":true*} $json]
     } -result [list [list [list 1 [st_uri user@test.example.com $XEP_ID]] {1 {}}] 1]
 
+test stickers-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused fetch_pack is an error <MethodError> naming the method and the account; it was only logged} \
+    {*}$common -body {
+        set uri [st_uri romeo@montague.lit $XEP_ID]
+        set ::st_r NONE
+        set me [method_errors {
+            $::_client stickers fetch_pack -acc $acc -uri $uri -command {apply {{r} { set ::st_r [list ok $r] }}}
+            st_answer [st_last_iq items] error {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        }]
+        set e [lindex $me 0]
+        list $::st_r [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result [list NONE 1 stickers fetch_pack $acc]
+
 test stickers-fetch-pack-previews-without-keeping {fetch_pack reads the item the URI names and answers the pack with that URI, not held; nothing is kept or published, and once the pack is held it says so} \
     {*}$common -body {
         set uri [st_uri romeo@montague.lit $XEP_ID]

@@ -93,6 +93,11 @@ snit::type tacky_avatar {
     typevariable VCardPassing {remote-server-timeout remote-server-not-found
         internal-server-error resource-constraint service-unavailable}
     variable ActiveTags
+    # {jid hash} -> 1 for a data fetch on its way (FetchData): the same
+    # metadata told again before the bytes landed -- Prosody notifies a
+    # contact's publish twice, to our bare and our full JID -- asks nothing
+    # more, so an image is fetched once per (jid, hash).
+    variable DataAsked {}
 
     option -client -readonly yes
 
@@ -174,6 +179,7 @@ snit::type tacky_avatar {
         set PendingPubSubHash [dict create]
         set RefetchedHash [dict create]
         set VCardAsked [dict create]
+        set DataAsked {}
         $self CancelVCardRetries
         set ServerConvertsVCard 0
         array unset ActiveTags
@@ -251,6 +257,7 @@ snit::type tacky_avatar {
         array set opts {-type image/png -width "" -height "" -png "" \
                         -command "" -onerror "" -tag ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client avatar publish $opts(-command) $opts(-onerror)]
         if {$opts(-tag) ne ""} {
             set ActiveTags($opts(-tag)) 1
         }
@@ -365,6 +372,7 @@ snit::type tacky_avatar {
     method disable {args} {
         array set opts {-command "" -onerror "" -tag ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client avatar disable $opts(-command) $opts(-onerror)]
         if {$opts(-tag) ne ""} {
             set ActiveTags($opts(-tag)) 1
         }
@@ -830,7 +838,8 @@ snit::type tacky_avatar {
             [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:avatar:metadata
             }] -command [mymethod OnRefreshResult $jid [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]]
+                [tacky_onerror $client avatar refresh \
+                        [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
 
     # A tokened `refresh` hears $command with "" once the metadata is read
@@ -857,6 +866,8 @@ snit::type tacky_avatar {
     # under a different id, so a by-id request comes back empty.  $hash is
     # still the key we store under, so the metadata->data join stays intact.
     method FetchData {jid hash} {
+        if {[dict exists $DataAsked [list $jid $hash]]} return
+        dict set DataAsked [list $jid $hash] 1
         set meta [$self Meta $jid]
         if {$meta ne "" && [dict get $meta hash] eq $hash
                 && [dict exists $meta url] && [dict get $meta url] ne ""} {
@@ -873,6 +884,7 @@ snit::type tacky_avatar {
     # than one rendition (a JPEG published after the PNG): the item under
     # the announced id is asked for once more.
     method FetchDataById {jid hash} {
+        dict set DataAsked [list $jid $hash] 1
         $client iq request -to $jid -payload \
             [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:avatar:data { j item -id $hash }
@@ -880,6 +892,7 @@ snit::type tacky_avatar {
     }
 
     method OnDataResult {jid hash byId stanza} {
+        dict unset DataAsked [list $jid $hash]
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             return
@@ -921,7 +934,7 @@ snit::type tacky_avatar {
     method FetchUrl {jid hash url} {
         # A peer's url: never in the clear, not even to "this machine".
         if {![string match -nocase https://* $url]} {
-            $self OnUrlError $jid $url "not an https URL"
+            $self OnUrlError $jid $url "not an https URL" $hash
             return
         }
         set acc [jid norm [jid bare [$client cget -jid]]]
@@ -929,17 +942,21 @@ snit::type tacky_avatar {
             [$client cget -owner] http download -id avatar-[incr UrlSeq]-$hash \
                 -url $url -acc $acc -auto 1 -from [jid bare $jid] -max_bytes $MaxBytes \
                 -command [mymethod OnUrlResult $jid $hash $url] \
-                -onerror [mymethod OnUrlError $jid $url]
+                -onerror [mymethod OnUrlErrorFor $jid $hash $url]
         } err]} {
-            $self OnUrlError $jid $url $err
+            $self OnUrlError $jid $url $err $hash
         }
     }
 
-    method OnUrlError {jid url why} {
+    method OnUrlError {jid url why {hash ""}} {
+        dict unset DataAsked [list $jid $hash]
         jlog inform "avatar: not fetching $jid's avatar from $url: $why"
     }
 
+    method OnUrlErrorFor {jid hash url why} { $self OnUrlError $jid $url $why $hash }
+
     method OnUrlResult {jid hash url result} {
+        dict unset DataAsked [list $jid $hash]
         set status [dict get $result status]
         if {$status < 200 || $status >= 300} {
             $self OnUrlError $jid $url "HTTP $status"

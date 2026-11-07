@@ -67,6 +67,23 @@ proc pay_bot_refuses {{expired 0}} {
     return $id
 }
 
+test payment-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused get_invoice is an error <MethodError> naming the method and the account, never silence} \
+    {*}$pay_common -body {
+        set ::pay_got NONE
+        set me [method_errors {
+            tacky payment get_invoice -acc $acc -jid conference.shakespeare.lit -service muc-entry \
+                -target upperroom@conference.shakespeare.lit -command {apply {{r} { set ::pay_got $r }}}
+            set iq [lindex [pay_written iq] end]
+            $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from conference.shakespeare.lit {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update
+        }]
+        set e [lindex $me 0]
+        list $::pay_got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result [list NONE 1 payment get_invoice $acc]
+
 test payment-a-refused-message-holds-the-invoice-and-tells-it \
     {the bot's refusal of our message is <InvoiceRequired> with its session, purpose, expiry and both options, kind message and the bot as target; the row fails payment-required; invoices lists it} \
     {*}$pay_common -body {

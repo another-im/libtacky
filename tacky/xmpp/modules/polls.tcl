@@ -235,6 +235,8 @@ snit::type tacky_polls {
     # it. Answers the Poll as it then stands.
     method results {args} {
         set opts [dict merge {-command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client polls results \
+                [dict get $opts -command] [dict get $opts -onerror]]
         set cb [dict get $opts -command]
         set onerr [dict get $opts -onerror]
         set chatJid [dict get $opts -jid]
