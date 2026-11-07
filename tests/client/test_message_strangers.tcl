@@ -481,6 +481,20 @@ test strangers-affiliation-change-from-a-lookalike-of-a-muc-service-is-dropped \
              [$::_client muc is_joined -jid known@muc.example.org]
     } -result {0 0 muc.example.org?x@evil.example 1}
 
+test strangers-affiliation-change-from-a-contact-is-no-room-notice \
+    {a status 101 from a roster contact that is no room we know is not told as an affiliation change, nor taken as the room gone} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid romeo@montague.example -subscription both]
+        $::_client conn feed [j message -from romeo@montague.example {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid user@test.example.com -affiliation outcast
+                j status -code 101
+            }
+        }]
+        list [st_muc_events <AffiliationChanged>] [st_muc_events <RoomGone>]
+    } -result {0 0}
+
 # The archive meets the rule as live does (audit S2): a stranger's message
 # the server kept while we were away is not stored, not alerted on and,
 # sealed, never opened (no pre-key spent, nothing sent back); a contact's
@@ -529,6 +543,21 @@ test strangers-archive-is-gated \
         list [st_rows stranger@example.org] [st_rows sealed@example.org] \
             [st_rows friend@example.org] [lsort -unique $::_opened] $done
     } -result {0 0 1 friend@example.org/pc friend@example.org}
+
+test strangers-archive-drops-a-blocked-jid \
+    {catch-up does not store an archived message from a JID the account blocks (XEP-0191), a contact's included, nor one from a blocked domain; another contact's in the same page is stored (the review's B-L6)} \
+    {*}$st_common -body {
+        st_open
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        $::_client roster StoreItem [j item -jid ex@example.org -subscription both]
+        set [$::_client blocking info vars BlockedList] {ex@example.org spam.example}
+        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            [dict create complete 1 messages [list \
+                [st_mam c1 ex@example.org/pc "blocked contact"] \
+                [st_mam c2 bot@spam.example "blocked domain"] \
+                [st_mam c3 friend@example.org/pc "hi"]]]
+        list [st_rows ex@example.org] [st_rows bot@spam.example] [st_rows friend@example.org]
+    } -result {0 0 1}
 
 test strangers-archive-admits-transport-users \
     {catch-up stores (and hands to OMEMO) a subscribed gateway's users' archived messages, plain or sealed, and drops those from a gateway at none or from and from a stranger, unopened} \

@@ -228,10 +228,14 @@ namespace eval ::test::reactions_int {
 
     # A fresh store of reacta's comes to the reactions through the archive
     # alone: the reaction stanza is archived (it carries <store/>) and the
-    # walk applies it to the message it names.
+    # walk applies it to the message it names. Not on Openfire 5.1.2
+    # (`notOpenfire`): its archive keeps no bodiless message, <store/> or
+    # not, so reacta's whole archive (asked without `with`, complete) holds
+    # her three messages and none of reactb's reactions (probe of
+    # 2026-11-07).
     test reactions-int-a-fresh-store-applies-the-archived-reaction \
         {after a fresh store's catch-up reacta's message carries reactb's reaction} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable A
             variable B

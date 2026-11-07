@@ -346,6 +346,96 @@ Rooms
   more under the reserved nick the room named, and is answered with it.
   `muc reserved_nick` still asks on request.
 
+Lows of the Tcl review (2026-11-07)
+- An autojoin room whose join is already in flight (the fresh stream's
+  rejoin after <Left>, a join of the host's) is not joined a second time
+  when the session's bookmark fetch lands: the room got two join presences
+  after every non-resumed reconnect, and replayed its history twice
+  (C-L1).
+- A bookmark removed (`bookmarks remove`, the GUI's Leave Room), retracted
+  by another device or set to autojoin off while its room's join is still
+  in flight leaves the room: the join used to complete into a room the
+  user had left, unbookmarked, until the next fresh stream (C-L2).
+- A room join the old stream had written and the server had acked, still
+  unanswered when a non-resumed reconnect came, is written again on the
+  fresh stream (as its join asked it, password and history kept) instead
+  of timing out after 60 s as "Room server unreachable"; one written while
+  no stream was up goes out once, from the session's queue (C-L3).
+- A room's refusal of a nick a later join superseded (join as A, then as
+  B, then the 409 for A) no longer fails the join as B and drops the
+  room's tracking, which left us in the room as B with its messages
+  dropped (C-L4).
+- Status codes in an occupant's bodyless groupchat message are no longer
+  taken as the room's configuration change (<ConfigChanged>, a disco#info
+  asked again, the host told that logging or anonymity changed): only the
+  room's own message, from its bare JID, says so (C-L5).
+- A roster contact's message carrying muc#user status 101 is no longer
+  told as a room affiliation change (<AffiliationChanged>, and as the room
+  gone for an outcast): a person is not a room, and the message goes to
+  the message module (C-L6).
+- Both of our devices answering one call: the one the caller does not take
+  ends as other_device ("answered on another device") on the caller's
+  retract, or at the setup watch when the caller says nothing, instead of
+  a missed call, or a failed one with a session-terminate for a sid the
+  caller holds with the other device (C-L7).
+- OMEMO: a plain message (no key exchange) whose session's identity is not
+  the device row's pin, which a store whose rows disagree can hold, is
+  told untrusted with its chain put back, instead of raising on the key
+  exchange's saved state and reading as malformed (D-L1).
+- OMEMO: a device-list notification from someone with no subscription whom
+  this account wrote to (the stranger rule's written-to case since 1.2.0)
+  is taken, as their messages are; a new device of theirs was seen only at
+  our next send (D-L3).
+- A live one-to-one message whose body travels with a receipt or a chat
+  marker (a bridge, a client that piggybacks <received/> or <displayed/>)
+  is stored as well as taken as the marker: the body was dropped live,
+  though the archive's copy of it was kept (B-L1).
+- The XEP-0231 thumbnails archived rows name while their chat is quiet are
+  held at most 200, the newest kept: a long walk of thumbnailed rows asked
+  one BoB fetch per row at once at its settle (L-RVL4).
+- Polls: in a room whose poll row has no occupant id the creator is asked
+  by nick, which someone else may hold by now; that answer is kept and
+  shown but no longer closes the poll for good with its tallies (B-L2).
+- An automatic download of an mxc:// url is made only for a Matrix chat's
+  sender: an mxc:// share in any other chat had the account's Matrix
+  gateway fetch from a homeserver the sender chose; one the user asks for
+  still goes (B-L3).
+- Session: a stanza routed to the newly bound JID between an RFC 6120 bind
+  and XEP-0198's <enabled/> (a message, a roster push, an iq get) is held
+  and handed to the host once the stream is ready, uncounted, instead of
+  being dropped without a word (A-L1).
+- Session: a server that binds and then drops the connection without a
+  stream error, again and again, is backed off as one ending each stream
+  with the same error: the waits climb the backoff instead of redialling
+  every second for ever (A-L3).
+- The call tier's throwaway stores (tacky-call-*.aps and their -wal and
+  -shm) a crash or a kill left in the cache directory are deleted once the
+  next process holds the profile's lock; they could not be read (their key
+  died with them) but piled up (E-L1).
+- Catch-up: a walk frontier refused as the anchor (stamped above every
+  stored row) keeps its origin when the run rewrites it, so the complete
+  end still takes back the brackets the walks since the last complete one
+  left; they were swept again as stale holes, extra fetches only (L-RVL1).
+- A catch-up or a first walk no longer stores an archived message from a
+  JID the account blocks (XEP-0191, bare, full or domain): the server
+  keeps such messages from us live, but its archive brought back those
+  from before the block, stored and alerted on (B-L6).
+- A stanza held across a tier switch is reported handled only once the
+  adopting client has put it through its handler, so a Durable the adopter
+  makes meanwhile no longer acks held stanzas it has not stored yet
+  (A-L2).
+- The read points the full client hands the call tier as the main tier
+  closes include the XEP-0490 items it read and did not apply (a stanza-id
+  by a third party, a secret chat's): the call tier took them as new at
+  every lock and told a spurious notify <SealedRead> (B-L5).
+- Stores: merging two account rows of one JID (an account added under two
+  spellings) no longer deletes the dropped account's messages that fall at
+  the instant of another message of the kept one: they move a microsecond
+  on, and only the same message is kept once (E-L3).
+- HANDBOOK: `message history` says a page drawn while a catch-up covers
+  the chat may span stretches the walk has yet to fill, to be read again
+  at <CatchupDone> (L-RVL3).
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

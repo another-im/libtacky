@@ -57,6 +57,22 @@ test bind-only-its-own-iq-answers-it {an iq other than the answer to the bind is
     list [llength $w1] [shape [out]] [types]
 } -result {0 enable {}}
 
+test bind-stanzas-before-sm-enabled-reach-the-host {a message and an iq routed to the bound JID after the bind's answer and before <enabled/> are held and handed to the host once ready, uncounted (the review's A-L1)} -body {
+    set iq [to_bind]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/r</jid></bind></iq>"
+    out
+    el "<message from='you@example.test/p' to='me@example.test/r' id='early1' type='chat'><body>hi</body></message>"
+    el "<iq type='set' from='me@example.test' id='push1'><query xmlns='jabber:iq:roster'/></iq>"
+    set before [lmap e [notable] { dict get $e type }]
+    el "<enabled xmlns='$NS_SM' id='sm-1' resume='true'/>"
+    set evs [lmap e [notable] {
+        if {[dict get $e type] eq "ready"} { list ready } elseif {[dict get $e type] eq "stanza"} {
+            list [attr [dict get $e node] id] [dict get $e h]
+        } else continue
+    }]
+    list $before $evs
+} -result {{} {ready {early1 0} {push1 0}}}
+
 test bind-server-chosen-resource-is-the-ready-jid {the server binds another resource than the one asked for: the ready carries the JID it bound (conn's bound_jid), not the resource asked for} -body {
     set iq [to_bind]
     el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>me@example.test/desk.x9Qa</jid></bind></iq>"

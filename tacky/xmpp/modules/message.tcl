@@ -140,8 +140,11 @@ snit::type tacky_message {
     # {chatJid from cid targetId author idx mime} each, asked once it is
     # not (FlushQuiet): the host draws a walk's rows at its end, and the
     # sender's device may have gone by then, which MayFetchThumbnail asks
-    # again.
+    # again. At most MaxHeldThumbs, the newest kept: a long walk of
+    # thumbnailed rows asks no more than that many IQs at its settle, and
+    # the rows past it keep the share without the small picture.
     variable HeldThumbs {}
+    typevariable MaxHeldThumbs 200
     # 1 while a page of a sync is processed (PageMemo): what its rows set
     # off is an archived row's doing (HoldsForArchived).
     variable InPage 0
@@ -369,6 +372,12 @@ snit::type tacky_message {
     # then on MdsPublished holds every chat's point the node had, as later
     # events and our own publishes moved them (readPointsKnown).
     variable MdsKnown 0
+    # Every item the node's reads brought, applied or not, keyed as
+    # callinbox read_points keys one ({jid norm} of the item's id): what
+    # readPointsKnown hands the call tier beside MdsPublished, so an item
+    # ApplyMdsItems skipped (a `by` naming a third party, a secret chat's)
+    # is not new to it at every lock.
+    variable MdsSeen {}
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -572,6 +581,7 @@ snit::type tacky_message {
         set ServerOffsetAsked 0
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
+        set MdsSeen {}
         set MdsKnown 0
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -845,7 +855,13 @@ snit::type tacky_message {
         if {$fSid ne "" && $fTs ne "" && $fTs <= $bestTs} {
             return [list $fJid $fSid $fTs $newest $fFrom]
         }
-        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest $bestTs]
+        # A frontier refused (stamped above every stored row) keeps its
+        # origin: the walks since the last complete one proved the archive
+        # from there to its stamp, above the newest row, so the complete
+        # end still takes back the brackets they left.
+        set from $bestTs
+        if {$fFrom ne "" && $fFrom < $bestTs} { set from $fFrom }
+        return [list $bestJid [$messagestore cursorServerId $bestJid after $bestTs] $bestTs $newest $from]
     }
 
     # Where the account walk has read the archive to, kept in the store
@@ -2373,6 +2389,25 @@ snit::type tacky_message {
                     }
                 }
 
+                # A JID the account blocks (XEP-0191): live, the server
+                # keeps its messages from us (§3.6), but the archive may
+                # hold some, kept before the block or archived ahead of the
+                # check, and a catch-up or a first walk on a new device
+                # brought them back, stored and alerted on. Not stored, as
+                # a stranger's is not.
+                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                        && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
+                        && $blocked} {
+                    jlog debug "MAM: message from $fromBare dropped: the account blocks it"
+                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                        set archiveFloor $rts
+                    }
+                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                        set archiveTop $rts
+                    }
+                    continue
+                }
                 # The stranger rule (OnMessage) holds for what the archive kept
                 # while we were away as much as for what arrives live: a
                 # stranger's message is not stored, not alerted on and, sealed,
@@ -2701,11 +2736,14 @@ snit::type tacky_message {
                 }
             }
         }
+        # A marker or receipt is taken; a body beside it is a message all
+        # the same, stored as the archive's copy of it is (ParseMarker).
         if {$isOwn} {
-            if {[$self HandleOwnMarker $chatJid $stanza]} return
-        } elseif {[$self HandleMarker $chatJid $stanza]} {
-            return
+            set marker [$self HandleOwnMarker $chatJid $stanza]
+        } else {
+            set marker [$self HandleMarker $chatJid $stanza]
         }
+        if {$marker && [xsearch $stanza body -get body] eq ""} return
         $self ingestLive $chatJid $stanza $isOwn
         if {!$isOwn} {
             $self AutoReceipt $chatJid $stanza
@@ -7855,7 +7893,7 @@ snit::type tacky_message {
     # the desktop).
     method readPointsKnown {} {
         if {!$MdsKnown} { return [list 0 {}] }
-        set points {}
+        set points $MdsSeen
         dict for {chatJid sid} $MdsPublished {
             regsub {\?join$} $chatJid {} item
             if {[catch {jid norm $item} item]} continue
@@ -7886,6 +7924,7 @@ snit::type tacky_message {
             set by [xsearch $sidNode -get @by]
             if {$itemId eq "" || $sid eq ""} continue
             if {[catch {jid norm $itemId} itemId]} continue
+            dict set MdsSeen $itemId $sid
             set bare [jid bare $itemId]
             set full [expr {[jid resource $itemId] ne ""}]
             if {$by eq ""} {
@@ -11811,6 +11850,9 @@ snit::type tacky_message {
                     set author [NormalizeAuthorJid $chatJid $rawFrom]
                     if {[$self HoldsForArchived $chatJid]} {
                         lappend HeldThumbs [list $chatJid $rawFrom $cid $targetId $author $idx $mime]
+                        if {[llength $HeldThumbs] > $MaxHeldThumbs} {
+                            set HeldThumbs [lrange $HeldThumbs end-[expr {$MaxHeldThumbs - 1}] end]
+                        }
                     } else {
                         $self FetchThumbnail $chatJid $rawFrom $cid $targetId $author $idx $mime
                     }

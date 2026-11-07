@@ -3426,6 +3426,35 @@ test omemo-rx-library-asks-an-answer-to-a-key-exchange {romeo's first message is
     } -result {{{eu.siacs.conversations.axolotl ok 1}} 0}
 
 
+# A plain message (no key exchange) whose session's identity is not the
+# device row's pin (a store whose rows disagree: an import, a partial write)
+# is untrusted, its chain put back; Unwrap read the key exchange's `kept`
+# for it and raised (the review's D-L1, 2026-11-07).
+test omemo-rx-plain-message-under-another-identity-is-untrusted \
+    {a plain message whose session identity differs from the pin is told untrusted, not raised as malformed} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        c clear
+        c feed [::test::omemo::romeoSends "hello" legacy]
+        ::test::omemo::romeoReadsEmpty
+        set m [::test::omemo::romeoSends "again" legacy]
+        set devs [lindex [c omemo info vars Devs] 0]
+        # Verified, so blind trust does not take the other key on its own.
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        dict set $devs $::test::omemo::ROMEO $::test::omemo::RDEV key [string repeat ab 32]
+        set ::dl1 {}
+        ::test::omemo::withStub Unwrap args {
+            if {[catch {::tacky_omemo::Snit_methodUnwrap.real $type $selfns $win $self {*}$args} d opts]} {
+                lappend ::dl1 [list error $d]
+                return -options $opts $d
+            }
+            lappend ::dl1 [dict get $d status]
+            return $d
+        } { c feed $m }
+        set ::dl1
+    } -result untrusted
+
 # Our own devices' trust list names this device too, with the fingerprint of
 # the session every send keeps with it; there is no trust to set for it, and
 # a host walking the list to set each device is told so as a transition.

@@ -789,6 +789,19 @@ snit::type conn {
         return
     }
 
+    # The count of the last stanza a handler deferred (OnEvent), "" for
+    # none: handed to the session as handled now that what was held has
+    # been through its handler, so a Durable can cover it.
+    variable DeferredH ""
+    method ReleaseDeferred {args} {
+        set h $DeferredH
+        set DeferredH ""
+        if {[dict getdef $args -drop 0]} return
+        if {$h eq "" || $Handle eq ""} return
+        catch {tacky::xmpp::session::handled $Handle $h}
+        return
+    }
+
     # The endpoint for a log line: host:port when a port is named, the
     # domain alone when the session is looking it up.
     method Where {} {
@@ -1160,13 +1173,21 @@ snit::type conn {
                 jlog debug "stanza in" -stanza $stanza
                 # Report the stanza handled however the handler fares: an
                 # error is a bug to surface, not a reason to have the server
-                # resend it forever.
+                # resend it forever. A handler that only holds the stanza for
+                # someone else (a stream handed over, tacky_client
+                # HoldStanza) answers "defer": its count waits for
+                # `ReleaseDeferred`, once the stanza has been handled.
+                set said ""
                 try {
                     if {$options(-onstanza) ne ""} {
-                        {*}$options(-onstanza) $stanza
+                        set said [{*}$options(-onstanza) $stanza]
                     }
                 } finally {
-                    catch {tacky::xmpp::session::handled $h [dict get $ev h]}
+                    if {$said eq "defer"} {
+                        set DeferredH [dict get $ev h]
+                    } else {
+                        catch {tacky::xmpp::session::handled $h [dict get $ev h]}
+                    }
                 }
             }
             acked {

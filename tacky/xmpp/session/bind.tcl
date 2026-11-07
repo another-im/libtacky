@@ -173,15 +173,16 @@ proc ::tacky::xmpp::session::bind::Begin {S features} {
 }
 
 # The answer to the bind, during `phase bind`. Any other iq the server sends
-# before it is not the bind's answer, however it is shaped, and is let go.
+# is not the bind's answer, however it is shaped: 0, and the stream holds it
+# for the host with any other stanza before ready (stream.tcl HoldEarly).
 proc ::tacky::xmpp::session::bind::Handle {S node} {
     variable NS_BIND
     if {[dict get $node tag] ne "iq"} { return 0 }
     set attrs [dict get $node attrs]
     set id [Dget $S bind id]
     if {$id eq "" || ![dict exists $attrs id] || [dict get $attrs id] ne $id} {
-        session::Log $S debug "an iq that is not the answer to the bind, ignored"
-        return 1
+        session::Log $S debug "an iq that is not the answer to the bind, held for the host"
+        return 0
     }
     set type [expr {[dict exists $attrs type] ? [dict get $attrs type] : ""}]
     switch -- $type {

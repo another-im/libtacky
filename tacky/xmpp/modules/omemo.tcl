@@ -2132,6 +2132,10 @@ snit::type tacky_omemo {
         foreach p $::xmpp::client::omemo::PROFILES {
             if {[dict exists $Lists [list $jid $p]]} { return 1 }
         }
+        # Someone this account wrote to, whom the stranger rule admits
+        # (message.tcl IsStranger: messagestore hasOwn).
+        if {![catch {$client message messagestore hasOwn [jid norm [jid bare $jid]]} wrote]
+                && $wrote} { return 1 }
         return 0
     }
 
@@ -3682,6 +3686,21 @@ snit::type tacky_omemo {
         dict create status ok enc [$self EmptyMessage $jid $dev $p]
     }
 
+    # What a read moved goes back (Unwrap): a key exchange's store and
+    # session from $kept, a plain message's chain from $sessBefore, which is
+    # all a plain message has ($kept is a key exchange's alone).
+    method UndoMove {jid dev p kept sessBefore} {
+        if {$kept ne ""} {
+            lassign $kept storeBytes sessBytes
+            tacky::omemo::ratchet store free $Keys
+            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? ""
+                : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+        } else {
+            $self SetSession $jid $dev [tacky::omemo::ratchet session from_bytes $sessBefore] $p
+        }
+    }
+
     # One <encrypted/> (encFromNode's dict) from $jid through the ratchet.
     # $when is when it was sent as we can vouch for it, 0 for now. Raises for
     # an element that is not one. Returns
@@ -3779,6 +3798,7 @@ snit::type tacky_omemo {
         # A key exchange may start the session over and spends a pre-key, and
         # its key is checked against the pin only once the ratchet read it:
         # what it moves is kept aside until then.
+        set kept ""
         if {$kex} {
             set kept [list [tacky::omemo::ratchet store to_bytes $Keys] \
                 [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]]
@@ -3895,10 +3915,7 @@ snit::type tacky_omemo {
         }
         if {$relayed && $row ne "" && [dict get $row key] ne $key} {
             # The same on a room's word, which moves no trust (ClaimedKey).
-            lassign $kept storeBytes sessBytes
-            tacky::omemo::ratchet store free $Keys
-            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            $self UndoMove $jid $dev $p $kept $sessBefore
             set changed [$self ClaimedKey $jid $dev $key]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed sender_fingerprint $key]
@@ -3906,10 +3923,7 @@ snit::type tacky_omemo {
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
             # the key is recorded, never pinned (KeyChanged).
-            lassign $kept storeBytes sessBytes
-            tacky::omemo::ratchet store free $Keys
-            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            $self UndoMove $jid $dev $p $kept $sessBefore
             set changed [$self KeyChanged $jid $dev $key 1]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
@@ -8025,10 +8039,10 @@ snit::type tacky_omemo {
     # touched); a key no device holds yet is kept (bykey, at most
     # ATM_MAX_BYKEY) and applied when a device with it first comes
     # (NewRowMade). Each JID whose devices changed is told as <TrustSynced>
-    # beside <TrustChanged> and <TrustList>. Not done: trust messages in the
-    # archive (a catch-up reads them as bodiless messages), and a send aimed
-    # at authenticated devices alone (encrypt_content writes for every
-    # usable one, blind-trusted included).
+    # beside <TrustChanged> and <TrustList>. A trust message we send goes to
+    # the peer's authenticated devices alone (AtmEncrypt), never to a
+    # blind-trusted one. Not done: trust messages in the archive (a catch-up
+    # reads them as bodiless messages).
     #
     # trust_uri and apply_trust_uri are XEP-0434 §8's Trust Message URI for a
     # QR code: the keys of a JID we have authenticated (ours, this device's

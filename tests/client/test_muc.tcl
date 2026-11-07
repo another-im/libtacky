@@ -2458,6 +2458,64 @@ test muc-fresh-stream-rejoins-a-room-rejoined-before \
         list $first [muc_join_presences room@muc.example.com me]
     } -result {1 1}
 
+test muc-fresh-stream-writes-again-a-join-acked-on-the-old-stream \
+    {a join the old stream had written and the server acked (not among the held joins) is written again on a fresh stream, not left to time out} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        set first [muc_join_presences room@muc.example.com me]
+        c.conn clear
+        muc_stream_up 0
+        set again [muc_join_presences room@muc.example.com me]
+        muc_burst room@muc.example.com {a} me
+        list $first $again [c muc is_joined -jid room@muc.example.com]
+    } -result {1 1 1}
+
+test muc-fresh-stream-leaves-a-join-written-offline-to-the-session \
+    {a join written while no stream was up (in the session's pending queue) is not written a second time at the fresh stream} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        c.conn clear
+        muc_stream_up 0
+        muc_join_presences room@muc.example.com me
+    } -result 0
+
+test muc-refusal-of-a-superseded-nick-leaves-the-later-join \
+    {a join as A superseded by one as B: the room's 409 for A fails neither B nor its tracking, and B's self-presence finds the room joined} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick a -onerror {apply {{m} {}}}
+        c muc join -jid room@muc.example.com -nick b \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [j presence -type error -from room@muc.example.com/a {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type cancel { j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/b self 1]
+        list $::got [c muc is_joined -jid room@muc.example.com]
+    } -result {ok 1}
+
+test muc-occupant-status-codes-are-no-config-change \
+    {status codes in an occupant's bodyless groupchat are not the room's configuration change; the room's own are} \
+    {*}$muc_common \
+    -body {
+        set ::got 0
+        tacky listen muc <ConfigChanged> {apply {{ev} { incr ::got }}}
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        set occupant $::got
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        list $occupant $::got
+    } -result {0 1}
+
 # The old session's join, as the session held it back (sm.tcl FreshReplay)
 # and conn hands it over (TakeRejoins): the raw presence an older join
 # wrote, with no <history/>.

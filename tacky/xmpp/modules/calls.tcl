@@ -754,6 +754,16 @@ snit::type tacky_calls {
             $self Finish $sid unanswered "rang out"
             return
         }
+        # Both of our devices proceeded and the caller took the other one
+        # without a word to this one: nothing here failed, and no
+        # session-terminate goes for a sid the caller holds with our other
+        # device.
+        if {![dict get $call initiator] && [dict getdef $call sibling_proceeded 0]
+                && ![dict get $call jingle]} {
+            $self TeardownMedia $sid
+            $self Finish $sid other_device
+            return
+        }
         $self FailCall $sid \
             "no media path within [expr {$SETUP_TIMEOUT_MS / 1000}] s" timeout
     }
@@ -2529,6 +2539,16 @@ snit::type tacky_calls {
             $self Finish $sid other_device
             return
         }
+        # Another device of ours proceeded too, after this one did: the
+        # caller takes one of us, and which is its word (a session-initiate
+        # here, else its retract or nothing). Noted, so that this device,
+        # if not taken, ends as answered elsewhere rather than as missed or
+        # failed.
+        if {$state eq "proceeded" && ![dict get $call initiator]
+                && [jid bare $from] eq $myBare && $from ne $myJid} {
+            dict set Calls $sid sibling_proceeded 1
+            return
+        }
         # We're the original caller: latch full JID, then fetch the
         # server's STUN/TURN list (XEP-0215). StartOutgoingMedia runs in
         # the extdisco callback once the iceServers list is in hand.
@@ -2796,7 +2816,12 @@ snit::type tacky_calls {
                 $self Finish $sid missed
             }
             proceeded {
-                if {![dict get $call jingle]} { $self Finish $sid missed retracted }
+                if {[dict get $call jingle]} return
+                if {[dict getdef $call sibling_proceeded 0]} {
+                    $self Finish $sid other_device
+                } else {
+                    $self Finish $sid missed retracted
+                }
             }
         }
     }

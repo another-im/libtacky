@@ -908,6 +908,34 @@ test calls-answered-call-with-no-session-fails {a call we answered whose session
         } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
     } -result {proceeded {{failed in 0 0 tk-setup1}} session-terminate 0}
 
+# Both of our devices answered one call: the caller takes one (the review's
+# C-L7, 2026-11-07); the other is answered elsewhere, not missed nor failed.
+test calls-both-devices-proceed-the-retracted-one-is-other-device \
+    {a call we proceeded on after which another device of ours proceeded too ends as other_device on the caller's retract, not as a missed call} \
+    {*}$calls_env -body {
+        calls_accepted tk-two1 $PEER
+        c.conn feed [calls_carbon sent [calls_jmi_out proceed tk-two1 user@test.example.com/desktop $::PEER]]
+        set still [dict get [calls_state] tk-two1 state]
+        c.conn feed [calls_jmi_in retract tk-two1 $::PEER]
+        list $still [dict get [lrange [lindex [calls_events] end] 1 end] -outcome] \
+            [calls_logged peer@example.com]
+    } -result {proceeded other_device {{other_device in 0 0 tk-two1}}}
+
+test calls-both-devices-proceed-the-untaken-one-is-not-failed \
+    {with a caller that leaves the second proceed unanswered, the device not taken ends as other_device at the setup timeout, with no session-terminate} \
+    {*}$calls_env -body {
+        set ::tacky_calls::SETUP_TIMEOUT_MS 40
+        try {
+            calls_accepted tk-two2 $PEER
+            c.conn feed [calls_carbon sent [calls_jmi_out proceed tk-two2 user@test.example.com/desktop $::PEER]]
+            c.conn clear
+            after 120 {set ::rang 1}; vwait ::rang
+            set term [lmap w [c.conn get_written] { xsearch $w jingle -get @action }]
+            list [dict get [lrange [lindex [calls_events] end] 1 end] -outcome] \
+                [string trim [join $term]] [calls_logged peer@example.com]
+        } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
+    } -result {other_device {} {{other_device in 0 0 tk-two2}}}
+
 test calls-answered-call-hung-up-is-not-failed-later {a call hung up before the setup timeout hears nothing more from it} \
     {*}$calls_env -body {
         set ::tacky_calls::SETUP_TIMEOUT_MS 40

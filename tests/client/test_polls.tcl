@@ -578,6 +578,43 @@ test polls-results-asks-the-creator \
         list $ask $a $b [dict get [pl_poll $CHAT] results]
     } -result [list [list {alice@example.org/pc get} [list f1 $ROOM]] {{4 1 0} 1 0} {0 1 0} 0]
 
+# The review's B-L2 (2026-11-07): where the room vouches for no occupant
+# ids, the creator is asked by nick, which another may hold now.
+proc pl_answer_closed {} {
+    set st [lindex [pl_written iq] end]
+    $::_client conn feed [j iq -type result -id [xsearch $st -get @id] -from alice@example.org/pc {
+        j poll-results -ns $::NS -message-id f1 -closed true {
+            j tally -emoji 1️⃣ -label Pizza -count 7
+        }
+    }]
+}
+
+test polls-results-closed-by-a-nick-match-does-not-close \
+    {in a room without occupant ids a creator's answer saying closed is kept as its answer but does not close the poll; under occupant ids it does} \
+    {*}$common -body {
+        pl_join {http://jabber.org/protocol/muc urn:xmpp:sid:0 urn:xmpp:mam:2}
+        pl_occupant alice "" alice@example.org/pc
+        pl_room_poll alice "" f1 s-1
+        $::_client conn clear
+        set ::got ""
+        tacky polls results -acc $acc -jid $CHAT -id s-1 -command {apply {{p} { set ::got $p }}}
+        set to [xsearch [lindex [pl_written iq] end] -get @to]
+        pl_answer_closed
+        list $to [dict get $::got closed] [pl_counts $::got] [dict getdef [pl_poll $CHAT] closed 0]
+    } -result {alice@example.org/pc 0 {7 0 0} 0}
+
+test polls-results-closed-by-the-occupant-id-closes \
+    {where the poll row has the creator's occupant id, an answer saying closed closes the poll} \
+    {*}$common -body {
+        pl_join
+        pl_occupant alice occ-a alice@example.org/pc
+        pl_room_poll alice occ-a f1 s-1
+        $::_client conn clear
+        tacky polls results -acc $acc -jid $CHAT -id s-1 -command {apply {{p} {}}}
+        pl_answer_closed
+        dict getdef [pl_poll $CHAT] closed 0
+    } -result 1
+
 test polls-results-refusal-without-onerror-is-a-method-error \
     {with a -command and no -onerror, the creator's refusal is an error <MethodError> naming polls results and the account, never silence} \
     {*}$common -body {
