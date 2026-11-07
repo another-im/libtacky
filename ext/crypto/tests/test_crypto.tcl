@@ -707,6 +707,25 @@ foreach {what script} {
 } {
     check "mtproto: $what is an ARG error" {[lindex [mtp::err $script] 1] eq "ARG"}
 }
+# One value as both a byte argument and the integer after it: 256 bytes
+# that also read as an integer ("0...03" is 3, "0...0" is 0). The integer is
+# read first, so the bytes are taken from the value after its last
+# conversion; before, the conversion freed the byte array under the pointer.
+set v3 [binary format a* "[string repeat 0 255]3"]
+check "mtproto: dh_check on one value for p and g refuses that p cleanly" \
+    {[lindex [mtp::err {tacky::crypto::mtproto::dh_check $v3 $v3}] 1] eq "CRYPTO"}
+set v3 [binary format a* "[string repeat 0 255]3"]
+check "mtproto: dh_keypair on one value for p and g refuses that p cleanly" \
+    {[lindex [mtp::err {tacky::crypto::mtproto::dh_keypair $v3 $v3 [string repeat x 256]}] 1] eq "CRYPTO"}
+set zeros [string repeat 0 256]
+set v0 [binary format a* $zeros]
+set sealed [tacky::crypto::mtproto::seal $v0 $v0 "a TL object"]
+check "mtproto: seal on one value for key and x seals under that key, side 0" \
+    {[tacky::crypto::mtproto::open $zeros 0 [string range $sealed 0 15] [string range $sealed 16 end]] eq "a TL object"}
+set v0 [binary format a* $zeros]
+check "mtproto: open on one value for key and x opens it" \
+    {[tacky::crypto::mtproto::open $v0 $v0 [string range $sealed 0 15] [string range $sealed 16 end]] eq "a TL object"}
+
 check "mtproto: dh_check takes two or three arguments" {[string match "wrong # args*" [lindex [mtp::err {tacky::crypto::mtproto::dh_check $p}] 2]]}
 
 if {$fails} {

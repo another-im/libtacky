@@ -1338,8 +1338,10 @@ MtprotoDhCheckCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     int g, rc;
     (void) cd;
     if (objc != 3 && objc != 4) return atcl_wrong_args(interp, 1, objv, "p g ?peer?");
-    if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
+    /* G first: one value passed as both P and G would have its byte array
+     * freed by the integer conversion under `p` (as omemo.c's decrypt). */
     if (Tcl_GetIntFromObj(interp, objv[2], &g) != TCL_OK) return TCL_ERROR;
+    if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
     if ((rc = tacky_mtproto_dh_check(p, g, NULL, 0)) != 0) return mtproto_group_error(interp, p, g, rc);
     if (objc == 4) {
         if ((peer = atcl_bytes(interp, objv[3], &peerLen)) == NULL) return TCL_ERROR;
@@ -1359,8 +1361,8 @@ MtprotoDhKeypairCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     int g, rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "p g random");
+    if (Tcl_GetIntFromObj(interp, objv[2], &g) != TCL_OK) return TCL_ERROR;   /* G first, as dh_check */
     if ((p = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "p")) == NULL) return TCL_ERROR;
-    if (Tcl_GetIntFromObj(interp, objv[2], &g) != TCL_OK) return TCL_ERROR;
     if ((random = otr_fixed(interp, objv[3], TACKY_MTPROTO_KEY_LEN, "the server's random")) == NULL) return TCL_ERROR;
     if ((rc = tacky_mtproto_dh_keypair(p, g, random, a, ga)) != 0) return mtproto_group_error(interp, p, g, rc);
     pair[0] = atcl_new_bytes(a, sizeof a);
@@ -1412,8 +1414,8 @@ MtprotoSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     int x, rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "key x tl");
+    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;   /* X first, as dh_check's G */
     if ((key = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "the key")) == NULL) return TCL_ERROR;
-    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;
     if ((tl = atcl_bytes(interp, objv[3], &tlLen)) == NULL) return TCL_ERROR;
     cap = (size_t) tlLen + TACKY_MTPROTO_SEAL_OVERHEAD;
     out = scratch(cap);
@@ -1433,8 +1435,8 @@ MtprotoOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     int x, rc;
     (void) cd;
     if (objc != 5) return atcl_wrong_args(interp, 1, objv, "key x msgKey ciphertext");
+    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;   /* X first, as seal */
     if ((key = otr_fixed(interp, objv[1], TACKY_MTPROTO_KEY_LEN, "the key")) == NULL) return TCL_ERROR;
-    if (mtproto_side(interp, objv[2], &x) != TCL_OK) return TCL_ERROR;
     if ((mk = otr_fixed(interp, objv[3], 16, "the message key")) == NULL) return TCL_ERROR;
     if ((ct = atcl_bytes(interp, objv[4], &ctLen)) == NULL) return TCL_ERROR;
     /* The TL object is shorter than the ciphertext. */

@@ -27,6 +27,10 @@ Native
   the lock is opened, not following a link (or reparse point) and only from
   a regular file, so it cannot echo a file planted at the lock's name (C
   review L6, AUDIT-2026-10-13).
+- tacky::crypto::mtproto: dh_check, dh_keypair, seal and open read their
+  integer argument before taking the bytes of the one before it, so one
+  value passed as both no longer has its byte array freed under the
+  pointer (as omemo.c since d82a60fa; Rust review L2).
 
 ## 1.2.0-rc5 — 2026-11-07
 
