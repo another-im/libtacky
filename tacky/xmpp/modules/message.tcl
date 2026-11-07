@@ -11566,6 +11566,7 @@ snit::type tacky_message {
         set threadParent [expr {$thread eq "" ? "" : [xsearch $msgNode thread -get @parent]}]
         set body [xsearch $msgNode body -get body]
         set wireBody $body
+        set body [StripOtrTag $body]
         set fallbackFors {}
         if {$replyId ne ""} { lappend fallbackFors urn:xmpp:reply:0 }
         # urn:tacky:spans:0: a hidden link's " (url)" stands in for it.
@@ -13918,6 +13919,24 @@ proc ParsedJinglepub {msgNode} {
     set pub [jinglepub_of $msgNode]
     if {![llength $pub]} { return {} }
     return [list jinglepub $pub]
+}
+
+# OTR's whitespace tag (OTR v3, "Tagged plaintext messages": 16 bytes of
+# spaces and tabs, then an 8-byte tag per version offered) ending a body,
+# cut off: the protocol says it is stripped before the message is shown,
+# and the row kept it (interop issue 1, M14). Only a tag at the end (what
+# the clients that send one do) is cut, so no offset into the body moves.
+proc StripOtrTag {body} {
+    set base " \t  \t\t\t\t \t \t \t  "
+    set at [string last $base $body]
+    if {$at < 0} { return $body }
+    set rest [string range $body [expr {$at + 16}] end]
+    if {[string length $rest] % 8} { return $body }
+    for {set i 0} {$i < [string length $rest]} {incr i 8} {
+        if {[string range $rest $i [expr {$i + 7}]] ni
+                [list " \t \t  \t " "  \t\t  \t " "  \t\t  \t\t"]} { return $body }
+    }
+    string range $body 0 [expr {$at - 1}]
 }
 
 # The <body/> of a row's stanza as it came (raw_xml: the decrypted form

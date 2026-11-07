@@ -7840,6 +7840,20 @@ test message-incoming-no-store-hints-are-the-servers \
         lmap m [msg_store_latest alice@example.com] { dict get $m content body }
     } -result {{kept no-store} {kept no-permanent-store}}
 
+test message-incoming-otr-whitespace-tag-is-cut \
+    {M14: OTR's whitespace tag ending a plaintext body (base and version tags) is not kept in the row; a body where the spaces and tabs are no tag is kept as it came} \
+    {*}$msg_common -body {
+        set base " \t  \t\t\t\t \t \t \t  "
+        set tagged "hello$base  \t\t  \t\t  \t\t  \t "
+        set loose "a$base and more"
+        foreach {id b} [list w1 $tagged w2 $loose] {
+            $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+                j body -body $b
+            }]
+        }
+        lmap m [msg_store_latest alice@example.com] { expr {[dict get $m content body] eq "hello" ? "hello" : [string length [dict get $m content body]]} }
+    } -result [list hello [string length "a \t  \t\t\t\t \t \t \t   and more"]]
+
 test message-edit-and-retract-refuse-a-peer-row \
     {edit and retract of a message the peer wrote send nothing and leave the row as it was} \
     {*}$msg_common -body {
