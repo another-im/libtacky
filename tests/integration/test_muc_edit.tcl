@@ -243,7 +243,13 @@ namespace eval ::test::muc_edit_int {
 
             # Romeo's stored row: the correction applied in place (no dup),
             # and its recorded wire form references the origin-id.
-            set rMsgs [msgs $ROMEO]
+            # This case's rows alone (an archive that outlives the room
+            # shows earlier cases' and runs' lines too: below).
+            set rts [dict get $rRow timestamp]
+            set rMsgs [lmap m [msgs $ROMEO] {
+                if {[dict get $m timestamp] < $rts} continue
+                set m
+            }]
             set nFirst 0
             set nSecond 0
             set raw_xml ""
@@ -306,6 +312,15 @@ namespace eval ::test::muc_edit_int {
                 }]
             }
             set row [rowOfBody $ROMEO "hello"]
-            list $aliased [llength [msgs $ROMEO]] [dict keys [dict get $row reactions]]
+            # This case's rows alone: the room is the suite's, and an
+            # archive that outlives it (Openfire keeps a room's log after
+            # the room is gone, and the next room of that name reads it
+            # again) shows Romeo at his join the lines of the cases and
+            # runs before.
+            set mine [lmap m [msgs $ROMEO] {
+                if {[dict get $m timestamp] < $rts} continue
+                set m
+            }]
+            list $aliased [llength $mine] [dict keys [dict get $row reactions]]
         } -result {1 1 👍}
 }

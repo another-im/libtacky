@@ -267,9 +267,12 @@ namespace eval ::test::mds_int {
 
     # == 1:1 ===================================================================
 
+    # Not on Openfire: a 1:1 message comes with no <stanza-id/> by our
+    # account (Openfire stamps a room's messages only), so no row has the
+    # id the node's item names.
     test mds-int-chat-read-on-a-reaches-b-and-a-foreign-client \
         {what A reads in a 1:1 chat moves B's read point, and a Conversations-like client fetching the node finds the chat's bare JID, our bare JID as `by` and the archive's stanza-id of that message, in a whitelist node} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -287,9 +290,10 @@ namespace eval ::test::mds_int {
                 [accessModel]
         } -result [list 1 1 romeo@example.local 1 whitelist]
 
+    # Not on Openfire: as above.
     test mds-int-chat-read-on-a-foreign-client-moves-a-and-b \
         {a Conversations-like client flagging a 1:1 chat (its options, the node reconfigured on precondition-not-met) moves A's and B's read points, and A's own next publish is still taken} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -338,9 +342,15 @@ namespace eval ::test::mds_int {
                 [expr {[lindex [dict get $items $ROOM] 1] eq [dict get $r server_id]}]
         } -match glob -result [list ?* ?* mdstest@conference.example.local 1]
 
+    # Not on Openfire: the foreign client's publish never goes in. Its
+    # publish-options name pubsub#max_items `max`, which Openfire's
+    # precondition check (PubSubEngine nodeMeetsPreconditions) compares
+    # with the node's number as a string: precondition-not-met, and again
+    # after the node is configured with those very options (configure
+    # answers result; the second publish is refused the same way).
     test mds-int-room-read-on-a-foreign-client-moves-a-and-b \
         {the foreign client flagging the room by the room's stanza-id moves A's and B's read points there} \
-        {*}$common -constraints {withServer notProsody notMongoose} -body {
+        {*}$common -constraints {withServer notProsody notMongoose notOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -384,9 +394,12 @@ namespace eval ::test::mds_int {
         }
     }
 
+    # Not on Openfire: a private message comes stamped by the room alone
+    # (<stanza-id by='room@conference...'/>), with no id by our account
+    # for it in our archive.
     test mds-int-pm-read-both-ways \
         {a room's private chat: what A reads goes to the node as the occupant's full JID by our account, and an item in that form, as Gajim publishes it, moves A's read point} \
-        {*}$common -constraints {withServer notMongoose} -body {
+        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B

@@ -14,6 +14,17 @@
 # other suite uses this way; catchup8 writes the 1:1 backlog. ejabberd
 # only: the Prosody rig's MUC keeps no archive (no mod_muc_mam), so a room
 # there has nothing to walk.
+#
+# Not on Openfire but the stale-joins case (which reads no room archive):
+# its room archive (the monitoring plugin) answers a <result id='103112'>
+# (the log's numeric messageId) for a message whose <stanza-id by='room'
+# id='b1cf2495-...'/> and the page's RSM <first>/<last> are the room's
+# UUIDs, so the archive's id names no row the room's live copy made, and
+# a page orders by the log's millisecond (ORDER BY logTime around a
+# subquery paged by messageId, PaginatedMucMessageFromOpenfireDatabaseQuery),
+# a burst's lines within one millisecond coming in no fixed order (a page
+# with "line 2" ahead of "line 1", both stamped 04:03:20.554); nor does it
+# have XEP-0425 moderation.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -504,7 +515,7 @@ namespace eval ::test::catchup_rooms {
 
     test catchup-rooms-every-room-whole \
         {five rooms with 120 lines each and a 1:1 backlog, all missed while away: every room and the 1:1 come back whole, in order, once each} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire} -body {
             setup 120 300
             comeBack
             verify
@@ -515,7 +526,7 @@ namespace eval ::test::catchup_rooms {
     # walks go 4, 2, 0.
     test catchup-rooms-walks-scheduled \
         {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
-        {*}$common -constraints {withServer notProsody lane_O2} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire lane_O2} -body {
             variable Rooms
             setup {120 20 120 20 120} [expr {[pageSize] * 3}]
             comeBack
@@ -567,7 +578,7 @@ namespace eval ::test::catchup_rooms {
     # stanzas and 10 MB for five minutes away.
     test catchup-rooms-short-absence-costs-the-missed-rows \
         {five rooms with three new lines each and three 1:1 messages missed: the reconnect asks every archive from just below its anchor, walks nothing, replays no join history, and the rooms answer with about the missed rows and the anchors (under 40 results, under 60 KB of them); every room and the 1:1 end whole} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire} -body {
             setup 3 3
             comeBack
             set t [tally "short absence"]
@@ -605,7 +616,7 @@ namespace eval ::test::catchup_rooms {
     # the stored row before it, and the room answers with the rows since.
     test catchup-rooms-moderated-newest-walks-after-the-row-before \
         {a room whose newest stored row a moderator removed: the walk goes on after its id or, refused, after the stored row before it, never from the room's archive start, and the room ends whole} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire} -body {
             variable Wire
             variable Rooms
             variable OWNER
@@ -710,9 +721,11 @@ namespace eval ::test::catchup_rooms {
     # next stream starts continues after the room's newest stored row,
     # which the join's history (the newest lines, filed live at the join)
     # has moved past the lines the cut walk never brought.
+    # Not on Openfire (the header), whose stream, besides, resumes here:
+    # `kick` is ejabberd's mod_http_api, and nothing ends the session.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer notProsody lane_O2} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire lane_O2} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1
