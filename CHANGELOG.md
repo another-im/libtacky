@@ -225,7 +225,7 @@ Requests
   and the caller never heard back. Modules: captcha, microblog, mood,
   status, activity, tune, geoloc, nick, avatar, vcard, clients, meetings,
   blocking, disco, caps, spaces, stickers, stories, search, linkmeta,
-  payment, push, mam, roster, account, adhoc.
+  payment, push, mam, roster, account, adhoc, mucsub.
 
 Rooms
 - `muc affiliation` takes our own change into the room's member list on

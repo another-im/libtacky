@@ -214,6 +214,19 @@ test mucsub-subscribe-error-reports-and-stores-nothing \
         list $::ok $::err [c mucsub subscribed -jid $ROOM] $::ms_events
     } -result {0 {Subscriptions are not allowed} 0 {}}
 
+test mucsub-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused subscription is an error <MethodError> naming the method and the account, never silence} \
+    {*}$ms_common \
+    -body {
+        set ::ok 0
+        set me [method_errors {
+            c mucsub subscribe -jid $ROOM -nick hag -command {apply {{r} { set ::ok 1 }}}
+            ms_error [last_written] not-allowed "Subscriptions are not allowed"
+        }]
+        set e [lindex $me 0]
+        list $::ok [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result {0 1 mucsub subscribe user@test.example.com {Subscriptions are not allowed}}
+
 test mucsub-subscribed-takes-a-lone-room-jid \
     {subscribed answers the plain form other modules call, with -jid or the JID alone, any resource stripped} \
     {*}$ms_common \

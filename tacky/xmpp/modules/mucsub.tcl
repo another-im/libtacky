@@ -139,6 +139,7 @@ snit::type tacky_mucsub {
     method supported {args} {
         array set opts {-jid "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub supported $opts(-command) $opts(-onerror)]
         set jid [RoomJid $opts(-jid) supported 0]
         foreach s [$client search services] {
             if {[string equal -nocase [dict get $s jid] $jid]} {
@@ -163,6 +164,7 @@ snit::type tacky_mucsub {
     method subscribe {args} {
         array set opts {-jid "" -nick "" -password "" -events "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub subscribe $opts(-command) $opts(-onerror)]
         set room [RoomJid $opts(-jid) subscribe]
         if {$opts(-nick) eq ""} { error "mucsub subscribe: -nick is required" }
         set events [Events $opts(-events) subscribe]
@@ -192,6 +194,8 @@ snit::type tacky_mucsub {
     method unsubscribe {args} {
         array set opts {-jid "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub unsubscribe \
+                $opts(-command) $opts(-onerror)]
         set room [RoomJid $opts(-jid) unsubscribe]
         $client iq request -type set -to $room \
             -payload [j unsubscribe -ns $NS] \
@@ -211,6 +215,8 @@ snit::type tacky_mucsub {
     method subscriptions {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub subscriptions \
+                $opts(-command) $opts(-onerror)]
         $self Reconcile [$client search services] $opts(-command) $opts(-onerror)
     }
 
@@ -302,6 +308,8 @@ snit::type tacky_mucsub {
     method subscribers {args} {
         array set opts {-jid "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub subscribers \
+                $opts(-command) $opts(-onerror)]
         set room [RoomJid $opts(-jid) subscribers]
         $client iq request -type get -to $room \
             -payload [j subscriptions -ns $NS] \
@@ -318,6 +326,8 @@ snit::type tacky_mucsub {
     method subscribe_user {args} {
         array set opts {-jid "" -user_jid "" -nick "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub subscribe_user \
+                $opts(-command) $opts(-onerror)]
         set room [RoomJid $opts(-jid) subscribe_user]
         set user [UserJid $opts(-user_jid) subscribe_user]
         if {$opts(-nick) eq ""} { error "mucsub subscribe_user: -nick is required" }
@@ -329,6 +339,8 @@ snit::type tacky_mucsub {
     method unsubscribe_user {args} {
         array set opts {-jid "" -user_jid "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client mucsub unsubscribe_user \
+                $opts(-command) $opts(-onerror)]
         set room [RoomJid $opts(-jid) unsubscribe_user]
         set user [UserJid $opts(-user_jid) unsubscribe_user]
         $client iq request -type set -to $room \
