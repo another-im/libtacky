@@ -2,8 +2,8 @@
 # mod_muc_mention_notifications (muc.tcl's OnMentionNotification): romeo's
 # room makes juliet a member, juliet keeps the room as a bookmark without
 # being in it, romeo mentions her by a XEP-0372 reference, and the room's
-# forwarded copy reaches her as message <Mentioned>. ejabberd 26.09 has no
-# such module, so the suite is Prosody's.
+# forwarded copy reaches her as message <Mentioned>. Neither ejabberd 26.09
+# nor MongooseIM 6.10.0 has such a module, so the suite is Prosody's.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -37,7 +37,7 @@ namespace eval ::test::muc_mention_int {
     proc cleanup {} { catch {tacky destroy} }
 
     set common {
-        -constraints {withServer notEjabberd}
+        -constraints {withServer notEjabberd notMongoose}
         -setup { ::test::muc_mention_int::setup }
         -cleanup { ::test::muc_mention_int::cleanup }
     }

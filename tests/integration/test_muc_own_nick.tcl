@@ -11,6 +11,11 @@
 # And the nick itself follows: A changing it through its bookmark, B renames
 # itself in the room on the bookmark's notification (XEP-0402), as it joins
 # under it when it was not in the room.
+#
+# MongooseIM's rooms stamp no occupant id (no XEP-0421 in its mod_muc), so
+# B cannot tell A's messages under another nick from a stranger's: the two
+# message cases are `notMongoose`; the bookmark's rename needs none and runs
+# there.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -92,7 +97,10 @@ namespace eval ::test::muc_own_nick_int {
         server_tacky_destroy
     }
 
-    proc joinBoth {} {
+    # With $oid, until B knows the room vouches for occupant ids, and its
+    # own (the bookmark's rename needs none, and runs where rooms stamp
+    # none).
+    proc joinBoth {{oid 1}} {
         variable ROMEO
         variable ROOM
         variable B
@@ -100,8 +108,7 @@ namespace eval ::test::muc_own_nick_int {
             $c muc join -jid $ROOM -nick romeo
             waitUntil {[$c muc is_joined -jid $ROOM]}
         }
-        # B knows the room vouches for occupant ids, and its own.
-        waitUntil {[$B muc my_occupant_id -jid $ROOM] ne ""}
+        if {$oid} { waitUntil {[$B muc my_occupant_id -jid $ROOM] ne ""} }
         settle 500
     }
 
@@ -135,7 +142,7 @@ namespace eval ::test::muc_own_nick_int {
 
     test muc-own-nick-int-live-message-under-another-nick-is-ours-on-the-other-device \
         {A takes another nick and writes; B, still under the old one, files it live as its own: outgoing, not unread, under A's nick} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -150,7 +157,7 @@ namespace eval ::test::muc_own_nick_int {
 
     test muc-own-nick-int-archived-message-under-another-nick-is-ours-on-the-other-device \
         {B out of the room while A, under another nick, writes; back in, B's walk of the room's archive files it as its own} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -182,7 +189,7 @@ namespace eval ::test::muc_own_nick_int {
             $a bookmarks item -jid $ROOM -nick romeo -autojoin 0 \
                 -command [list apply {{d args} { set $d 1 }} $d]
             wait_var $d 20000
-            joinBoth
+            joinBoth 0
             waitUntil {[set bm [$B bookmarks Row $ROOM]] ne "" && [dict get $bm nick] eq "romeo"}
             $a bookmarks nick -jid $ROOM -nick "romeo renamed"
             waitUntil {[$B muc my_nick -jid $ROOM] eq "romeo renamed"}

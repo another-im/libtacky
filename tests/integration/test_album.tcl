@@ -321,9 +321,12 @@ namespace eval ::test::album_int {
                 [expr {[dict get [latest $JULIET $chat] caption_ts] > 0}]
         } -result {1 1 1 0 1 1}
 
+    # Our own message from the room's archive is known as ours by its
+    # XEP-0421 occupant id, which MongooseIM's rooms do not stamp: there the
+    # row is filed as the nick's, not outgoing (`notMongoose`).
     test album-int-room-caption-from-the-archive-on-a-fresh-store \
         {the same account on a fresh store (a reinstall, another device) joining the room without history reads the file and its caption from the room's archive alone: one outgoing row with the caption, no text row} \
-        {*}$common -body {
+        {*}$common -constraints {withServer httpsUpload notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable ROOM
