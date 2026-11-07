@@ -140,6 +140,9 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
 # and kept for the session), or as a plain request on an entity built
 # without the disco module (a test's): {*}$cmd STANZA either way.
 namespace eval ::tacky::disco {}
+
+# The release this tree is (SoftwareVersion).
+namespace eval ::tacky { variable LibraryVersion 1.2.0 }
 proc ::tacky::disco::ask {client jid cmd args} {
     if {![catch {$client has disco} has] && $has} {
         $client disco ask $jid -command $cmd {*}$args
@@ -357,25 +360,27 @@ snit::type tacky_disco {
         $self ItemsPage $jid $node $command $onerror {} {} 1 $announce
     }
 
-    method ItemsPage {jid node command onerror have after page {announce 1}} {
+    # $count: the <count/> an earlier page gave, so a later page that fails
+    # still says how many there were.
+    method ItemsPage {jid node command onerror have after page {announce 1} {count ""}} {
         set nodeAttr {}
         if {$node ne ""} { set nodeAttr [list -node $node] }
         $client iq request -type get -to $jid \
             -payload [j query -ns $NS_ITEMS {*}$nodeAttr {
                 if {$after ne ""} { j #as-is [::tacky::rsm::request -after $after] }
             }] \
-            -command [mymethod OnItemsAnswer $jid $node $command $onerror $have $after $page $announce]
+            -command [mymethod OnItemsAnswer $jid $node $command $onerror $have $after $page $announce $count]
     }
 
     # The conditions that mean an empty listing rather than a failure.
     typevariable EMPTY_CONDITIONS {item-not-found feature-not-implemented}
 
-    method OnItemsAnswer {jid node command onerror have after page announce stanza} {
+    method OnItemsAnswer {jid node command onerror have after page announce count stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             set err [::tacky::xmpp::stanza_error $stanza]
             if {$page > 1} {
                 # A later page failed: what came is kept, and said to be short.
-                $self Truncated $jid $node $have "" [dict get $err condition] $command
+                $self Truncated $jid $node $have $count [dict get $err condition] $command
                 return
             }
             if {[dict get $err condition] ni $EMPTY_CONDITIONS} {
@@ -401,16 +406,17 @@ snit::type tacky_disco {
             }
         }
         set rsm [expr {$query eq "" ? {} : [::tacky::rsm::parse $query]}]
+        if {[dict getdef $rsm count ""] ne ""} { set count [dict get $rsm count] }
         # More to come: a <last/> that moves on, and a page that brought
         # something (a responder repeating itself would loop for ever).
         if {[::tacky::rsm::more $rsm [llength $have]] && $got > 0
                 && [dict get $rsm last] ne $after} {
             if {$page >= $MAX_PAGES} {
-                $self Truncated $jid $node $have [dict get $rsm count] too-many-pages $command
+                $self Truncated $jid $node $have $count too-many-pages $command
                 return
             }
             $self ItemsPage $jid $node $command $onerror $have [dict get $rsm last] \
-                [expr {$page + 1}] $announce
+                [expr {$page + 1}] $announce $count
             return
         }
         if {$command ne ""} { {*}$command $have }
@@ -849,16 +855,16 @@ snit::type tacky_disco {
         }]
     }
 
-    # The library's version: a build that stamps one sets ::tacky::version;
-    # otherwise the client's package, the component's, the xmpp primitives'.
+    # The library's version: ::tacky::version when a build or a host sets
+    # one, else the release this tree is, LibraryVersion (the README's
+    # "Version" line, which a release bumps together with it; test_caps
+    # holds the two equal). Until 1.2.1 it fell back to the packages'
+    # version, 0.1, which every build answered (interop issue 1, M13).
     proc SoftwareVersion {} {
         if {[info exists ::tacky::version] && $::tacky::version ne ""} {
             return $::tacky::version
         }
-        foreach pkg {tacky::xmpp::client tacky::xmpp::component tacky::xmpp} {
-            if {![catch {package present $pkg} v]} { return $v }
-        }
-        return ""
+        return $::tacky::LibraryVersion
     }
 
     # XEP-0202. The clock and the zone an answer reads, as seams: Now "" is

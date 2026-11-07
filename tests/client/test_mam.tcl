@@ -211,6 +211,27 @@ test mam-fin-complete-1-counts-as-complete {complete='1' is xs:boolean true} \
         dict get $::got complete
     } -result {1}
 
+test mam-query-answers-the-rsm-count {M11: the reply carries the <fin/>'s RSM <count/>, '' when the archive gives none} \
+    {*}$mam_common \
+    -body {
+        set req [mam_query_out]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+            j fin -ns urn:xmpp:mam:2 {
+                j set -ns http://jabber.org/protocol/rsm {
+                    j first -index 0 -body a1
+                    j last -body a9
+                    j count -body 42
+                }
+            }
+        }]
+        set one [dict get $::got count]
+        set req [mam_query_out]
+        c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        list $one [dict get $::got count]
+    } -result {42 {}}
+
 set mam_two_sessions [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res

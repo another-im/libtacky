@@ -162,12 +162,31 @@ test adhoc-list-carries-the-item-jid {each row names the item's own JID, the ser
             j query -ns http://jabber.org/protocol/disco#items -node $ns_cmd {
                 j item -jid $gw -node register -name "Link"
                 j item -node lock -name "Lock"
-                j item -jid admin.test.example.com -node reload -name "Reload"
+                j item -jid SIP.Test.Example.com -node status -name "Status"
             }
         }]
         update idletasks
         lmap c_ $::cmds {list [dict get $c_ node] [dict get $c_ jid]}
-    } -result {{register sip.test.example.com} {lock sip.test.example.com} {reload admin.test.example.com}}
+    } -result {{register sip.test.example.com} {lock sip.test.example.com} {status SIP.Test.Example.com}}
+
+test adhoc-list-leaves-out-another-entitys-commands {M2: a command reported under another entity's JID, or an invalid one, is suspicious and left out (XEP-0050 5)} \
+    {*}$adhoc_common \
+    -body {
+        set ::cmds ""
+        c.conn clear
+        c adhoc list -jid $gw -command {apply {{l} { set ::cmds $l }}}
+        set iq [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from $gw {
+            j query -ns http://jabber.org/protocol/disco#items -node $ns_cmd {
+                j item -jid $gw -node register -name "Link"
+                j item -jid admin.test.example.com -node reload -name "Reload"
+                j item -jid user@test.example.com -node passwd -name "Password"
+                j item -jid "bad@@jid" -node x -name "X"
+            }
+        }]
+        update idletasks
+        lmap c_ $::cmds {list [dict get $c_ node] [dict get $c_ jid]}
+    } -result {{register sip.test.example.com}}
 
 test adhoc-execute-goes-to-the-item-jid {execute is sent to the JID it is given, which is the row's} \
     {*}$adhoc_common \

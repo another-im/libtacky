@@ -75,7 +75,8 @@ server's default access model (presence), no publish-options
 
 - `mood set -expires US` / `activity set -expires US`: US is microseconds
   since the epoch, in the future, or 0 for none; a past or malformed value is
-  an error (`pepexpiry.tcl:pep_expiry_check`).
+  an error, and so (since 1.2.1) is one past 9999-12-31T23:59:59Z, which a
+  four-digit XEP-0082 year cannot write (`pepexpiry.tcl:pep_expiry_check`).
 - When the server has accepted the publish, the expiry is remembered in the
   account's setting `<module>_expiry_pending` (`mood_expiry_pending`,
   `activity_expiry_pending`); a publish without expiry, or a clear, empties it
@@ -87,7 +88,9 @@ server's default access model (presence), no publish-options
   (`pepexpiry.tcl:ClearOnServer`, `OnFetched`). Another `at`, or no item,
   means another device replaced or cleared it: the pending expiry is
   forgotten, nothing is published. `item-not-found` forgets it too; any
-  other error tries again at the next sign-in.
+  other error tries again at the next sign-in. Since 1.2.1 a notification of
+  our own node whose item expires otherwise, or not at all, while the pending
+  expiry is still ahead forgets it at once (`pepexpiry.tcl:watch`).
 
 ### 5.2 Reader
 

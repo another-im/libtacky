@@ -249,6 +249,25 @@ test content-location-live-moves-keep-no-revision \
              [dict getdef $row has_history 0] [llength [ct_rows bob@example.com]]
     } -result {90 1 3.0 4.0 1 0 1}
 
+test content-location-live-move-to-no-place-is-dropped {M25: a live location's correction to an out-of-range place whose body is only its geo: URI changes nothing: the row keeps its place and body, no revision, no new row} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id L5 -from bob@example.com/pc {
+            j body -body geo:1,2
+            j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 1; j lon -body 2 }
+            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z
+        }]
+        $::_client conn feed [j message -type chat -id L6 -from bob@example.com/pc {
+            j body -body geo:123.456,200.5
+            j replace -ns urn:xmpp:message-correct:0 -id L5
+            j geoloc -ns http://jabber.org/protocol/geoloc { j lat -body 123.456; j lon -body 200.5 }
+            j live -ns urn:tacky:live-location:0 -until 2099-01-01T00:00:00Z
+        }]
+        set row [ct_last bob@example.com]
+        set c [dict get $row content]
+        list [dict get $c lat] [dict get $c lon] [dict get $c body] \
+             [dict getdef $row has_history 0] [llength [ct_rows bob@example.com]]
+    } -result {1.0 2.0 geo:1,2 0 1}
+
 test content-correction-to-a-poll-or-live-place-keeps-a-revision \
     {a correction that turns words into a poll or a live location, or rewrites a poll's question, keeps a revision under preserve_history; the same poll again with its fallback marked whole, or a live move, keeps none (the audit of 2026-10-26 #13)} \
     {*}$common -body {

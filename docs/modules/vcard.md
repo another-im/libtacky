@@ -79,8 +79,13 @@ The order:
    read on most servers, so under `contacts` it keeps FN, N and NICKNAME
    only, and every other element this module writes is removed from it,
    whether it was given or not. Under `public` it carries every mapped
-   field. A server that converts vcard-temp from the vCard4 node itself
-   (`urn:xmpp:pep-vcard-conversion:0`, XEP-0398) gets no vcard-temp write.
+   field. A server that advertises `urn:xmpp:pep-vcard-conversion:0`
+   (XEP-0398) gets no vcard-temp write: the feature is taken to mean the
+   server builds vcard-temp from the PEP nodes, as Prosody's
+   mod_vcard_legacy does for the whole profile. XEP-0398 itself covers
+   only the avatar, and ejabberd, which advertises it, converts only the
+   avatar: there vcard-temp keeps what it held before (the interop runs
+   of 2026-11-07).
 4. A server with no PEP can hold only a public profile, written to
    vcard-temp alone. Asking for `contacts` there is an error.
 

@@ -866,6 +866,7 @@
       "open": true,
       "fields": {
         "complete": {"type": "bool"},
+        "count": {"type": "string", "doc": "The archive's RSM <count/> for the query (XEP-0059 §2.6), '' when it gave none; since 1.2.1."},
         "messages": {"type": "list<string>"}
       }
     },
@@ -1102,7 +1103,7 @@
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
         "lat": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84."},
         "live": {"type": "bool", "doc": "`call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has."},
-        "live_stopped": {"type": "bool", "doc": "`location` only (since 1.1.5): a live location that its sender stopped (or that ran out); absent while it runs and on a still one."},
+        "live_stopped": {"type": "bool", "doc": "`location` only (since 1.1.5): a live location that its sender stopped; absent while it runs, on a still one, and on one that ran out without a stop: past `live_until` a host shows it ended (docs/protocol/live-location-0.md §4)."},
         "live_until": {"type": "timestamp_us", "doc": "`location` only (since 1.1.5): on a live location (urn:tacky:live-location:0, docs/protocol/live-location-0.md), when it ends; its moves arrive as `message <Edited>` of the row, whose `edited_ts` says when it was last updated, without adding to its history. Absent on a still one."},
         "lon": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): longitude in decimal degrees, WGS84."},
         "matches": {"type": "list<TextRange>", "doc": "Only on a search hit."},
@@ -1114,7 +1115,7 @@
         "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty. `invite`: the inviter's reason, often empty."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`."},
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
-        "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
+        "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite; since 1.2.1 our own invite only while this device is in the call: another device's reads `elsewhere`, one sent while not in it `pending`), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
         "tel": {"type": "list<string>", "doc": "`contact` only (since 1.1.5): the card's phone numbers as given, at most 8, possibly none."},
         "text": {"type": "string", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none."},
         "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (urn:tacky:poll:0 until 1.2.0, ProcessOne's urn:fluux:poll:0 since, a poll or a poll's close; poll, body), `contact` (urn:tacky:contact:0; jid, name, tel, body) and `service` (urn:tacky:service:0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in an MTProto secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. Since 1.1.9, `ephemeral_timer` (module `ephemeral`): a chat's XEP-0466 timer set or turned off, a notice tacky writes into the chat at the stamp of the message that changed it (`seconds`, as a string, \"0\" for off; `by`, as `ephemeral <TimerChanged>` names who; `own` true when we did; and an English `body`). A host shows an unknown type as its fallback body."},
@@ -1198,7 +1199,7 @@
         "author": {"type": "string", "required": true, "doc": "The Atom <author><name/>, '' when none."},
         "author_jid": {"type": "jid", "required": true, "doc": "The author from the Atom <author><uri/> (xmpp:), '' when none; for a comment, who wrote it, which the node's owner may not be."},
         "categories": {"type": "list<string>", "doc": "The Atom <category term/> values."},
-        "comments": {"type": "string", "doc": "The comments node's xmpp: URI (<link rel='replies' title='comments'/>), '' when comments are not open."},
+        "comments": {"type": "string", "doc": "The comments node's xmpp: URI (<link rel='replies' title='comments'/>), '' when comments are not open or (since 1.2.1) the link is no xmpp: item URI."},
         "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none. Content of type='html' is the HTML source as text, the publisher's, scripts included: a host shows it as text or through a sanitiser of its own (said since 1.2.1)."},
         "enclosures": {"type": "list<string>", "doc": "Since 1.2.0. The media URLs (<link rel='enclosure'/>)."},
         "id": {"type": "string", "required": true, "doc": "The pubsub item id, what retract, comments and comment take."},
@@ -1207,7 +1208,7 @@
         "node": {"type": "string", "required": true, "doc": "Since 1.2.0. The feed's node (or the comments node)."},
         "published": {"type": "timestamp_s", "required": true, "doc": "The Atom <published/>."},
         "publisher": {"type": "string", "required": true, "doc": "Since 1.2.0. Who published the item, as the service stamps it (XEP-0060 §7.1.2.2), '' when the service names none."},
-        "reply_to": {"type": "string", "doc": "The entry it answers (<thr:in-reply-to href/>, RFC 4685), as an xmpp: URI; '' when none."},
+        "reply_to": {"type": "string", "doc": "The entry it answers (<thr:in-reply-to href/>, RFC 4685), as an xmpp: URI; '' when none or (since 1.2.1) when it names no xmpp: item URI."},
         "title": {"type": "string", "required": true, "doc": "The Atom <title/> as plain text: a post's text when it has no content (the XEP's short-post form)."},
         "updated": {"type": "timestamp_s", "required": true, "doc": "The Atom <updated/>, later than published once the post was edited."},
         "uri": {"type": "string", "required": true, "doc": "The entry's own xmpp: URI (xmpp:<jid>?;node=<node>;item=<id>), what publish's reply_to takes."},
@@ -1433,7 +1434,7 @@
       "kind": "object",
       "fields": {
         "events": {"type": "list<string>", "required": true, "doc": "The event nodes, by their last part: presence, messages, affiliations, subscribers, config, subject, system."},
-        "jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID."},
+        "jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID; since 1.2.1 \"\" in a room that names its subscribers by nick alone (a semi-anonymous room, to a non-moderator)."},
         "nick": {"type": "string", "required": true, "doc": "The nick of the subscription."}
       }
     },
@@ -1576,7 +1577,7 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "active": {"type": "bool", "required": true, "doc": "Listed in one of the peer's device lists as last fetched."},
+        "active": {"type": "bool", "required": true, "doc": "Listed in one of the peer's device lists as fetched on this connection (a list is read when a message goes to or comes from the peer, or its list event arrives); false for a device on no list read yet since the connection began, whatever an earlier one said."},
         "device": {"type": "int", "required": true, "doc": "The device id."},
         "downgrade": {"type": "bool", "doc": "The device is proven to speak `v2` (a bundle that verified or a message that decrypted under it, kept for good) and is on a legacy list, but its OMEMO 2 device list, as fetched, no longer names it (or names it with no bundle to be had and no session): tacky does not fall back to OMEMO 0.3 for it under the modes that allow OMEMO 2 (auto, modern), so nothing reaches it until its OMEMO 2 keys are back, and a send to a chat it alone would read fails with {TACKY_OMEMO_TERMINAL DOWNGRADE}. A server withholding them is the attack this refuses; show it as a warning. Mode legacy, the user's own choice, writes it in 0.3."},
         "fingerprint": {"type": "string", "doc": "The identity key's fingerprint, lowercase hex; empty while no key has been seen."},
@@ -2481,7 +2482,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "domain": {"type": "string", "required": false, "doc": "Accepted for old hosts and ignored: the domain is the JID's."},
-            "fast_token": {"type": "string", "required": false, "doc": "A FAST token to store with the account."},
+            "fast_token": {"type": "string", "required": false, "doc": "A FAST token to store with the account; it needs token-mechanism and user-agent-id beside it (the token is bound to both), as token does."},
             "host": {"type": "string", "required": false, "doc": "A host to dial in place of the domain (the certificate is still the domain's)."},
             "i2p": {"type": "bool", "required": false, "doc": "Go through I2P: its router's SOCKS proxy at `proxy`, or at 127.0.0.1:4447 (i2pd's and Java I2P's default) when that is empty. The server is named to it, so an .i2p or .b32.i2p address resolves there. No login is made up (I2P's SOCKS proxies take none and keep no streams apart by one); one in `proxy` is used as given. Everything `proxy` says holds (no SRV, no direct fallback, calls refused). `tor` and `i2p` are not both set: an account that would have both is refused. Since 1.0.0-rc8."},
             "oauth_client_id": {"type": "string", "required": false, "doc": "The OAuth form: the client id the tokens were issued to, for renewing them."},
@@ -2493,7 +2494,7 @@
             "port": {"type": "int|string", "required": false, "doc": "The TCP port; 5222, or 5223 under direct TLS, when left out or empty."},
             "proxy": {"type": "string", "required": false, "doc": "A SOCKS5 proxy every connection of the account goes through, `socks5://[user:pass@]host:port` (an IPv6 host in brackets); empty or left out dials directly. Through it the XMPP link names the server to the proxy and looks nothing up itself (no SRV, no host-meta), every HTTP transfer of the account goes the same way, nothing falls back to a direct connection, and calls and data-channel transfers are refused (their ICE would go around it)."},
             "tls": {"type": "string", "required": false, "doc": "`starttls` (the default) or `direct` (XEP-0368)."},
-            "token": {"type": "string", "required": false, "doc": "The linked-device form: a FAST token in place of the password. On an existing account it replaces the account's token, and the old one's expiry, count and any invalidation asked for it are forgotten."},
+            "token": {"type": "string", "required": false, "doc": "The linked-device form: a FAST token in place of the password, with token-mechanism and user-agent-id beside it (the token is bound to both; without them it is an error). On an existing account it replaces the account's token, and the old one's expiry, count and any invalidation asked for it are forgotten."},
             "token-mechanism": {"type": "string", "required": false, "doc": "The HT-SHA-256-* mechanism the token was issued for."},
             "tor": {"type": "bool", "required": false, "doc": "Go through Tor: at `proxy`, or at 127.0.0.1:9050 when that is empty, on circuits of the account's own (a random SOCKS5 login per account unless `proxy` names one). Everything `proxy` says holds. Not with `i2p` (since 1.0.0-rc8)."},
             "user-agent-id": {"type": "string", "required": false, "doc": "The XEP-0388 user-agent id the token is bound to."},
@@ -2972,7 +2973,7 @@
         },
         "list": {
           "kind": "request",
-          "doc": "The ad-hoc commands an entity offers.",
+          "doc": "The ad-hoc commands an entity offers, each with the jid to run it at. A command the entity reports under another entity's JID is left out (XEP-0050 §5, since 1.2.1).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -3383,7 +3384,7 @@
             "autojoin": {"type": "bool", "required": false, "doc": "Join at every start."},
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
             "name": {"type": "string", "required": false, "doc": "The bookmark's name."},
-            "nick": {"type": "string", "required": false, "doc": "Our nick there."},
+            "nick": {"type": "string", "required": false, "doc": "Our nick there. A new bookmark without one takes default_nick; an existing one without one (another device's) keeps none (since 1.2.1)."},
             "password": {"type": "string", "required": false, "doc": "The room password."}
           },
           "reply": "string",
@@ -6041,7 +6042,7 @@
       "events": {}
     },
     "mam": {
-      "doc": "XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiving preferences (`prefs`, `set_prefs`) are reserved since 1.1.6 and not implemented.",
+      "doc": "XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiving preferences (`prefs`, `set_prefs`, implemented since 1.1.9).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mam.tcl"],
       "methods": {
@@ -6622,7 +6623,7 @@
         },
         "forward": {
           "kind": "request",
-          "doc": "Forward a message to another chat.",
+          "doc": "Forward a message to another chat. Answers the forwarded row's timestamp in the target chat (the key its <New> carries), as send does; since 1.2.1, before which the answer meant nothing.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6631,7 +6632,7 @@
             "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0, removed in 1.3: use `id`; given with it, the two must name the same message."},
             "to": {"type": "jid", "required": true, "doc": "The JID the call is addressed to."}
           },
-          "reply": "string"
+          "reply": "timestamp_us"
         },
         "goto": {
           "kind": "request",
@@ -6982,7 +6983,7 @@
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461). Deprecated since 1.2.0, removed in 1.3: use `reply_to_id`; given with it, the two must name the same message."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
-            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
+            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from; the thread itself is refused (RFC 6121 §5.2.5, since 1.2.1)."}
           },
           "reply": "timestamp_us"
         },
@@ -7001,7 +7002,7 @@
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.5. The stamp of the message this one answers (XEP-0461): carried by the caption message when there is a caption, else by the file's own message (an album's announcement; its first file when the files go one by one). Deprecated since 1.2.0, removed in 1.3: use `reply_to_id`; given with it, the two must name the same message."},
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
-            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
+            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from; the thread itself is refused (RFC 6121 §5.2.5, since 1.2.1)."}
           },
           "reply": "timestamp_us"
         },
@@ -7042,7 +7043,7 @@
             "silent": {"type": "bool", "required": false, "doc": "Since 1.1.4. Send it quietly (urn:tacky:silent:0, docs/protocol/silent-0.md): the message carries <silent xmlns='urn:tacky:silent:0'/> outside any encryption, and the recipient's client and push announce it with no sound, vibration or banner; the row keeps `silent` and a retry sends it again. An MTProto secret chat sends it as that protocol's silent flag, an OTR secret chat beside its body."},
             "size": {"type": "int|string", "required": false, "doc": "The size in bytes; empty when unknown."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread."},
-            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."},
+            "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from; the thread itself is refused (RFC 6121 §5.2.5, since 1.2.1)."},
             "thumb": {"type": "string", "required": false, "doc": "A `data:` URI of the XEP-0264 thumbnail the host made from the file, forwarded as given."},
             "thumb-height": {"type": "int", "required": false, "doc": "The host thumbnail's height in pixels."},
             "thumb-width": {"type": "int", "required": false, "doc": "The host thumbnail's width in pixels."},
@@ -7438,7 +7439,7 @@
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "access": {"type": "string", "required": false, "doc": "Who may read the account's own microblog: presence (the roster's subscribers, the default), open, roster, authorize or whitelist; set by publish-options. Not used on another service's feed, whose owner configures it."},
+            "access": {"type": "string", "required": false, "doc": "Who may read the account's own microblog: presence (the roster's subscribers, the default), open, roster, authorize or whitelist; set by publish-options, and the post's attachments node is made with the same. On another service's feed the owner configures the feed; there (since 1.2.1) the attachments node takes the feed's access model from its disco#info meta-data unless access is given."},
             "categories": {"type": "list<string>", "required": false, "doc": "Tags (<category term/>)."},
             "comments": {"type": "bool", "required": false, "doc": "Whether to open a comments node for the post; 1 when left out."},
             "content": {"type": "string", "required": false, "doc": "The longer text below the title."},
@@ -8131,7 +8132,7 @@
       "methods": {
         "accept_invite": {
           "kind": "request",
-          "doc": "Accept the group chat invite stored as a message (content type `invite`), named by its chat and timestamp: the room is bookmarked with autojoin and the password the invite carried (which never reaches the host), so it is joined. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Does nothing for a row that is not an invite.",
+          "doc": "Accept the group chat invite stored as a message (content type `invite`), named by its chat and timestamp: the room is bookmarked with autojoin and the password the invite carried, so it is joined. The password is kept with the stored invite and is not in its content (`message` rows); the muc `<Invite>` event of the same invitation carries it, for a host that joins by hand. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Does nothing for a row that is not an invite.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8787,7 +8788,7 @@
             "continue": {"type": "string"},
             "from": {"type": "jid"},
             "jid": {"type": "jid"},
-            "password": {"type": "string"},
+            "password": {"type": "string", "doc": "The room's password the invitation carried, \"\" for none: the one place it reaches the host (the stored invite's content leaves it out; `accept_invite` joins with it)."},
             "reason": {"type": "string"},
             "request": {"type": "bool", "doc": "1 for a mediated invitation from a room we neither know nor admit, passed only because it names a roster contact as `from` and the room's disco#info says it is a conference: `from` is the room's unchecked word, so show it as a request for the user to accept or decline, never join on it unasked. 0 otherwise. Before 1.0.0-beta2 such an invitation was dropped as a stranger's."}
           }
@@ -9063,7 +9064,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room."},
             "nick": {"type": "string", "required": true, "doc": "Their nick, \"\" when the room gave none."},
             "subscribed": {"type": "bool", "required": true, "doc": "True for a subscription, false for its end."},
-            "user_jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID."}
+            "user_jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID; since 1.2.1 \"\" when the room names them by nick alone (a semi-anonymous room)."}
           }
         },
         "Unsubscribed": {
@@ -9901,7 +9902,7 @@
         },
         "get_invoice": {
           "kind": "request",
-          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are, and `pay` on it puts the payment on the next stanza sent to the target. An entity that does not do it answers an error, passed on with its text.",
+          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are, and `pay` on it puts the payment on the next stanza sent to the target. Since 1.2.1 the entity's disco#info is asked first, and one that does not advertise the feature is an error ('the entity takes no invoice requests') with nothing sent; an entity that refuses the request answers an error, passed on with its text.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

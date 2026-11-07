@@ -214,6 +214,10 @@ snit::type tacky_adhoc {
             if {$name eq ""} { set name $node }
             set ij [xsearch $it -get @jid]
             if {$ij eq ""} { set ij $service }
+            # A responder reports its own command nodes only; one naming
+            # another entity is suspicious and left out (XEP-0050 5).
+            if {[catch {expr {[jid compared $ij] eq [jid compared $service]}} same]
+                || !$same} continue
             lappend commands_ [dict create node $node name $name jid $ij]
         }
         if {$command ne ""} { {*}$command $commands_ }

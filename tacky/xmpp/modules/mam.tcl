@@ -21,6 +21,8 @@ if 0 {
         complete  - 1 if archive start/end reached
         first     - RSM first stanza-id
         last      - RSM last stanza-id
+        count     - RSM <count/>, the archive's size for the query ("" when
+                    the archive gave none; since 1.2.1)
 
     For MUC archives, pass -to $roomJid (no -with).
     For DM archives on user's server, omit -to (or pass -with $contactJid).
@@ -678,6 +680,7 @@ snit::type tacky_mam {
         set complete 0
         set first ""
         set last ""
+        set count ""
 
         if {$finNode ne ""} {
             set finNode [lindex $finNode 0]
@@ -688,6 +691,7 @@ snit::type tacky_mam {
             }
             set first [xsearch $finNode set -ns http://jabber.org/protocol/rsm first -get body]
             set last [xsearch $finNode set -ns http://jabber.org/protocol/rsm last -get body]
+            set count [dict getdef [::tacky::rsm::parse $finNode] count ""]
         }
 
         # Check IQ type for errors
@@ -715,7 +719,8 @@ snit::type tacky_mam {
             messages $messages \
             complete $complete \
             first $first \
-            last $last]
+            last $last \
+            count $count]
         # Fires AFTER the callback so consumers (e.g. tacky_omemo's
         # post-MAM flush) see whatever state the callback's per-result
         # processing left behind. One emit per query — including the
@@ -723,6 +728,10 @@ snit::type tacky_mam {
         # bookkeeping closes the window at the right moment.
         $client emit mam <QueryEnd> -id $queryId
     }
+}
+
+if {[info commands ::tacky::rsm::parse] eq ""} {
+    source [file join [file dirname [info script]] rsm.tcl]
 }
 
 # Parse XEP-0203 delay timestamp (ISO 8601) to epoch microseconds

@@ -7906,6 +7906,20 @@ test message-incoming-no-store-hints-are-the-servers \
         lmap m [msg_store_latest alice@example.com] { dict get $m content body }
     } -result {{kept no-store} {kept no-permanent-store}}
 
+test message-incoming-otr-whitespace-tag-is-cut \
+    {M14: OTR's whitespace tag ending a plaintext body (base and version tags) is not kept in the row; a body where the spaces and tabs are no tag is kept as it came} \
+    {*}$msg_common -body {
+        set base " \t  \t\t\t\t \t \t \t  "
+        set tagged "hello$base  \t\t  \t\t  \t\t  \t "
+        set loose "a$base and more"
+        foreach {id b} [list w1 $tagged w2 $loose] {
+            $::_client conn feed [j message -type chat -id $id -from alice@example.com/phone {
+                j body -body $b
+            }]
+        }
+        lmap m [msg_store_latest alice@example.com] { expr {[dict get $m content body] eq "hello" ? "hello" : [string length [dict get $m content body]]} }
+    } -result [list hello [string length "a \t  \t\t\t\t \t \t \t   and more"]]
+
 test message-edit-and-retract-refuse-a-peer-row \
     {edit and retract of a message the peer wrote send nothing and leave the row as it was} \
     {*}$msg_common -body {
@@ -9077,6 +9091,16 @@ test message-forward-text-plaintext-wire \
              [llength [xsearch $stanza markable -ns urn:xmpp:chat-markers:0]]
     } -result {bob@example.com chat 1 1970-01-01T00:00:01Z alice@example.com {hello there} urn:xmpp:forward:0 0 26 1 1}
 
+test message-forward-answers-the-new-rows-stamp \
+    {forward answers the forwarded row's timestamp in the target chat, as send does} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        set ts [tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com]
+        set row [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] end]
+        expr {[string is entier -strict $ts] && $ts == [dict get $row timestamp]}
+    } -result 1
+
 # XEP-0297 §3.2: the forwarded stanza keeps its namespace, said on it; the
 # wrapper's would otherwise be its namespace, and a reader that goes by
 # namespace (slixmpp, Conversations) finds no message there.
@@ -10177,6 +10201,16 @@ test message-thread-send-unknown-root {a thread whose root is not stored carries
              [llength [xsearch $s reply -ns urn:xmpp:reply:0]] [xsearch $s body -get body] \
              [dict get $row thread_parent]
     } -result {3d0f2b5e-uuid PARENT-X 0 hello PARENT-X}
+
+test message-thread-parent-is-not-the-thread {M3: send, send_file and send_album refuse a thread_parent equal to the thread (RFC 6121 5.2.5); nothing is written or stored} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        set e1 [catch {tacky message send -acc $acc -chat alice@example.com -body hello -thread T1 -thread_parent T1} m1]
+        set e2 [catch {tacky message send_file -acc $acc -chat alice@example.com -url https://x.example/a.png -name a.png -size 1 -mime image/png -thread T1 -thread_parent T1} m2]
+        set e3 [catch {tacky message send_album -acc $acc -chat alice@example.com -files {{url https://x.example/a.png} {url https://x.example/b.png}} -thread T1 -thread_parent T1} m3]
+        list $e1 $m1 $e2 $m2 $e3 $m3 [llength [$::_client conn get_written]] [msg_row {thread T1}]
+    } -result {1 {thread_parent is the thread itself} 1 {thread_parent is the thread itself} 1 {thread_parent is the thread itself} 0 {}}
 
 test message-thread-history-scopes {history -thread "" pages the timeline, -thread T one thread, none pages every row} \
     {*}$msg_common -body {

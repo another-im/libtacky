@@ -565,6 +565,36 @@ test avatar-vcard-hash-asked-once-a-connection {a hash announced again after its
         list $same $other [llength [avatar_vcard_requests]]
     } -result {1 2 3}
 
+test avatar-vcard-asked-once-while-on-its-way {M15: a room's join asking its vCard and its x:update hash right after make one get; a 104's recheck meanwhile adds none; a hash announced while a get that named none is out, answered with another photo, is asked once more} \
+    {*}$avatar_common \
+    -body {
+        set room avroom@muc.example.com
+        set png [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==]
+        set hash [::sha1::sha1 -hex $png]
+        c avatar visible -jid $room
+        c.conn clear
+        c avatar ensureVCard $room
+        c avatar OnVCardPresence $room [vcard_presence $room $hash]
+        c avatar FetchVCard $room
+        set first [llength [avatar_vcard_requests]]
+        c avatar OnVCardResult $room [j iq -type result -from $room {
+            j vCard -ns vcard-temp { j PHOTO { j TYPE -body image/png; j BINVAL -body [binary encode base64 $png] } }
+        }]
+        set answered [llength [avatar_vcard_requests]]
+        # A hash announced while a get that named none is out, and that get
+        # answered with another photo: asked once more.
+        set other [::sha1::sha1 -hex other]
+        set room avroom2@muc.example.com
+        c avatar visible -jid $room
+        c avatar ensureVCard $room
+        c avatar OnVCardPresence $room [vcard_presence $room $other]
+        set two [llength [avatar_vcard_requests]]
+        c avatar OnVCardResult $room [j iq -type result -from $room {
+            j vCard -ns vcard-temp { j PHOTO { j TYPE -body image/png; j BINVAL -body [binary encode base64 $png] } }
+        }]
+        list $first $answered $two [llength [avatar_vcard_requests]] [dict get [c avatar Meta $room] hash]
+    } -result [list 1 1 2 3 [::sha1::sha1 -hex [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==]]]
+
 test avatar-vcard-passing-failure-asked-again {a vCard fetch that failed for a passing reason (a timeout) is asked again after VCardRetryMs while its hash is still the one wanted, VCardRetries times at most; a settled refusal is not (audit 2026-10-30 A1 L3)} \
     {*}$avatar_common \
     -body {

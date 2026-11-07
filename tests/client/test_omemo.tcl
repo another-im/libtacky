@@ -4256,6 +4256,26 @@ test omemo-v2-devicelist-carries-our-signed-label {our :2 list names this device
             [dict get $labels 777] [c omemo device_label -jid $::test::omemo::JBARE -device $dev]
     } -result {1 {Juliet's laptop} 1 {label Phone labelsig c2lnbmVk} {Juliet's laptop}}
 
+test omemo-v2-an-unsigned-label-is-kept-on-republish {M23: another device's :2 label written without a labelsig (a client before XEP-0384 0.9) stays on the list when we republish it, and is shown as no label} \
+    {*}$common -body {
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current \
+            [j devices -ns urn:xmpp:omemo:2 {
+                j device -id $dev
+                j device -id 778 -label Tablet
+            }]
+        c disconnect
+        ::test::omemo::up
+        srv clear_publishes
+        c omemo set_device_label -label "Juliet's laptop"
+        ::test::omemo::settle
+        set node [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current]
+        set d [lindex [lmap x [xsearch $node device] { if {[xsearch $x -get @id] ne "778"} continue; set x }] 0]
+        list [xsearch $d -get @label] [dict exists [dict get $d attrs] labelsig] \
+            [c omemo device_label -jid $::test::omemo::JBARE -device 778]
+    } -result {Tablet 0 {}}
+
 test omemo-v2-peer-label-counts-once-its-signature-checks {a peer's :2 label shows once its labelsig verifies under the device's pinned key; a forged one reads empty} \
     {*}$common -body {
         ::test::omemo::up

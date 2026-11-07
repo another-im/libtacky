@@ -219,7 +219,7 @@ test disco-items-follows-pages {a page whose <last/> leaves items to come is fol
             [lmap i $::got { dict get $i jid }] [llength [c.conn get_written]]
     } -result {0 b@c {a@c b@c c@c} 2}
 
-test disco-items-a-broken-page-is-truncated {a later page refused hands -command what came and reports <Truncated>} \
+test disco-items-a-broken-page-is-truncated {a later page refused hands -command what came and reports <Truncated>, with the <count/> page 1 gave (M11)} \
     {*}$disco_common \
     -body {
         set ::got none
@@ -234,7 +234,7 @@ test disco-items-a-broken-page-is-truncated {a later page refused hands -command
         }]
         update idletasks
         list [lmap i $::got { dict get $i jid }] $::trunc
-    } -result {{a@c b@c} {2 {} resource-constraint}}
+    } -result {{a@c b@c} {2 5 resource-constraint}}
 
 test disco-items-a-repeating-responder-stops {a page whose <last/> is the one asked after is not asked again} \
     {*}$disco_common \

@@ -91,6 +91,29 @@ proc backuptest_events_named {name} {
 
 # -- export, inspect, import: the round trip ---------------------------------
 
+test storage-backup-import-restores-the-custom-tags-at-once \
+    {M21: a custom tag in the backup is in tags list as soon as the import ends, not after a restart} \
+    -setup {
+        backuptest_stub_tacky
+        lassign [backuptest_newdirs] cfg data cache
+        lassign [backuptest_newdirs] cfg2 data2 cache2
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        backuptest_populate ::t $data
+        set bak [file join $cfg me.aimbak]
+    } -cleanup {
+        catch {t destroy}
+        catch {t2 destroy}
+        backuptest_unstub_tacky
+        file delete -force $cfg $cfg2
+    } -body {
+        t tags set -name Work -filter {}
+        t storage export -path $bak -passphrase "correct horse"
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        set before [lmap g [t2 tags list] { dict get $g name }]
+        t2 storage import -path $bak -passphrase "correct horse"
+        list [expr {"Work" in $before}] [expr {"Work" in [lmap g [t2 tags list] { dict get $g name }]}]
+    } -result {0 1}
+
 test storage-backup-round-trip \
     {a plaintext install exports, the file inspects without its passphrase, and a fresh install imports it encrypted with the same accounts and a new device's OMEMO state} \
     -setup {

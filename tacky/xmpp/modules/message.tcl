@@ -4122,8 +4122,9 @@ snit::type tacky_message {
     }
 
     # Our own call invite to a contact, as groupcall sent it: a 1:1 chat
-    # does not echo it back, so it is stored here, ours and joined, where
-    # the next `groupcall start` in that chat looks for it.
+    # does not echo it back, so it is stored here, ours (joined when this
+    # device is in the call), where the next `groupcall start` in that
+    # chat looks for it.
     method StoreOwnInvite {chatJid stanza} {
         dict set stanza attrs from [$client cget -jid]
         set id [xsearch $stanza -get @id]
@@ -4598,7 +4599,7 @@ snit::type tacky_message {
         set nobody [expr {[string is true -strict [dict getdef $more nobody 0]] && !$omemo}]
         set outside [dict getdef $more outside {}]
         if {$thread ne ""} {
-            if {$threadParent ne ""} {
+            if {$threadParent ne "" && $threadParent ne $thread} {
                 set threadNode [j thread -parent $threadParent -body $thread]
             } else {
                 set threadNode [j thread -body $thread]
@@ -5156,6 +5157,7 @@ snit::type tacky_message {
         set args [$self RowArgs $args 0 -reply_to_id -reply_to_ts]
         array set opts {-mentions {} -silent 0 -at "" -link_preview 1}
         array set opts $args
+        CheckThreadParent opts
         # XEP-0511 (linkmeta.tcl): 0 sends no preview of a link in the body.
         set linkPreview [expr {![string is boolean -strict $opts(-link_preview)]
             || $opts(-link_preview)}]
@@ -5474,6 +5476,18 @@ snit::type tacky_message {
             [dict getdef $row encryption ""]]
     }
 
+    # A thread's parent is another thread: RFC 6121 5.2.5 says the two
+    # MUST differ, so a call naming the thread as its own parent is refused
+    # before anything is stored.
+    proc CheckThreadParent {optsVar} {
+        upvar 1 $optsVar o
+        set t [expr {[info exists o(-thread)] ? $o(-thread) : ""}]
+        set p [expr {[info exists o(-thread_parent)] ? $o(-thread_parent) : ""}]
+        if {$p ne "" && $p eq $t} {
+            error "thread_parent is the thread itself"
+        }
+    }
+
     # {thread thread_parent} of a stored row, or two empties for none: what a
     # rebuild of the row's stanza (a retry, an upload that finished, an edit)
     # hands BuildMessageStanza so the message stays in its thread.
@@ -5569,6 +5583,7 @@ snit::type tacky_message {
             -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
             -thread "" -thread_parent "" -silent 0 -at "" -mentions {}}
         array set opts $args
+        CheckThreadParent opts
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         set caption [string trim [XmlText $opts(-caption)]]
@@ -5709,6 +5724,7 @@ snit::type tacky_message {
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
             -silent 0 -at "" -reply_to_ts "" -mentions {}}
         array set opts $args
+        CheckThreadParent opts
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         set at $opts(-at)
@@ -8438,7 +8454,7 @@ snit::type tacky_message {
                 $client file upload -id $ts -path $path -encrypt 0 \
                     -personal [$self IsSelfChat $target] -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
-                return
+                return $ts
             }
             set url [dict get $share url]
             set downloaded [expr {![catch {$client file describe -url $url} d]
@@ -8450,7 +8466,7 @@ snit::type tacky_message {
                     -command [mymethod OnForwardFetched $target $oid $ts $att $header $origBody $url] \
                     -onerror [mymethod OnForwardCopyFailed $target $oid $ts]
             }
-            return
+            return $ts
         }
 
         lassign [$self ForwardWire $header $origBody $share $encMode] wireBody extra
@@ -8501,6 +8517,9 @@ snit::type tacky_message {
             $self MarkWired $oid
             $self WriteOrFail $target $oid $stanza
         }
+        # The forwarded row's stamp, as send answers its own (since 1.2.1;
+        # before, whatever the write answered).
+        return [lindex $inserted 0]
     }
 
     # The share of a forward into the clear is on disk (it was, or its
@@ -10941,6 +10960,12 @@ snit::type tacky_message {
                         || [regexp {^geo:[-+0-9.]+,[-+0-9.]+(;[^\s]*)?$} [string trim $body]])} {
                     set norevision 1
                 }
+            } elseif {[regexp {^geo:[-+0-9.]+,[-+0-9.]+(;[^\s]*)?$} [string trim $body]]} {
+                # A move to a place that is none (out of range): its words
+                # are only that place's geo: URI, and taking them would put
+                # a body beside the row's place that is not it (interop
+                # issue 1, M25). The move is dropped whole.
+                return [dict create drop 1]
             }
         }
         set card [content::parse_contact $plainNode]
@@ -11648,6 +11673,7 @@ snit::type tacky_message {
         set threadParent [expr {$thread eq "" ? "" : [xsearch $msgNode thread -get @parent]}]
         set body [xsearch $msgNode body -get body]
         set wireBody $body
+        set body [StripOtrTag $body]
         set fallbackFors {}
         if {$replyId ne ""} { lappend fallbackFors urn:xmpp:reply:0 }
         # urn:tacky:spans:0: a hidden link's " (url)" stands in for it.
@@ -11716,8 +11742,13 @@ snit::type tacky_message {
             if {!$relayed && [string match */* $chatJid]} { dict set invite inviter "" }
             if {$body eq ""} { set body [InviteBody $invite $ownId] }
         }
-        # A group call invite is shown as the call, body or none; our own
-        # (echoed by the room, or a carbon) is a call we are in.
+        # A group call invite is shown as the call, body or none. Our own
+        # (echoed by the room, or a carbon) is a call we are in when this
+        # device is in it; another device's is a call answered elsewhere,
+        # and one this device sent while not in the call (groupcall invite,
+        # which needs no media) waits as any other: before 1.2.1 every own
+        # invite read joined, a call that never started included (interop
+        # issue 1, M19).
         set inviteState ""
         set callOwn 0
         if {$invite eq ""} {
@@ -11728,7 +11759,13 @@ snit::type tacky_message {
                     || [dict get [$self resolveSender $chatJid $msgNode] is_own]}]
                 dict set invite inviter [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
                 if {$body eq ""} { set body [CallBody $invite $callOwn] }
-                if {$callOwn} { set inviteState joined }
+                if {$callOwn} {
+                    if {[$self InCall [dict getdef $invite room ""]]} {
+                        set inviteState joined
+                    } elseif {[xsearch $msgNode -get @from] ne [$client cget -jid]} {
+                        set inviteState elsewhere
+                    }
+                }
             }
         }
         # A shared place (XEP-0080 <geoloc/>, or a geo: URI body); one that
@@ -14028,6 +14065,24 @@ proc ParsedJinglepub {msgNode} {
     set pub [jinglepub_of $msgNode]
     if {![llength $pub]} { return {} }
     return [list jinglepub $pub]
+}
+
+# OTR's whitespace tag (OTR v3, "Tagged plaintext messages": 16 bytes of
+# spaces and tabs, then an 8-byte tag per version offered) ending a body,
+# cut off: the protocol says it is stripped before the message is shown,
+# and the row kept it (interop issue 1, M14). Only a tag at the end (what
+# the clients that send one do) is cut, so no offset into the body moves.
+proc StripOtrTag {body} {
+    set base " \t  \t\t\t\t \t \t \t  "
+    set at [string last $base $body]
+    if {$at < 0} { return $body }
+    set rest [string range $body [expr {$at + 16}] end]
+    if {[string length $rest] % 8} { return $body }
+    for {set i 0} {$i < [string length $rest]} {incr i 8} {
+        if {[string range $rest $i [expr {$i + 7}]] ni
+                [list " \t \t  \t " "  \t\t  \t " "  \t\t  \t\t"]} { return $body }
+    }
+    string range $body 0 [expr {$at - 1}]
 }
 
 # The <body/> of a row's stanza as it came (raw_xml: the decrypted form

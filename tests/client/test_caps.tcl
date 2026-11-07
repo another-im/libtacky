@@ -439,6 +439,14 @@ proc caps_version_asked {from} {
         [llength [xsearch $r query os]]
 }
 
+test caps-the-version-and-node-are-the-librarys {M13: jabber:iq:version answers the release the README names (not the packages' 0.1) and the caps node is the library's home, not a placeholder} {*}$caps_account -body {
+        set f [open [file join [file dirname [file dirname [file dirname [file normalize [info script]]]]] README.md]]
+        regexp -line {^Version ([0-9][^ ]*)\.} [read $f] -> readme
+        close $f
+        list [expr {[::tacky_disco::SoftwareVersion] eq $readme}] [::tacky_disco::SoftwareVersion] \
+            [$::_client.caps cget -node]
+    } -match glob -result {1 1.* https://dev.another.im/another-im/libtacky}
+
 test caps-a-refusal-without-onerror-is-a-method-error \
     {with a -command and no -onerror, a refused software_version or time is an error <MethodError> naming the method and the account, never silence} \
     {*}$caps_account -body {

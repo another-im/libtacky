@@ -559,6 +559,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/send            int
         message/send_file       int
         message/send_album      int
+        message/forward         int
         message/send_contact    int
         polls/send              int
         message/send_location   int

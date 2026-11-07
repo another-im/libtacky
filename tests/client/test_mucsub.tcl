@@ -503,6 +503,27 @@ test mucsub-subscribers-event-emits-subscriber-changed \
         [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 1]] \
         [list <SubscriberChanged> [list -jid $ROOM -user_jid bob@server.com -nick bob -subscribed 0]]] 1]
 
+test mucsub-a-semi-anonymous-room-names-subscribers-by-nick {M25: a subscriber row or event with a nick and no jid (a semi-anonymous room) is kept with jid ""; one with neither, or a bad jid, is not} \
+    {*}$ms_common \
+    -body {
+        set ::answer none
+        c mucsub subscribers -jid $ROOM -command {apply {{r} { set ::answer $r }}}
+        ms_result [last_written] {
+            j subscriptions -ns $::NS {
+                j subscription -nick Juliet { j event -node urn:xmpp:mucsub:nodes:messages }
+                j subscription { j event -node urn:xmpp:mucsub:nodes:messages }
+                j subscription -jid "bad@@jid" -nick X
+            }
+        }
+        ms_subscribe $ROOM hag
+        set ::ms_events {}
+        c.conn feed [ms_event $ROOM subscribers [j subscribe -ns $NS -nick bob]]
+        c.conn feed [ms_event $ROOM subscribers [j subscribe -ns $NS]]
+        update idletasks
+        list $::answer $::ms_events
+    } -result [list {{jid {} nick Juliet events messages}} \
+        [list [list <SubscriberChanged> [list -jid $ROOM -user_jid {} -nick bob -subscribed 1]]]]
+
 test mucsub-a-moderator-unsubscribing-us-drops-the-row \
     {our own JID leaving the room's subscribers drops the row with reason removed} \
     {*}$ms_common \

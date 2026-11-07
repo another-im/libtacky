@@ -808,8 +808,12 @@ snit::type tacky_chatsync {
             return {skip "" 0}
         }
         if {$ts <= [$self StampOf $node]} {
+            # Every drop is logged, as the others are (interop issue 1,
+            # M18): a replay of an older list, or the one here again.
             if {$ts < [$self StampOf $node]} {
-                jlog debug "chatsync: $what on the server is older than the one here"
+                jlog debug "chatsync: $what on the server is older than the one here (stamp $ts), not applied"
+            } else {
+                jlog debug "chatsync: $what on the server is the one here (stamp $ts), not applied again"
             }
             return {skip "" 0}
         }

@@ -125,7 +125,7 @@ proc pl_set {label emojis {own 0} {ts 1}} { list $label $own $emojis $ts }
 # --- the poll ---------------------------------------------------------------
 
 test polls-send-writes-the-fluux-poll \
-    {polls send writes <poll xmlns='urn:fluux:poll:0'/> with its title and numbered options, the fallback body in Fluux's shape marked whole, and <store/>; the row is a poll with no votes} \
+    {polls send writes <poll xmlns='urn:fluux:poll:0'/> with its title and numbered options, the fallback body in Fluux's shape marked whole with an empty <body/> as poll-fluux-0.md writes it (M25), and <store/>; the row is a poll with no votes} \
     {*}$common -body {
         pl_plain bob@example.com
         $::_client conn clear
@@ -144,9 +144,10 @@ test polls-send-writes-the-fluux-poll \
              [llength [xsearch $st store -ns urn:xmpp:hints]] \
              [dict get [lindex [dict get $p options] 1] emoji] [pl_counts $p] \
              [dict get $p total] [dict get $p allow_multiple] [dict get $p closed] \
-             [expr {[dict get $p id] eq [dict get $row origin_id]}]
+             [expr {[dict get $p id] eq [dict get $row origin_id]}] \
+             [llength [xsearch $st fallback -ns urn:xmpp:fallback:0 body]]
     } -result [list 1 Lunch? {1️⃣ 2️⃣ 3️⃣} {Pizza Sushi Tacos} {} \
-        "\U0001F4CA Poll: Lunch?\n1️⃣ Pizza\n2️⃣ Sushi\n3️⃣ Tacos" $NS 1 2️⃣ {0 0 0} 0 0 0 1]
+        "\U0001F4CA Poll: Lunch?\n1️⃣ Pizza\n2️⃣ Sushi\n3️⃣ Tacos" $NS 1 2️⃣ {0 0 0} 0 0 0 1 1]
 
 test polls-send-settings-description-deadline-and-emojis \
     {allow_multiple, hide_results and a deadline are attributes, the description an element and the fallback's second line; custom emojis replace the numbered ones} \

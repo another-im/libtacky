@@ -472,6 +472,13 @@ snit::type tacky_tags {
         if {$xml ne "" && ![catch {$self Parse $xml} list]} { set Custom $list }
     }
 
+    # The settings were replaced underneath (storage import): read the list
+    # again and tell it, as a restart would (interop issue 1, M21).
+    method Reload {} {
+        $self Load
+        $self Emit
+    }
+
     method Save {} {
         $backend setting set -key $CUSTOM_KEY -value [$self Serialize]
         $backend setting set -key $TS_KEY -value $Ts

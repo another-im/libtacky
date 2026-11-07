@@ -182,17 +182,20 @@ test microblog-the-attachments-node-is-made-for-many-items \
     } -result {create max create 0 open}
 
 test microblog-publish-without-comments-or-with-a-refusing-service-goes-without-a-replies-link \
-    {-comments 0 publishes at once with no comments node; a comments service refusing its node (and refusing again without max_items) leaves the post without one} \
+    {-comments 0 publishes at once with no comments node; a comments service refusing its node (and refusing again without max_items, then without itemreply) leaves the post without one} \
     {*}$common -body {
         mb_call publish -acc $acc -title One -comments 0
         set first [mb_last]
         mb_call publish -acc $acc -title Two
         mb_refuse forbidden
         mb_refuse forbidden
+        set third [mb_last]
+        mb_refuse forbidden
         set second [mb_last]
         list [mb_what $first] [llength [xsearch $first pubsub publish item entry link @rel replies]] \
-            [mb_what $second] [llength [xsearch $second pubsub publish item entry link @rel replies]]
-    } -result {{{} publish urn:xmpp:microblog:0} 0 {{} publish urn:xmpp:microblog:0} 0}
+            [mb_what $second] [llength [xsearch $second pubsub publish item entry link @rel replies]] \
+            [lmap f [xsearch $third pubsub configure x field] { xsearch $f -get @var }]
+    } -result {{{} publish urn:xmpp:microblog:0} 0 {{} publish urn:xmpp:microblog:0} 0 {FORM_TYPE pubsub#access_model pubsub#publish_model pubsub#persist_items pubsub#notify_retract}}
 
 test microblog-an-edit-keeps-the-posts-published-and-comments-node \
     {publish -id reads the post first and keeps its <published/> and its comments link, with a later <updated/>, making no comments node again} \
@@ -214,6 +217,56 @@ test microblog-publish-to-a-communitys-feed-sends-no-publish-options \
         set pub [mb_last]
         list [mb_what $pub] [llength [xsearch $pub pubsub publish-options]]
     } -result {{pubsub.test.example.com publish news} 0}
+
+test microblog-a-community-posts-attachments-node-is-as-open-as-the-feed \
+    {M6: a post on a community's feed, -access not given, asks the feed node's disco#info and makes its attachments node with the feed's access model (XEP-0470 4.1.1); with -access given it asks nothing and uses that} \
+    {*}$common -body {
+        mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Hi -comments 0
+        mb_answer
+        set disco [mb_last]
+        mb_answer result {
+            j query -ns http://jabber.org/protocol/disco#info -node news {
+                j identity -category pubsub -type leaf
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#meta-data }
+                    j field -var pubsub#access_model { j value -body open }
+                }
+            }
+        }
+        set att1 [mb_last]
+        mb_call publish -acc $acc -jid pubsub.test.example.com -node news -title Two -comments 0 -access whitelist
+        mb_answer
+        set att2 [mb_last]
+        list [xsearch $disco query -get @node] [lindex [mb_what $att1] 1] \
+            [xsearch $att1 pubsub configure x field @var pubsub#access_model value -get body] \
+            [lindex [mb_what $att2] 1] \
+            [xsearch $att2 pubsub configure x field @var pubsub#access_model value -get body]
+    } -result {news create open create whitelist}
+
+test microblog-an-edit-of-a-followed-post-makes-no-attachments-node \
+    {M6: an edit of a post whose attachments node we follow publishes the entry and creates nothing again} \
+    {*}$common -body {
+        set anode "urn:xmpp:pubsub-attachments:1/xmpp:user@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=p1"
+        $::_client pubsub Remember user@test.example.com $anode [list attachments x]
+        mb_call publish -acc $acc -id p1 -title Edited
+        mb_answer result [mb_items $::MB [list [mb_item p1 Old comments $::CURI]]]
+        set pub [mb_last]
+        set r [mb_answer]
+        list [lindex [mb_what $pub] 1] $r [expr {[mb_last] eq $pub}]
+    } -result {publish {ok p1} 1}
+
+test microblog-a-post-s-comments-and-reply-to-are-xmpp-uris-only \
+    {M6: a post whose comments link or thr:in-reply-to is an http:// URL reads them as '' (the schema's xmpp: URIs); xmpp: ones are kept} \
+    {*}$common -body {
+        set bad [mb_wire [j item -id h1 { j #as-is [microblog::entry_node [dict create title Bait \
+            published 2026-11-01T10:00:00Z updated 2026-11-01T10:00:00Z atom_id tag:x,2026:h1 \
+            links [list [dict create rel replies title comments href http://evil.example/c]] \
+            in_reply_to [list [dict create ref http://evil.example/p href http://evil.example/p]]]] }]]
+        set good [mb_item g1 Good comments $::CURI]
+        set v1 [$::_client.microblog PostView alice@test.example.com $::MB $bad]
+        set v2 [$::_client.microblog PostView alice@test.example.com $::MB $good]
+        list [dict get $v1 comments] [dict get $v1 reply_to] [expr {[dict get $v2 comments] eq $::CURI}]
+    } -result {{} {} 1}
 
 test microblog-publish-refuses-what-it-cannot-send \
     {no title, an -access no service knows, or a reply_to that is no xmpp: item URI is refused before anything is written} \
@@ -479,6 +532,33 @@ test microblog-attachments-lists-each-jids-and-drops-a-forged-one \
         }]]]
         lindex $r 1
     } -result {{jid bob@test.example.com noticed 1 noticed_at 1793491200 reactions 👍 verified 1} {jid carol@test.example.com noticed 0 noticed_at 0 reactions 🎉 verified 0}}
+
+test microblog-attachments-in-another-namespace-are-not-read \
+    {M4: an <attachments/> in a namespace other than XEP-0470's carries nothing: no noticed, no reactions, and react does not keep its children (XEP-0470 4.5)} \
+    {*}$common -body {
+        mb_call attachments -acc $acc -jid alice@test.example.com -id p1
+        set r [mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id bob@test.example.com {
+                j attachments -ns urn:example:not-attachments {
+                    j noticed -timestamp 2026-11-01T00:00:00Z
+                    j reactions { j reaction -body 👍 }
+                }
+            }
+        }]]]
+        mb_call react -acc $acc -jid alice@test.example.com -id p1 -reactions {🎉}
+        mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id user@test.example.com {
+                j attachments -ns urn:example:not-attachments {
+                    j reactions { j reaction -body 😢 }
+                    j bookmark -ns urn:example:bookmark
+                }
+            }
+        }]]
+        set pub [mb_last]
+        set a [lindex [xsearch $pub pubsub publish item attachments] 0]
+        list [lindex $r 1] [lmap c [dict get $a children] { dict get $c tag }] \
+            [xsearch $a reactions reaction -gather body]
+    } -result {{{jid bob@test.example.com noticed 0 noticed_at 0 reactions {} verified 0}} reactions 🎉}
 
 test microblog-attachments-on-our-posts-are-told \
     {a followed attachments node's items are <Attachments> for the post, a retract an empty set for that JID} \

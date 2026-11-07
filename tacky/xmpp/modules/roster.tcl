@@ -443,9 +443,13 @@ snit::type tacky_roster {
     # Handle roster push (single item update from server)
     method OnPush {stanza} {
         # RFC 6121 2.1.6: MUST ignore unless from is absent or matches
-        # the user's bare JID
+        # the user's bare JID. Ignored, but a get or set is still answered
+        # (RFC 6120 8.2.3): service-unavailable, as for a namespace nobody
+        # here handles, so it learns nothing of the roster.
         set from [xsearch $stanza -get @from]
         if {![jid fromMe $from [$client cget -jid]]} {
+            $client iq respond -for $stanza -type error \
+                -payload [::tacky::xmpp::fail::error_node service-unavailable]
             return
         }
 

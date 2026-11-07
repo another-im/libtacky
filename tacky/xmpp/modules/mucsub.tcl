@@ -518,14 +518,17 @@ snit::type tacky_mucsub {
         set tag [dict get $inner tag]
         if {[dict get $inner ns] ne $NS || $tag ni {subscribe unsubscribe}} return
         set user [xsearch $inner -get @jid]
-        if {![jid valid $user]} return
-        set user [jid norm [jid bare $user]]
-        set subscribed [expr {$tag eq "subscribe"}]
         set nick [xsearch $inner -get @nick]
+        if {[jid valid $user]} {
+            set user [jid norm [jid bare $user]]
+        } elseif {$user ne "" || $nick eq ""} {
+            return
+        }
+        set subscribed [expr {$tag eq "subscribe"}]
         $client emit mucsub <SubscriberChanged> -jid $room -user_jid $user \
             -nick $nick -subscribed $subscribed
         # A moderator took us off the room's list.
-        if {!$subscribed && [jid matches-bare $user [$client cget -jid]]} {
+        if {!$subscribed && $user ne "" && [jid matches-bare $user [$client cget -jid]]} {
             $self Gone $room removed
         }
     }
@@ -603,10 +606,18 @@ snit::type tacky_mucsub {
         if {$node eq ""} { return {} }
         set out {}
         xsearch $node subscription -script row {
+            # A semi-anonymous room names a subscriber by nick alone to
+            # whoever may not see real JIDs: jid "" (interop issue 1, M25).
             set j_ [xsearch $row -get @jid]
-            if {![jid valid $j_]} continue
-            lappend out [dict create jid [jid norm $j_] \
-                nick [xsearch $row -get @nick] events [NodeNames $row]]
+            set nick [xsearch $row -get @nick]
+            if {[jid valid $j_]} {
+                set j_ [jid norm [jid bare $j_]]
+            } elseif {$j_ eq "" && $nick ne ""} {
+                set j_ ""
+            } else {
+                continue
+            }
+            lappend out [dict create jid $j_ nick $nick events [NodeNames $row]]
         }
         return $out
     }

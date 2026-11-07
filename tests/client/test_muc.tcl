@@ -1273,6 +1273,27 @@ test muc-accept-invite-joins {accepting bookmarks the room with the invite's pas
              [dict get [muc_latest room@muc.example.com?join] content state]
     } -result {1 roompass {{room@muc.example.com?join joined}} joined}
 
+test muc-accept-invite-refused-takes-the-bookmark-back {M22: a join an accepted invite started that the room refuses for good removes the bookmark accept_invite made, and the invite reads pending again} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-22]
+        c muc accept_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        catch {muc_info_answer room@muc.example.com $::muc_features}
+        set join [lindex [lmap st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence" || ![string match room@muc.example.com/* [xsearch $st -get @to]]} continue
+            set st
+        }] end]
+        set to [xsearch $join -get @to]
+        c.conn feed [j presence -type error -from $to {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type auth { j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        list [expr {$to ne ""}] [c bookmarks Row room@muc.example.com] \
+            [dict get [muc_latest room@muc.example.com?join] content state]
+    } -result {1 {} pending}
+
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.
 test muc-invite-state-follows-membership {an invite's state tracks the room's bookmark} \
@@ -1517,11 +1538,31 @@ test muc-self-ping-sent-only-for-joined-rooms-on-resumed \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         set iq [muc_last_self_ping_iq]
         list [xsearch $iq -get @type] [xsearch $iq -get @to] \
              [expr {[xsearch $iq ping -ns urn:xmpp:ping] ne ""}]
     } -result {get room@muc.example.com/me 1}
+
+test muc-self-ping-not-sent-to-a-room-the-resume-replay-left \
+    {M10: a room whose 307 the server replays right behind <resumed/> is not pinged; the other joined room is} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        muc_join other@muc.example.com me
+        c.conn clear
+        c bus publish <Resumed>
+        c.conn feed [j presence -type unavailable -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation none -role none
+                j status -code 307
+                j status -code 110
+            }
+        }]
+        update idletasks
+        list [c muc is_joined -jid room@muc.example.com] \
+            [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
+    } -result {0 other@muc.example.com/me}
 
 test muc-self-ping-not-sent-for-unjoined-room \
     {a room whose join never completed is not pinged on resume} \
@@ -1529,7 +1570,7 @@ test muc-self-ping-not-sent-for-unjoined-room \
     -body {
         c muc join -jid room@muc.example.com -nick me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         llength [muc_self_ping_iqs]
     } -result 0
 
@@ -1539,7 +1580,7 @@ test muc-self-ping-result-keeps-room-joined \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         c.conn feed [j iq -type result -from room@muc.example.com/me \
             -id [xsearch [muc_last_self_ping_iq] -get @id]]
         update idletasks
@@ -1592,7 +1633,7 @@ test muc-self-ping-item-not-found-keeps-room-joined \
         set left {}
         tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error item-not-found
         list [c muc is_joined -jid room@muc.example.com] $left
     } -result {1 {}}
@@ -1617,7 +1658,7 @@ test muc-self-ping-item-not-found-from-a-vanished-room-marks-left \
         set left {}
         tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error item-not-found
         set q [muc_last_room_info_iq room@muc.example.com]
         c.conn feed [j iq -type error -id [xsearch $q -get @id] -from room@muc.example.com {
@@ -1638,7 +1679,7 @@ test muc-self-ping-item-not-found-from-a-room-that-still-exists-keeps-it-joined 
         set left {}
         tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error item-not-found
         set q [muc_last_room_info_iq room@muc.example.com]
         c.conn feed [j iq -type result -id [xsearch $q -get @id] -from room@muc.example.com {
@@ -1659,7 +1700,7 @@ test muc-self-ping-not-acceptable-marks-left \
         set left {}
         tacky listen muc <Left> {apply {{ev} { set ::left $ev }}}
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error not-acceptable
         list [c muc is_joined -jid room@muc.example.com] \
              [dict get $left -jid] [dict get $left -involuntary]
@@ -1671,7 +1712,7 @@ test muc-self-ping-other-error-marks-left \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error forbidden auth
         c muc is_joined -jid room@muc.example.com
     } -result 0
@@ -1682,7 +1723,7 @@ test muc-self-ping-feature-not-implemented-keeps-room-joined \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error feature-not-implemented
         c muc is_joined -jid room@muc.example.com
     } -result 1
@@ -1693,7 +1734,7 @@ test muc-self-ping-remote-server-not-found-keeps-room-joined \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         muc_self_ping_error remote-server-not-found
         c muc is_joined -jid room@muc.example.com
     } -result 1
@@ -1706,7 +1747,7 @@ test muc-self-ping-retries-after-a-transient-error \
             muc_ping_stream_up
             muc_join room@muc.example.com me
             c.conn clear
-            c bus publish <Resumed>
+            c bus publish <Resumed>; update idletasks
             muc_self_ping_error remote-server-timeout wait
             set first [llength [muc_self_ping_iqs]]
             muc_wait 150
@@ -1721,7 +1762,7 @@ test muc-self-ping-after-a-result-waits-the-idle-time \
         muc_with_ping_clock 10 100000 30 {
             muc_join room@muc.example.com me
             c.conn clear
-            c bus publish <Resumed>
+            c bus publish <Resumed>; update idletasks
             c.conn feed [j iq -type result -from room@muc.example.com/me \
                 -id [xsearch [muc_last_self_ping_iq] -get @id]]
             muc_wait 150
@@ -1784,7 +1825,7 @@ test muc-self-ping-not-sent-while-the-link-is-down \
             c.conn clear
             muc_wait 150
             set offline [llength [muc_self_ping_iqs]]
-            c.conn fire_ready 1
+            c.conn fire_ready 1; update idletasks
             list $offline [llength [muc_self_ping_iqs]] [c muc is_joined -jid room@muc.example.com]
         }
     } -result {0 1 1}
@@ -1795,7 +1836,7 @@ test muc-self-ping-answer-for-an-earlier-join-is-ignored \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         set id [xsearch [muc_last_self_ping_iq] -get @id]
         c.conn feed [muc_presence from room@muc.example.com/me type unavailable self 1]
         muc_join room@muc.example.com me
@@ -1814,7 +1855,7 @@ test muc-self-ping-service-unavailable-keeps-room-joined \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         set id [xsearch [muc_last_self_ping_iq] -get @id]
         c.conn feed [j iq -type error -id $id -from room@muc.example.com/me {
             j error -type cancel {
@@ -1831,7 +1872,7 @@ test muc-self-ping-remote-server-timeout-keeps-room-joined \
     -body {
         muc_join room@muc.example.com me
         c.conn clear
-        c bus publish <Resumed>
+        c bus publish <Resumed>; update idletasks
         set id [xsearch [muc_last_self_ping_iq] -get @id]
         c.conn feed [j iq -type error -id $id -from room@muc.example.com/me {
             j error -type wait {
@@ -5207,6 +5248,13 @@ test muc-room-presence-announces-the-avatar \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
+        # The join's own vCard get answered first: one still on its way
+        # would answer the hash too (M15).
+        foreach iq [muc_vcard_iqs room@muc.example.com] {
+            c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from room@muc.example.com {
+                j vCard -ns vcard-temp
+            }]
+        }
         c avatar visible -jid room@muc.example.com
         c.conn clear
         c.conn feed [j presence -from room@muc.example.com {
@@ -5247,6 +5295,13 @@ test muc-status-104-reads-the-new-avatar-hash \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
+        # The join's own vCard get answered first: one still on its way
+        # would answer the hash too (M15).
+        foreach iq [muc_vcard_iqs room@muc.example.com] {
+            c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from room@muc.example.com {
+                j vCard -ns vcard-temp
+            }]
+        }
         c avatar visible -jid room@muc.example.com
         c.conn clear
         c.conn feed [j message -type groupchat -from room@muc.example.com {

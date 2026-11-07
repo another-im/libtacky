@@ -203,6 +203,28 @@ proc linkmeta::sniff {bytes} {
     return ""
 }
 
+# Whether $url is a link of $body: there as a whole, not the start of a
+# longer one (https://bank.example inside https://bank.example.evil/...)
+# nor the end of one: what follows it is the body's end, a space or a
+# closing mark, what precedes it the start, a space or an opening mark
+# (interop issue 1, M25: a substring match).
+proc linkmeta::in_body {url body} {
+    set n [string length $url]
+    set at 0
+    while {[set i [string first $url $body $at]] >= 0} {
+        set before [expr {$i == 0 ? "" : [string index $body [expr {$i - 1}]]}]
+        set after [string index $body [expr {$i + $n}]]
+        if {($before eq "" || [string is space $before] || $before in {( < [ \{ \" ' « “ ‘})
+                && ($after eq "" || [string is space $after]
+                    || ($after in {) > ] \} \" ' » ” ’ . , ! ? ; :}
+                        && [regexp {^[)>\]\}"'»”’.,!?;:]*(\s|$)} [string range $body [expr {$i + $n}] end]]))} {
+            return 1
+        }
+        set at [expr {$i + 1}]
+    }
+    return 0
+}
+
 # A received description's LinkMetadata as it may be shown, or "" for none:
 # about an http(s) URL in the body, texts cleaned, the image a data: URI of
 # an image its bytes confirm, IMAGE_IN_MAX at most.
@@ -213,7 +235,7 @@ proc linkmeta::sanitize {lm body} {
     variable SITE_MAX
     set url [string trim [dict getdef $lm url ""]]
     if {![regexp -nocase {^https?://[^\s<>"]+$} $url] || [string length $url] > 2048
-            || [string first $url $body] < 0} {
+            || ![linkmeta::in_body $url $body]} {
         return ""
     }
     set title [clean [dict getdef $lm title ""] $TITLE_MAX]

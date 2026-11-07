@@ -1184,6 +1184,13 @@ bound, and never returns from a destroy that never ends. The bound is
 measured on the clock, not counted in wake-ups (an emit wakes the wait).
 `make host-swift` wraps `embed/tacky.h` for Swift.
 
+**The version on the wire.** XEP-0092 and XEP-0232 answer
+`::tacky::LibraryVersion` (disco.tcl), unless a build or host sets
+`::tacky::version`; a release bumps it with the README's "Version" line
+(test_caps holds the two equal). The caps node is the library's home,
+`https://dev.another.im/another-im/libtacky`. Since 1.2.1; before, every
+build answered 0.1 and a placeholder node.
+
 **tackyd-json.** The count is bytes, not characters. A count that is not a
 decimal number means the stream is out of step (a writer that counted
 characters); the daemon says so on stderr and exits. On EOF or a signal
