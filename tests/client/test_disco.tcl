@@ -81,6 +81,23 @@ test disco-items {disco items hands back {jid name node} rows in order, "" for w
         list [xsearch $iq query -get @node] $::got
     } -result {http://jabber.org/protocol/commands {{jid sip.test.example.com name Register node register} {jid sip.test.example.com name {} node unlock} {jid 100@sip.test.example.com name Bob node {}}}}
 
+test disco-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refusal is an error <MethodError> naming the method and the account, never silence} \
+    {*}$disco_common \
+    -body {
+        c.conn clear
+        set me [method_errors {
+            c disco describe -jid nosuch.test.example.com -command {apply {{d} { error "not expected" }}}
+            set iq [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from nosuch.test.example.com {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {1 disco describe user@test.example.com}
+
 test disco-items-nothing-there-is-an-empty-list {item-not-found and feature-not-implemented are an empty list, the condition reported by <Empty> and never as an error} \
     {*}$disco_common \
     -body {
