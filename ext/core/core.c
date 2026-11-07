@@ -487,12 +487,26 @@ ts_str(Tcl_Obj *o)
     return s;
 }
 
+/* ts_str of a value nested inside one of the config's values (an
+ * override's field, the proxy's), kept alive in `pins` until connect has
+ * read it: a later key handed the same Tcl value may re-type it (a list
+ * read as a dict drops a duplicate key's element, a dict read as an
+ * integer frees its values), and the borrowed string would go with the
+ * element that held it (RVL-C L2). The config's own values are the dict's
+ * and live through the call. */
+static tacky_str_t
+ts_pinned(Tcl_Obj *o, Tcl_Obj *pins)
+{
+    Tcl_ListObjAppendElement(NULL, pins, o);
+    return ts_str(o);
+}
+
 /* One entry of connect's `overrides`: a dict {host H ?sha256 HEX?
  * ?ignore_until SECONDS? ?ignore_sha256 HEX?} (the -tls-overrides entries
  * tacky/xmpp/client keeps; sha256_hex is taken for sha256 too). The fingerprint and the host are the
  * core's to check. */
 static int
-ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
+ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o, Tcl_Obj *pins)
 {
     Tcl_DictSearch search;
     Tcl_Obj *k, *v;
@@ -502,11 +516,11 @@ ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
     for (; !done; Tcl_DictObjNext(&search, &k, &v, &done)) {
         const char *key = Tcl_GetString(k);
         if (strcmp(key, "host") == 0) {
-            o->host = ts_str(v);
+            o->host = ts_pinned(v, pins);
         } else if (strcmp(key, "sha256") == 0 || strcmp(key, "sha256_hex") == 0) {
-            o->sha256_hex = ts_str(v);
+            o->sha256_hex = ts_pinned(v, pins);
         } else if (strcmp(key, "ignore_sha256") == 0) {
-            o->ignore_sha256_hex = ts_str(v);
+            o->ignore_sha256_hex = ts_pinned(v, pins);
         } else if (strcmp(key, "ignore_until") == 0) {
             Tcl_WideInt w = 0;
             if (Tcl_GetCharLength(v) > 0 && Tcl_GetWideIntFromObj(interp, v, &w) != TCL_OK) {
@@ -541,13 +555,15 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     tacky_stream_config_t cfg;
     tacky_trust_override_t *ov = NULL;
     Tcl_DictSearch search;
-    Tcl_Obj *k, *v;
+    Tcl_Obj *k, *v, *pins;
     int done, rc = TCL_OK;
     (void) cd;
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle config");
     if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
     memset(&cfg, 0, sizeof cfg);
     if (Tcl_DictObjFirst(interp, objv[2], &search, &k, &v, &done) != TCL_OK) return TCL_ERROR;
+    pins = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(pins);
     for (; !done && rc == TCL_OK; Tcl_DictObjNext(&search, &k, &v, &done)) {
         const char *key = Tcl_GetString(k), *val;
         int b;
@@ -593,15 +609,15 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
             } else if (pv == NULL || Tcl_GetCharLength(pv) == 0) {
                 rc = ts_arg(interp, "proxy takes a dict with a host and a port");
             } else {
-                cfg.proxy_host = ts_str(pv);
+                cfg.proxy_host = ts_pinned(pv, pins);
                 if (atcl_dict_get(interp, v, "port", &pv) != TCL_OK) rc = TCL_ERROR;
                 else if (pv == NULL || Tcl_GetWideIntFromObj(NULL, pv, &w) != TCL_OK || w < 1 || w > 65535)
                     rc = ts_arg(interp, "proxy's port must be 1 to 65535");
                 else cfg.proxy_port = (uint16_t) w;
                 if (rc == TCL_OK && atcl_dict_get(interp, v, "username", &pv) == TCL_OK && pv)
-                    cfg.proxy_username = ts_str(pv);
+                    cfg.proxy_username = ts_pinned(pv, pins);
                 if (rc == TCL_OK && atcl_dict_get(interp, v, "password", &pv) == TCL_OK && pv)
-                    cfg.proxy_password = ts_str(pv);
+                    cfg.proxy_password = ts_pinned(pv, pins);
             }
         } else if (strcmp(key, "overrides") == 0) {
             Tcl_Size n, i;
@@ -611,7 +627,7 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
             } else if (n > 0) {
                 if (ov) Tcl_Free((char *) ov);
                 ov = (tacky_trust_override_t *) Tcl_Alloc((size_t) n * sizeof *ov);
-                for (i = 0; i < n && rc == TCL_OK; i++) rc = ts_override(interp, elems[i], &ov[i]);
+                for (i = 0; i < n && rc == TCL_OK; i++) rc = ts_override(interp, elems[i], &ov[i], pins);
                 cfg.overrides = ov;
                 cfg.n_overrides = (size_t) n;
             }
@@ -627,6 +643,7 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
         if (r != TACKY_STREAM_OK) rc = ts_fail(interp, r);
     }
     if (ov) Tcl_Free((char *) ov);
+    Tcl_DecrRefCount(pins);
     return rc;
 }
 

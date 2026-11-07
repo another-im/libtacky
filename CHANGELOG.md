@@ -215,6 +215,10 @@ Native
   proxied account reached the server, and the resolver, directly. Such a
   dial blocks until made (30 s at most) and takes no socket option but
   -async (Rust review B-L3).
+- tacky::core::stream connect holds every string it takes from inside a
+  config value (an override's host and fingerprints, the proxy's host and
+  login) until the core has read them, so one Tcl value handed for two keys
+  and re-typed by the second cannot free one under the call (C review L2).
 
 OMEMO
 - A new-device question already answered on another device of ours is no
