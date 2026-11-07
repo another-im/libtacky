@@ -39,6 +39,9 @@ Requirements:
   `<sticker-pack/>` child (v1.0.6), `sticker-pack-uri` (v1.0.8), `published`
   and `replaces` on `<sticker-pack/>` (v1.1.0-beta1). A document without `published` imports the pack as not
   published, so the next sign-in publishes it again.
+  `wire-id` on `<row/>` (v1.2.1); in another program's document (no
+  `<row/>`) a one-to-one message from someone else takes its id attribute
+  as it, where that differs from its origin-id, as a live one is stored.
 - The sealed container is version 2 (`AIMBAK2`); version 1 (`AIMBAK1`, a
   SQLCipher-page backup) is refused.
 
@@ -104,7 +107,7 @@ Elements of `urn:tacky:pie:0`:
 | element | where | content |
 |---|---|---|
 | `<installation created generator>` | first child of `<server-data/>` | `<app-state module key>` children, Base64 values of the installation-wide `app_state` table |
-| `<row/>` | inside a `<result/>`, after `<forwarded/>` | the stored row's facets: `chat`, `ts` (µs, required), `from`, and when set `resource`, `server-id`, `own-id`, `origin-id`, `occupant-id`, `reply-id`, `reply-to`, `thread`, `thread-parent`, `server-status`, `remote-status`, `encryption`, `sender-fp`, `fail-reason`, `media`, `invite-room`, `invite-id`, `invite-state`, `edited-ts`, `retracted='1'`, `mentions-me='1'`, `sticker='1'`, `sticker-pack`, `sticker-pack-uri`; children `<attachments/>`, `<forward/>`, `<mentions/>`, `<invite/>` holding the store's values as text (`RowExtension`) |
+| `<row/>` | inside a `<result/>`, after `<forwarded/>` | the stored row's facets: `chat`, `ts` (µs, required), `from`, and when set `resource`, `server-id`, `own-id`, `origin-id`, `wire-id` (since 1.2.1: the id attribute of someone else's one-to-one message where it differs from its origin-id, which a correction, retraction, reaction or reply may name), `occupant-id`, `reply-id`, `reply-to`, `thread`, `thread-parent`, `server-status`, `remote-status`, `encryption`, `sender-fp`, `fail-reason`, `media`, `invite-room`, `invite-id`, `invite-state`, `edited-ts`, `retracted='1'`, `mentions-me='1'`, `sticker='1'`, `sticker-pack`, `sticker-pack-uri`; children `<attachments/>`, `<forward/>`, `<mentions/>`, `<invite/>` holding the store's values as text (`RowExtension`) |
 | `<call chat ts from>` | in `<archive/>` | a call record, the store's value as text; it has no stanza |
 | `<hole chat ts>` | in `<archive/>` | a gap marker in a chat's history |
 | `<client/>` | last child of `<user/>` | `<account/>` (`enabled`, `resource`, `websocket-url`, `host`, `port`, `tls`), `<read chat ts id>`, `<notify chat muted mentions>`, `<reaction chat target sender ts label own>emojis</reaction>`, `<deleted chat id kind ts from resource hash>` (since 1.2.0: an id of a message the user deleted on the device, `message delete`; `kind` is `server`, `own` or `origin`, and an `origin` id names its author by `from` and `resource` and carries the body's sha-256 as `hash`, hex, so a one-to-one copy from another resource with the same text is known; the restored store drops the message's copy when an archive brings it again), `<module-state module key>`, `<pep-item node id at>` (a PEP payload that would not convert to XML), `<sticker-pack id hash restricted position published replaces>` (the pack's XML as text) |

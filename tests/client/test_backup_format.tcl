@@ -1688,3 +1688,51 @@ test backup-format-deleted-message-ids-travel \
         }
         list $inDoc $rows
     } -result {1 {romeo@montague.lit o-7 origin romeo@montague.lit garden 11 romeo@montague.lit s-7 server {} {} 11}}
+
+test backup-format-wire-id-travels \
+    {the id attribute a 1:1 message came with beside a different origin-id (wire_id) is in the document as wire-id and back after a restore, and another program's document gives it from the stanza, so a correction, retraction, reaction or reply naming it still finds the message (since 1.2.1)} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, origin_id, wire_id)
+                VALUES (1, 'romeo@montague.lit', 1000, 'romeo@montague.lit', 'slix', 'w-1', 'in-o-1', 'in-1'),
+                       (1, 'romeo@montague.lit', 2000, 'romeo@montague.lit', 'plain', 'w-2', 'in-2', '')}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set xml [encoding convertfrom utf-8 [bf_read $out]]
+        set inDoc [list [regexp {<row [^>]*wire-id='in-1'} $xml] [regexp {wire-id='in-2'} $xml]]
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            set ours [$db eval {SELECT server_id, origin_id, wire_id FROM chat_message
+                WHERE server_id IN ('w-1', 'w-2') ORDER BY timestamp}]
+        }
+        # Another program's document: no <row/>, the ids on the stanza.
+        set now [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set doc "<?xml version='1.0' encoding='UTF-8'?>
+<server-data xmlns='urn:xmpp:pie:0'><host jid='capulet.lit'><user name='juliet'>
+<archive xmlns='urn:xmpp:pie:0#mam'>
+<result xmlns='urn:xmpp:mam:2' id='f-1'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$now'/>
+<message xmlns='jabber:client' from='romeo@montague.lit/a' to='juliet@capulet.lit' type='chat' id='in-3'><body>slix</body><origin-id xmlns='urn:xmpp:sid:0' id='in-o-3'/></message></forwarded></result>
+<result xmlns='urn:xmpp:mam:2' id='f-2'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$now'/>
+<message xmlns='jabber:client' from='romeo@montague.lit/a' to='juliet@capulet.lit' type='chat' id='in-4'><body>same</body><origin-id xmlns='urn:xmpp:sid:0' id='in-4'/></message></forwarded></result>
+<result xmlns='urn:xmpp:mam:2' id='f-3'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$now'/>
+<message xmlns='jabber:client' from='juliet@capulet.lit/b' to='romeo@montague.lit' type='chat' id='in-5'><body>mine</body><origin-id xmlns='urn:xmpp:sid:0' id='in-o-5'/></message></forwarded></result>
+</archive></user></host></server-data>"
+        set in [file join $root foreign.xml]
+        bf_write_text $in $doc
+        set t2 [bf_fresh $root restored2]
+        tacky_backup import $in "" {*}$t2 [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t2 [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t2 1] juliet@capulet.lit.aps] $dek {
+            set foreign [$db eval {SELECT server_id, wire_id FROM chat_message
+                WHERE server_id LIKE 'f-%' ORDER BY server_id}]
+        }
+        list $inDoc $ours $foreign
+    } -result {{1 0} {w-1 in-o-1 in-1 w-2 in-2 {}} {f-1 in-3 f-2 {} f-3 {}}}

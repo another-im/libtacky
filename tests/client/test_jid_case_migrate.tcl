@@ -312,6 +312,131 @@ test jidcase-migrate-failed-rename-account-remove {an account removed while its 
         list [t account list] [jm_store_files $data]
     } -result {{} {}}
 
+# The store file at $path with a row (`late`, in bob@example.com) committed
+# to its -wal and not checkpointed into it, as a crash or a kill leaves it.
+proc jm_late_wal {path} {
+    sqlite3 db $path
+    db eval {PRAGMA journal_mode = WAL}
+    db eval {PRAGMA wal_autocheckpoint = 0}
+    set id [db onecolumn {SELECT id FROM accounts}]
+    db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($id, 'bob@example.com', 3, 'late')}
+    file copy -force -- $path $path.snap
+    file copy -force -- $path-wal $path-wal.snap
+    db close
+    file rename -force -- $path.snap $path
+    file rename -force -- $path-wal.snap $path-wal
+    file delete -- $path-shm
+}
+
+# `file copy` failing for a target matching $pattern while $script runs.
+proc jm_without_copy {pattern script} {
+    set map [namespace ensemble configure ::file -map]
+    proc ::jm_copy {args} [string map [list @P@ [list $pattern] @R@ [list [dict get $map copy]]] {
+        if {[string match @P@ [lindex $args end]]} { error "copy refused (test)" }
+        @R@ {*}$args
+    }]
+    namespace ensemble configure ::file -map [dict replace $map copy ::jm_copy]
+    try {
+        uplevel 1 $script
+    } finally {
+        namespace ensemble configure ::file -map $map
+        rename ::jm_copy {}
+    }
+}
+
+# The Tcl review of 2026-11-07, E-L4: the main file's move fails after its
+# -wal moved, and the -wal's move back fails too (a directory in the way of
+# each temporary name). The -wal is copied back, so the store opens under
+# its old name with what the -wal holds, and the next start renames it.
+test jidcase-migrate-failed-rename-copies-the-wal-back {the main file cannot take the prepared name and its -wal cannot be moved back: the -wal is copied back, the store opens under the old name with the rows committed there, and the next start renames it with them} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        jm_old_install $cfg $data $topts
+        jm_late_wal [file join $data Ivan@Example.com.aps]
+        file mkdir [file join $data ivan@example.com.aps.jidtmp] [file join $data Ivan@Example.com.aps-wal.jidtmp]
+
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        set first [list [file tail [[$c store] cget -path]] [jm_rows $c] [lsearch -all -inline [jm_store_files $data] ivan*]]
+        t destroy
+
+        file delete [file join $data ivan@example.com.aps.jidtmp] [file join $data Ivan@Example.com.aps-wal.jidtmp]
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        list $first [file tail [[$c store] cget -path]] [jm_rows $c] [lsearch -all -inline [jm_store_files $data] Ivan*]
+    } -result [list {Ivan@Example.com.aps {{bob@example.com out} {bob@example.com back} {bob@example.com late}} {}} ivan@example.com.aps {{bob@example.com out} {bob@example.com back} {bob@example.com late}} {}]
+
+# And the -wal cannot be copied back either: the store is not opened this
+# run (not without its -wal), and the next start brings the two together.
+test jidcase-migrate-split-store-is-not-opened {the main file cannot take the prepared name and its -wal can neither be moved nor copied back: the account's store is not opened that run, and the next start renames the main file to its -wal with every row} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        jm_old_install $cfg $data $topts
+        jm_late_wal [file join $data Ivan@Example.com.aps]
+        file mkdir [file join $data ivan@example.com.aps.jidtmp] [file join $data Ivan@Example.com.aps-wal.jidtmp]
+
+        jm_without_copy *Ivan@Example.com.aps-wal {
+            tacky_type create ::t {*}$topts
+        }
+        set refused [catch {t client ivan@example.com} err]
+        set first [list $refused [string match "*split by a failed rename*" $err] [jm_store_files $data]]
+        t destroy
+
+        file delete [file join $data ivan@example.com.aps.jidtmp] [file join $data Ivan@Example.com.aps-wal.jidtmp]
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        list $first [file tail [[$c store] cget -path]] [jm_rows $c] [lsearch -all -inline [jm_store_files $data] Ivan*]
+    } -result [list {1 1 {Ivan@Example.com.aps ivan@example.com.aps-wal}} ivan@example.com.aps {{bob@example.com out} {bob@example.com back} {bob@example.com late}} {}]
+
+# What an older build left of such a split: it opened the main file
+# without its -wal, which made a fresh -wal under the old name, and the
+# moved one stayed under the new name. That one is stale; the next start
+# moves the store over it instead of keeping the old name forever.
+test jidcase-migrate-stale-wal-of-a-split-is-replaced {a -wal under the prepared name beside a main file still under the old one with a -wal of its own: the stale one is replaced, the store renamed with the rows of its own -wal} \
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir jidcase-install]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        set topts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+    } -cleanup {
+        catch {t destroy}
+        rename ::tacky {}
+        file delete -force $cfg
+    } -body {
+        jm_old_install $cfg $data $topts
+        jm_late_wal [file join $data Ivan@Example.com.aps]
+        set fh [open [file join $data ivan@example.com.aps-wal] wb]; puts -nonewline $fh [string repeat x 4096]; close $fh
+
+        tacky_type create ::t {*}$topts
+        set c [t client ivan@example.com]
+        list [file tail [[$c store] cget -path]] [jm_rows $c] [lsearch -all -inline [jm_store_files $data] Ivan*]
+    } -result [list ivan@example.com.aps {{bob@example.com out} {bob@example.com back} {bob@example.com late}} {}]
+
 # A stamp free in the target chat may still be taken in the chat the row
 # leaves: Bob@Example.com holds 200 and 201, bob@example.com 200.
 test jidcase-migrate-stamp-clash-in-both-spellings {a moved message's new stamp, free in the prepared chat, held by a neighbour in the old spelling: every message kept, the store opens} \

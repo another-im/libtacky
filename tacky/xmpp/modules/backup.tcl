@@ -202,7 +202,7 @@ namespace eval ::tacky_backup {
         forward thread thread_parent media mentions invite invite_room invite_id
         invite_state sticker sticker_pack sticker_pack_uri
         attach_to attached_ts poll contact spans notice location silent
-        quick link_metadata eph_ttl eph_expires
+        quick link_metadata eph_ttl eph_expires wire_id
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -478,7 +478,7 @@ proc ::tacky_backup::RowExtension {row} {
         from [dict get $row from_jid]]
     foreach {attr col} {
         resource from_resource server-id server_id own-id own_id origin-id origin_id
-        occupant-id occupant_id reply-id reply_id reply-to reply_to thread thread
+        wire-id wire_id occupant-id occupant_id reply-id reply_id reply-to reply_to thread thread
         thread-parent thread_parent server-status server_status encryption encryption
         sender-fp sender_fp fail-reason fail_reason media media
         invite-room invite_room invite-id invite_id invite-state invite_state
@@ -2228,14 +2228,14 @@ proc ::tacky_backup::InsertRow {row} {
             forward, thread, thread_parent, media, mentions, invite, invite_room,
             invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri,
             attach_to, attached_ts, poll, contact, spans, notice, location, silent,
-            quick, link_metadata, eph_ttl, eph_expires, id)
+            quick, link_metadata, eph_ttl, eph_expires, wire_id, id)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
             $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri,
             $attach_to, $attached_ts, $poll, $contact, $spans, $notice, $location, $silent,
-            $quick, $link_metadata, $eph_ttl, $eph_expires, $id)}
+            $quick, $link_metadata, $eph_ttl, $eph_expires, $wire_id, $id)}
     }
 }
 
@@ -2282,7 +2282,7 @@ proc ::tacky_backup::RowFromResult {result me} {
         if {$ts == 0} { Format "a <row/> without a stamp" }
         foreach {col attr} {
             chat_jid chat from_jid from from_resource resource server_id server-id own_id own-id
-            origin_id origin-id occupant_id occupant-id reply_id reply-id reply_to reply-to
+            origin_id origin-id wire_id wire-id occupant_id occupant-id reply_id reply-id reply_to reply-to
             server_status server-status encryption encryption sender_fp sender-fp fail_reason fail-reason
             media media invite_room invite-room invite_id invite-id invite_state invite-state
         } {
@@ -2357,6 +2357,12 @@ proc ::tacky_backup::RowFromResult {result me} {
     dict set row server_id $serverId
     dict set row own_id $ownId
     dict set row origin_id [expr {$originId eq "" && $own ? $messageId : $originId}]
+    # The id attribute of someone else's one-to-one message beside a
+    # different origin-id, which a correction, retraction, reaction or
+    # reply may name it by (wire_id, message ParseMessage).
+    if {!$own && !$groupchat && $messageId ne "" && $messageId ne $originId} {
+        dict set row wire_id $messageId
+    }
     dict set row occupant_id [expr {$occupant eq "" ? "" : [Attr $occupant id]}]
     dict set row thread $stanzaThread
     dict set row thread_parent $stanzaParent

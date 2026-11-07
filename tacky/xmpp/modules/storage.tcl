@@ -274,6 +274,14 @@ snit::type tacky_storage {
     # Where a store whose rename failed this run is: account JID (`jid
     # norm`'s form) -> the path it keeps until a start renames it.
     variable StoreAt {}
+    # A store whose files a failed rename left under two names, a sidecar
+    # (its -wal or -journal) under the new one and the main file under the
+    # old, which nothing could bring together this run: account JID ->
+    # where the sidecar is. Not opened (AccountStorePath refuses it):
+    # opened without its -wal it would not see the committed frames there,
+    # and its own fresh -wal would stand in the way of the next start's
+    # move. The next start finishes the move.
+    variable StoreSplit {}
 
     # Move one store, sidecars first and the main file last, so a crash
     # between them leaves the main file where a start looks for it (its
@@ -282,18 +290,29 @@ snit::type tacky_storage {
     # second instance) does not stop the backend: it is logged, the
     # sidecars already moved go back to the main file, and the store opens
     # under the name it has this run (StoreAt, AccountStorePath); the next
-    # start tries again. `name` is the account part of the old file name.
+    # start tries again. A sidecar that cannot be moved back is copied
+    # back; one that cannot be copied either leaves the store split
+    # (StoreSplit), not opened this run. A sidecar under the new name while
+    # the main file is still under the old one and has a sidecar of its
+    # own there is a stray an earlier split left (an older build opened
+    # the main file without it, which made a fresh one): it is stale, and
+    # the main file's own replaces it. `name` is the account part of the
+    # old file name.
     method MoveStore {old new name} {
         set moved {}
         set failed ""
         foreach suffix {-wal -shm -journal} {
             if {![file exists $old$suffix]} continue
-            lassign [MoveVia $old$suffix $new$suffix] at err
+            set force [expr {![file exists $new] && [file isfile $new$suffix]}]
+            if {$force} {
+                catch {jlog warn "storage: [file tail $new$suffix] is a stale leftover of an earlier failed rename; [file tail $old$suffix] replaces it"}
+            }
+            lassign [MoveVia $old$suffix $new$suffix $force] at err
+            if {$at ne "$old$suffix"} { lappend moved $suffix $at }
             if {$err ne ""} {
                 set failed "$old$suffix: $err"
                 break
             }
-            lappend moved $suffix
         }
         set at $old
         if {$failed eq ""} {
@@ -302,13 +321,24 @@ snit::type tacky_storage {
             set failed "$old: $err"
         }
         catch {jlog warn "storage: cannot rename $old to [file tail $new] ($failed); opened under its old name, the next start tries again"}
-        foreach suffix $moved {
-            lassign [MoveVia $new$suffix $old$suffix] - err
-            if {$err ne ""} {
-                catch {jlog warn "storage: cannot move $new$suffix back to [file tail $old$suffix] ($err)"}
-            }
-        }
         if {[jid valid $name] && ![catch {jid norm $name} n]} { set name $n }
+        foreach {suffix from} $moved {
+            lassign [MoveVia $from $old$suffix] - err
+            if {$err eq ""} continue
+            catch {jlog warn "storage: cannot move $from back to [file tail $old$suffix] ($err)"}
+            if {[file exists $old$suffix]} {
+                set err "[file tail $old$suffix] is in the way"
+            } elseif {[catch {file copy -- $from $old$suffix} err]} {
+                catch {file delete -- $old$suffix}
+            } else {
+                catch {file delete -- $from}
+                continue
+            }
+            # The wal-index: SQLite builds it again from the -wal.
+            if {$suffix eq "-shm"} continue
+            catch {jlog error "storage: cannot copy $from back to [file tail $old$suffix] either ($err); the store of $name is not opened this run, the next start finishes the rename"}
+            dict set StoreSplit $name $from
+        }
         dict set StoreAt $name $at
     }
 
@@ -317,12 +347,13 @@ snit::type tacky_storage {
     # {where error}: where `from` is now and "" when it moved, else the
     # error; a move that failed halfway is taken back when it can be (a
     # temporary name it keeps is finished by the next start). Never into a
-    # directory that is in the way, which `file rename` would move it into.
-    proc MoveVia {from to} {
+    # directory that is in the way, which `file rename` would move it into;
+    # over a file in the way only with $force.
+    proc MoveVia {from to {force 0}} {
         set tmp $to.jidtmp
         if {[file exists $tmp]} { return [list $from "$tmp is in the way"] }
         if {[catch {file rename -- $from $tmp} err]} { return [list $from $err] }
-        if {[catch {file rename -- $tmp $to} err]} {
+        if {[catch {file rename {*}[expr {$force ? {-force} : {}}] -- $tmp $to} err]} {
             if {[catch {file rename -- $tmp $from}]} { return [list $tmp $err] }
             return [list $from $err]
         }
@@ -1981,8 +2012,13 @@ snit::type tacky_storage {
     }
 
     # An account's store file: `<jid>.aps`, or the name it kept this run
-    # when its rename at the start failed (MoveStore).
+    # when its rename at the start failed (MoveStore). An error for a store
+    # a failed rename split (StoreSplit): nothing opens, copies or rekeys
+    # its main file without its -wal.
     method AccountStorePath {jid} {
+        if {[dict exists $StoreSplit $jid]} {
+            error "the store of $jid is split by a failed rename ([dict get $StoreSplit $jid] is apart from its main file); restart to finish it"
+        }
         if {[dict exists $StoreAt $jid] && [file exists [dict get $StoreAt $jid]]} {
             return [dict get $StoreAt $jid]
         }
