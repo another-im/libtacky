@@ -4140,6 +4140,11 @@ snit::type tacky_muc {
             if {$nick eq ""} return
             set chat $roomJid/$nick
         }
+        # A reaction of ours refused (XEP-0444 3.3: a room restricting
+        # reactions answers not-acceptable): there is no row to fail, and
+        # our set on the message goes back to what it was, told as message
+        # <Reactions> (message RevertReaction, as a one-to-one bounce does).
+        if {![catch {$client message RevertReaction $chat $id} reverted] && $reverted} return
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
