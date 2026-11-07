@@ -1103,7 +1103,7 @@
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
         "lat": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84."},
         "live": {"type": "bool", "doc": "`call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has."},
-        "live_stopped": {"type": "bool", "doc": "`location` only (since 1.1.5): a live location that its sender stopped (or that ran out); absent while it runs and on a still one."},
+        "live_stopped": {"type": "bool", "doc": "`location` only (since 1.1.5): a live location that its sender stopped; absent while it runs, on a still one, and on one that ran out without a stop: past `live_until` a host shows it ended (docs/protocol/live-location-0.md §4)."},
         "live_until": {"type": "timestamp_us", "doc": "`location` only (since 1.1.5): on a live location (urn:tacky:live-location:0, docs/protocol/live-location-0.md), when it ends; its moves arrive as `message <Edited>` of the row, whose `edited_ts` says when it was last updated, without adding to its history. Absent on a still one."},
         "lon": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): longitude in decimal degrees, WGS84."},
         "matches": {"type": "list<TextRange>", "doc": "Only on a search hit."},

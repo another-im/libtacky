@@ -10874,6 +10874,12 @@ snit::type tacky_message {
                         || [regexp {^geo:[-+0-9.]+,[-+0-9.]+(;[^\s]*)?$} [string trim $body]])} {
                     set norevision 1
                 }
+            } elseif {[regexp {^geo:[-+0-9.]+,[-+0-9.]+(;[^\s]*)?$} [string trim $body]]} {
+                # A move to a place that is none (out of range): its words
+                # are only that place's geo: URI, and taking them would put
+                # a body beside the row's place that is not it (interop
+                # issue 1, M25). The move is dropped whole.
+                return [dict create drop 1]
             }
         }
         set card [content::parse_contact $plainNode]
