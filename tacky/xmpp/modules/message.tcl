@@ -10738,7 +10738,7 @@ snit::type tacky_message {
         if {$nick eq "" || [dict getdef $msgNode archived 0]
                 || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]]} { return "" }
         if {[catch {$client muc TrustsOccupantId $roomJid} t] || $t} { return "" }
-        if {[catch {$client muc here_since -jid $roomJid -nick $nick} since]} { return "" }
+        if {[catch {$client muc HereSince -jid $roomJid -nick $nick} since]} { return "" }
         return $since
     }
 

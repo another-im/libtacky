@@ -2488,7 +2488,9 @@ snit::type tacky_muc {
 
     # When the occupant now under -nick in joined room -jid came in (our
     # clock, microseconds), or "" when nobody is there under it.
-    tackymethod here_since {args} {
+    # Not a wire verb: message.tcl's own question (not in the schema), so
+    # capitalised as the other cross-module helpers are (Subscribed).
+    method HereSince {args} {
         set jid [jid norm [dict get $args -jid]]
         set nick [dict get $args -nick]
         if {![info exists Rooms($jid)]
