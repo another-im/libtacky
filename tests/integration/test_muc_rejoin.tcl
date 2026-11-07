@@ -1,0 +1,521 @@
+# Room joins across a bad link: every room an account is in, or is joining,
+# when the link fails is in again once it is back, and no join of it ends
+# in "the room did not answer" (muc <Error> remote-server-timeout) on a
+# healthy server (the user's report of 2026-11-08). The cases: a drop with
+# the session resumed and with a fresh session (the resume stalls past
+# -resume-timeout); a join whose answer the dying link lost; a join asked
+# while the link is down, briefly and for longer than the join's wait
+# (shortened to 4 s here); a link gone silent with a join on its way, for
+# longer than that wait; rooms and nicks with capitals; a join while the
+# client says it is inactive (XEP-0352). Until 1.2.2 the long cases failed:
+# the join's wait ran while the link was down, and the room was given up
+# as silent when the link came back.
+#
+# mucjoina dials through a proxy that can drop or hold what it reads per
+# direction, refuse new connections (`down`), and cut the link; mucjoinb
+# owns the rooms. Accounts no other suite uses (tests/servers/_lib.sh).
+# MUCJ_MATCH (passed into the image with LIBTACKY_RUN_ARGS="-e
+# MUCJ_MATCH=...") runs some of the cases.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+if {[info exists ::env(MUCJ_MATCH)] && $::env(MUCJ_MATCH) ne ""} {
+    ::tcltest::configure -match $::env(MUCJ_MATCH)
+}
+
+snit::type RejoinProxy {
+    variable listenSock ""
+    variable clientSock ""
+    variable serverSock ""
+    variable serverHost
+    variable serverPort
+    variable localPort 0
+    variable Mode
+    variable Held
+    variable conns 0
+    variable Down 0
+
+    constructor {shost sport} {
+        set serverHost $shost
+        set serverPort $sport
+        array set Mode {c2s pass s2c pass}
+        array set Held {c2s "" s2c ""}
+        set listenSock [socket -server [mymethod OnAccept] 0]
+        set localPort [lindex [fconfigure $listenSock -sockname] 2]
+    }
+
+    method port {} { return $localPort }
+    method conns {} { return $conns }
+    method mode {dir m} { set Mode($dir) $m }
+    # While down a new connection is closed at once, as a network that is
+    # not there.
+    method down {} { set Down 1 }
+    method up {} { set Down 0 }
+
+    method OnAccept {chan addr port} {
+        if {$Down} { catch {close $chan}; return }
+        if {$clientSock ne ""} { $self kill }
+        incr conns
+        set clientSock $chan
+        set serverSock [socket $serverHost $serverPort]
+        foreach s [list $clientSock $serverSock] {
+            fconfigure $s -blocking 0 -buffering none -translation binary
+        }
+        fileevent $clientSock readable [mymethod Fwd c2s clientSock serverSock]
+        fileevent $serverSock readable [mymethod Fwd s2c serverSock clientSock]
+    }
+
+    method Fwd {dir fromVar toVar} {
+        set from [set $fromVar]
+        set to [set $toVar]
+        if {[catch {set data [read $from]}]} {
+            $self kill
+            return
+        }
+        switch -- $Mode($dir) {
+            pass { if {$data ne ""} { catch {puts -nonewline $to $data; flush $to} } }
+            hold { append Held($dir) $data }
+            drop {}
+        }
+        if {[eof $from]} { $self kill }
+    }
+
+    method release {} {
+        foreach {dir var} {c2s serverSock s2c clientSock} {
+            set Mode($dir) pass
+            if {$Held($dir) ne "" && [set $var] ne ""} {
+                catch {puts -nonewline [set $var] $Held($dir); flush [set $var]}
+            }
+            set Held($dir) ""
+        }
+    }
+
+    method drain {{ms 5000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {$clientSock ne "" && [clock milliseconds] < $deadline} {
+            set tick [namespace current]::drainTick
+            set $tick 0
+            after 20 [list set $tick 1]
+            vwait $tick
+        }
+    }
+
+    method kill {} {
+        foreach sock {clientSock serverSock} {
+            if {[set $sock] ne ""} {
+                catch {fileevent [set $sock] readable {}}
+                catch {close [set $sock]}
+                set $sock ""
+            }
+        }
+        array set Held {c2s "" s2c ""}
+    }
+
+    destructor {
+        $self kill
+        if {$listenSock ne ""} { catch {close $listenSock} }
+    }
+}
+
+namespace eval ::test::muc_rejoin {
+    variable HOST example.local
+    variable ME mucjoina@example.local
+    variable OWNER mucjoinb@example.local
+    variable TIMEOUT 30000
+    variable proxy ""
+    variable Seq 0
+    variable Made {}
+    # muc <Error>s mucjoina heard: {room condition}.
+    variable Errors {}
+    variable Console {}
+
+    proc sleep {ms} {
+        set v [namespace current]::_sleep[incr [namespace current]::Seq]
+        set $v 0
+        after $ms [list set $v 1]
+        vwait $v
+        unset $v
+    }
+
+    proc until {script {ms 30000} {what ""}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 [list expr $script]]} {
+            if {[clock milliseconds] > $deadline} {
+                error "timeout after ${ms}ms waiting for [expr {$what eq "" ? $script : $what}]"
+            }
+            sleep 50
+        }
+    }
+
+    proc call {args} {
+        variable TIMEOUT
+        set var [namespace current]::_call[incr [namespace current]::Seq]
+        set $var ""
+        {*}$args \
+            -command [list apply {{var r} { set $var [list ok $r] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var $TIMEOUT
+        return [set $var]
+    }
+
+    proc c {acc} { tacky client $acc }
+
+    proc setup {} {
+        variable HOST
+        variable ME
+        variable OWNER
+        variable proxy
+        variable Errors
+        variable Console
+        set Errors {}
+        set Console {}
+        server_tacky
+        set proxy [RejoinProxy [namespace current]::proxy [server_address] $::test::server::PORT]
+        tacky account add -acc $ME -password mucjoinapass -domain $HOST -username mucjoina \
+            -port [$proxy port]
+        tacky account add -acc $OWNER -password mucjoinbpass -domain $HOST -username mucjoinb
+        [c $ME] conn configure -backoff {50 100 200 400} -ack-timeout 3000
+        tacky account enable -acc $ME
+        tacky account enable -acc $OWNER
+        wait_events [list \
+            [list conn <State> -acc $ME -state connected] \
+            [list conn <State> -acc $OWNER -state connected] \
+            [list message <CatchupDone> -acc $ME] \
+            [list message <CatchupDone> -acc $OWNER]] 30000
+        [c $ME] bus subscribe ::test::muc_rejoin muc:<Error> ::test::muc_rejoin::OnError
+        [c $ME] conn configure -onconsole ::test::muc_rejoin::OnConsole
+        [c $ME] conn console 1
+    }
+
+    proc OnError {args} {
+        variable Errors
+        lappend Errors [list [dict getdef $args -jid ""] [dict getdef $args -error ""]]
+    }
+
+    variable HoldResume 0
+    proc OnConsole {dir xml args} {
+        variable Console
+        variable HoldResume
+        variable proxy
+        lappend Console [list [clock milliseconds] $dir $xml]
+        if {[llength $Console] > 4000} { set Console [lrange $Console end-3000 end] }
+        if {!$HoldResume || $dir ne "out" || ![regexp {<resume\M} $xml]} return
+        set HoldResume 0
+        $proxy mode s2c hold
+        releaseOnDial [$proxy conns]
+    }
+    proc releaseOnDial {n} {
+        variable proxy
+        if {$proxy eq ""} return
+        if {[$proxy conns] > $n} {
+            $proxy release
+            return
+        }
+        after 5 [list ::test::muc_rejoin::releaseOnDial $n]
+    }
+
+    # The resume after the next drop answers too late: a fresh session.
+    proc stallNextResume {} {
+        variable HoldResume
+        set HoldResume 1
+        [c $::test::muc_rejoin::ME] conn configure -resume-timeout 1
+        [c $::test::muc_rejoin::ME] conn ConfigureSession 0
+    }
+    proc unstall {} {
+        [c $::test::muc_rejoin::ME] conn configure -resume-timeout 5000
+        [c $::test::muc_rejoin::ME] conn ConfigureSession 0
+    }
+
+    proc cleanup {} {
+        variable ME
+        variable OWNER
+        variable Made
+        variable proxy
+        catch {[c $ME] bus unsubscribe ::test::muc_rejoin}
+        catch {[c $ME] conn console 0}
+        catch {$proxy up}
+        catch {$proxy release}
+        catch {
+            foreach row [tacky bookmarks get -acc $ME] {
+                catch {call [c $ME] bookmarks remove -jid [dict get $row jid]}
+            }
+        }
+        catch {
+            foreach room $Made {
+                catch {call [c $OWNER] muc destroy_room -jid $room}
+            }
+        }
+        set Made {}
+        server_tacky_destroy
+        catch {$proxy drain 2000}
+        catch {$proxy destroy}
+        set proxy ""
+    }
+
+    # A persistent room mucjoinb makes and stays in; its local part is
+    # $local as given (capitals and all) when one is given.
+    proc room {tag {local ""}} {
+        variable HOST
+        variable OWNER
+        variable TIMEOUT
+        variable Made
+        if {$local eq ""} { set local "rj$tag-[clock microseconds]" }
+        set jid "$local@conference.$HOST"
+        set norm [jid norm $jid]
+        set seen [expect_events [list [list muc <Joined> -acc $OWNER -jid $norm]]]
+        [c $OWNER] muc join -jid $jid -nick owner
+        wait_expected $seen $TIMEOUT
+        lassign [call [c $OWNER] muc get_config -jid $norm] ok form
+        if {$ok ne "ok"} { error "no configuration form for $jid: $form" }
+        lassign [call [c $OWNER] muc set_config -jid $norm -form [::tacky::forms::apply $form \
+            {muc#roomconfig_persistentroom 1}]] ok err
+        if {$ok ne "ok"} { error "$jid was not configured: $err" }
+        lappend Made $norm
+        return $jid
+    }
+
+    proc joined {rooms} {
+        variable ME
+        foreach r $rooms {
+            if {![[c $ME] muc is_joined -jid [jid norm $r]]} { return 0 }
+        }
+        return 1
+    }
+
+    proc ownerSees {room nick} {
+        variable OWNER
+        expr {[[c $OWNER] muc occupant -jid [jid norm $room] -nick $nick] ne ""}
+    }
+
+    # Bookmarked with autojoin, and in.
+    proc bookmarkIn {room nick} {
+        variable ME
+        [c $ME] bookmarks item -jid $room -autojoin 1 -nick $nick
+        until {[joined [list $room]] && [ownerSees $room $nick]} 30000 "$room joined"
+    }
+
+    proc timeouts {} {
+        variable Errors
+        set out {}
+        foreach e $Errors {
+            if {[lindex $e 1] eq "remote-server-timeout"} { lappend out $e }
+        }
+        return $out
+    }
+
+    # Wait until every room is in again, at most $ms; then what is not,
+    # and the joins' wire for the record.
+    proc settle {rooms {ms 75000}} {
+        variable Errors
+        catch {until {[joined $rooms]} $ms "rooms joined"}
+        set out {}
+        foreach r $rooms {
+            if {![joined [list $r]]} { lappend out [jid norm $r] }
+        }
+        if {[llength $out] || [llength [timeouts]]} { dumpWire $rooms }
+        return $out
+    }
+
+    proc dumpWire {rooms} {
+        variable Console
+        variable Errors
+        puts stderr "muc errors: $Errors"
+        set pats [lmap r $rooms { string tolower [jid username $r] }]
+        foreach e $Console {
+            lassign $e t dir xml
+            set low [string tolower $xml]
+            foreach p $pats {
+                if {[string first $p $low] >= 0 && [regexp {^<(presence|iq|resume|enable|resumed|failed)} $xml]} {
+                    puts stderr "  [clock format [expr {$t / 1000}] -format %T].[format %03d [expr {$t % 1000}]] $dir [string range $xml 0 400]"
+                    break
+                }
+            }
+            if {[regexp {^<(resume|resumed|failed|enable|enabled|bind|stream:stream)} $xml]} {
+                puts stderr "  [clock format [expr {$t / 1000}] -format %T].[format %03d [expr {$t % 1000}]] $dir [string range $xml 0 200]"
+            }
+        }
+    }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::muc_rejoin::setup }
+        -cleanup { ::test::muc_rejoin::cleanup }
+    }
+
+    test muc-rejoin-drop-resumed {three rooms joined, the link drops and the session resumes: all three in, no join timed out} \
+        {*}$common -body {
+            variable proxy
+            set rooms [lmap t {a b c} { room $t }]
+            foreach r $rooms { bookmarkIn $r me }
+            $proxy kill
+            until {[[c $::test::muc_rejoin::ME] conn state] eq "connected"} 30000
+            sleep 2000
+            list [settle $rooms] [timeouts]
+        } -result {{} {}}
+
+    test muc-rejoin-drop-fresh {three rooms joined, the link drops and the resume stalls: the fresh session has all three in, no join timed out} \
+        {*}$common -body {
+            variable proxy
+            set rooms [lmap t {a b c} { room $t }]
+            foreach r $rooms { bookmarkIn $r me }
+            stallNextResume
+            $proxy kill
+            until {[[c $::test::muc_rejoin::ME] conn state] eq "connected"} 30000
+            unstall
+            list [settle $rooms] [timeouts] [dict get [[c $::test::muc_rejoin::ME] conn status] link resumed]
+        } -result {{} {} 0}
+
+    foreach {tag fresh} {resumed 0 fresh 1} {
+        test muc-rejoin-join-answer-lost-$tag "a join whose answer the dying link lost ($tag): the room is in, no join timed out" \
+            {*}$common -body [string map [list @F@ $fresh] {
+                variable proxy
+                variable ME
+                set keep [room k]
+                bookmarkIn $keep me
+                set r [room lost]
+                $proxy mode s2c drop
+                [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
+                until {[ownerSees $r me]} 15000 "the server took the join"
+                sleep 300
+                if {@F@} stallNextResume
+                $proxy kill
+                $proxy mode s2c pass
+                until {[[c $ME] conn state] eq "connected"} 30000
+                if {@F@} unstall
+                list [settle [list $keep $r]] [timeouts]
+            }] -result {{} {}}
+    }
+
+    foreach {tag fresh} {resumed 0 fresh 1} {
+        test muc-rejoin-join-while-down-$tag "a room joined while the link is down ($tag): in once it is back, no join timed out" \
+            {*}$common -body [string map [list @F@ $fresh] {
+                variable proxy
+                variable ME
+                set keep [room k]
+                bookmarkIn $keep me
+                set r [room down]
+                if {@F@} stallNextResume
+                $proxy down
+                $proxy kill
+                until {[[c $ME] conn state] ne "connected"} 15000
+                [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
+                sleep 3000
+                $proxy up
+                until {[[c $ME] conn state] eq "connected"} 30000
+                if {@F@} unstall
+                list [settle [list $keep $r]] [timeouts]
+            }] -result {{} {}}
+    }
+
+    foreach {tag fresh} {resumed 0 fresh 1} {
+        test muc-rejoin-capitals-$tag "a room JID and a nick with capitals, the link drops ($tag): in again, no join timed out" \
+            {*}$common -body [string map [list @F@ $fresh] {
+                variable proxy
+                variable ME
+                set r [room cap "RjCaps[clock microseconds]"]
+                bookmarkIn $r "Big Nick"
+                if {@F@} stallNextResume
+                $proxy kill
+                until {[[c $ME] conn state] eq "connected"} 30000
+                if {@F@} unstall
+                sleep 2000
+                list [settle [list $r]] [timeouts] [[c $ME] muc my_nick -jid [jid norm $r]]
+            }] -result {{} {} {Big Nick}}
+    }
+
+    test muc-rejoin-silent-link-fresh {a link gone silent with a room join on its way, the session given up: the fresh session has the rooms in, no join timed out} \
+        {*}$common -body {
+            variable proxy
+            variable ME
+            set keep [room k]
+            bookmarkIn $keep me
+            set r [room silent]
+            $proxy mode s2c hold
+            $proxy mode c2s hold
+            [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
+            sleep 500
+            stallNextResume
+            $proxy kill
+            until {[[c $ME] conn state] eq "connected"} 30000
+            unstall
+            list [settle [list $keep $r]] [timeouts]
+        } -result {{} {}}
+
+    test muc-rejoin-inactive-join {a room joined while the client says it is inactive (XEP-0352): in, no join timed out} \
+        {*}$common -body {
+            variable ME
+            [c $ME] conn set_active 0
+            sleep 1000
+            set r [room inactive]
+            set t0 [clock milliseconds]
+            [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
+            catch {until {[joined [list $r]]} 20000}
+            set took [expr {[clock milliseconds] - $t0}]
+            set in [joined [list $r]]
+            set saidInactive [llength [lsearch -all -regexp [lmap e $::test::muc_rejoin::Console {lindex $e 2}] {<inactive}]]
+            puts stderr "inactive nonzas: $saidInactive"
+            puts stderr "inactive join: in=$in after ${took} ms; owner sees: [ownerSees $r me]; errors [timeouts]"
+            [c $ME] conn set_active 1
+            set out [settle [list $r] 10000]
+            list $in $out [timeouts]
+        } -result {1 {} {}}
+
+    # The link down for longer than a join may wait for its room: the join
+    # asked meanwhile is not the room's to answer until the link is back.
+    foreach {tag fresh} {resumed 0 fresh 1} {
+        test muc-rejoin-join-while-down-long-$tag "a room joined while the link is down for longer than the join's wait ($tag): in once it is back, no join timed out" \
+            {*}$common -body [string map [list @F@ $fresh] {
+                variable proxy
+                variable ME
+                set was $::tacky_muc::JoinTimeoutMs
+                set ::tacky_muc::JoinTimeoutMs 4000
+                try {
+                    set keep [room k]
+                    bookmarkIn $keep me
+                    set r [room downlong]
+                    if {@F@} stallNextResume
+                    $proxy down
+                    $proxy kill
+                    until {[[c $ME] conn state] ne "connected"} 15000
+                    [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
+                    sleep 6000
+                    $proxy up
+                    until {[[c $ME] conn state] eq "connected"} 30000
+                    if {@F@} unstall
+                    list [settle [list $keep $r] 20000] [timeouts]
+                } finally {
+                    set ::tacky_muc::JoinTimeoutMs $was
+                }
+            }] -result {{} {}}
+    }
+
+    # The link gone silent with a join on its way, longer than the join's
+    # wait, before the client notices and dials again.
+    test muc-rejoin-silent-link-long {a link gone silent with a room join on its way for longer than the join's wait: in once the link is back, no join timed out} \
+        {*}$common -body {
+            variable proxy
+            variable ME
+            set was $::tacky_muc::JoinTimeoutMs
+            set ::tacky_muc::JoinTimeoutMs 4000
+            try {
+                set keep [room k]
+                bookmarkIn $keep me
+                set r [room silentlong]
+                $proxy mode s2c hold
+                $proxy mode c2s hold
+                [c $ME] bookmarks item -jid $r -autojoin 1 -nick me
+                sleep 6000
+                $proxy kill
+                $proxy mode s2c pass
+                $proxy mode c2s pass
+                until {[[c $ME] conn state] eq "connected"} 30000
+                list [settle [list $keep $r] 20000] [timeouts]
+            } finally {
+                set ::tacky_muc::JoinTimeoutMs $was
+            }
+        } -result {{} {}}
+}
+
+cleanupTests
