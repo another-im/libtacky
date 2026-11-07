@@ -69,7 +69,7 @@ if 0 {
         $client caps bot $bareJid   - 1 when the contact is known to be a bot
                                       (the chat list's `bot`, below)
 
-    A contact who is a bot (since 1.2.0-beta5): an identity of category
+    A contact who is a bot (since 1.2.0): an identity of category
     client and type bot, as a gateway gives its bots (and client/pc its
     people), or any bot on any server. Learnt from what a device online
     resolved to (the presence module's resources, on each presence

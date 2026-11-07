@@ -365,7 +365,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- does not). At that stamp the row is deleted (modules/ephemeral.tcl).
         eph_ttl        INTEGER NOT NULL DEFAULT 0,
         eph_expires    INTEGER NOT NULL DEFAULT 0,
-        -- The row's own id (MESSAGE_ID_COLUMNS, since 1.2.0-rc4): opaque,
+        -- The row's own id (MESSAGE_ID_COLUMNS, since 1.2.0): opaque,
         -- unique within the account's store, given when the row is written
         -- and never changed while it lives, though its stamp may move; ''
         -- on a hole. What the API names a message by.
@@ -638,7 +638,7 @@ set ::tacky::core::storage::EPHEMERAL_COLUMNS {
     eph_ttl     {INTEGER NOT NULL DEFAULT 0}
     eph_expires {INTEGER NOT NULL DEFAULT 0}
 }
-# chat_message's id (HISTORY_SQL), added in place the same way (1.2.0-rc4)
+# chat_message's id (HISTORY_SQL), added in place the same way (1.2.0)
 # rather than as a version step, so a build from before it still opens the
 # store: the rows such a build writes have none, and the next open fills
 # them (FillMessageIds). Its indexes: the id's lookup, and the rows still to

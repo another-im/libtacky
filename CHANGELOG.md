@@ -1,6 +1,38 @@
 # Changes
 
-## Unreleased
+## 1.2.0 — 2026-11-07
+
+Built on 1.2.0-rc5 (fba31ad7), with the same toolchain. The final of 1.2.
+
+What 1.2 brings, for a host on 1.1.x (the details are in the rc and beta
+sections below):
+- Catch-up reworked: peek, then walk. The newest page is read and drawn
+  first, then the archive walked in order; no message lost under clock
+  skew, drops or trims (a model-based fuzzer keeps it so); a short absence
+  costs about what it missed (bounded peeks, no history replay for a room
+  that archives); a phone's lock and unlock keep the stream.
+- Read points: the call tier follows XEP-0490 from the full client's read
+  points, so a chat read elsewhere withdraws a locked phone's notice
+  (`notify <SealedRead>`).
+- Connection: XEP-0495 Happy Eyeballs (`happy_eyeballs`), XEP-0509 IAP
+  (`iap`), Caps 2.0, far fewer requests at a connect.
+- Matrix end-to-end encryption through a gateway that speaks
+  `urn:tacky:matrix-e2e:0` (tacky-olm, vodozemac 0.11.2), experimental and
+  off unless a host sets `matrix_e2e_enabled`; the gateway ships in 1.3.
+- Polls are ProcessOne's `urn:fluux:poll:0`; `urn:tacky:poll:0` and 1.1.x
+  votes are gone.
+- XEP-0232 software information (`software_info_public`, off by default).
+- The stranger rule: someone this account wrote to or asked to subscribe
+  to is no stranger; `calls_from_strangers` for calls alone.
+- The installation-wide `offline` setting is gone: `account disable` is the
+  offline mode, per account.
+- `message delete` for chosen rows of this device's history.
+- Also: video added to a running call and screen share on Linux, bot and
+  channel rows and tag keys, normalised JIDs (stores migrated once), a
+  row's `id` (stamps as keys deprecated, removed in 1.3), certificate
+  exceptions bound to the certificate shown, the three reviews of
+  2026-11-07 fixed (below), rigs on MongooseIM and Openfire; Rust 1.99.1,
+  floor 1.91.
 
 Security
 - A `?` in a remote user's localpart (RFC 7622 allows it) no longer parses
@@ -16,14 +48,6 @@ Security
 - Backup import judges a user's JID prepared: a fullwidth slash in a user
   name, one file name as written, became a path out of the data directory
   once prepared; `jid valid` and `valid-account` judge the prepared form too.
-
-OMEMO
-- Our own other device is written in OMEMO 2 when a send to a 0.3-only
-  peer finds its legacy bundle failed this connection; until now it was
-  left out of every such send, and its copy was unreadable.
-- A verification taken back (`undecided`) is kept across the trust-list
-  compaction, so an own device offline across it cannot bring the older
-  `trusted` back onto the node.
 
 Session
 - The iq id count goes with a stream kept across a tier switch: the next
@@ -52,6 +76,120 @@ Session
   SASL not-authorized answers it; the handbook says which ends count
   (A-M3).
 
+Stream
+- A stanza over a stream-reader cap (nested past depth 100, over 256
+  attributes on a tag, over 65,536 elements or over 1 MiB) no longer ends
+  the connection. The reader now skips such a top-level stanza to its foot
+  without building it and hands back a flagged stub, which the session
+  counts for XEP-0198, acks and drops. Before, the cut connection carried no
+  stream error, so the server kept the session, replayed the unacked stanza
+  on resume, and the stream died again -- and once resumption lapsed,
+  offline storage, MAM, carbons and MUC history brought it back at every
+  login: any sender could loop every device of an account for as long as the
+  stanza stayed in the archive. The catch-up walks past a stub in the
+  archive. A stanza past a hard 16 MiB ceiling, or with a single token over
+  1 MiB, still ends the stream, now as its own CLOSED code (oversize, 8),
+  and the session does not resume after it, so the server does not replay
+  it. A keepalive after a stanza near the byte cap is no longer charged to
+  that stanza.
+
+Requests
+- A refusal that comes after the call returned (a server's error answer,
+  or a failure found once the call's work had started) of a call made with
+  a `-command` and no `-onerror` is now an `error <MethodError>` naming
+  the module, the method and the account, as a synchronous error is and as
+  the register and hats refusals above are; it was dropped or only logged,
+  and the caller never heard back. Modules: captcha, microblog, mood,
+  status, activity, tune, geoloc, nick, avatar, vcard, clients, meetings,
+  blocking, disco, caps, spaces, stickers, stories, search, linkmeta,
+  payment, push, mam, roster, account, adhoc, mucsub, pubsub, mtproto,
+  omemo, polls, bookmarks, muc, message, file.
+
+Catch-up
+- A walk from a send still pending or from before a sleep continues after
+  the stored message at or below that moment, not from a time of our
+  clock, which a server more than 5 (30) minutes behind filtered short:
+  the messages it stamped below were never fetched, and nothing marked
+  them. With none stored, the time is put on the server's clock
+  (XEP-0202, asked once a session and kept) or taken 2 hours earlier.
+- An account with no archive (its disco#info lists none, or the archive
+  is refused as service-unavailable or feature-not-implemented) is not
+  asked at the catch-up and gets no holes, those of earlier runs taken
+  back (`<CatchupDone> -reason no-archive`); paging back to such a hole no
+  longer stops the chat there. A room the same.
+- A room read from its archive is joined with no history only while it
+  says it keeps one (urn:xmpp:mam:2, now remembered with its features);
+  otherwise the join asks for the time since its newest stored message.
+- Messages that share one archive stamp keep their order when they are
+  older than a row already stored at it: an archive stamping milliseconds
+  (Openfire's), where a burst the peek page cut shares a stamp, stored
+  them upside down below that row; each now goes just above the row before
+  it, within a millisecond. And a page paged back into whose rows tie a
+  stored row's stamp goes under that row when it is the newer one, not
+  above it.
+
+Rooms
+- In a room that vouches for no XEP-0421 occupant ids (MongooseIM), a live
+  correction, author's retraction or reaction from an occupant is taken by
+  its nick, as XEP-0308 §5, XEP-0424 and XEP-0444 have it there: a
+  correction or retraction only for a message that came while the same
+  occupant was present (a nick that left and came back, or another one,
+  may not); history and the archive still cannot say who held a nick, and
+  stay dropped. Until now all three were dropped there, and the other
+  occupants never saw an edit, a retraction or a reaction.
+- A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
+  from an earlier connection) is joined with no history to replay even
+  before anything of it is stored here: the catch-up's first archive page
+  brings the same messages. On Prosody, which stamps a join's history to
+  the second and its archive to the microsecond, the two together filed
+  the newest messages ahead of older ones from the same second, and a read
+  point set on another device left those older ones unread.
+- `muc affiliation` takes our own change into the room's member list on
+  the room's result, not only when the room tells its occupants about it:
+  Openfire tells no one when someone outside the room gains or loses an
+  affiliation, so a private room's OMEMO readers missed a new member.
+- A join asks the room for our reserved nick first (XEP-0045 7.12, disco#info
+  node x-roomuser-item), once a session and beside the room's disco#info,
+  so it costs the join no round trip. A join the room refuses its nick
+  (conflict, or not-acceptable from a room that locks nicks down) goes once
+  more under the reserved nick the room named, and is answered with it.
+  `muc reserved_nick` still asks on request.
+
+Bookmarks
+- A bookmark is the local copy's until the server has answered its write:
+  each publish or retract is noted in the store until then, sent again on
+  the next stream before its fetch, and the fetch keeps the noted rooms
+  as they are here. On a server that refuses publish-options (MongooseIM's
+  mod_pubsub_old: four round trips per publish) a disconnect in the middle
+  lost the bookmark on the server, and the next stream's fetch then
+  dropped the local row too. Private XML (XEP-0048) writes the noted rooms
+  with its fetch's write-back. A refusal settles a write, as before; one
+  of type wait (the request's own timeout) and an undefined-condition (our
+  own answer for a request given up at `account disable`) are tried again.
+- A remove of a room whose publish is still under way (MongooseIM's
+  four round trips) waits for that publish's answer: sent at once, the
+  retract reached the server before the chain's last publish, which put
+  the item back, and the next fetch brought the room back too.
+
+Avatars
+- An avatar image is fetched once per contact and hash: the same XEP-0084
+  metadata told again before the bytes land asks the data node nothing
+  more. Prosody notifies a contact's publish twice (to our bare and our
+  full JID), and each made its own identical data fetch.
+
+Strangers
+- The archive catch-up judges the written-to rule over a page as a whole
+  and keeps what it dropped for the rest of the run: a reply above our
+  own older message to its sender (a first walk reads newest first) is
+  no longer dropped.
+- With `messages_from_strangers` at 0, someone this account has written to
+  in a one-to-one chat (a message of ours in that chat, sent here or by
+  another device of ours) or asked to subscribe to (a roster item at none
+  with ask="subscribe") is no stranger: their reply, its correction and a
+  call from them are no longer dropped, live or at the catch-up
+  (anotherim-js issue 85). Replies older builds dropped are not fetched
+  again.
+
 History
 - `message delete {acc, chat, ids}` deletes chosen messages, one or any
   number, from this device's history, beside `clear_history`: they leave
@@ -76,73 +214,22 @@ History
 - Captions are found by their index (chat_message_attached): a chat page
   no longer reads the whole chat once per row to look for them.
 
-- A stanza over a stream-reader cap (nested past depth 100, over 256
-  attributes on a tag, over 65,536 elements or over 1 MiB) no longer ends
-  the connection. The reader now skips such a top-level stanza to its foot
-  without building it and hands back a flagged stub, which the session
-  counts for XEP-0198, acks and drops. Before, the cut connection carried no
-  stream error, so the server kept the session, replayed the unacked stanza
-  on resume, and the stream died again -- and once resumption lapsed,
-  offline storage, MAM, carbons and MUC history brought it back at every
-  login: any sender could loop every device of an account for as long as the
-  stanza stayed in the archive. The catch-up walks past a stub in the
-  archive. A stanza past a hard 16 MiB ceiling, or with a single token over
-  1 MiB, still ends the stream, now as its own CLOSED code (oversize, 8),
-  and the session does not resume after it, so the server does not replay
-  it. A keepalive after a stanza near the byte cap is no longer charged to
-  that stanza.
-
-Catch-up
-- A walk from a send still pending or from before a sleep continues after
-  the stored message at or below that moment, not from a time of our
-  clock, which a server more than 5 (30) minutes behind filtered short:
-  the messages it stamped below were never fetched, and nothing marked
-  them. With none stored, the time is put on the server's clock
-  (XEP-0202, asked once a session and kept) or taken 2 hours earlier.
-- An account with no archive (its disco#info lists none, or the archive
-  is refused as service-unavailable or feature-not-implemented) is not
-  asked at the catch-up and gets no holes, those of earlier runs taken
-  back (`<CatchupDone> -reason no-archive`); paging back to such a hole no
-  longer stops the chat there. A room the same.
-- A room read from its archive is joined with no history only while it
-  says it keeps one (urn:xmpp:mam:2, now remembered with its features);
-  otherwise the join asks for the time since its newest stored message.
-
-Rooms
-- In a room that vouches for no XEP-0421 occupant ids (MongooseIM), a live
-  correction, author's retraction or reaction from an occupant is taken by
-  its nick, as XEP-0308 §5, XEP-0424 and XEP-0444 have it there: a
-  correction or retraction only for a message that came while the same
-  occupant was present (a nick that left and came back, or another one,
-  may not); history and the archive still cannot say who held a nick, and
-  stay dropped. Until now all three were dropped there, and the other
-  occupants never saw an edit, a retraction or a reaction.
-- A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
-  from an earlier connection) is joined with no history to replay even
-  before anything of it is stored here: the catch-up's first archive page
-  brings the same messages. On Prosody, which stamps a join's history to
-  the second and its archive to the microsecond, the two together filed
-  the newest messages ahead of older ones from the same second, and a read
-  point set on another device left those older ones unread.
-
-PEP
-- `pubsub set_configuration` sends its values alone when the service
-  refuses the node's own form back (not-acceptable or bad-request; Openfire
-  5.1 over the empty pubsub#collection it offers), as the publish path
-  already did: a node's access model could not be changed on Openfire.
-
-Strangers
-- The archive catch-up judges the written-to rule over a page as a whole
-  and keeps what it dropped for the rest of the run: a reply above our
-  own older message to its sender (a first walk reads newest first) is
-  no longer dropped.
-- With `messages_from_strangers` at 0, someone this account has written to
-  in a one-to-one chat (a message of ours in that chat, sent here or by
-  another device of ours) or asked to subscribe to (a roster item at none
-  with ask="subscribe") is no stranger: their reply, its correction and a
-  call from them are no longer dropped, live or at the catch-up
-  (anotherim-js issue 85). Replies older builds dropped are not fetched
-  again.
+OMEMO
+- Our own other device is written in OMEMO 2 when a send to a 0.3-only
+  peer finds its legacy bundle failed this connection; until now it was
+  left out of every such send, and its copy was unreadable.
+- A verification taken back (`undecided`) is kept across the trust-list
+  compaction, so an own device offline across it cannot bring the older
+  `trusted` back onto the node.
+- A new-device question already answered on another device of ours is no
+  longer asked at a start and then closed by itself (the user,
+  2026-11-07: the phone, started cold after the desktop verified a
+  contact's new device). `omemo pull -event <NewDevice>` at a start
+  answered from the store before the session's read of the account's
+  trust list (urn:tacky:omemo-trust:0) brought that decision; a pull
+  while that read is out now waits for it (20 s at most), and a device
+  whose key comes in after our other device's decision about it is
+  decided at once rather than told and then decided.
 
 Calls
 - A group-call leg whose participant's OMEMO keys did not come within the
@@ -162,6 +249,25 @@ Calls
   seal not for this device, one whose payload fails its tag, an untrusted
   device and every mismatch against what was announced stay seal failures,
   not redialled.
+
+PEP
+- `pubsub set_configuration` sends its values alone when the service
+  refuses the node's own form back (not-acceptable or bad-request; Openfire
+  5.1 over the empty pubsub#collection it offers), as the publish path
+  already did: a node's access model could not be changed on Openfire.
+- When a server refuses a node's own configuration form sent back with our
+  fields in it (Openfire offers pubsub#collection empty and refuses that
+  very value), the configuration goes again as our fields alone, which the
+  service merges (XEP-0060 8.2.4); a node stuck at another access model
+  (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
+
+Registration
+- A refusal of `register invite` or `register create_account` (a server
+  without XEP-0401's commands answers item-not-found, as Openfire does)
+  called with a `-command` and no `-onerror` is now an `error
+  <MethodError>`, as a synchronous error of the call is; it was only
+  logged, and the caller never heard back. The same for a room's refusal
+  of a XEP-0317 hats command (`muc create_hat` and the rest).
 
 Matrix
 - `matrix_e2e_enabled` unset is now 0: Matrix end-to-end encryption is
@@ -238,117 +344,6 @@ Native
   producer stops: its frames are cut off at once and the stop, which can sit
   in a D-Bus call to xdg-desktop-portal for up to 25 s, finishes on a
   thread of its own (C review L5).
-
-OMEMO
-- A new-device question already answered on another device of ours is no
-  longer asked at a start and then closed by itself (the user,
-  2026-11-07: the phone, started cold after the desktop verified a
-  contact's new device). `omemo pull -event <NewDevice>` at a start
-  answered from the store before the session's read of the account's
-  trust list (urn:tacky:omemo-trust:0) brought that decision; a pull
-  while that read is out now waits for it (20 s at most), and a device
-  whose key comes in after our other device's decision about it is
-  decided at once rather than told and then decided.
-
-Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
-- Jingle file transfer: after the receiver's `<received/>` the sender keeps
-  the session for the receiver's `session-terminate`, which it now
-  acknowledges (XEP-0166 6.7) instead of refusing it unknown-session, and
-  ends it with its own `<success/>` 5 s later when none comes; the host
-  hears `done` at the receipt as before.
-- Rooms: a relayed invite whose inviter the room names by occupant JID
-  (Prosody, XEP-0045 7.8.2) is declined to that occupant JID; its bare JID,
-  the room's own, had the decline sent to the room, which told nobody.
-  Such an invite's `inviter` reads `""`, as the schema has it for an
-  inviter the room hides, not the room's JID.
-- Retractions: one its sender may not make (a peer naming our message, our
-  other device naming the peer's, an occupant naming another's line) is
-  dropped; it was stored as a message showing its fallback body (XEP-0424
-  6.1: such a body is never shown).
-- Reactions: an error answering our reaction puts our set on the message
-  back as it was, with `message <Reactions>` (XEP-0444 3.3), in a
-  one-to-one chat, a private message and, through the room's error, a
-  room; a newer reaction of ours since stays, and an occupant echoing the
-  reaction's id changes nothing.
-- Chat markers: XEP-0333's `received` is kept beside XEP-0184's receipt
-  (1.0.0 dropped it); features.md says why. No change on the wire.
-- Corrections, retractions and reactions naming a one-to-one message by its
-  id attribute where its `<origin-id/>` differs (slixmpp's; XEP-0424 5.2
-  has a retraction name the id attribute) land on it, live and when they
-  come before it; the row keeps that id (`chat_message.wire_id`, added in
-  place). Only the origin-id was kept, and such a patch named nothing.
-
-Catch-up
-- Messages that share one archive stamp keep their order when they are
-  older than a row already stored at it: an archive stamping milliseconds
-  (Openfire's), where a burst the peek page cut shares a stamp, stored
-  them upside down below that row; each now goes just above the row before
-  it, within a millisecond. And a page paged back into whose rows tie a
-  stored row's stamp goes under that row when it is the newer one, not
-  above it.
-
-Registration
-- A refusal of `register invite` or `register create_account` (a server
-  without XEP-0401's commands answers item-not-found, as Openfire does)
-  called with a `-command` and no `-onerror` is now an `error
-  <MethodError>`, as a synchronous error of the call is; it was only
-  logged, and the caller never heard back. The same for a room's refusal
-  of a XEP-0317 hats command (`muc create_hat` and the rest).
-
-Requests
-- A refusal that comes after the call returned (a server's error answer,
-  or a failure found once the call's work had started) of a call made with
-  a `-command` and no `-onerror` is now an `error <MethodError>` naming
-  the module, the method and the account, as a synchronous error is and as
-  the register and hats refusals above are; it was dropped or only logged,
-  and the caller never heard back. Modules: captcha, microblog, mood,
-  status, activity, tune, geoloc, nick, avatar, vcard, clients, meetings,
-  blocking, disco, caps, spaces, stickers, stories, search, linkmeta,
-  payment, push, mam, roster, account, adhoc, mucsub, pubsub, mtproto,
-  omemo, polls, bookmarks, muc, message, file.
-
-Rooms
-- `muc affiliation` takes our own change into the room's member list on
-  the room's result, not only when the room tells its occupants about it:
-  Openfire tells no one when someone outside the room gains or loses an
-  affiliation, so a private room's OMEMO readers missed a new member.
-
-PEP
-- When a server refuses a node's own configuration form sent back with our
-  fields in it (Openfire offers pubsub#collection empty and refuses that
-  very value), the configuration goes again as our fields alone, which the
-  service merges (XEP-0060 8.2.4); a node stuck at another access model
-  (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
-
-Bookmarks
-- A bookmark is the local copy's until the server has answered its write:
-  each publish or retract is noted in the store until then, sent again on
-  the next stream before its fetch, and the fetch keeps the noted rooms
-  as they are here. On a server that refuses publish-options (MongooseIM's
-  mod_pubsub_old: four round trips per publish) a disconnect in the middle
-  lost the bookmark on the server, and the next stream's fetch then
-  dropped the local row too. Private XML (XEP-0048) writes the noted rooms
-  with its fetch's write-back. A refusal settles a write, as before; one
-  of type wait (the request's own timeout) and an undefined-condition (our
-  own answer for a request given up at `account disable`) are tried again.
-- A remove of a room whose publish is still under way (MongooseIM's
-  four round trips) waits for that publish's answer: sent at once, the
-  retract reached the server before the chain's last publish, which put
-  the item back, and the next fetch brought the room back too.
-
-Avatars
-- An avatar image is fetched once per contact and hash: the same XEP-0084
-  metadata told again before the bytes land asks the data node nothing
-  more. Prosody notifies a contact's publish twice (to our bare and our
-  full JID), and each made its own identical data fetch.
-
-Rooms
-- A join asks the room for our reserved nick first (XEP-0045 7.12, disco#info
-  node x-roomuser-item), once a session and beside the room's disco#info,
-  so it costs the join no round trip. A join the room refuses its nick
-  (conflict, or not-acceptable from a room that locks nicks down) goes once
-  more under the reserved nick the room named, and is answered with it.
-  `muc reserved_nick` still asks on request.
 
 Lows of the Tcl review (2026-11-07)
 - An autojoin room whose join is already in flight (the fresh stream's
@@ -454,6 +449,37 @@ Tests
   romeo's carried the rooms test_flaky_send and test_muc_own_nick left.
 - test_ephemeral too, and test_message's forged stanza-id case waits for
   the <New> of its own body.
+- The Openfire rig names stka, test_stickers' own account, among its
+  admins, as the ejabberd rig does: a catalogue node it owns was not
+  listed there.
+
+Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
+- Jingle file transfer: after the receiver's `<received/>` the sender keeps
+  the session for the receiver's `session-terminate`, which it now
+  acknowledges (XEP-0166 6.7) instead of refusing it unknown-session, and
+  ends it with its own `<success/>` 5 s later when none comes; the host
+  hears `done` at the receipt as before.
+- Rooms: a relayed invite whose inviter the room names by occupant JID
+  (Prosody, XEP-0045 7.8.2) is declined to that occupant JID; its bare JID,
+  the room's own, had the decline sent to the room, which told nobody.
+  Such an invite's `inviter` reads `""`, as the schema has it for an
+  inviter the room hides, not the room's JID.
+- Retractions: one its sender may not make (a peer naming our message, our
+  other device naming the peer's, an occupant naming another's line) is
+  dropped; it was stored as a message showing its fallback body (XEP-0424
+  6.1: such a body is never shown).
+- Reactions: an error answering our reaction puts our set on the message
+  back as it was, with `message <Reactions>` (XEP-0444 3.3), in a
+  one-to-one chat, a private message and, through the room's error, a
+  room; a newer reaction of ours since stays, and an occupant echoing the
+  reaction's id changes nothing.
+- Chat markers: XEP-0333's `received` is kept beside XEP-0184's receipt
+  (1.0.0 dropped it); features.md says why. No change on the wire.
+- Corrections, retractions and reactions naming a one-to-one message by its
+  id attribute where its `<origin-id/>` differs (slixmpp's; XEP-0424 5.2
+  has a retraction name the id attribute) land on it, live and when they
+  come before it; the row keeps that id (`chat_message.wire_id`, added in
+  place). Only the origin-id was kept, and such a patch named nothing.
 
 ## 1.2.0-rc5 — 2026-11-07
 

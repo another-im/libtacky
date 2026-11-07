@@ -38,7 +38,7 @@ other devices through each account's node.
   children of `<tag/>`; an older version keeps them as unknown criteria and
   ignores them when matching, so on it a tag of chosen chats alone shows
   every chat.
-- Since 1.2.0-beta5 two more selectors, `bot` (`<bot/>`) and `channel`
+- Since 1.2.0 two more selectors, `bot` (`<bot/>`) and `channel`
   (`<channel/>`), booleans over the chat row's `bot` (a contact whose
   identity is client/bot) and `channel` (a room whose disco#info carries
   the `urn:tacky:room:1` form with `kind` channel). An older version keeps
@@ -92,7 +92,7 @@ named in the singular):
   repeated for several), `group` (a roster group, any of them; repeated),
   `jid` (a glob over the chat's bare JID, case-insensitive), `kind` (`chat`
   or `muc`), `muted` and `unread` (`0` or `1`), `bot` and `channel` (`0`
-  or `1`, since 1.2.0-beta5; below), `chat` (a chat always
+  or `1`, since 1.2.0; below), `chat` (a chat always
   shown: a bare JID, lowercased, a room without `?join`; repeated) and
   `exclude` (a chat never shown, likewise; repeated).
 - Matching (`tags.tcl:Matches`): `exclude`, `account`, `unread` and `muted`

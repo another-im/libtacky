@@ -23,9 +23,9 @@
 #   jid       a glob the chat's bare JID matches, case-insensitively
 #   kind      chat (a contact or a room PM) | muc (a room)
 #   bot       1: only chats whose row is a bot's (ChatEntry.bot); 0: only
-#             chats whose row is not (since 1.2.0-beta5)
+#             chats whose row is not (since 1.2.0)
 #   channel   1: only rooms that are broadcast channels (ChatEntry.channel);
-#             0: only chats whose row is not one (since 1.2.0-beta5)
+#             0: only chats whose row is not one (since 1.2.0)
 #   muted     1: only muted chats; 0: only chats that are not muted
 #   unread    1: only chats with unread messages; 0: only chats with none
 #   chats     a list of chat bare JIDs always shown (Telegram's "Included

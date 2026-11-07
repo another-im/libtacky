@@ -85,7 +85,7 @@
 #                 -type offer -ice-restart 1 sets an offer under new ICE
 #                 credentials (the host app's restartIce(), opened with
 #                 -ice-restart 1); without it a call only follows the peer's
-#   renegotiate   a pc that is up renegotiates (since 1.2.0-beta4): it may
+#   renegotiate   a pc that is up renegotiates (since 1.2.0): it may
 #                 report a new local offer mid-call (a video content added
 #                 or stopped: the page's own, or a video track added and
 #                 setLocalDescription -type offer asked on webrtc), takes a
@@ -97,7 +97,7 @@
 #                 remote and webrtc declare it. Without it a peer's
 #                 content-add is rejected
 #   screenCapture the video device id `screen` is a screen the user picks
-#                 (since 1.2.0-beta4): attachVideoSender -device-id screen
+#                 (since 1.2.0): attachVideoSender -device-id screen
 #                 and setVideoDevice -id screen share it on the same sender,
 #                 a camera's id goes back; its end by itself (the picker
 #                 cancelled, the share stopped from the system) is

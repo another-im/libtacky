@@ -24,7 +24,7 @@
 #   ;# XEP-0298 Coin (since 1.2.0): what the call's mixer last said
 #
 # tacky listen calls <Renegotiated>    $cmd  ;# -sid $sid -video_local B -video_remote B ?-rejected 1 -reason R?
-#   ;# (since 1.2.0-beta4) a content-add / content-accept / content-reject /
+#   ;# (since 1.2.0) a content-add / content-accept / content-reject /
 #   ;# content-remove exchange is over: video added to or taken from a
 #   ;# running call, see "Renegotiation" below
 #
@@ -112,7 +112,7 @@
 #   hangup after proceed:  pc + media teardown + <jingle action=session-terminate>
 #
 # Calls from strangers. The installation setting `calls_from_strangers`
-# (`0` or `1`, since 1.2.0-rc3) is the stranger rule (message.tcl
+# (`0` or `1`, since 1.2.0) is the stranger rule (message.tcl
 # StrangerBlocked) for a propose; unset, it follows `messages_from_strangers`.
 # At 0 a propose from a stranger -- who is one is the message rule's own
 # judgement: not a roster item at to, from or both, not a user of a gateway
@@ -859,7 +859,7 @@ snit::type tacky_calls {
     # not initialise (`media status`), and every backend in the build
     # (`media backends`). A frontend that shows "calls on the fallback"
     # reads it here.
-    # screen: set_video -source screen works here (since 1.2.0-beta4).
+    # screen: set_video -source screen works here (since 1.2.0).
     tackymethod status {args} {
         return [dict create media [::tacky::media status] \
             backends [::tacky::media backends] \
@@ -972,11 +972,11 @@ snit::type tacky_calls {
     # the session exists). On an audio call whose media backend is this
     # process's own (datachannel, webrtc: not the page's or the app's,
     # which renegotiate by themselves) the camera on adds a video content
-    # (since 1.2.0-beta4): a video track on the live pc and a new offer,
+    # (since 1.2.0): a video track on the live pc and a new offer,
     # which "Renegotiation" below turns into a content-add; <Renegotiated>
     # tells how it ended. Off stays the mute, as Conversations does it.
     #
-    # -source screen|camera (since 1.2.0-beta4, an in-process backend
+    # -source screen|camera (since 1.2.0, an in-process backend
     # declaring screenCapture): what the camera on sends, the screen the
     # user picks (the desktop portal) or the camera, on the same video
     # content; no -source keeps the one it has. With -on 0 the source is
@@ -3974,7 +3974,7 @@ snit::type tacky_calls {
     }
 
     # -- Renegotiation: content-add, content-accept, content-reject and
-    #    content-remove (XEP-0166 7.2.1-7.2.6; since 1.2.0-beta4) ----------
+    #    content-remove (XEP-0166 7.2.1-7.2.6; since 1.2.0) ----------
     #
     # A running 1:1 call gains or loses a video content (a camera, or a
     # shared screen) the way a browser's peer connection does it: the host

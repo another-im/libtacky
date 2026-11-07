@@ -13,7 +13,7 @@
 #     -> role answer: build a pc, add the local media, wait for <MediaRemote>
 #   calls <MediaRemote>    -sid $sid -sdp $sdp -type offer|answer
 #     -> apply it; for an offer, make the answer and report it. Mid-call
-#        (since 1.2.0-beta4) an offer is the peer adding or removing a
+#        (since 1.2.0) an offer is the peer adding or removing a
 #        video content and an answer the peer's reply to the page's own
 #        new offer (calls.tcl, "Renegotiation"); the page renegotiates by
 #        reporting a new offer with `calls local_description`

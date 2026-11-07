@@ -4293,7 +4293,7 @@ snit::type tacky_muc {
         return $v
     }
 
-    # -- a gateway room's kind (urn:tacky:room:1, since 1.2.0-beta5) --------
+    # -- a gateway room's kind (urn:tacky:room:1, since 1.2.0) --------
     #
     # A gateway's room may say what it is on the other network in a second
     # XEP-0128 form on its disco#info, FORM_TYPE urn:tacky:room:1 (a

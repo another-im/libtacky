@@ -57,7 +57,7 @@
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
-# `bot` and `channel` (since 1.2.0-beta5) tell a chat-list tag's People
+# `bot` and `channel` (since 1.2.0) tell a chat-list tag's People
 # from its Bots and its Groups from its Channels (anotherim-js #84,
 # tackygram #10). `bot` is 1 for a 1:1 chat whose contact is known to be
 # a bot, an identity client/bot (caps.tcl `bot`: what their devices'
