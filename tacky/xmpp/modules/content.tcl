@@ -19,6 +19,10 @@
 #   content::contact_card jid name tels -> a checked card, or ""
 #   content::parse_spans msgNode body fbRanges
 #                                     -> the spans of a body as kept
+#   content::spans_fallback msgNode body start end
+#                                     -> 1 when body's [start,end) is a hidden
+#                                        link's ` (href)`, the only fallback
+#                                        urn:tacky:spans:0 marks
 #   content::fallback_node ns         -> the XEP-0428 whole-body fallback for ns
 #   content::parse_markup msgNode body fbRanges
 #                                     -> XEP-0394 marks over the body kept
@@ -208,15 +212,45 @@ proc content::parse_spans {msgNode body fbRanges} {
         if {$e > $kept} continue
         set span [dict create kind $kind begin $b end $e]
         if {$kind eq "link"} {
-            set href [string trim [xsearch $child -get @href]]
-            if {[string length $href] > 2048
-                    || ![regexp -nocase {^(https?://|mailto:|tel:|geo:|xmpp:)\S+$} $href]} continue
+            set href [LinkHref $child]
+            if {$href eq ""} continue
             dict set span href $href
         }
         lappend out $span
         if {[llength $out] >= $MAX_SPANS} break
     }
     return $out
+}
+
+# A <link/>'s href, trimmed, or "" when it is not one spans-0.md allows (an
+# http, https, mailto, tel, geo or xmpp URI of at most 2048 characters).
+proc content::LinkHref {link} {
+    set href [string trim [xsearch $link -get @href]]
+    if {[string length $href] > 2048
+            || ![regexp -nocase {^(https?://|mailto:|tel:|geo:|xmpp:)\S+$} $href]} { return "" }
+    return $href
+}
+
+# Whether [start,end) of the body as sent is a hidden link's fallback
+# (spans-0.md 3): exactly " (href)", right after a <link/> of the message's
+# spans that ends at start and whose href is one we keep. Any other range a
+# sender marks for this namespace would hide words every other client shows
+# (interop S6), so it is not stripped.
+proc content::spans_fallback {msgNode body start end} {
+    variable NS_SPANS
+    if {![string is entier -strict $start] || ![string is entier -strict $end]
+            || $start < 1 || $end > [string length $body] || $end <= $start} { return 0 }
+    set node [lindex [xsearch $msgNode spans -ns $NS_SPANS] 0]
+    if {$node eq ""} { return 0 }
+    set text [string range $body $start [expr {$end - 1}]]
+    foreach child [dict getdef $node children {}] {
+        if {[dict get $child tag] ne "link"} continue
+        set e [xsearch $child -get @end]
+        if {![string is entier -strict $e] || $e != $start} continue
+        set href [LinkHref $child]
+        if {$href ne "" && $text eq " ($href)"} { return 1 }
+    }
+    return 0
 }
 
 # --- XEP-0394 Message Markup, read (content-spec.md §7.4) -----------------
