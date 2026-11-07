@@ -145,7 +145,7 @@ proc ::tacky::xmpp::session::open {args} {
         pending {} opseq 0 attempt 0 last_error "" \
         conn 0 opened 0 ready 0 resumed 0 framed 0 flush_at "" \
         dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {} bury {} \
-        max_bytes ""]
+        max_bytes "" early {}]
     sm::Init $S
     liveness::Init $S
     console::Init $S
@@ -617,6 +617,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     Set $S provisional 0
     Set $S carried {}
     Set $S inline {}
+    Set $S early {}
     Set $S auth {}
     Set $S link {}
     Set $S encrypted 0
@@ -961,6 +962,7 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     Emit $S [dict create type ready jid $effective resumed [expr {$resumed ? 1 : 0}] \
         features $features inline [Get $S inline] \
         rejoins [lmap e $rejoins { lindex $e 0 }]]
+    stream::DeliverEarly $S
     set shown [expr {$effective eq "" ? "(no jid)" : $effective}]
     Log $S info "ready as $shown ([expr {$resumed ? "resumed" : "fresh bind"}]); sm\
         [expr {[sm::Enabled $S] ? "on" : "off"}], encrypted\

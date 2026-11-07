@@ -349,6 +349,10 @@ Lows of the Tcl review (2026-11-07)
   sender: an mxc:// share in any other chat had the account's Matrix
   gateway fetch from a homeserver the sender chose; one the user asks for
   still goes (B-L3).
+- Session: a stanza routed to the newly bound JID between an RFC 6120 bind
+  and XEP-0198's <enabled/> (a message, a roster push, an iq get) is held
+  and handed to the host once the stream is ready, uncounted, instead of
+  being dropped without a word (A-L1).
 
 ## 1.2.0-rc5 — 2026-11-07
 
