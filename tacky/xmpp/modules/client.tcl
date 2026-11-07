@@ -1390,6 +1390,13 @@ snit::type tacky_client {
         }
         if {$from ne "" && ![jid valid $from]} { return "" }
         if {$to ne "" && ![jid valid $to]} { return "" }
+        # A ?query is Tacky's own addressing (room@muc?join), never a wire
+        # address: no server routes one, and nothing of ours sends one. A
+        # stanza carrying one is as unroutable as one that does not parse
+        # (the review of 2026-11-07, H1: until the parser allowed `?` in a
+        # localpart, `myserver.org?x@evil.com` read as our bare domain with
+        # a query, and a remote user named so passed as our server).
+        if {($from ne "" && [jid query $from] ne "") || [jid query $to] ne ""} { return "" }
         return $stanza
     }
 

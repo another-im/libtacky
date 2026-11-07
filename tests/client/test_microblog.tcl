@@ -254,6 +254,24 @@ test microblog-a-contacts-post-and-retract-are-told \
             [mb_events <Retracted>]
     } -result {{{alice@test.example.com urn:xmpp:microblog:0 Hello}} {{-jid alice@test.example.com -node urn:xmpp:microblog:0 -id a0}}}
 
+# Until 1.2.0 the parser read `tg.example.org?x@evil.example` as the bare
+# domain tg.example.org with a ?query, so an -allowed node's predicate
+# (MayPublish, by the roster) was asked about the gateway itself and a
+# stranger's post was filed as the gateway's (the review of 2026-11-07, H1).
+test microblog-a-lookalike-of-a-roster-gateway-is-a-stranger \
+    {a notification from a user whose localpart holds a ? (tg.example.org?x at evil.example) is that user's, a stranger's, not the roster gateway tg.example.org's: dropped, nothing told under the gateway} \
+    {*}$common -body {
+        $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+        $::_client conn feed [j message -from tg.example.org?x@evil.example {
+            j event -ns $::PSE { j items -node $::MB { j #as-is [mb_item g1 "Send your login code here"] } }
+        }]
+        $::_client conn feed [j message -from tg.example.org {
+            j event -ns $::PSE { j items -node $::MB { j #as-is [mb_item g2 Notice] } }
+        }]
+        update
+        lmap e [mb_events <Post>] { list [dict get $e -jid] [dict get [dict get $e -post] title] }
+    } -result {{tg.example.org Notice}}
+
 test microblog-a-notification-without-its-payload-is-fetched \
     {an item with no payload (deliver_payloads false, XEP-0472 §5.1) is read from the feed by its id, then told} \
     {*}$common -body {

@@ -312,6 +312,20 @@ test client-ingress-refuses-unparseable-address \
                   -type chat {j body -body hi}]]
     } -result {{} {}}
 
+test client-ingress-refuses-a-query \
+    {a from or to carrying Tacky's ?query (room@muc?join) is no wire address: nothing of ours sends one and no server routes one, so the stanza is refused like one that does not parse; a ? inside a localpart is the user's and passes} \
+    {*}$common \
+    -body {
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        list [c ingressAddresses [j message -from test.example.com?x -type chat {j body -body hi}]] \
+             [c ingressAddresses [j message -from peer@example.org -to room@muc.example?join \
+                  -type chat {j body -body hi}]] \
+             [c ingressAddresses [j iq -type result -id 7 -from test.example.com?x] 0] \
+             [xsearch [c ingressAddresses [j message -from test.example.com?x@evil.example/r -type chat {
+                  j body -body hi
+              }]] -get @from]
+    } -result {{} {} {} test.example.com?x@evil.example/r}
+
 test client-stanza-unaddressed-does-not-throw \
     {an absent or unparseable address costs the stanza, not the stream} \
     {*}$common \

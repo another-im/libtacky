@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+Security
+- A `?` in a remote user's localpart (RFC 7622 allows it) no longer parses
+  as our server's, or a gateway's, bare domain with a query: such a sender
+  passed the stranger rule as a server, could forge XEP-0191 blocking
+  pushes (an `<unblock/>` emptied the list), had its proof of work solved
+  as our server's and its PEP events filed as the gateway's. A wire from
+  or to carrying Tacky's own `?query` is refused at the door.
+- OMEMO keys a 1:1 sender by the prepared bare JID: a key exchange from a
+  contact's JID in another case met a fresh TOFU row beside the verified
+  one and was shown clean; rows an older build keyed by a wire spelling
+  are merged under the prepared JID at load.
+- Backup import judges a user's JID prepared: a fullwidth slash in a user
+  name, one file name as written, became a path out of the data directory
+  once prepared; `jid valid` and `valid-account` judge the prepared form too.
+
+OMEMO
+- Our own other device is written in OMEMO 2 when a send to a 0.3-only
+  peer finds its legacy bundle failed this connection; until now it was
+  left out of every such send, and its copy was unreadable.
+- A verification taken back (`undecided`) is kept across the trust-list
+  compaction, so an own device offline across it cannot bring the older
+  `trusted` back onto the node.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by

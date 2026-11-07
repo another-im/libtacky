@@ -886,6 +886,33 @@ test backup-format-a-jid-that-is-no-file-name-is-refused \
         {colon-user=FORMAT {`c:juliet@capulet.lit` is not a JID}} 1 \
         {colon-host=FORMAT {`juliet@c:capulet.lit` is not a JID}} 1]
 
+# The JID is judged prepared (jid norm): norm's width mapping turns a
+# fullwidth ／ (U+FF0F) into `/`, ＼ into `\` and ： into `:`, so a name that
+# was one file name as written was, prepared, a path out of the data
+# directory -- `..／..／x@evil.tld.aps` made directories and a store two
+# levels up (the review of 2026-11-07, M10).
+test backup-format-a-jid-that-prepares-to-a-path-is-refused \
+    {a user whose name holds a fullwidth slash, backslash, colon or at-sign -- one file name as written, a path or another JID once prepared -- is refused before anything is written, and nothing lands outside the staging directory} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set results {}
+        foreach {tag name} [list \
+            slashes "..\uFF0F..\uFF0Fx" \
+            backslash "..\uFF3Cx" \
+            colon "c\uFF1Ajuliet" \
+            at "ju\uFF20liet"] {
+            set f [file join $root $tag.xml]
+            bf_write_text $f [bf_doc "<host jid='evil.tld'><user name='$name'/></host>"]
+            set t [bf_fresh $root $tag]
+            set r [bf_refusal {tacky_backup import $f "" {*}$t}]
+            lappend results $tag=[lindex $r 0] [string match "*is not a JID*" [lindex $r 1]] [bf_is_fresh $t]
+        }
+        set results
+    } -result {slashes=FORMAT 1 1 backslash=FORMAT 1 1 colon=FORMAT 1 1 at=FORMAT 1 1}
+
 test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore \
     {a <row/> without a stamp, or a stanza with neither <row/> nor <delay/>, fails the whole restore rather than landing at time zero} \
     -setup {

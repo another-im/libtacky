@@ -4,7 +4,19 @@
 # table:
 #
 #   parsing     [local@]domain[/resource][?query], the ?query being Tacky's
-#               own addressing (room@muc?join), never a JID's
+#               own addressing (room@muc?join), never a JID's. A localpart
+#               may hold a `?` (RFC 7622 forbids only space and " & ' / :
+#               < > @ there), so `myserver.org?x@evil.com` is the user
+#               `myserver.org?x` at evil.com, and a ?query is read only
+#               after a domain -- what it is for. Until 1.2.0 the localpart
+#               class refused `?` and that address parsed as the bare
+#               domain myserver.org with a query `x@evil.com`: a remote
+#               user with a `?` in their name passed as our own server or
+#               a gateway wherever a module compared `jid bare` with a
+#               domain (the review of 2026-11-07, H1). Nothing of ours
+#               puts a query on the wire, so a stanza whose from or to
+#               carries one is refused where stanzas come in
+#               (client.tcl ingressAddresses, component.tcl).
 #   valid       parses, each part at most 1023 bytes of UTF-8 (3.2-3.4), no
 #               control character anywhere, no space or " & ' / : < > @ in
 #               a localpart (3.3.1), no space in a domain, and a domain's
@@ -53,7 +65,9 @@ namespace eval ::jid {
     variable MAX_PART 1023
     # No space in a localpart or a domain (RFC 7622 §3.3, §3.2); a resource
     # - a room nick - may have them.
-    variable pattern {^(?:([^@/?\s]+)@)?([^/@?\s]+)(?:/(.+?))?(?:\?(.+))?$}
+    # A localpart may hold `?` (see the header); a domain may not, so the
+    # ?query begins at the first `?` after the domain.
+    variable pattern {^(?:([^@/\s]+)@)?([^/@?\s]+)(?:/(.+?))?(?:\?(.+))?$}
 
     # Width mapping (PRECIS 4.2, IDNA 2008's mapping): U+FF01..U+FF5E are
     # the fullwidth forms of U+0021..U+007E.
@@ -269,6 +283,20 @@ proc ::jid::Problem {local domain resource} {
             && [catch {PrepDomain $domain}]} {
         return "the domain has a label that is not punycode"
     }
+    # The prepared forms too: norm's width mapping turns a fullwidth ／ ＠ ：
+    # (U+FF0F, U+FF20, U+FF1A) into the ASCII separator, so a part that was
+    # clean as written would hold `/`, `@` or `:` once prepared -- and the
+    # prepared JID names stored rows and, in backup.tcl, a file: `..／..／x`
+    # was a path out of the data directory, and `a／b@x` another JID (the
+    # review of 2026-11-07, M10). Servers never send such a JID (nodeprep's
+    # NFKC maps and refuses it), so only typed and imported ones reach here.
+    if {![string is ascii $local] && [regexp {["&'/:<>@[:space:]]} [PrepLocal $local]]} {
+        return "the localpart has a character RFC 7622 3.3.1 forbids once prepared"
+    }
+    if {![string is ascii $domain] && ![catch {PrepDomain $domain 0} prepped]
+            && [regexp {[/@?[:space:]]} $prepped]} {
+        return "the domain has a separator once prepared"
+    }
     return ""
 }
 
@@ -407,7 +435,13 @@ proc jid {cmd args} {
             if {![jid valid $jid]} {
                 return 0
             }
-            jid explode $jid e
+            # Judged prepared (norm), the form account add keys the account
+            # by and backup names its store after: what the user typed may
+            # pass as written and still prepare to something else.
+            if {[catch {jid norm $jid} normed] || ![jid valid $normed]} {
+                return 0
+            }
+            jid explode $normed e
             expr {$e(username) ne "" && $e(resource) eq "" && $e(query) eq ""
                 && ![regexp {[[:space:]"&'<>:]} $e(username)]
                 && [regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $e(domain)]}

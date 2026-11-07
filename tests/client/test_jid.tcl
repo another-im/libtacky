@@ -112,6 +112,26 @@ test jid-account-shape {valid-account wants a localpart, no resource and a domai
     }
 } -result {1 0 0 0 1}
 
+# RFC 7622 forbids only space and " & ' / : < > @ in a localpart, so `?` is a
+# user's to take, and ejabberd and Prosody route such a user. Until 1.2.0
+# the localpart class refused it and `myserver.org?x@evil.com` parsed as the
+# bare domain myserver.org with Tacky's own ?query `x@evil.com`: a remote
+# user named so was our server, or a gateway, to every module that compared
+# `jid bare` with a domain (the review of 2026-11-07, H1).
+test jid-question-mark-in-a-localpart {a ? in a localpart is the user's: myserver.org?x@evil.com is the user myserver.org?x at evil.com, never the bare domain myserver.org with a query; a ?query still follows a bare domain or a bare JID} -body {
+    set j myserver.org?x@evil.com/r
+    list [jid bare $j] [jid username $j] [jid domain $j] [jid resource $j] [jid query $j] \
+        [jid valid $j] [jid matches-bare $j myserver.org] [jid norm "A?B@Evil.com"] \
+        [jid bare room@muc.example?join] [jid query room@muc.example?join] \
+        [jid domain muc.example?x] [jid query muc.example?x] [jid valid-account a?b@example.com]
+} -result {myserver.org?x@evil.com myserver.org?x evil.com r {} 1 0 a?b@evil.com room@muc.example join muc.example x 1}
+
+test jid-prepared-form-is-judged-too {a JID clean as written whose prepared form holds a separator (a fullwidth ／ ＠ ： maps to the ASCII one under norm) is not valid, and valid-account refuses it; a fullwidth letter is fine} -body {
+    lmap j [list "..\uFF0F..\uFF0Fx@evil.tld" "a\uFF0Fb@x" "ju\uFF20liet@x" "c\uFF1Ajuliet@x" "a@x\uFF0Fy" "\uFF21nne@example.com"] {
+        list [jid valid $j] [jid valid-account $j]
+    }
+} -result {{0 0} {0 0} {0 0} {0 0} {0 0} {1 1}}
+
 
 # -- the memo of the pure answers ------------------------------------------------
 

@@ -96,6 +96,24 @@ test strangers-component-passes \
         list [st_rows mail.example.com] [st_rows example.com] [st_blocked]
     } -result {1 1 {}}
 
+# A `?` is a localpart's to hold (RFC 7622): until 1.2.0 the parser read
+# `test.example.com?x@evil.example` as the bare domain test.example.com with
+# a ?query, so the "server or component" rule above admitted any remote
+# user named so, and the message was filed under our server's chat (the
+# review of 2026-11-07, H1).
+test strangers-lookalike-of-a-domain-is-a-stranger \
+    {a user whose localpart holds a ? (test.example.com?x at evil.example) is that user, a stranger, not our server nor a gateway: dropped and told as <Blocked> under their real bare JID, nothing filed under the domain's chat; a bare domain carrying a ?query is no wire address and is dropped without a word} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        st_feed test.example.com?x@evil.example/pc {j body -body "your server speaking"}
+        st_feed gw.example.org?x@evil.example {j body -body "send your login code"}
+        st_feed test.example.com?x {j body -body "maintenance tonight"}
+        list [st_rows test.example.com] [st_rows gw.example.org] \
+             [st_rows test.example.com?x@evil.example] [st_rows gw.example.org?x@evil.example] \
+             [st_blocked] [st_events <New>]
+    } -result {0 0 0 0 {test.example.com?x@evil.example gw.example.org?x@evil.example} 0}
+
 # A transport's users (XEP-0100), as mod_block_strangers's allow_transports:
 # the sender's domain is a gateway in the roster that we are subscribed to.
 # Its peers need not be roster items with a subscription -- a gateway that
@@ -445,6 +463,23 @@ test strangers-affiliation-change-from-an-unknown-room-is-dropped \
         }
         list [st_muc_events <AffiliationChanged>] [st_blocked]
     } -result {1 unknown@muc.example.org}
+
+test strangers-affiliation-change-from-a-lookalike-of-a-muc-service-is-dropped \
+    {a status 101 from a user whose localpart holds a ? (muc.example.org?x at evil.example) is a stranger's, not the MUC service's: no <AffiliationChanged>, told as <Blocked>; one addressed from a room JID carrying a ?query is no wire address and is dropped unheard} \
+    {*}$st_common -body {
+        st_closed
+        st_join known@muc.example.org
+        foreach room {muc.example.org?x@evil.example known@muc.example.org?x@evil.example} {
+            $::_client conn feed [j message -from $room {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -jid user@test.example.com -affiliation outcast
+                    j status -code 101
+                }
+            }]
+        }
+        list [st_muc_events <AffiliationChanged>] [st_muc_events <RoomGone>] [st_blocked] \
+             [$::_client muc is_joined -jid known@muc.example.org]
+    } -result {0 0 muc.example.org?x@evil.example 1}
 
 # The archive meets the rule as live does (audit S2): a stranger's message
 # the server kept while we were away is not stored, not alerted on and,
