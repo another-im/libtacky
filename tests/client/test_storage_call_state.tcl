@@ -143,6 +143,21 @@ test callstate-call-tier-store-in-the-cache-dir \
         list [$c tier] [expr {[file dirname $path] eq $cache}] [string match tacky-call-*.aps [file tail $path]]
     } -result {call 1 1}
 
+test callstate-call-tier-stores-a-crash-left-are-swept-at-start \
+    {the throwaway stores (and their -wal/-shm) a killed process left in the cache directory are deleted when the next one takes the profile; other files stay (the review's E-L1)} \
+    {*}$callstate_env -body {
+        t destroy
+        foreach f {tacky-call-abc.aps tacky-call-abc.aps-wal tacky-call-abc.aps-shm keep.bin} {
+            close [open [file join $cache $f] w]
+        }
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        lsort [lmap f [glob -nocomplain -directory $cache -tails *] {
+            if {![string match tacky-call-* $f] && $f ne "keep.bin"} continue
+            set f
+        }]
+    } -result keep.bin
+
 test callstate-unlocked-builds-full-clients {out of `call` a client is built full over its own <jid>.aps, as before} \
     {*}$callstate_env -body {
         t account add -acc alice@example.com -password pw

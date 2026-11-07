@@ -357,6 +357,10 @@ Lows of the Tcl review (2026-11-07)
   stream error, again and again, is backed off as one ending each stream
   with the same error: the waits climb the backoff instead of redialling
   every second for ever (A-L3).
+- The call tier's throwaway stores (tacky-call-*.aps and their -wal and
+  -shm) a crash or a kill left in the cache directory are deleted once the
+  next process holds the profile's lock; they could not be read (their key
+  died with them) but piled up (E-L1).
 
 ## 1.2.0-rc5 — 2026-11-07
 
