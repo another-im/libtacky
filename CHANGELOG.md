@@ -19,6 +19,9 @@ Session
   longer carried out when the link returns, nor replayed on the next
   session, and a room's self-pings are not made while the link is down,
   so none pile up ahead of the user's sends (A-M1).
+- A fresh session no longer joins again a room the user left while the
+  link was down: the old session's held join of a room marked leaving is
+  dropped (A-M2, a narrow regression of 8e5d3b8b).
 
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to

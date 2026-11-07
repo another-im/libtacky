@@ -318,7 +318,10 @@ snit::type tacky_muc {
     # the <Ready>, the initial presence out:
     #   a join still pending here under the same nick: our own, its answer
     #       still awaited; written again as it was (its <history/> chose
-    #       by the same rule)
+    #       by the same rule) -- unless the user left the room meanwhile
+    #       (`leave` while the link was down: its presence went to the
+    #       pending queue, where FreshReplay does not see it take the
+    #       join back), then dropped
     #   a room we are in or joining under another nick here, a room joined
     #       hidden in this process (a group call's), an autojoin bookmark
     #       (bookmarks joins it this session): dropped
@@ -358,6 +361,10 @@ snit::type tacky_muc {
         set nick [jid resource $to]
         if {$room eq "" || $nick eq ""} { return "" }
         if {[info exists Rooms($room)]} {
+            if {[dict get $Rooms($room) leaving]} {
+                jlog debug "$room: the old session's join dropped (the room was left)"
+                return ""
+            }
             if {![dict get $Rooms($room) joined] && [dict get $Rooms($room) nick] eq $nick} {
                 jlog debug "$room: the old session's join is still awaited; sent again"
                 return [list resend $room [dict get $Rooms($room) serial] $node]
@@ -386,6 +393,7 @@ snit::type tacky_muc {
                 resend {
                     lassign $action - room joinSerial node
                     if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
+                            && ![dict get $Rooms($room) leaving]
                             && [dict get $Rooms($room) serial] == $joinSerial} {
                         $client write $node
                     }

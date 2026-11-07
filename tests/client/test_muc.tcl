@@ -2505,6 +2505,27 @@ test muc-held-join-of-a-pending-join-is-sent-again \
             [xsearch [lindex [c.conn get_written] end] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
     } -result {1 3}
 
+test muc-held-join-of-a-room-left-meanwhile-is-dropped \
+    {the old session's join of a room the user left while the link was down is dropped: the leave alone goes out on the fresh stream, and the room is not joined again (the review of 2026-11-07, A-M2)} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        set mine [lindex [c.conn get_written] end]
+        c.conn fire_interrupted "connection reset by peer"
+        c muc leave -jid room@muc.example.com
+        c.conn set_rejoins [list $mine]
+        muc_stream_up 0
+        set kinds {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence" && [string match room@muc.example.com/* [dict getdef $st attrs to ""]]} {
+                lappend kinds [dict getdef $st attrs type available]
+            }
+        }
+        # The one join is the user's own, before the drop; the leave after it;
+        # nothing for the fresh stream.
+        list [muc_join_presences room@muc.example.com me] $kinds
+    } -result {1 {available unavailable}}
+
 test muc-held-join-of-a-hidden-room-is-dropped \
     {the old session's join of a room joined hidden (a group call's) is never joined again as the host's room} \
     {*}$muc_common \
