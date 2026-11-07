@@ -808,6 +808,10 @@ proc ::mxg::makeEnv {{extra {}} {setup {}}} {
         -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
             -owner ::mxg::owner} \
         -extra-setup [string cat {
+        # Off by default since 1.2.0 (the gateway ships in 1.3): the suites
+        # run with it on, as a host's experimental setting turns it.
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 1
+        c matrix OnSetting matrix_e2e_enabled 1
         set ::mxg::dir [makeDirectory matrix]
         file mkdir [file join $::mxg::dir e data] [file join $::mxg::dir e cache]
         tacky_client e -host capulet.lit -port 5222 -username juliet -password pass -resource tomb \
