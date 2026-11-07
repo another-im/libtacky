@@ -649,11 +649,12 @@ namespace eval ::test::groupcall_int {
     # ejabberd lets two sessions of one account share a nick and relays each
     # session's presence (its multi-session occupants), so there the call
     # simply works: nothing to report. So does MongooseIM with
-    # allow_multiple_sessions, which its rig turns on. Prosody shows one
-    # session's presence for the nick, which this test is about.
+    # allow_multiple_sessions, which its rig turns on, and Openfire, whose
+    # sessions under one nick are one occupant. Prosody shows one session's
+    # presence for the nick, which this test is about.
     test groupcall-int-shared-nick \
         {a nick another session of ours holds is reported, never a silent hang} \
-        -constraints {withServer && notEjabberd && notMongoose && !wasm && realMedia} \
+        -constraints {withServer && notEjabberd && notMongoose && notOpenfire && !wasm && realMedia} \
         -setup   { ::test::groupcall_int::setup } \
         -cleanup { ::test::groupcall_int::cleanup } -body {
             variable ROMEO

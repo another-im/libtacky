@@ -179,8 +179,17 @@ namespace eval ::test::tacky_avatar {
         }
 
         # Passthrough advertises the caller-supplied type/width/height in <info>.
-        set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
-        list [expr {[dict get $meta hash] eq $SAMPLE_PNG_HASH}] \
+        # The <Update> may be another one than this publish's (the last item
+        # a server sends juliet on romeo's presence, an earlier case's empty
+        # metadata, came in after the listen on Openfire under load), so the
+        # metadata is read once it names this hash, a few seconds at most.
+        set deadline [expr {[clock milliseconds] + 5000}]
+        while {[dict getdef [set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]] hash ""]
+                ne $SAMPLE_PNG_HASH && [clock milliseconds] < $deadline} {
+            after 100 [list set [namespace current]::_tick 1]
+            vwait [namespace current]::_tick
+        }
+        list [expr {[dict getdef $meta hash ""] eq $SAMPLE_PNG_HASH}] \
             [dict get $meta type] \
             [expr {[dict get $meta bytes] > 0}] \
             [dict get $meta width] [dict get $meta height]
