@@ -452,3 +452,147 @@ test bookmarks-nick-changed-while-away-renames-us-at-the-fetch \
         }]
         bma_presence_to
     } -result {room@muc.example.com/new}
+
+# -- A write cut off before the server answered it ---------------------------
+
+# The account on PEP with publish-options, as its disco#info says.
+proc bma_on_pep {} {
+    c configure -jid user@test.example.com/res
+    c pubsub OnOwnInfo [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category pubsub -type pep
+            j feature -var http://jabber.org/protocol/pubsub#publish-options
+        }
+    }]
+}
+
+# The last written iq whose <pubsub/> holds a $child (publish, retract,
+# items, configure) of the bookmarks node.
+proc bma_pubsub_iq {child} {
+    set found ""
+    foreach iq [bma_written iq] {
+        if {[xsearch $iq pubsub $child -get @node] eq "urn:xmpp:bookmarks:1"} { set found $iq }
+    }
+    return $found
+}
+
+# Answer the bookmarks fetch of the stream with a list of $rooms.
+proc bma_fetch_answer {rooms} {
+    set req [bma_pubsub_iq items]
+    c.conn feed [j iq -type result -id [xsearch $req -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:bookmarks:1 {
+                foreach r $rooms {
+                    j item -id $r {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin false -name Other
+                    }
+                }
+            }
+        }
+    }]
+}
+
+# A new stream: the old one gone, the next ready.
+proc bma_new_stream {} {
+    c bus publish <Disconnect>
+    c.conn clear
+    c bus publish <Ready>
+}
+
+test bookmarks-publish-cut-mid-chain-is-sent-again-and-kept \
+    {a publish cut off after the server refused its publish-options and gave the node's form (MongooseIM's chain) goes again on the next stream, before its fetch, and the fetch does not drop the room} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room -onerror {apply {{m} {}}}
+        bma_answer error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }
+        bma_answer error {
+            j error -type cancel {
+                j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        # Step 3, the node's configuration, is on the wire: the stream goes.
+        set step3 [xsearch [bma_pubsub_iq configure] -get @type]
+        bma_new_stream
+        set sent [lmap iq [bma_written iq] {
+            if {[xsearch $iq pubsub publish -get @node] eq "urn:xmpp:bookmarks:1"} {
+                list publish [xsearch $iq pubsub publish item -get @id]
+            } elseif {[xsearch $iq pubsub items -get @node] eq "urn:xmpp:bookmarks:1"} {
+                list fetch
+            } else continue
+        }]
+        bma_fetch_answer {other@muc.example.com}
+        list $step3 $sent [lmap r [c bookmarks Rows] { dict get $r jid }]
+    } -result {set {{publish room@muc.example.com} fetch} {other@muc.example.com room@muc.example.com}}
+
+test bookmarks-pending-write-is-kept-in-the-store \
+    {the unanswered write is noted in the store, so a restart has it, and the server's answer settles it} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room
+        set noted [dict keys [[c bookmarks S] module_get_text [c account_id] bookmarks pending]]
+        bma_answer result {}
+        list $noted [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {room@muc.example.com {}}
+
+test bookmarks-retract-cut-off-keeps-the-room-gone \
+    {a remove the server never answered is sent again on the next stream, and the fetch still naming the room does not bring it back} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com -leave 0
+        bma_new_stream
+        set again [xsearch [bma_pubsub_iq retract] pubsub retract item -get @id]
+        bma_fetch_answer {room@muc.example.com}
+        list $again [llength [c bookmarks Rows]]
+    } -result {room@muc.example.com 0}
+
+test bookmarks-answered-write-leaves-the-fetch-the-truth \
+    {once the server answered a write, the next fetch is the list: a room the server no longer has goes} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room
+        bma_answer result {}
+        bma_new_stream
+        set again [bma_pubsub_iq publish]
+        bma_fetch_answer {}
+        list $again [llength [c bookmarks Rows]]
+    } -result {{} 0}
+
+test bookmarks-write-timed-out-stays-pending \
+    {a write the iq gave up on (a wait error, the request's timeout) stays noted for the next stream} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room -onerror {apply {{m} {}}}
+        bma_answer error {
+            j error -type wait {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        dict keys [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {room@muc.example.com}
+
+test bookmarks-write-given-up-on-by-the-client-stays-pending \
+    {a write our own iq layer gave up on (the account disabled: iq failAll) stays noted for the next stream} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room -onerror {apply {{m} {}}}
+        c iq failAll "account closed"
+        dict keys [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {room@muc.example.com}
