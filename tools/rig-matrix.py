@@ -407,7 +407,7 @@ def read_logs(logdir, servers):
             continue
         suites = {}
         for log in logs:
-            skips, fails, counted, counting = {}, [], {}, False
+            skips, fails, counted, counting, skipped = {}, [], {}, False, []
             with open(log, encoding='utf-8', errors='replace') as f:
                 for line in f:
                     line = line.rstrip('\n')
@@ -424,6 +424,7 @@ def read_logs(logdir, servers):
                     counting = False
                     m = SKIP_LINE.match(line)
                     if m:
+                        skipped.append((m.group(1), m.group(2).strip()))
                         for c in m.group(2).split():
                             # tcltest names the first unmet constraint, or the
                             # whole expression of the expression form.
@@ -439,8 +440,8 @@ def read_logs(logdir, servers):
                     m = SUITE_LINE.match(line)
                     if m:
                         t, p, fl = int(m.group(2)), int(m.group(3)), int(m.group(4))
-                        suites[m.group(1)] = [t, p, fl, t - p - fl, skips or counted, fails]
-                        skips, fails, counted = {}, [], {}
+                        suites[m.group(1)] = [t, p, fl, t - p - fl, skips or counted, fails, skipped]
+                        skips, fails, counted, skipped = {}, [], {}, []
         out[launcher] = {'suites': suites, 'rigs': len(logs)}
     return out
 
@@ -484,6 +485,25 @@ def measured_markdown(root, logdir, stamp):
         out.append('| %s | %s |' % (suite, ' | '.join(cells)))
     fails = [(s, suite, n) for s, _ in present for suite, row in sorted(got[s]['suites'].items())
              for n in row[5]]
+    # Skipped on every server measured, by name (run.tcl -skips): the
+    # cases no rig ran, whatever their marks say.
+    names = None
+    reasons = {}
+    for s, _ in present:
+        mine = set()
+        for suite, row in got[s]['suites'].items():
+            for n, why in row[6]:
+                mine.add((suite, n))
+                reasons.setdefault((suite, n), set()).add('%s: %s' % (TITLES.get(s, s), why))
+        names = mine if names is None else names & mine
+    out.append('')
+    if names and len(present) > 1:
+        out.append('Skipped on every rig measured (%d):' % len(names))
+        out.append('')
+        for suite, n in sorted(names):
+            out.append('- `%s` %s (%s)' % (suite, n, '; '.join(sorted(reasons[(suite, n)]))))
+    elif len(present) > 1:
+        out.append('Skipped on every rig measured: none.')
     out.append('')
     if fails:
         out.append('Failed in this run:')
