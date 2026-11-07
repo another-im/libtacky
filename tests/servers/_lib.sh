@@ -108,6 +108,10 @@ USERS=(
   # other suite's roster or archive.
   "strangera:strangerapass"
   "strangerb:strangerbpass"
+  # test_omemo_trust_start.tcl: an account with two devices of its own and
+  # the contact whose device one of them verifies.
+  "trustpa:trustpapass"
+  "trustpb:trustpbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the

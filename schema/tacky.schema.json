@@ -9398,7 +9398,7 @@
         },
         "pull": {
           "kind": "request",
-          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <RoomStatus>, <NewDevice>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>. <NewDevice> is re-emitted for every device still waiting for the user (undecided and not taken by blind trust), of `jid` alone when it is given, of every JID (our own account's included) when it is not.",
+          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <RoomStatus>, <NewDevice>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>. <NewDevice> is re-emitted for every device still waiting for the user (undecided and not taken by blind trust), of `jid` alone when it is given, of every JID (our own account's included) when it is not. Since 1.2.0-rc6, a pull while the session's read of the account's trust list (urn:tacky:omemo-trust:0) is still out -- at a start, from the account's `connected` -- is answered once that read is in, or after 20 seconds at most, so a device our other device decided about while this one was away is not told; one while no session is up or coming up, or once the read is in, is answered at once.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9626,7 +9626,7 @@
           }
         },
         "NewDevice": {
-          "doc": "A device appeared that waits for the user's word: a contact's new device, or a new device of our own account, whose identity key has come in (a bundle that verified, or a key exchange from a listed device), whose trust is `undecided`, and which blind trust does not take on its own (blind trust is off, or a device of that JID is verified, so the device is not encrypted to until the user decides). Sent once per device, when its key first comes in (or when a device list first names a device whose key came before the list), never for a list fetched again; `pull` with event NewDevice tells every device still waiting, for a host that was not there to ask. The host asks the user: trust (trust with state trusted: verified), trust blind (state trusted with blind 1) or decline (state untrusted). Pullable.",
+          "doc": "A device appeared that waits for the user's word: a contact's new device, or a new device of our own account, whose identity key has come in (a bundle that verified, or a key exchange from a listed device), whose trust is `undecided`, and which blind trust does not take on its own (blind trust is off, or a device of that JID is verified, so the device is not encrypted to until the user decides). Sent once per device, when its key first comes in (or when a device list first names a device whose key came before the list), never for a list fetched again; `pull` with event NewDevice tells every device still waiting, for a host that was not there to ask (at a start, once the account's trust list is read: see `pull`). A device whose key comes in after our other device's decision about it is decided at once and not told. The host asks the user: trust (trust with state trusted: verified), trust blind (state trusted with blind 1) or decline (state untrusted). Pullable.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

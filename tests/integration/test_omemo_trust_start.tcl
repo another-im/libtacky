@@ -1,0 +1,187 @@
+# The new-device prompt at a cold start against a real server (anotherim-js,
+# 2026-11-07: "the key verification request that is already verified on
+# other devices - still being shown (and then closed itself) after cold
+# startup of other client"). Account A has two devices, each a store on
+# disk so it outlives its process as a phone does: A1 and A2, each having
+# verified the other. A's contact B has a device both of A's know, with
+# blind trust off on both, so it waits for the user on each. A1 verifies
+# B's device while A2 is away; A1's decision reaches A2 through the
+# account's private trust list (urn:tacky:omemo-trust:0). A2 starts again
+# and, as the app does, pulls the waiting devices (omemo pull -event
+# <NewDevice>) as soon as its account says connected: B's device must not
+# be told, since the start's own read of the trust list decides it.
+#
+# A and B are trustpa and trustpb, accounts no other suite signs in to.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::omemo_trust_start_int {
+
+    variable HOST example.local
+    variable A trustpa@example.local
+    variable B trustpb@example.local
+    variable TIMEOUT 30000
+
+    proc device {dir} {
+        server_tacky -transient 0 -config-dir $dir \
+            -data-dir [file join $dir data] -cache-dir [file join $dir cache]
+    }
+
+    # The process gone, its devices left on their lists (no retire).
+    proc cleanup {} {
+        catch {tacky destroy}
+    }
+
+    proc pause {ms} {
+        after $ms [list set [namespace current]::tick 1]
+        vwait [namespace current]::tick
+    }
+
+    # Poll $script until it answers something other than $old.
+    proc until {script {old ""} {ms 30000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            set v [uplevel 1 $script]
+            if {$v ne $old} { return $v }
+            pause 200
+        }
+        error "never changed from \"$old\": $script"
+    }
+
+    proc up {acc user pass} {
+        variable HOST
+        variable TIMEOUT
+        if {$acc ni [tacky account list]} {
+            tacky account add -acc $acc -password $pass -domain $HOST -username $user
+        }
+        set seen [expect_events [list [list conn <State> -acc $acc -state connected]]]
+        tacky account enable -acc $acc
+        wait_expected $seen $TIMEOUT
+        until {wait_call tacky omemo device_id -acc $acc} 0
+    }
+
+    # $acc's devices of $jid fetched (lists and bundles, our own included).
+    proc prepare {acc jid} {
+        set ::test::omemo_trust_start_int::prep 0
+        [tacky client $acc] omemo prepare_chat -jid $jid -command \
+            {apply {args { set ::test::omemo_trust_start_int::prep 1 }}}
+        wait_var ::test::omemo_trust_start_int::prep 30000
+    }
+
+    # $jid's device $dev as $acc's trust_list has it: {trust verified}.
+    proc row {acc jid dev} {
+        foreach r [wait_call tacky omemo trust_list -acc $acc -jid $jid] {
+            if {[dict get $r device] == $dev} {
+                return [list [dict get $r trust] [dict get $r verified]]
+            }
+        }
+        return ""
+    }
+
+    # Once $jid's device $dev has its key in at $acc.
+    proc untilRow {acc jid dev} {
+        until {
+            set k ""
+            foreach r [wait_call tacky omemo trust_list -acc $acc -jid $jid] {
+                if {[dict get $r device] == $dev} { set k [dict get $r fingerprint] }
+            }
+            set k
+        }
+    }
+
+    test omemo-trust-start-int-decided-elsewhere-not-asked \
+        {a device verified on our other device while this one was away is not told as <NewDevice> by the pull at this device's start, and is trusted here by that start; one still undecided everywhere is told} \
+        -constraints {withServer} \
+        -setup {
+            set ::test::omemo_trust_start_int::D1 [file tempdir tacky-tstart-1]
+            set ::test::omemo_trust_start_int::D2 [file tempdir tacky-tstart-2]
+        } -cleanup {
+            ::test::omemo_trust_start_int::cleanup
+            catch {file delete -force $::test::omemo_trust_start_int::D1 $::test::omemo_trust_start_int::D2}
+        } -body {
+            variable A
+            variable B
+            variable D1
+            variable D2
+            # A1 and B: B's device known to A1, undecided (blind trust off).
+            device $D1
+            set devA1 [up $A trustpa trustpapass]
+            set devB [up $B trustpb trustpbpass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            pause 2000
+            cleanup
+
+            # A2: verifies A1, and knows B's device and a second one, B2,
+            # both undecided.
+            device $D2
+            set devA2 [up $A trustpa trustpapass]
+            set devB2 [up $B trustpb trustpbpass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            untilRow $A $B $devB2
+            untilRow $A $A $devA1
+            tacky omemo trust -acc $A -jid $A -device $devA1 -state trusted
+            set beforeA2 [row $A $B $devB]
+            pause 3000
+            cleanup
+
+            # A1: verifies A2, then B's device; the decision goes up sealed
+            # to A2.
+            device $D1
+            up $A trustpa trustpapass
+            prepare $A $B
+            untilRow $A $A $devA2
+            tacky omemo trust -acc $A -jid $A -device $devA2 -state trusted
+            tacky omemo trust -acc $A -jid $B -device $devB -state trusted
+            set onA1 [row $A $B $devB]
+            pause 4000
+            cleanup
+
+            # A2 cold: the pull at connected, as the app's.
+            device $D2
+            set ::test::omemo_trust_start_int::log {}
+            set t0 [clock milliseconds]
+            tacky listen omemo <NewDevice> -acc $A [list apply {{t0 ev} {
+                lappend ::test::omemo_trust_start_int::log [list [expr {[clock milliseconds] - $t0}] \
+                    NewDevice [dict get $ev -jid] [dict get $ev -device]]
+            }} $t0]
+            tacky listen omemo <TrustList> -acc $A [list apply {{t0 ev} {
+                set decided {}
+                foreach r [dict get $ev -trustList] {
+                    if {[dict get $r trust] ne "undecided"} { lappend decided [dict get $r device] }
+                }
+                lappend ::test::omemo_trust_start_int::log [list [expr {[clock milliseconds] - $t0}] \
+                    TrustList [dict get $ev -jid] $decided]
+            }} $t0]
+            tacky listen conn <State> -acc $A -state connected [list apply {{t0 ev} {
+                lappend ::test::omemo_trust_start_int::log [list [expr {[clock milliseconds] - $t0}] connected]
+                tacky omemo pull -acc [dict get $ev -acc] -event <NewDevice>
+            }} $t0]
+            set savedLog [jlog cget -logproc]
+            set savedLevel [jlog cget -defaultlevel]
+            jlog configure -defaultlevel debug -logproc [list apply {{t0 r} {
+                set text [dict get $r -text]
+                if {[string match "*another device of ours*" $text] || [string match "pte_seal*" $text] || [string match "*Ready*" $text]} {
+                    lappend ::test::omemo_trust_start_int::log [list [expr {[clock milliseconds] - $t0}] log $text]
+                }
+            }} $t0]
+            tacky account enable -acc $A
+            pause 10000
+            jlog configure -logproc $savedLog -defaultlevel $savedLevel
+            set log $::test::omemo_trust_start_int::log
+            puts "omemo-trust-start log (A2=$devA2 A1=$devA1 B=$devB B2=$devB2): [join $log "\n  "]"
+            set asked {}
+            foreach e $log {
+                if {[lindex $e 1] eq "NewDevice" && [lindex $e 2] eq $B} {
+                    lappend asked [expr {[lindex $e 3] == $devB ? "B" : [lindex $e 3] == $devB2 ? "B2" : "?"}]
+                }
+            }
+            list $beforeA2 $onA1 $asked [row $A $B $devB] [row $A $B $devB2]
+        } -result {{undecided 0} {trusted 1} B2 {trusted 1} {undecided 0}}
+}
