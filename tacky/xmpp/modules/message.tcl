@@ -4762,7 +4762,9 @@ snit::type tacky_message {
                 # `#as-is`, because `j` accumulates into its *caller's* frame:
                 # a method emitting `j` calls of its own builds a detached node
                 # and appends nothing here. Which is what `#as-is` is for --
-                # the OMEMO payload above arrives the same way.
+                # the OMEMO payload above arrives the same way. The file's
+                # sha-256 is read once, for both <file/>s.
+                dict set share sha256 [$self ShareHash $share]
                 foreach shareNode [$self ShareNodes $share] {
                     j #as-is $shareNode
                 }
@@ -4793,18 +4795,24 @@ snit::type tacky_message {
     # is the last point before a wire, and `thumb_data_parts` refuses anything
     # that is not base64 of a type we would have rendered ourselves.
     method ShareNodes {share} {
-        set share [dict merge {thumb "" thumb_width 0 thumb_height 0} $share]
+        set share [dict merge {thumb "" thumb_width 0 thumb_height 0 desc ""} $share]
         lassign [$self ThumbParts $share] cid tMime tData
         set url  [dict get $share url]
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
+        set desc [dict get $share desc]
+        # XEP-0385 4.1: the file's hash, the one SfsNode carries (interop
+        # C13), and its description.
+        set hash [$self ShareHash $share]
         set nodes [list [j reference -ns urn:xmpp:reference:0 -type data {
             j media-sharing -ns urn:xmpp:sims:1 {
                 j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
                     if {$mime ne ""} { j media-type -body $mime }
                     if {$name ne ""} { j name -body $name }
                     if {[string is entier -strict $size]} { j size -body $size }
+                    if {$desc ne ""} { j desc -body $desc }
+                    if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
                     if {$cid ne ""} {
                         # width/height are optional in XEP-0264, so a sender
                         # that did not measure says nothing rather than 0.
@@ -4893,14 +4901,7 @@ snit::type tacky_message {
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
-        set path [dict get $share path]
-        # The hash the send took (an album's, a host's for a url file), else
-        # the file's own when it is ours to read.
-        set hash [dict getdef $share sha256 ""]
-        if {$hash eq "" && $path ne "" && [file isfile $path]} {
-            # No extension, no hash: XEP-0447 allows a share without one.
-            catch { set hash [sha256_file_b64 $path] }
-        }
+        set hash [$self ShareHash $share]
         # An album announcement's thumbnail inline as well (anotherim-desktop
         # reads data: URIs only), when it is small: at most 16 KiB.
         set dataUri ""
@@ -4972,6 +4973,18 @@ snit::type tacky_message {
                 }
             }
         }]
+    }
+
+    # A share's sha-256 (base64): the hash the send took (an album's, a
+    # host's for a url file), else the file's own when it is ours to read,
+    # else "" (XEP-0447 allows a share without one).
+    method ShareHash {share} {
+        set hash [dict getdef $share sha256 ""]
+        set path [dict getdef $share path ""]
+        if {$hash eq "" && $path ne "" && [file isfile $path]} {
+            catch { set hash [sha256_file_b64 $path] }
+        }
+        return $hash
     }
 
     # XEP-0448: the <encrypted/> source for a share whose url is aesgcm://
