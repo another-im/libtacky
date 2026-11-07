@@ -41,7 +41,9 @@ std::unique_ptr<ScreenProducer> CreatePortalScreen(std::string* why);
 // Synthetic frames for the suites (TACKY_MEDIA_WEBRTC_FAKE_SCREEN): a moving
 // pattern at 1280x720; with `end_after_ms` > 0 it ends by itself then, as a
 // user stopping the share does.
-std::unique_ptr<ScreenProducer> CreateFakeScreen(int end_after_ms);
+// With `stall_ms` > 0 its Stop takes that long, as a portal that does not
+// answer makes PortalScreen's.
+std::unique_ptr<ScreenProducer> CreateFakeScreen(int end_after_ms, int stall_ms = 0);
 
 // Whether this build has a screen to offer (TACKY_MEDIA_CAP_SCREEN_CAPTURE).
 bool ScreenCompiled();

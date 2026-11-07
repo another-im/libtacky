@@ -219,6 +219,11 @@ Native
   config value (an override's host and fingerprints, the proxy's host and
   login) until the core has read them, so one Tcl value handed for two keys
   and re-typed by the second cannot free one under the call (C review L2).
+- webrtc: letting the shared screen go (the last pc holding it closed or
+  moved to the camera) no longer holds every media op while the portal's
+  producer stops: its frames are cut off at once and the stop, which can sit
+  in a D-Bus call to xdg-desktop-portal for up to 25 s, finishes on a
+  thread of its own (C review L5).
 
 OMEMO
 - A new-device question already answered on another device of ours is no

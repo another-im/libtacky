@@ -1133,6 +1133,32 @@ static void t_reap(void)
     unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
 }
 
+/* A screen whose stop takes 1.5 s (a portal that does not answer): the op
+ * that lets it go returns at once, the stop finishing off the ops lock, and
+ * another op is not held behind it. Before, ReleaseScreen joined the portal
+ * under g_ops for as long as the stop took. */
+static void t_screen_stop(void)
+{
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "stall:1500", 1);
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    int open = -1, users = -1;
+    EQ(tacky_media_create_peer(A.b, "stall", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 1 && users == 1);
+    double t0 = now_s();
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    double took = now_s() - t0;
+    printf("  screen stop: close and the next op took %.3f s, screen open %d users %d\n", took, open, users);
+    CHECK(took < 1.0);
+    CHECK(open == 0 && users == 0);
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+    settle(2.0);
+}
+
 /* pump with A alone polled: B's events stay queued, as a host that does not
  * read leaves them. */
 static int a_only(double secs, int (*done)(int), int from)
@@ -1491,7 +1517,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks }, { "reap", t_reap },
+    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
 #endif
     { "exit", t_exit }, { "flood", t_flood },
 };
