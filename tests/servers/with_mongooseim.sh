@@ -307,6 +307,10 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   # Two sessions of one account may share a nick, as on ejabberd
   # (test_groupcall.tcl's shared-nick cases); off by default.
   default_room.allow_multiple_sessions = true
+  # As many rooms an account may be in as on ejabberd (MongooseIM's
+  # default is 10): test_catchup_rooms.tcl's account joins five a test, and
+  # rejoins, and past ten is refused with service-unavailable.
+  max_user_conferences = 100
 # XEP-0363 on upload.<domain> (see the header).
 [modules.mod_http_upload]
   host = "upload.@HOST@"
