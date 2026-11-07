@@ -392,6 +392,7 @@ def rigs_markdown(root):
 SUITE_LINE = re.compile(r'^(test_\S+\.tcl)\s+(\d+) tests\s+(\d+) passed\s+(\d+) failed')
 SKIP_LINE = re.compile(r'^\+\+\+\+ (\S+) SKIPPED: (.*)$')
 FAIL_LINE = re.compile(r'^==== (\S+) .*FAILED\s*$')
+COUNT_LINE = re.compile(r'^\t(\d+)\t(\S.*)$')
 
 
 def read_logs(logdir, servers):
@@ -406,10 +407,21 @@ def read_logs(logdir, servers):
             continue
         suites = {}
         for log in logs:
-            skips, fails = {}, []
+            skips, fails, counted, counting = {}, [], {}, False
             with open(log, encoding='utf-8', errors='replace') as f:
                 for line in f:
                     line = line.rstrip('\n')
+                    # tcltest's own summary, when a suite ends in
+                    # cleanupTests: the skips per constraint, which a log
+                    # made without -skips has no other record of.
+                    if line.startswith('Number of tests skipped for each constraint:'):
+                        counting = True
+                        continue
+                    m = COUNT_LINE.match(line) if counting else None
+                    if m:
+                        counted[m.group(2)] = counted.get(m.group(2), 0) + int(m.group(1))
+                        continue
+                    counting = False
                     m = SKIP_LINE.match(line)
                     if m:
                         for c in m.group(2).split():
@@ -427,8 +439,8 @@ def read_logs(logdir, servers):
                     m = SUITE_LINE.match(line)
                     if m:
                         t, p, fl = int(m.group(2)), int(m.group(3)), int(m.group(4))
-                        suites[m.group(1)] = [t, p, fl, t - p - fl, skips, fails]
-                        skips, fails = {}, []
+                        suites[m.group(1)] = [t, p, fl, t - p - fl, skips or counted, fails]
+                        skips, fails, counted = {}, [], {}
         out[launcher] = {'suites': suites, 'rigs': len(logs)}
     return out
 
