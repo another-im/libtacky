@@ -544,6 +544,21 @@ test strangers-archive-is-gated \
             [st_rows friend@example.org] [lsort -unique $::_opened] $done
     } -result {0 0 1 friend@example.org/pc friend@example.org}
 
+test strangers-archive-drops-a-blocked-jid \
+    {catch-up does not store an archived message from a JID the account blocks (XEP-0191), a contact's included, nor one from a blocked domain; another contact's in the same page is stored (the review's B-L6)} \
+    {*}$st_common -body {
+        st_open
+        $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
+        $::_client roster StoreItem [j item -jid ex@example.org -subscription both]
+        set [$::_client blocking info vars BlockedList] {ex@example.org spam.example}
+        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            [dict create complete 1 messages [list \
+                [st_mam c1 ex@example.org/pc "blocked contact"] \
+                [st_mam c2 bot@spam.example "blocked domain"] \
+                [st_mam c3 friend@example.org/pc "hi"]]]
+        list [st_rows ex@example.org] [st_rows bot@spam.example] [st_rows friend@example.org]
+    } -result {0 0 1}
+
 test strangers-archive-admits-transport-users \
     {catch-up stores (and hands to OMEMO) a subscribed gateway's users' archived messages, plain or sealed, and drops those from a gateway at none or from and from a stranger, unopened} \
     {*}$st_common -body {

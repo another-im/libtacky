@@ -2382,6 +2382,25 @@ snit::type tacky_message {
                     }
                 }
 
+                # A JID the account blocks (XEP-0191): live, the server
+                # keeps its messages from us (§3.6), but the archive may
+                # hold some, kept before the block or archived ahead of the
+                # check, and a catch-up or a first walk on a new device
+                # brought them back, stored and alerted on. Not stored, as
+                # a stranger's is not.
+                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                        && ![catch {$client blocking covers [xsearch $msgNode -get @from]} blocked]
+                        && $blocked} {
+                    jlog debug "MAM: message from $fromBare dropped: the account blocks it"
+                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                        set archiveFloor $rts
+                    }
+                    if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                        set archiveTop $rts
+                    }
+                    continue
+                }
                 # The stranger rule (OnMessage) holds for what the archive kept
                 # while we were away as much as for what arrives live: a
                 # stranger's message is not stored, not alerted on and, sealed,

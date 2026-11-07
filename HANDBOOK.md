@@ -994,7 +994,7 @@ Events:
 
 ## blocking
 
-XEP-0191 blocking: the server-side block list. Support is read off the server's disco#info that caps asks for. A message the server refuses because we block its addressee (urn:xmpp:blocking:errors) fails with fail_reason blocked.
+XEP-0191 blocking: the server-side block list. Support is read off the server's disco#info that caps asks for. A message the server refuses because we block its addressee (urn:xmpp:blocking:errors) fails with fail_reason blocked. Since 1.2.0 an archived message from a JID the list covers (bare, full or domain) is not stored by a catch-up or a first walk: the server keeps a blocked JID's messages from us live (XEP-0191 3.6), but its archive may hold some from before the block.
 
     blocking block {acc: jid, jid: [jid]}                       -> string
     blocking list {acc: jid}                                    -> [string]

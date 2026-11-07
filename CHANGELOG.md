@@ -365,6 +365,10 @@ Lows of the Tcl review (2026-11-07)
   stored row) keeps its origin when the run rewrites it, so the complete
   end still takes back the brackets the walks since the last complete one
   left; they were swept again as stale holes, extra fetches only (L-RVL1).
+- A catch-up or a first walk no longer stores an archived message from a
+  JID the account blocks (XEP-0191, bare, full or domain): the server
+  keeps such messages from us live, but its archive brought back those
+  from before the block, stored and alerted on (B-L6).
 
 ## 1.2.0-rc5 — 2026-11-07
 
