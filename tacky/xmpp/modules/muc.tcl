@@ -4585,8 +4585,9 @@ snit::type tacky_muc {
         if {$onerror ne ""} {
             {*}$onerror $text
         } elseif {$command ne ""} {
+            set acc [jid norm [jid bare [$client cget -jid]]]
             tacky emit error <MethodError> -module muc -method $method \
-                -message $text -errorinfo $text -acc [jid norm [jid bare [$client cget -jid]]]
+                -message $text -errorinfo $text -acc $acc
         } else {
             jlog warn "muc $method: $text"
         }
