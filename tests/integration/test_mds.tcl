@@ -80,6 +80,14 @@ namespace eval ::test::mds_int {
         wait_events [list \
             [list message <CatchupDone> -acc $ROMEO -jid ""] \
             [list message <CatchupDone> -acc $JULIET -jid ""]] $TIMEOUT
+        # The 1:1 in the clear, as the suite reads its bodies: an earlier
+        # suite on the same server may have left romeo with OMEMO devices,
+        # and juliet's message would then be keyed only for those she
+        # knows, not for B's and F's, whose device lists can reach her a
+        # second or more after they published them (seen on MongooseIM:
+        # both rows "not encrypted for this device", say never done).
+        [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+        [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         set B [twin devb devb]
         set F [twin foreign conversations]
         # Their own catch-up walks, so what comes next is live.
