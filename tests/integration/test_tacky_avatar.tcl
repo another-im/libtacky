@@ -179,7 +179,14 @@ namespace eval ::test::tacky_avatar {
         }
 
         # Passthrough advertises the caller-supplied type/width/height in <info>.
+        # The first <Update> may name the hash without the dimensions (the
+        # same image's earlier publication, on a loaded MongooseIM rig): this
+        # item's are waited for, a few seconds at most, as in test_avatar.
         set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        for {set i 0} {$i < 50 && [dict get $meta width] != 128} {incr i} {
+            after 100; update
+            set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        }
         list [expr {[dict get $meta hash] eq $SAMPLE_PNG_HASH}] \
             [dict get $meta type] \
             [expr {[dict get $meta bytes] > 0}] \
