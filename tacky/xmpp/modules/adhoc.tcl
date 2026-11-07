@@ -194,6 +194,7 @@ snit::type tacky_adhoc {
     method list {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client adhoc list $opts(-command) $opts(-onerror)]
         set service [dict get $args -jid]
         $client iq request -type get -to $service \
             -payload [j query -ns $NS_ITEMS -node $NS_COMMANDS] \
@@ -221,6 +222,7 @@ snit::type tacky_adhoc {
     method execute {args} {
         array set opts {-command "" -onerror "" -sessionid "" -action "" -values {} -form ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client adhoc execute $opts(-command) $opts(-onerror)]
         set to [dict get $args -jid]
         set node [dict get $args -node]
         set attrs [list -node $node]
