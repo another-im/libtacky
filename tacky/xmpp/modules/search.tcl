@@ -239,6 +239,7 @@ snit::type tacky_search {
     method form {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search form $opts(-command) $opts(-onerror)]
         set service [dict get $args -service]
         $client iq request -type get -to $service \
             -payload [j query -ns $NS_SEARCH] \
@@ -287,6 +288,7 @@ snit::type tacky_search {
     method submit {args} {
         array set opts {-command "" -onerror "" -form "" -values {}}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search submit $opts(-command) $opts(-onerror)]
         set service [dict get $args -service]
         set values $opts(-values)
         if {$opts(-form) ne "" && [dict getdef $opts(-form) legacy 0]} {
@@ -404,6 +406,7 @@ snit::type tacky_search {
     method listing {args} {
         array set opts {-command "" -onerror "" -name "" -phone "" -code ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search listing $opts(-command) $opts(-onerror)]
         set service [dict get $args -service]
         set payload [j listing -ns $NS_DIRECTORY {
             foreach k {name phone code} {
@@ -418,6 +421,7 @@ snit::type tacky_search {
     method unlist {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search unlist $opts(-command) $opts(-onerror)]
         set service [dict get $args -service]
         $client iq request -type set -to $service -payload [j unlist -ns $NS_DIRECTORY] \
             -command [mymethod OnListed $opts(-command) $opts(-onerror) "The directory did not remove the listing"]
@@ -469,6 +473,8 @@ snit::type tacky_search {
     method gateway_prompt {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search gateway_prompt \
+                $opts(-command) $opts(-onerror)]
         set gw [dict get $args -jid]
         $client iq request -type get -to $gw -payload [j query -ns $NS_GATEWAY] \
             -command [mymethod OnGatewayPrompt $opts(-command) $opts(-onerror)]
@@ -493,6 +499,8 @@ snit::type tacky_search {
     method gateway_translate {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search gateway_translate \
+                $opts(-command) $opts(-onerror)]
         set gw [dict get $args -jid]
         set address [string trim [dict get $args -address]]
         if {$address eq ""} { error "gateway translate: -address is empty" }
@@ -562,6 +570,8 @@ snit::type tacky_search {
     method gateway_registration {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search gateway_registration \
+                $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget registration [dict get $args -jid]]
         set first [expr {![dict exists $RegAsking $gw]}]
         dict lappend RegAsking $gw [list $opts(-command) $opts(-onerror)]
@@ -640,6 +650,8 @@ snit::type tacky_search {
     method gateway_register {args} {
         array set opts {-command "" -onerror "" -values {}}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search gateway_register \
+                $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget register [dict get $args -jid]]
         set form [::tacky::forms::apply [dict get $args -form] $opts(-values)]
         set why [::tacky::forms::validate $form]
@@ -703,6 +715,8 @@ snit::type tacky_search {
     method gateway_unregister {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client search gateway_unregister \
+                $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget unregister [dict get $args -jid]]
         $client iq request -type set -to $gw -payload [j query -ns $NS_REGISTER { j remove }] \
             -command [mymethod OnUnregister $gw $opts(-command) $opts(-onerror)]

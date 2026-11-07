@@ -212,6 +212,27 @@ test search-submit-legacy-rows {legacy <item jid> rows come back with their fiel
             [dict get [lindex [dict get $::rows rows] 0] fields] [dict get $::rows reported]
     } -result {1 zllsvemtjjqp@test.example.com {first Jaak-Kristjan last Jõeorg} {{first first} {last last}}}
 
+test search-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused search is an error <MethodError> naming the method and the account, never silence} \
+    {*}$search_common \
+    -body {
+        set ::got NONE
+        c.conn clear
+        set me [method_errors {
+            c search submit -service vjud.test.example.com -values {fn x} -command {apply {{r} { set ::got $r }}}
+            set iq [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from vjud.test.example.com {
+                j error -type modify {
+                    j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Too many matches"
+                }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result {NONE 1 search submit user@test.example.com {Too many matches}}
+
 test search-submit-error {a refused search reaches -onerror with the server's text} \
     {*}$search_common \
     -body {
