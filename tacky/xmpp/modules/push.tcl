@@ -333,6 +333,7 @@ snit::type tacky_push {
     method enable {args} {
         array set opts [list -serviceJid "" -node $UNSET -options {} -command "" -onerror ""]
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client push enable $opts(-command) $opts(-onerror)]
         if {$opts(-node) eq $UNSET} { error "push enable: -node is required" }
         set err [$self ValidateJidNode $opts(-serviceJid) $opts(-node)]
         if {$err eq ""} {
@@ -350,6 +351,7 @@ snit::type tacky_push {
     method disable {args} {
         array set opts [list -serviceJid "" -node $UNSET -command "" -onerror ""]
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client push disable $opts(-command) $opts(-onerror)]
         set err [$self ValidateJidNode $opts(-serviceJid) $opts(-node)]
         if {$err ne ""} { error "push disable: $err" }
         if {$Support eq "unsupported"} {
