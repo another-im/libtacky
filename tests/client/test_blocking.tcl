@@ -162,6 +162,22 @@ test blocking-operation-result-refreshes-list \
         list [c blocking list] [dict get $changed -list]
     } -result {alice@example.com alice@example.com}
 
+test blocking-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a rejected block is an error <MethodError> naming the method, never silence} \
+    {*}$blocking_common \
+    -body {
+        set ::ok 0
+        set me [method_errors {
+            c blocking block -jid alice@example.com -command {apply {{_} { set ::ok 1 }}}
+            c.conn feed [j iq -type error -id [xsearch [blk_last] -get @id] {
+                j error -type auth { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list $::ok [llength $me] [dict get $e -module] [dict get $e -method] [expr {[dict get $e -acc] ne ""}]
+    } -result {0 1 blocking block 1}
+
 test blocking-operation-error-calls-onerror \
     {a rejected block reports through -onerror, not -command} \
     {*}$blocking_common \
