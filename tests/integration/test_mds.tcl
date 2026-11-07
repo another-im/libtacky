@@ -17,6 +17,11 @@
 #
 # The room cases need a room that stamps stanza-ids (its archive): the
 # ejabberd rig's rooms have mam on, the Prosody rig's mod_muc_mam.
+# MongooseIM 6.10.0's mod_pubsub_old answers precondition-not-met to every
+# publish-options on an existing node, even one just configured to exactly
+# those options, so the foreign client's publish never lands there
+# (notMongoose; libtacky itself publishes bare after configuring the node,
+# pubsub.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -75,6 +80,14 @@ namespace eval ::test::mds_int {
         wait_events [list \
             [list message <CatchupDone> -acc $ROMEO -jid ""] \
             [list message <CatchupDone> -acc $JULIET -jid ""]] $TIMEOUT
+        # The 1:1 in the clear, as the suite reads its bodies: an earlier
+        # suite on the same server may have left romeo with OMEMO devices,
+        # and juliet's message would then be keyed only for those she
+        # knows, not for B's and F's, whose device lists can reach her a
+        # second or more after they published them (seen on MongooseIM:
+        # both rows "not encrypted for this device", say never done).
+        [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
+        [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         set B [twin devb devb]
         set F [twin foreign conversations]
         # Their own catch-up walks, so what comes next is live.
@@ -292,7 +305,7 @@ namespace eval ::test::mds_int {
     # Not on Openfire: as above.
     test mds-int-chat-read-on-a-foreign-client-moves-a-and-b \
         {a Conversations-like client flagging a 1:1 chat (its options, the node reconfigured on precondition-not-met) moves A's and B's read points, and A's own next publish is still taken} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable B

@@ -233,9 +233,14 @@ namespace eval ::test::mtd_int {
                 [apply $of [archived $ROMEO $JULIET] $ours] $leaked
         } -result {0 0 0}
 
+    # Not on MongooseIM (`notMongoose`): its Bind 2 makes a new resource
+    # (<tag>/<unique id>) at every sign-in instead of deriving one from the
+    # SASL2 user-agent id as Prosody and ejabberd do, so romeo comes back as
+    # another device, and the chat's device (a full JID, fixed at the
+    # request) is gone.
     test mtdirect-int-a-message-waits-for-the-device \
         {romeo's device away: juliet's message stays pending; romeo back (the same resource), it arrives, and the chat goes on both ways} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROMEO
             variable JULIET
             lassign [ready] jchat rchat

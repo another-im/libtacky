@@ -138,10 +138,12 @@ Integration results, measured on 1.2.0-rc5 (2026-11-06, at commit
 |---|---:|---:|---:|
 | Prosody 13 | 298 | 0 | 62 |
 | ejabberd 26.09 | 336 | 0 | 24 |
-| MongooseIM 6.10.0 | 160 | 0 | 49 |
+| MongooseIM 6.10.0 | 277 | 2 | 83 |
 | Openfire 5.1.2 | 277 | 1 | 84 |
 
-MongooseIM's row is from v1.1 (2026-10-23); it was not rerun since.
+MongooseIM's row is from 2026-11-07, two rigs, at the head of
+test/mongooseim-12; its two failures are intermittent (an OMEMO sticker
+and a mixed-case chat case, each passing on rerun).
 Openfire's is from 2026-11-07 (branch test/openfire-rig, two rigs, 7 min):
 its one failure is a hosted three-way group call whose mesh did not come
 up in time, which fails now and then on every rig under load. Skips are

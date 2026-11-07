@@ -181,11 +181,15 @@ namespace eval ::test::tacky_avatar {
         # Passthrough advertises the caller-supplied type/width/height in <info>.
         # The <Update> may be another one than this publish's (the last item
         # a server sends juliet on romeo's presence, an earlier case's empty
-        # metadata, came in after the listen on Openfire under load), so the
-        # metadata is read once it names this hash, a few seconds at most.
+        # metadata, came in after the listen on Openfire under load), or name
+        # this hash without the dimensions yet (the same image's earlier
+        # publication, on a loaded MongooseIM rig), so the metadata is read
+        # once it names this hash and this item's width, a few seconds at
+        # most.
         set deadline [expr {[clock milliseconds] + 5000}]
-        while {[dict getdef [set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]] hash ""]
-                ne $SAMPLE_PNG_HASH && [clock milliseconds] < $deadline} {
+        while {([dict getdef [set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]] hash ""]
+                ne $SAMPLE_PNG_HASH || [dict getdef $meta width 0] != 128)
+                && [clock milliseconds] < $deadline} {
             after 100 [list set [namespace current]::_tick 1]
             vwait [namespace current]::_tick
         }

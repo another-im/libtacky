@@ -84,17 +84,32 @@ namespace eval ::test::stickers_int {
             {*}[split [expr {[info exists ::env(TACKY_AUTOPATH)] ? $::env(TACKY_AUTOPATH) : ""}] "\n"]]
         set extra {}
         foreach {k v} [server_args backend] { lappend extra $k $v }
+        # stdout alone is the answer (the URI); stderr, the tool's log, is
+        # kept apart and added to it only when the tool failed. Read
+        # together, a warning logged as the tool signed off (MongooseIM
+        # answering an iq still in flight with "shutting down", once) was
+        # the last line and taken for the URI.
+        set errFile [file join [::tcltest::temporaryDirectory] stickers-tool-[pid].err]
         try {
             set rc [catch {exec [info nameofexecutable] [file join $ROOT tacky programs stickers.tcl] \
-                publish {*}$args {*}$extra 2>@1} out opts]
+                publish {*}$args {*}$extra 2> $errFile} out opts]
         } finally {
             array unset ::env
             array set ::env $env
         }
+        set err ""
+        catch {
+            set f [open $errFile]
+            set err [read $f]
+            close $f
+        }
+        file delete -force $errFile
         set status 0
         if {$rc} {
             set code [dict get $opts -errorcode]
             set status [expr {[lindex $code 0] eq "CHILDSTATUS" ? [lindex $code 2] : -1}]
+            # exec's own message names the child's exit; the log says why.
+            set out "$out\n$err"
         }
         list $status $out
     }

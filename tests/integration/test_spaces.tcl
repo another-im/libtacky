@@ -8,7 +8,11 @@
 # subscriptions index, and the next <subscriptions/> of a subscriber
 # raises in flatten_subscriptions ("attempt to index a nil value") and is
 # never answered, so the case's spaces list after the delete waits out
-# its timeout (13.0, and trunk as of 2026-11-07, unchanged).
+# its timeout (13.0, and trunk as of 2026-11-07, unchanged). MongooseIM
+# 6.10.0's mod_pubsub_old answers a node's disco#info without its
+# pubsub#meta-data form (XEP-0060 5.4), so no one can tell its node is a
+# space (pubsub#type) and the list is empty: the first case is
+# notMongoose; the stranger's refusal holds there too.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -55,7 +59,7 @@ namespace eval ::test::spaces_int {
 
     test spaces-int-a-space-is-made-joined-and-deleted \
         {romeo creates a space and adds a room; juliet joins, sees its name and room, leaves; romeo removes the room and deletes the space} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notMongoose} -body {
             variable ROMEO
             variable JULIET
             set name "Space [clock microseconds]"

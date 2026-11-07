@@ -1058,7 +1058,10 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   releases are not on a public registry), with PostgreSQL and RustFS (S3,
   for XEP-0363) in one network namespace that only its ports leave; its
   header lists what MongooseIM lacks and the faults the suites hit
-  (`notMongoose` marks each skip with its reason). The Openfire rig
+  (`notMongoose` marks each skip with its reason). It is not in
+  `docker/gate.sh`'s rigs: on 2026-11-07 a whole run on two rigs took
+  430 s (ejabberd's 1152 s) with 277 passed, 2 intermittent failures and
+  83 skipped, not yet stable enough to gate a release. The Openfire rig
   (`make test-tacky-openfire`, 18222/18280/18347 and 18443 by default;
   `sharded.sh openfire`) is Openfire 5.1.2 from its release tarball with
   the monitoring, httpfileupload, pushnotification and restAPI plugins,
@@ -1068,7 +1071,8 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   itself), the image carries one upstream fix (`patches/`), and its header
   lists what Openfire lacks and its faults (`notOpenfire`).
   `XMPP_PULL=0` makes any rig take a server image already pulled (Docker
-  Hub's anonymous limit). The
+  Hub's anonymous limit); an image pinned by digest is never pulled again
+  once here, and a tag whose pull fails runs on the local copy. The
   ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
   messages, roster presence, pubsub iqs) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
   the grant arrives as a `<message>` on every connect. Server logs drop lines

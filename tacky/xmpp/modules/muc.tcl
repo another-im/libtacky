@@ -176,6 +176,12 @@ snit::type tacky_muc {
     # every disconnect).
     variable RejoinTimer ""
     variable StreamSerial 0
+    # The old session's room messages a fresh stream held back, by room,
+    # waiting for the room's self-presence (OnFreshStream), and the timers
+    # that write them anyway after HeldSendMs.
+    variable HeldSends -array {}
+    variable HeldSendTimers {}
+    typevariable HeldSendMs 30000
     # Rooms ever joined hidden in this process (JoinHidden): room -> 1. Not
     # the room's state, so neither OnDisconnect nor a plain join clears it:
     # a group call's room the old session joined is never rejoined as a
@@ -270,6 +276,7 @@ snit::type tacky_muc {
         if {$PingTimer ne ""} { after cancel $PingTimer }
         after cancel $StaleTimer
         after cancel $RejoinTimer
+        dict for {- t} $HeldSendTimers { after cancel $t }
     }
 
     method OnDisconnect {args} {
@@ -328,15 +335,48 @@ snit::type tacky_muc {
     #   any other room: joined through `join`, so the history rule applies
     #       and the room is tracked -- unless a join of this session got to
     #       it first
+    #
+    # The old session's room messages the fresh stream held back with the
+    # joins (a room takes a message from an occupant only, and a server may
+    # bind the fresh session a resource no occupant has: MongooseIM's Bind 2
+    # does, and refused the replay with not-acceptable) wait in HeldSends
+    # for the room's self-presence on this session and are written then; a
+    # room this session is not to join again (no autojoin bookmark, no join
+    # of the old session's to redo) gets its messages at once, as before.
     method OnFreshStream {args} {
         incr StreamSerial
         after cancel $RejoinTimer
         set RejoinTimer ""
         set actions {}
+        set sends {}
         if {![catch {$client conn TakeRejoins} held]} {
             foreach node $held {
+                if {[dict get $node tag] eq "message"} {
+                    lappend sends $node
+                    continue
+                }
                 set action [$self JudgeRejoin $node]
                 if {$action ne ""} { lappend actions $action }
+            }
+        }
+        foreach node $sends {
+            set room [jid norm [xsearch $node -get @to]]
+            set back [expr {[info exists HeldSends($room)]
+                || ![catch {$client bookmarks autojoin -jid $room} auto] && $auto in {1 true}}]
+            # A join of the old session's redone here (resend, join) brings
+            # its self-presence; a send action an earlier message of the
+            # same room got is none, and the next one goes the same way.
+            foreach action $actions {
+                if {[lindex $action 0] in {resend join} && [lindex $action 1] eq $room} {
+                    set back 1
+                }
+            }
+            if {$back} {
+                lappend HeldSends($room) $node
+                after cancel [dict getdef $HeldSendTimers $room ""]
+                dict set HeldSendTimers $room [after $HeldSendMs [mymethod FlushHeldSends $room]]
+            } else {
+                lappend actions [list send $room $node]
             }
         }
         if {[llength $actions]} {
@@ -398,6 +438,10 @@ snit::type tacky_muc {
                         $client write $node
                     }
                 }
+                send {
+                    lassign $action - room node
+                    $client write $node
+                }
                 join {
                     lassign $action - room nick password
                     if {[info exists Rooms($room)]} continue
@@ -410,6 +454,18 @@ snit::type tacky_muc {
                 }
             }
         }
+    }
+
+    # The room's held messages written (OnFreshStream): at its
+    # self-presence on this session, or when HeldSendMs passed without one
+    # (the room refuses then, and the rows fail as they did unheld).
+    method FlushHeldSends {room} {
+        after cancel [dict getdef $HeldSendTimers $room ""]
+        dict unset HeldSendTimers $room
+        if {![info exists HeldSends($room)]} return
+        set nodes $HeldSends($room)
+        unset HeldSends($room)
+        foreach node $nodes { $client write $node }
     }
 
     method LeaveStale {stale} {
@@ -2753,6 +2809,7 @@ snit::type tacky_muc {
 
             $self CancelJoinTimer $roomJid
             $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
+            if {[info exists HeldSends($roomJid)]} { $self FlushHeldSends $roomJid }
 
             $self emit muc <Joined> -jid $roomJid -nick $nick
             if {![info exists Rooms($roomJid)]} return
@@ -3446,8 +3503,9 @@ snit::type tacky_muc {
     # Our own affiliation change taken: the member list has it on the
     # room's result alone. A room tells its occupants when someone not in
     # it gains or loses an affiliation only as it chooses (XEP-0045 9.3-9.8;
-    # Openfire 5.1 tells no one), and a private room's readers must not
-    # wait for that.
+    # Openfire 5.1 and MongooseIM 6.10 tell no one), and a private room's
+    # readers must not wait for that: a member the list missed is one an
+    # OMEMO room message is not encrypted to.
     method OnAffiliationSet {roomJid target affil command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "result"
                 && $affil in {owner admin member none outcast}} {

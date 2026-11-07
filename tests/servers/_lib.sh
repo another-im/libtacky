@@ -265,22 +265,31 @@ lib_generate_certs() {
   export SPOOF_SSL_CERT="${certs}/ca.crt"
 }
 
-# Pull the Docker image. XMPP_PULL=0 takes one already here as it is (Docker
-# Hub's anonymous pull limit, met by several lanes' rigs in one afternoon,
-# fails every rig at its pull otherwise).
+# Pull the Docker image, with three ways of not depending on the registry
+# (Docker Hub's anonymous pull limit, met by several lanes' rigs at once on
+# 2026-11-07, fails every rig at its pull otherwise):
+#   - XMPP_PULL=0 takes an image already here as it is, tag or digest;
+#   - an image pinned by digest cannot change, so a local copy of it is it
+#     and is never pulled again;
+#   - a tag whose pull fails (a rate limit, no network) runs on the local
+#     copy, said so, when there is one.
+lib_image_here() {
+  "$CTR" image exists "$1" 2>/dev/null || "$CTR" image inspect "$1" >/dev/null 2>&1
+}
 lib_pull_image() {
   local image="$1"
   # A local build has nowhere to be pulled from.
   case $image in localhost/*) return 0 ;; esac
-  if [ "${XMPP_PULL:-1}" = 0 ] && "$CTR" image exists "$image" 2>/dev/null; then
+  if [ "${XMPP_PULL:-1}" = 0 ] && lib_image_here "$image"; then
     return 0
   fi
+  case $image in
+    *@sha256:*) lib_image_here "$image" && return 0 ;;
+  esac
   echo ">>> Pulling image: ${image}"
-  # A registry that refuses (Docker Hub's pull rate limit, six rigs pulling
-  # at once, 2026-11-07) leaves the copy already here to run on.
   if ! "$CTR" pull --quiet "$image"; then
-    "$CTR" image inspect "$image" >/dev/null 2>&1 || return 1
-    echo ">>> Pull failed; using the local ${image}"
+    lib_image_here "$image" || return 1
+    echo ">>> WARNING: could not pull ${image}; running the local copy" >&2
   fi
 }
 

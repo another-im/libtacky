@@ -5565,7 +5565,9 @@ snit::type tacky_message {
     #   3. the caption as a message of its own attached to the announcement
     #      (send's -attach_ts), folded into the row.
     # A room that does not advertise both urn:xmpp:sid:0 and urn:xmpp:mam:2
-    # (the desktop's test that a message there can be referenced), or a url
+    # (the desktop's test that a message there can be referenced; XEP-0045's
+    # muc#stable_id, MongooseIM's word for the stanza-ids, does for the
+    # first), or a url
     # file without a hash, sends the files one by one (send_file) instead,
     # the caption attached to the last. Into an encrypted chat each file
     # goes as a send_file of its own, the caption one encrypted message
@@ -5621,7 +5623,8 @@ snit::type tacky_message {
             lappend hashes $h
         }
         set room [IsRoomChatJid $chatJid]
-        set referable [expr {!$room || ([$client muc MayHave $toJid urn:xmpp:sid:0]
+        set referable [expr {!$room || (([$client muc MayHave $toJid urn:xmpp:sid:0]
+                || [$client muc MayHave $toJid http://jabber.org/protocol/muc#stable_id])
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
         # An encrypted Matrix chat likewise: each file its own event.
         if {$at eq "" && ($encMode ne "" || $hashless || !$referable

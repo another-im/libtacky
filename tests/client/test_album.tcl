@@ -321,6 +321,47 @@ test album-in-a-room-waits-for-the-reflection \
              [dict get $row content caption]
     } -result {1 3 SID-A {groupchat groupchat groupchat} hi}
 
+# A room whose disco#info answers $features once joined.
+proc album_join_with {room nick features} {
+    $::_client conn clear
+    album_join $room $nick
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        $::_client conn feed [j iq -type result -from $room -id [xsearch $st -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                foreach f [list http://jabber.org/protocol/muc {*}$features] { j feature -var $f }
+            }
+        }]
+    }
+    update
+}
+
+# A room says it stamps stanza-ids by urn:xmpp:sid:0 or, as XEP-0045 has
+# it (MongooseIM's rooms, which Conversations reads), by muc#stable_id;
+# either with an archive takes the album form. A room with an archive and
+# neither goes file by file.
+test album-in-a-room-that-says-stable-id-goes-in-the-desktops-form \
+    {a room advertising muc#stable_id and mam:2 gets the announcement first; one with mam:2 alone gets the files one by one} \
+    {*}$common -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        set out {}
+        foreach {room features} {
+            stable@muc.example.com {http://jabber.org/protocol/muc#stable_id urn:xmpp:mam:2}
+            sid@muc.example.com {urn:xmpp:sid:0 urn:xmpp:mam:2}
+            plain@muc.example.com {urn:xmpp:mam:2}
+        } {
+            album_join_with $room me $features
+            $::_client conn clear
+            tacky message send_album -acc $acc -chat $room?join -files [album_files] -caption hi
+            set msgs [album_messages]
+            lappend out [llength $msgs] \
+                [llength [xsearch [lindex $msgs 0] file-sharing -ns urn:xmpp:sfs:0]]
+        }
+        set out
+    } -result {1 2 1 2 2 1}
+
 test album-retract-retracts-its-n-plus-2 \
     {retracting our album retracts the announcement, the caption and each source message} \
     {*}$common -body {
