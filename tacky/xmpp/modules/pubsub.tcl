@@ -1210,7 +1210,10 @@ snit::type tacky_pubsub {
 
     # set_configuration -jid S -node N -values {var value ...}  -> ""
     # The node's form is read, filled with -values and sent back; a field
-    # the form lacks is sent as given (the service merges, §8.2.4).
+    # the form lacks is sent as given (the service merges, §8.2.4). A
+    # service that refuses its own form back (Openfire 5.1: the empty
+    # pubsub#collection it offers is not-acceptable) is asked once more
+    # with -values alone, as the publish path's Configure does.
     method set_configuration {args} {
         set service [$self ServiceOf set_configuration {*}$args]
         set node [NodeArg set_configuration {*}$args]
@@ -1239,8 +1242,22 @@ snit::type tacky_pubsub {
         foreach {var value} $extra {
             dict lappend sub children [j field -var $var { j value -body $value }]
         }
-        $self Ask set $service [j pubsub -ns $NS_OWNER { j configure -node $node { j #as-is $sub } }] \
-            "Could not configure $node on $service" [list Nothing] $command $onerror
+        $client iq request -type set -to $service \
+            -payload [j pubsub -ns $NS_OWNER { j configure -node $node { j #as-is $sub } }] \
+            -command [mymethod OnNodeFormSent $service $node $values $command $onerror]
+    }
+
+    method OnNodeFormSent {service node values command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"
+                && [dict get [stanza_error $stanza] condition] in {not-acceptable bad-request}} {
+            jlog inform "pubsub: $node refused its own form back\
+                ([ErrorWords $stanza]); submitting our fields alone"
+            $self Ask set $service [j pubsub -ns $NS_OWNER {
+                j configure -node $node { j #as-is [SubmitForm $NS#node_config $values] }
+            }] "Could not configure $node on $service" [list Nothing] $command $onerror
+            return
+        }
+        $self OnAsked "Could not configure $node on $service" [list Nothing] $command $onerror $stanza
     }
 
     # affiliations -jid S -node N  -> list of {jid affiliation}

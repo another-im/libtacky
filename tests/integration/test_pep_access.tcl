@@ -116,9 +116,12 @@ namespace eval ::test::pep_access_int {
             list [reads $B $n] [reads $C $n]
         } -result {first refused}
 
+    # Not on Openfire (`notOpenfire`): 5.1.2 answers the member
+    # affiliation with a result and keeps refusing the member (closed-node),
+    # its member stored as outcast (with_openfire.sh).
     test pep-access-int-a-whitelist-node-is-the-owners-until-a-member-is-named \
         {a whitelist node is refused to a contact until the owner names it a member, and to a stranger throughout} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable A
             variable B

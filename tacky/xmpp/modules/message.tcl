@@ -10597,7 +10597,9 @@ snit::type tacky_message {
     # or "" when the stanza carries no reactions. Resolves reactor identity
     # per chat kind: 1:1 uses the bare sender jid; MUC uses the XEP-0421
     # occupant-id (fail-closed - a groupchat reaction with no occupant-id
-    # that isn't our own is dropped). Own-detection and our own key are
+    # that isn't our own is dropped, but in a room that vouches for none a
+    # live one is keyed by its present occupant's nick, as XEP-0444 has it
+    # there). Own-detection and our own key are
     # resolveSender's: our occupant-id where the room vouches for one, our
     # nick where it does not (OwnReactionSenderId). `emojis` is the
     # reactor's full set ('' = retracted).
@@ -10666,16 +10668,39 @@ snit::type tacky_message {
                 && [$self NickIsOurs $chatJid $msgNode]}]
         }
         # Key on the occupant-id whenever the stanza carries one (stable, ours
-        # and peers'); else our nick for our own row (fail-open); else "" -
-        # a remote sender with no stable identity, which the caller drops.
+        # and peers'); else our nick for our own row (fail-open); else, in a
+        # room that vouches for no occupant ids, the nick of an occupant
+        # present now when the stanza is live (LiveNickSender: XEP-0308 §5,
+        # XEP-0424 and XEP-0444 go by the full JID there); else "" - a
+        # remote sender with no stable identity, which the caller drops.
+        set since ""
         if {$occ ne ""} {
             set senderId $occ
         } elseif {$isOwn} {
             set senderId $nick
         } else {
-            set senderId ""
+            set since [$self LiveNickSender $roomJid $nick $msgNode]
+            set senderId [expr {$since ne "" ? $nick : ""}]
         }
-        return [dict create sender_id $senderId is_own $isOwn]
+        set d [dict create sender_id $senderId is_own $isOwn]
+        if {$since ne ""} { dict set d here_since $since }
+        return $d
+    }
+
+    # When the occupant now in $roomJid under $nick came in (muc.tcl
+    # here_since), where $msgNode is a live stanza (no <delay/>, not the
+    # archive's) of a room that vouches for no occupant ids; else "". Live,
+    # a nick is one occupant's, and that occupant has been the same one
+    # since then: XEP-0308 §5 lets a room's correction go by the nick for a
+    # message received since its sender joined, and no earlier one (a nick
+    # left and taken again is somebody else). History and the archive
+    # cannot say who held the nick, and stay dropped.
+    method LiveNickSender {roomJid nick msgNode} {
+        if {$nick eq "" || [dict getdef $msgNode archived 0]
+                || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]]} { return "" }
+        if {[catch {$client muc TrustsOccupantId $roomJid} t] || $t} { return "" }
+        if {[catch {$client muc here_since -jid $roomJid -nick $nick} since]} { return "" }
+        return $since
     }
 
     # Whether a room's stanza with no occupant-id to go by, from the nick we
@@ -10711,10 +10736,18 @@ snit::type tacky_message {
     # resolveSender dict for the incoming stanza. Also authorizes our own
     # correction of our own message via is_own - our sent messages may carry
     # no stored occupant_id yet (backfilled only when their echo confirms).
-    method SameAuthor {chatJid sender targetOcc targetFrom targetOwn} {
+    # In a room that vouches for no occupant ids (resolveSender's
+    # here_since), the same nick on a row that came in no earlier than its
+    # sender did ($targetTs, the row's timestamp).
+    method SameAuthor {chatJid sender targetOcc targetFrom targetOwn {targetTs ""}} {
         if {[dict get $sender is_own] && $targetOwn} { return 1 }
         if {[IsMucChatJid $chatJid]} {
             set sid [dict get $sender sender_id]
+            if {[dict exists $sender here_since]} {
+                return [expr {$sid ne "" && $targetOcc eq "" && !$targetOwn
+                    && $targetTs ne "" && $targetTs >= [dict get $sender here_since]
+                    && [jid resource $targetFrom] eq $sid}]
+            }
             return [expr {$sid ne "" && $sid eq $targetOcc}]
         }
         set from [jid bare [dict get $sender from]]
@@ -10725,7 +10758,8 @@ snit::type tacky_message {
     # or "" when the stanza carries none or the sender may not correct the
     # target; `pending 1` when the target is not stored yet (ParsePatch);
     # {drop 1} for a room correction from another occupant with no
-    # occupant-id (XEP-0421), which nothing ties to the original's author:
+    # occupant-id (XEP-0421) and no live nick to go by (resolveSender's
+    # LiveNickSender), which nothing ties to the original's author:
     # stored as a message of its own it showed the corrected text twice. Both
     # the <replace> and the body are read off the decrypted node: under
     # OMEMO 2 the hint travels inside the SCE envelope and an outer one is not
@@ -10863,7 +10897,7 @@ snit::type tacky_message {
     method CorrectionAllowed {chatJid corr row} {
         if {![$self SameAuthor $chatJid [dict get $corr sender] \
                 [dict get $row occupant_id] [dict get $row from_jid] \
-                [expr {[dict get $row own_id] ne ""}]]} {
+                [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
             return 0
         }
         if {[dict get $row encryption] in {omemo matrix}
@@ -10937,7 +10971,9 @@ snit::type tacky_message {
     # row. In a room: the room's moderated broadcast (from its bare jid), or
     # an occupant retracting its own message (XEP-0424 in a groupchat), known
     # by its XEP-0421 occupant-id as a correction is -- a nick is not an
-    # identity, and a room without occupant-ids leaves only moderation. In a
+    # identity; in a room without occupant-ids by the nick of an occupant
+    # live and present since the message came (SameAuthor), and its
+    # history and archive leave only moderation. In a
     # PM the partner retracts its own row and we ours; in 1:1 the sender.
     # The room's moderation lands only on the row the room's stanza-id
     # names, its own or a correction's of it (message_alias): an origin-id
@@ -10956,7 +10992,8 @@ snit::type tacky_message {
                     [dict get $row origin_id] [dict get $row own_id]]}]
             }
             return [$self SameAuthor $chatJid [dict get $r sender] \
-                [dict get $row occupant_id] $targetFrom $targetOwn]
+                [dict get $row occupant_id] $targetFrom $targetOwn \
+                [dict get $row timestamp]]
         } elseif {[IsMucChatJid $chatJid]} {
             # A PM: the partner retracts its own row (both room/nick), and
             # we ours (a carbon from any of our resources).

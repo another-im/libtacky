@@ -150,9 +150,11 @@ namespace eval ::test::muc_config_int {
                 [expr {[fieldOf muc#roomconfig_roomdesc] eq [list $desc]}]
         } -result {ok 1}
 
+    # Not on MongooseIM (`notMongoose`): 6.10.0 tells the occupants
+    # nothing of a new configuration, no status 104 (XEP-0045 §10.2.1).
     test muc-config-int-a-new-name-is-told \
         {a new name is told to an occupant as a configuration change (104), and the occupant's room info carries it} \
-        {*}$common \
+        {*}$common -constraints {withServer notMongoose} \
         -body {
             variable B
             variable ROOM
@@ -193,9 +195,12 @@ namespace eval ::test::muc_config_int {
                 [expr {[jid bare $C] in [lmap i $items { jid bare [dict get $i jid] }]}]
         } -result {ok {registration-required 0} ok 1 1}
 
+    # Not on Openfire (`notOpenfire`): 5.1.2 answers a visitor's voice
+    # request (XEP-0045 §8.6, the muc#request form exactly as §7.13's
+    # example has it) with bad-request, "Unable to process message".
     test muc-config-int-a-moderated-room-hears-a-voice-request \
         {in a moderated room a newcomer is a visitor; its voice request reaches the owner, whose yes gives it voice} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable A
             variable C

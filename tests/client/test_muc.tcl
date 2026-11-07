@@ -3481,6 +3481,104 @@ test muc-occupant-retract-without-occupant-id-ignored \
         dict get [lindex [muc_msgs] 0] retracted
     } -result {0}
 
+# A room that vouches for no occupant ids (MongooseIM): XEP-0308 §5,
+# XEP-0424 and XEP-0444 go by the full JID there. A live stanza from an
+# occupant present since the message it names came in is that occupant's;
+# one from a nick that left and came back, or from history, is not.
+set muc_noids {http://jabber.org/protocol/muc urn:xmpp:sid:0 urn:xmpp:mam:2}
+
+proc muc_noids_room {} {
+    muc_join room@muc.example.com me -features $::muc_noids
+    c.conn feed [muc_presence from room@muc.example.com/other self 0]
+    c.conn feed [j message -type groupchat -id m1 -from room@muc.example.com/other {
+        j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+        j body -body "helo"
+    }]
+}
+
+test muc-noids-live-correction-by-present-nick \
+    {in a room without occupant ids a live correction from the present author's nick patches its row} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
+    } -result {hello 1 1}
+
+test muc-noids-correction-after-rejoin-dropped \
+    {in a room without occupant ids a nick that left and came back may not correct what it said before (the refused one is a message of its own, as any)} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [muc_presence from room@muc.example.com/other self 0 type unavailable]
+        after 2
+        c.conn feed [muc_presence from room@muc.example.com/other self 0]
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "HACKED"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {helo 0}
+
+test muc-noids-correction-from-another-nick-dropped \
+    {in a room without occupant ids a present occupant under another nick may not correct the message} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [muc_presence from room@muc.example.com/mallory self 0]
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/mallory {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "HACKED"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {helo 0}
+
+test muc-noids-delayed-correction-dropped \
+    {in a room without occupant ids a correction from history (delayed) is not taken by its nick} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "HACKED"
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T00:00:00Z
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {helo 0}
+
+test muc-noids-live-retraction-by-present-nick \
+    {in a room without occupant ids the present author's live retraction tombstones its row} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j retract -ns urn:xmpp:message-retract:1 -id srv1
+        }]
+        dict get [lindex [muc_msgs] 0] retracted
+    } -result {1}
+
+test muc-noids-live-reaction-by-present-nick \
+    {in a room without occupant ids a present occupant's live reaction lands, keyed by its nick} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j reactions -ns urn:xmpp:reactions:0 -id srv1 { j reaction -body 👍 }
+        }]
+        set gone [dict exists [lindex [muc_msgs] 0] reactions]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/stranger {
+            j reactions -ns urn:xmpp:reactions:0 -id srv1 { j reaction -body 👎 }
+        }]
+        list $gone [dict get [lindex [muc_msgs] 0] reactions]
+    } -result {1 {👍 {reactors other mine 0}}}
+
 test muc-own-retract-goes-out \
     {retract of our own room message sends a groupchat <retract> naming the room's stanza-id and tombstones it} \
     {*}$muc_common \

@@ -259,6 +259,11 @@ snit::type tacky_muc {
     # state holds of it read so far; "" for an id the store knows nothing
     # of. Not the room's state, so OnDisconnect leaves it.
     variable KnownOccupants -array {}
+    # roomJid -> {nick usSince}: when each occupant now present came in
+    # (our clock, microseconds), for a room that vouches for no occupant
+    # ids (here_since): XEP-0308 §5 takes a correction there from the same
+    # nick only for a message sent since that occupant joined.
+    variable HereSince -array {}
 
     option -client -readonly yes
 
@@ -2448,6 +2453,17 @@ snit::type tacky_muc {
         return ""
     }
 
+    # When the occupant now under -nick in joined room -jid came in (our
+    # clock, microseconds), or "" when nobody is there under it.
+    tackymethod here_since {args} {
+        set jid [jid norm [dict get $args -jid]]
+        set nick [dict get $args -nick]
+        if {![info exists Rooms($jid)]
+                || ![dict exists [dict get $Rooms($jid) occupants] $nick]
+                || ![info exists HereSince($jid)]} { return "" }
+        dict getdef $HereSince($jid) $nick ""
+    }
+
     tackymethod my_nick {args} {
         set jid [jid norm [dict get $args -jid]]
         if {![info exists Rooms($jid)]} { return [$self SubscribedNick $jid] }
@@ -2954,6 +2970,9 @@ snit::type tacky_muc {
             return
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
+        if {![dict exists $occs $nick]} {
+            dict set HereSince($roomJid) $nick [clock microseconds]
+        }
         dict set Rooms($roomJid) occupants $nick $occupant
         $self LearnOccupant $roomJid $occupant
         $self MavStanza $roomJid $stanza
@@ -4183,6 +4202,7 @@ snit::type tacky_muc {
     method CleanupRoom {roomJid} {
         $self FailJoin $roomJid "The join was given up"
         unset -nocomplain Rooms($roomJid)
+        unset -nocomplain HereSince($roomJid)
         unset -nocomplain JoinResults($roomJid)
         $self CancelJoinTimer $roomJid
     }
