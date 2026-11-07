@@ -9899,7 +9899,7 @@
         },
         "get_invoice": {
           "kind": "request",
-          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are, and `pay` on it puts the payment on the next stanza sent to the target. An entity that does not do it answers an error, passed on with its text.",
+          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are, and `pay` on it puts the payment on the next stanza sent to the target. Since 1.2.1 the entity's disco#info is asked first, and one that does not advertise the feature is an error ('the entity takes no invoice requests') with nothing sent; an entity that refuses the request answers an error, passed on with its text.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

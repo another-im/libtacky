@@ -515,9 +515,25 @@ snit::type tacky_payment {
         if {$service eq ""} { error "payment get_invoice: -service is required" }
         set target [dict get $opts -target]
         if {$target ne "" && ![jid valid $target]} { error "payment get_invoice: no JID: $target" }
-        $client iq request -type get -to $jid -payload [payreq::get_invoice $service $target] \
-            -command [mymethod OnInvoice $jid $target [dict get $opts -command] [dict get $opts -onerror]]
+        # Only to an entity that says it takes the request (XEP-0518 4.4):
+        # its disco#info first, shared with the other modules that ask.
+        ::tacky::disco::ask $client $jid [mymethod OnInvoiceDisco $jid $service $target \
+            [dict get $opts -command] [dict get $opts -onerror]]
         return
+    }
+
+    method OnInvoiceDisco {jid service target command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
+            return
+        }
+        set features [xsearch $stanza query feature -gather @var]
+        if {"$::payreq::NS#invoice-request" ni $features} {
+            if {$onerror ne ""} { {*}$onerror "the entity takes no invoice requests" }
+            return
+        }
+        $client iq request -type get -to $jid -payload [payreq::get_invoice $service $target] \
+            -command [mymethod OnInvoice $jid $target $command $onerror]
     }
 
     method OnInvoice {jid target command onerror stanza} {

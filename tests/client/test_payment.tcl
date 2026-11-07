@@ -57,6 +57,23 @@ proc pay_event {name key} {
     return ""
 }
 
+# Answer get_invoice's disco#info (the last IQ written) with FEATURES, by
+# default the invoice request's, and answer the get-invoice IQ that follows
+# (or "" when none went out).
+proc pay_disco_answer {{features {urn:xmpp:payment:0#invoice-request}}} {
+    set d [lindex [pay_written iq] end]
+    $::_client conn feed [j iq -type result -id [xsearch $d -get @id] -from [xsearch $d -get @to] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category component -type generic
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    update
+    set iq [lindex [pay_written iq] end]
+    if {[xsearch $iq get-invoice -ns $::NS_PAY] eq ""} { return "" }
+    return $iq
+}
+
 # Send the bot the example's query and feed its refusal back under our id.
 proc pay_bot_refuses {{expired 0}} {
     tacky message send -acc $::acc -chat $::BOT -body "Summarize today's news from Verona."
@@ -74,7 +91,7 @@ test payment-a-refusal-without-onerror-is-a-method-error \
         set me [method_errors {
             tacky payment get_invoice -acc $acc -jid conference.shakespeare.lit -service muc-entry \
                 -target upperroom@conference.shakespeare.lit -command {apply {{r} { set ::pay_got $r }}}
-            set iq [lindex [pay_written iq] end]
+            set iq [pay_disco_answer]
             $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from conference.shakespeare.lit {
                 j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
             }]
@@ -203,7 +220,7 @@ test payment-a-chat-state-does-not-spend-an-armed-payment \
         set ::pay_got ""
         tacky payment get_invoice -acc $acc -jid conference.shakespeare.lit -service message -target $BOT \
             -command {apply {{r} { set ::pay_got $r }}}
-        set iq [lindex [pay_written iq] end]
+        set iq [pay_disco_answer]
         $::_client conn feed [pay_fx xep0518-invoice-result.xml [xsearch $iq -get @id]]
         update
         set s [dict get $::pay_got session]
@@ -256,7 +273,7 @@ test payment-get-invoice-asks-and-pay-arms-the-next-stanza \
         tacky payment get_invoice -acc $acc -jid conference.shakespeare.lit -service muc-entry \
             -target upperroom@conference.shakespeare.lit \
             -command {apply {{r} { set ::pay_got $r }}} -onerror {apply {{e} { set ::pay_got [list error $e] }}}
-        set iq [lindex [pay_written iq] end]
+        set iq [pay_disco_answer]
         set q [list [xsearch $iq -get @type] [xsearch $iq -get @to] \
             [xsearch $iq get-invoice -ns $NS_PAY -get @service] [xsearch $iq get-invoice -ns $NS_PAY -get @target]]
         set res [pay_fx xep0518-invoice-result.xml [xsearch $iq -get @id]]
@@ -278,7 +295,7 @@ test payment-get-invoice-refused-reaches-onerror \
         set ::pay_got ""
         tacky payment get_invoice -acc $acc -jid bots.shakespeare.lit -service message \
             -command {apply {{r} { set ::pay_got ok }}} -onerror {apply {{e} { set ::pay_got [list error $e] }}}
-        set iq [lindex [pay_written iq] end]
+        set iq [pay_disco_answer]
         $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from bots.shakespeare.lit {
             j error -type cancel {
                 j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas
@@ -288,6 +305,18 @@ test payment-get-invoice-refused-reaches-onerror \
         update
         set ::pay_got
     } -result {error {No invoices here}}
+
+test payment-get-invoice-asks-only-an-entity-advertising-it \
+    {M5: get_invoice asks the entity's disco#info first and sends <get-invoice/> only when it advertises urn:xmpp:payment:0#invoice-request; otherwise -onerror says so and no request goes out (XEP-0518 4.4)} \
+    {*}$pay_common -body {
+        set ::pay_got ""
+        tacky payment get_invoice -acc $acc -jid bots.shakespeare.lit -service message \
+            -command {apply {{r} { set ::pay_got ok }}} -onerror {apply {{e} { set ::pay_got [list error $e] }}}
+        set first [lindex [pay_written iq] end]
+        set iq [pay_disco_answer {urn:xmpp:payment:0}]
+        list [xsearch $first query -ns http://jabber.org/protocol/disco#info -get ns] $iq $::pay_got \
+            [llength [lmap q [pay_written iq] { if {[xsearch $q get-invoice -ns $::NS_PAY] eq ""} continue; set q }]]
+    } -result {http://jabber.org/protocol/disco#info {} {error {the entity takes no invoice requests}} 0}
 
 test payment-an-unsolicited-payment-error-is-ignored \
     {a payment error naming nothing we sent (another id, or from an entity we never wrote to) holds nothing and tells nothing} \
