@@ -928,7 +928,8 @@ snit::type tacky_pubsub {
         set service [$self ServiceOf subscribe {*}$args]
         set node [NodeArg subscribe {*}$args]
         $self Subscribe $service $node "" \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub subscribe \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # For the modules too: subscribe our bare JID, kept as $kind once the
@@ -961,7 +962,8 @@ snit::type tacky_pubsub {
         set service [$self ServiceOf unsubscribe {*}$args]
         set node [NodeArg unsubscribe {*}$args]
         $self Unsubscribe $service $node [dict getdef $args -subid ""] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub unsubscribe \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method Unsubscribe {service node subid command onerror} {
@@ -995,7 +997,8 @@ snit::type tacky_pubsub {
         $self Ask get $service [j pubsub -ns $NS { j subscriptions {*}$attrs }] \
             "Could not list the subscriptions on $service" \
             [mymethod OnSubscriptions $service $node] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub subscriptions \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method OnSubscriptions {service only stanza} {
@@ -1037,7 +1040,8 @@ snit::type tacky_pubsub {
     method create {args} {
         set service [$self ServiceOf create {*}$args]
         $self Create $service [dict getdef $args -node ""] [dict getdef $args -config {}] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub create \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method Create {service node config command onerror} {
@@ -1061,7 +1065,8 @@ snit::type tacky_pubsub {
         set node [NodeArg delete {*}$args]
         $self Ask set $service [j pubsub -ns $NS_OWNER { j delete -node $node }] \
             "Could not delete $node on $service" [mymethod Deleted $service $node] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub delete \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method Deleted {service node stanza} {
@@ -1075,7 +1080,8 @@ snit::type tacky_pubsub {
         set node [NodeArg purge {*}$args]
         $self Ask set $service [j pubsub -ns $NS_OWNER { j purge -node $node }] \
             "Could not purge $node on $service" [list Nothing] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub purge \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # items -jid S -node N ?-max M? ?-before I? ?-after I? ?-ids {I ...}?
@@ -1088,7 +1094,8 @@ snit::type tacky_pubsub {
             if {[dict exists $args -$k]} { dict set page $k [dict get $args -$k] }
         }
         $self Items $service $node $page [dict getdef $args -ids {}] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub items \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # For the modules too. $page {max M before B after A}: with before or
@@ -1143,7 +1150,8 @@ snit::type tacky_pubsub {
         }
         set id [dict getdef $args -id ""]
         $self Publish $service $node $id $payload [dict getdef $args -options {}] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub publish \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # For the modules too: our own PEP service through publishItem (its
@@ -1176,7 +1184,8 @@ snit::type tacky_pubsub {
         if {$id eq ""} { error "pubsub retract: -id is required" }
         set notify [expr {[dict getdef $args -notify 1] ? "true" : "false"}]
         $self Retract $service $node $id $notify \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub retract \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method Retract {service node id notify command onerror} {
@@ -1195,7 +1204,8 @@ snit::type tacky_pubsub {
                 set x [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
                 if {$x eq ""} { error "the answer holds no form" }
                 ::tacky::forms::parse $x
-            }}] [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            }}] [dict getdef $args -command ""] [tacky_onerror $client pubsub configuration \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # set_configuration -jid S -node N -values {var value ...}  -> ""
@@ -1206,7 +1216,8 @@ snit::type tacky_pubsub {
         set node [NodeArg set_configuration {*}$args]
         set values [dict getdef $args -values {}]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client pubsub set_configuration \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client iq request -type get -to $service \
             -payload [j pubsub -ns $NS_OWNER { j configure -node $node }] \
             -command [mymethod OnNodeForm $service $node $values $command $onerror]
@@ -1242,7 +1253,8 @@ snit::type tacky_pubsub {
                 lmap a [xsearch $stanza pubsub affiliations affiliation] {
                     dict create jid [xsearch $a -get @jid] affiliation [xsearch $a -get @affiliation]
                 }
-            }}] [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            }}] [dict getdef $args -command ""] [tacky_onerror $client pubsub affiliations \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     typevariable AFFILIATIONS {owner publisher publish-only member none outcast}
@@ -1266,6 +1278,7 @@ snit::type tacky_pubsub {
                 dict for {who aff} $affs { j affiliation -jid $who -affiliation $aff }
             }
         }] "Could not set the affiliations of $node on $service" [list Nothing] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client pubsub set_affiliations \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 }
