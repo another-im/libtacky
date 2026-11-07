@@ -201,6 +201,12 @@ Native
   reads it again, so a sandbox or a machine given its certificates after
   the first dial, a pinned self-hosted server among them, connects without
   a restart (AUDIT-2026-10-13, Rust review B-L1).
+- TLS: a Unicode (U-label) domain is verified as its A-label (IDNA, UTS
+  #46): `user@münchen.example` resolved its SRV records and then failed
+  every candidate with "bad server name"; the stream, host-meta, a wss
+  URL's host and `tacky_net_tls_*` take it now, and a pin or exception
+  written for the U-label matches. A refused certificate's report names the
+  host as TLS saw it, the A-label (Rust review B-L2).
 
 OMEMO
 - A new-device question already answered on another device of ours is no

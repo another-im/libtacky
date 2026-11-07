@@ -83,6 +83,9 @@ sha2 = { version = "0.10", optional = true }
 # so the runtime it brings up is a current-thread one that lives for one
 # lookup. No DNS-over-anything: the stub resolver is what the machine
 # already trusts.
+# A Unicode domain's A-label for TLS (src/stream/certtrust.rs): rustls takes
+# ASCII names only. Already in the tree through hickory's own IDN handling.
+idna = { version = "1.1", optional = true }
 hickory-resolver = { version = "0.24", optional = true, default-features = false, features = ["system-config", "tokio-runtime"] }
 
 # The I/O thread's wakeup and wait (src/stream/wakeup.rs) and the dial's
@@ -118,7 +121,7 @@ default = ["net"]
 ## socket for a host's own protocol). Off, the ffi module is the keyring
 ## and the fragment parser, and with `browser` the stream over the page's
 ## WebSocket (the page has no sockets: no connect in that build).
-net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver"]
+net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver", "dep:idna"]
 ## The stream core over the page's WebSocket and timers instead
 ## (wasm32-unknown-emscripten). It pulls in no dependencies: the browser is
 ## the dependency.

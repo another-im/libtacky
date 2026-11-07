@@ -11,7 +11,6 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 
 use super::error::{Error, Kind, kind_of};
@@ -365,7 +364,7 @@ fn wrap_tls(
     direct: bool,
     verdicts: &Verdicts,
 ) -> Result<Box<Tls>, Error> {
-    let name = ServerName::try_from(domain.to_owned())
+    let name = super::certtrust::server_name(domain)
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
     let mut config = tls_config_flagged(trust, verdicts)?;
     if direct {
@@ -1252,7 +1251,7 @@ fn fetch_host_meta(
         return Err(given_up());
     }
     let verdicts = Verdicts::default();
-    let name = ServerName::try_from(domain.to_owned())
+    let name = super::certtrust::server_name(domain)
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
     let mut conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
         .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
@@ -1485,7 +1484,7 @@ impl Transport {
                 // take the server name from the URL as written, brackets
                 // and all.
                 let stream = if secure {
-                    let name = ServerName::try_from(host.to_owned())
+                    let name = super::certtrust::server_name(host)
                         .map_err(|e| Error::tls(format!("bad server name {host:?}: {e}")))?;
                     let conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
                         .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
