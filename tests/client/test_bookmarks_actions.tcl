@@ -104,6 +104,23 @@ test bookmarks-publish-error-raises {a refused bookmark publish raises with the 
         }} msg] $msg
     } -result {1 {Could not save bookmark for room@muc.example.com: not-allowed}}
 
+test bookmarks-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused publish is an error <MethodError> naming the method, as a refused request is, not a raise} \
+    {*}$bookmarks_common \
+    -body {
+        c.conn clear
+        set ::got NONE
+        set me [method_errors {
+            c bookmarks item -jid room@muc.example.com -name Room -command {apply {{r} { set ::got $r }}}
+            set raised [catch {bma_answer error {
+                j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }}]
+            c bookmarks request -command {apply {{r} { set ::got $r }}}
+            bma_answer error { j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        }]
+        list $::got $raised [lmap e $me { list [dict get $e -module] [dict get $e -method] [dict get $e -message] }]
+    } -result {NONE 0 {{bookmarks item {Could not save bookmark for room@muc.example.com: not-allowed}} {bookmarks request {Could not fetch bookmarks: forbidden}}}}
+
 test bookmarks-publish-result-is-quiet {an accepted bookmark publish raises nothing} \
     {*}$bookmarks_common \
     -body {
