@@ -555,16 +555,25 @@ snit::type tacky_messagestore {
 
     # A stored row's {timestamp server_status}, found by id or by content, or
     # "" when the message is new. The ids: the sender's XEP-0359 origin-id
-    # (or @id) from the same full sender -- another sender may pick the same
+    # (or @id) from the same sender -- another sender may pick the same
     # @id -- then the server's stanza-id, then our own send id. A XEP-0198
     # replay from a server that adds no stanza-id is caught by the first
-    # (CHAOS-FINDINGS.md §4).
+    # (CHAOS-FINDINGS.md §4). In a 1:1 the same id and the same body from
+    # another resource of the sender is the same message too: a send
+    # replayed on a fresh session comes from that session's resource, and a
+    # server may bind a new one every time (MongooseIM's Bind 2 does,
+    # <tag>/<random>), so the replay matched nothing by the full JID and
+    # was a second row (test_flaky_send.tcl's fresh-session cases there).
+    # The body keeps two devices' counter ids ("1" and "1") two messages; in
+    # a room the resource is the occupant's nick and stays part of the key.
     proc IsDuplicate {db account jid m} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
         set origin_id [dict get $m origin_id]
         set from_jid [dict get $m from_jid]
         set from_resource [dict get $m from_resource]
+        set anyResource [expr {![string match {*\?join} $jid]}]
+        set body [dict get $m body]
         if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
             # The earliest row matching any of the ids, one indexed lookup
             # per id (DirectTargetTs says why).
@@ -581,7 +590,9 @@ snit::type tacky_messagestore {
                     [$db eval {SELECT timestamp, server_status FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                           AND origin_id != '' AND origin_id=$origin_id
-                          AND from_jid=$from_jid AND from_resource=$from_resource
+                          AND from_jid=$from_jid
+                          AND (from_resource=$from_resource
+                               OR ($anyResource AND body=$body))
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }

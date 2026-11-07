@@ -240,14 +240,37 @@ test messagestore-dedup-origin-id {same origin_id from the same sender, seconds 
         ms_count
     } -result {1}
 
-test messagestore-dedup-origin-id-other-sender {the same origin_id from another resource is another message} \
+test messagestore-dedup-origin-id-other-sender {the same origin_id from another resource with another body is another message} \
     {*}$ms_common \
     -body {
         ms_batch [list \
             [ms_msg timestamp 1000000 from_jid alice@example.com from_resource phone origin_id 1 body hello]]
         ms_batch [list \
-            [ms_msg timestamp 4000000 from_jid alice@example.com from_resource laptop origin_id 1 body hello]]
+            [ms_msg timestamp 4000000 from_jid alice@example.com from_resource laptop origin_id 1 body goodbye]]
         ms_count
+    } -result {2}
+
+# A send replayed on a fresh session comes from that session's resource,
+# which a server may pick anew at every bind (MongooseIM's Bind 2).
+test messagestore-dedup-origin-id-replay-from-a-new-resource {in a 1:1, the same origin_id and body from another resource of the sender is stored once} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 1000000 from_jid alice@example.com from_resource tacky/abc origin_id o9 body hello]]
+        ms_batch [list \
+            [ms_msg timestamp 4000000 from_jid alice@example.com from_resource tacky/def origin_id o9 body hello]]
+        ms_count
+    } -result {1}
+
+test messagestore-dedup-origin-id-room-occupants {in a room, the same origin_id and body from two nicks is two messages} \
+    {*}$ms_common \
+    -body {
+        set room room@conference.example.com?join
+        ms_batch [list \
+            [ms_msg timestamp 1000000 chat_jid $room from_jid room@conference.example.com from_resource nurse origin_id 1 body hello]]
+        ms_batch [list \
+            [ms_msg timestamp 4000000 chat_jid $room from_jid room@conference.example.com from_resource romeo origin_id 1 body hello]]
+        ms_count message $room
     } -result {2}
 
 test messagestore-dedup-origin-id-miss-keeps-content-check {an origin_id that matches nothing still gets the content check} \
