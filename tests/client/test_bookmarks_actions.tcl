@@ -613,3 +613,30 @@ test bookmarks-write-given-up-on-by-the-client-stays-pending \
         c iq failAll "account closed"
         dict keys [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {room@muc.example.com}
+
+# -- A room whose join is in flight (the Tcl review's Lows, 2026-11-07) -------
+
+# Join presences written to $room/$nick since the last clear.
+proc bma_join_presences {room nick} {
+    set n 0
+    foreach st [bma_written presence] {
+        if {[xsearch $st -get @to] eq "$room/$nick" && [xsearch $st -get @type] eq ""
+                && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+            incr n
+        }
+    }
+    return $n
+}
+
+test bookmarks-autojoin-skips-a-room-still-joining \
+    {an autojoin room whose join is in flight (a fresh stream's rejoin after <Left>) is not joined a second time by the bookmark fetch} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        c.conn clear
+        c bookmarks AutojoinOne room@muc.example.com
+        c bookmarks AutojoinAll
+        bma_join_presences room@muc.example.com me
+    } -result 1
+

@@ -1309,10 +1309,18 @@ snit::type tacky_bookmarks {
         $self OnLegacyWritten $waiting $stanza
     }
 
+    # Whether we are in $jid or a join of it is in flight: a room joining
+    # already (a fresh stream's rejoin after <Left>, a join of the host's)
+    # is neither joined a second time nor left behind by a removal.
+    method InOrJoining {jid} {
+        if {[$client muc is_joined -jid $jid]} { return 1 }
+        expr {![catch {$client muc IsJoining $jid} joining] && $joining}
+    }
+
     method AutojoinAll {} {
         foreach row [$self Rows] {
             if {![dict get $row autojoin]} continue
-            if {[$client muc is_joined -jid [dict get $row jid]]} continue
+            if {[$self InOrJoining [dict get $row jid]]} continue
             $self Join [dict get $row jid] [dict get $row nick] [dict get $row password]
         }
     }
@@ -1321,7 +1329,7 @@ snit::type tacky_bookmarks {
         set row [$self Row $jid]
         if {$row eq ""} return
         if {![dict get $row autojoin]} return
-        if {[$client muc is_joined -jid $jid]} return
+        if {[$self InOrJoining $jid]} return
         $self Join $jid [dict get $row nick] [dict get $row password]
     }
 

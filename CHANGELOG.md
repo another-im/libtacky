@@ -295,6 +295,13 @@ Rooms
   more under the reserved nick the room named, and is answered with it.
   `muc reserved_nick` still asks on request.
 
+Lows of the Tcl review (2026-11-07)
+- An autojoin room whose join is already in flight (the fresh stream's
+  rejoin after <Left>, a join of the host's) is not joined a second time
+  when the session's bookmark fetch lands: the room got two join presences
+  after every non-resumed reconnect, and replayed its history twice
+  (C-L1).
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.
