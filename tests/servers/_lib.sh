@@ -209,6 +209,15 @@ lib_pull_image() {
   local image="$1"
   # A local build has nowhere to be pulled from.
   case $image in localhost/*) return 0 ;; esac
+  # One pinned by digest cannot change, so a local copy is it: no pull, and
+  # no rig lost to a registry's rate limit (Docker Hub's, 2026-11-07).
+  case $image in
+    *@sha256:*)
+      if "$CTR" image exists "$image" 2>/dev/null \
+          || "$CTR" image inspect "$image" >/dev/null 2>&1; then
+        return 0
+      fi ;;
+  esac
   echo ">>> Pulling image: ${image}"
   "$CTR" pull --quiet "$image"
 }
