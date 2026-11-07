@@ -201,6 +201,43 @@ Native
   Cargo.lock as rustls-webpki's optional dependency, which nothing enables:
   it is not compiled on any target or feature set; tacky-core/Cargo.toml
   says why (Rust review L3).
+- tacky_core.h: the wake may also run on the host's thread inside
+  tacky_stream_send and tacky_stream_open, when an element would take the
+  unwritten bytes past 8 MiB and so ends the connection, and
+  TACKY_STREAM_E_CLOSED lists every call that still answers (release,
+  set_max_bytes and finish were missing; Rust review A-L3, A-N4).
+- stream: after the host's polite close no ELEMENT or FOOTER follows, as
+  tacky_core.h says: what the I/O thread had queued before it took the
+  close is dropped, as an impolite close drops it, instead of being parsed
+  and delivered in the grace (Rust review A-L4).
+- TLS: a platform root store that loaded empty is no longer kept for the
+  process: the next connection (the stream, `tacky_net_tls_*`, host-meta)
+  reads it again, so a sandbox or a machine given its certificates after
+  the first dial, a pinned self-hosted server among them, connects without
+  a restart (AUDIT-2026-10-13, Rust review B-L1).
+- TLS: a Unicode (U-label) domain is verified as its A-label (IDNA, UTS
+  #46): `user@münchen.example` resolved its SRV records and then failed
+  every candidate with "bad server name"; the stream, host-meta, a wss
+  URL's host and `tacky_net_tls_*` take it now, and a pin or exception
+  written for the U-label matches. A refused certificate's report names the
+  host as TLS saw it, the A-label (Rust review B-L2).
+- `tacky::core::net::tls::socket -proxy P` (the dict
+  `net::socket::connect` takes) dials through that SOCKS5 proxy by
+  tacky-core's own connect, the host asked of the proxy and never resolved
+  here; without it the command was `::socket`, so a host following the
+  handbook's `http::register https 443 tacky::core::net::tls::socket` on a
+  proxied account reached the server, and the resolver, directly. Such a
+  dial blocks until made (30 s at most) and takes no socket option but
+  -async (Rust review B-L3).
+- tacky::core::stream connect holds every string it takes from inside a
+  config value (an override's host and fingerprints, the proxy's host and
+  login) until the core has read them, so one Tcl value handed for two keys
+  and re-typed by the second cannot free one under the call (C review L2).
+- webrtc: letting the shared screen go (the last pc holding it closed or
+  moved to the camera) no longer holds every media op while the portal's
+  producer stops: its frames are cut off at once and the stop, which can sit
+  in a D-Bus call to xdg-desktop-portal for up to 25 s, finishes on a
+  thread of its own (C review L5).
 
 OMEMO
 - A new-device question already answered on another device of ours is no

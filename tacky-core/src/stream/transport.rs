@@ -11,7 +11,6 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 
 use super::error::{Error, Kind, kind_of};
@@ -272,7 +271,7 @@ pub(crate) struct Verdicts {
 /// transports and the sans-io TLS client (`net::tls`), which reports them
 /// in `tacky_net_tls_info_t`.
 pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Result<Arc<rustls::ClientConfig>, Error> {
-    let mut roots = platform_roots().clone();
+    let mut roots = (*platform_roots()).clone();
     for der in &trust.extra_roots {
         roots
             .add(rustls::pki_types::CertificateDer::from(der.clone()))
@@ -305,7 +304,8 @@ pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Resul
 /// The ALPN protocol id of XEP-0368 direct TLS.
 const ALPN_XMPP_CLIENT: &[u8] = b"xmpp-client";
 
-/// How many times this process has loaded the platform's roots: once.
+/// How many times this process has loaded the platform's roots: once, or
+/// once per config while the load yields nothing.
 #[cfg(test)]
 static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -314,29 +314,41 @@ static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 /// the transfers' HTTP moved to the host over `ffi::net::tls`, for every HTTPS request:
 /// a gallery of thumbnails re-parsed the whole system bundle per picture. A
 /// bundle changed while running is seen at the next start.
-fn platform_roots() -> &'static rustls::RootCertStore {
-    static ROOTS: std::sync::OnceLock<rustls::RootCertStore> = std::sync::OnceLock::new();
-    ROOTS.get_or_init(|| {
-        #[cfg(test)]
-        PLATFORM_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let mut roots = rustls::RootCertStore::empty();
-        let loaded = rustls_native_certs::load_native_certs();
-        for cert in loaded.certs {
-            let _ = roots.add(cert);
+///
+/// A load that yields nothing is not kept: it is read again for the next
+/// config, so a machine whose store was empty or unreadable when the first
+/// connection was made (a sandbox not yet given its certificates, a bundle
+/// being installed) needs no restart once roots are there (AUDIT-2026-10-13,
+/// RVL-RS B-L1).
+fn platform_roots() -> Arc<rustls::RootCertStore> {
+    static ROOTS: std::sync::Mutex<Option<Arc<rustls::RootCertStore>>> = std::sync::Mutex::new(None);
+    let mut kept = ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(roots) = kept.as_ref() {
+        return roots.clone();
+    }
+    #[cfg(test)]
+    PLATFORM_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let mut roots = rustls::RootCertStore::empty();
+    let loaded = rustls_native_certs::load_native_certs();
+    for cert in loaded.certs {
+        let _ = roots.add(cert);
+    }
+    #[cfg(target_os = "android")]
+    for dir in ANDROID_CA_DIRS {
+        for der in roots_from_dir(std::path::Path::new(dir)) {
+            let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
         }
-        #[cfg(target_os = "android")]
-        for dir in ANDROID_CA_DIRS {
-            for der in roots_from_dir(std::path::Path::new(dir)) {
-                let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
-            }
-        }
-        // With `bundled-roots`, Mozilla's store as well: on iOS the native
-        // load above yields nothing, and a connection that trusts nothing is
-        // not one.
-        #[cfg(feature = "bundled-roots")]
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        roots
-    })
+    }
+    // With `bundled-roots`, Mozilla's store as well: on iOS the native
+    // load above yields nothing, and a connection that trusts nothing is
+    // not one.
+    #[cfg(feature = "bundled-roots")]
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let roots = Arc::new(roots);
+    if !roots.is_empty() {
+        *kept = Some(roots.clone());
+    }
+    roots
 }
 
 /// TLS over a socket already dialled, verified against `trust` for `domain`,
@@ -352,7 +364,7 @@ fn wrap_tls(
     direct: bool,
     verdicts: &Verdicts,
 ) -> Result<Box<Tls>, Error> {
-    let name = ServerName::try_from(domain.to_owned())
+    let name = super::certtrust::server_name(domain)
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
     let mut config = tls_config_flagged(trust, verdicts)?;
     if direct {
@@ -1239,7 +1251,7 @@ fn fetch_host_meta(
         return Err(given_up());
     }
     let verdicts = Verdicts::default();
-    let name = ServerName::try_from(domain.to_owned())
+    let name = super::certtrust::server_name(domain)
         .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
     let mut conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
         .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
@@ -1472,7 +1484,7 @@ impl Transport {
                 // take the server name from the URL as written, brackets
                 // and all.
                 let stream = if secure {
-                    let name = ServerName::try_from(host.to_owned())
+                    let name = super::certtrust::server_name(host)
                         .map_err(|e| Error::tls(format!("bad server name {host:?}: {e}")))?;
                     let conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
                         .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
@@ -2441,6 +2453,47 @@ mod cov_tests {
     fn child_tls_config_with_an_empty_native_store() {
         let r = tls_config(&TlsTrust::native()).map(|_| "a config that trusts nothing was built");
         assert!(matches!(&r, Err(Error::Io(Kind::Tls, m)) if m == "no trusted root certificates found"), "{r:?}");
+    }
+
+    /// Run in a child process whose SSL_CERT_FILE names a file not there
+    /// yet: the first config finds no roots, and once the file holds one the
+    /// next config is built from it, without a restart.
+    #[test]
+    #[ignore = "run by roots_that_appear_after_an_empty_load_are_used_without_a_restart"]
+    fn child_roots_appear_after_an_empty_load() {
+        let file = std::path::PathBuf::from(std::env::var_os("SSL_CERT_FILE").unwrap());
+        let r = tls_config(&TlsTrust::native()).map(|_| "built");
+        assert!(matches!(&r, Err(Error::Io(Kind::Tls, m)) if m == "no trusted root certificates found"), "{r:?}");
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["roots.example".to_string()]).unwrap().self_signed(&key).unwrap();
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(cert.der());
+        let body: Vec<&str> = b64.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", body.join("\n"));
+        std::fs::write(&file, pem).unwrap();
+        assert!(tls_config(&TlsTrust::native()).is_ok(), "the root written since is used");
+        assert!(tls_config(&TlsTrust::native()).is_ok());
+        assert_eq!(super::PLATFORM_LOADS.load(std::sync::atomic::Ordering::SeqCst), 2, "kept once it was not empty");
+    }
+
+    #[test]
+    fn roots_that_appear_after_an_empty_load_are_used_without_a_restart() {
+        let dir = std::env::temp_dir().join(format!("axs-late-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "stream::transport::cov_tests::child_roots_appear_after_an_empty_load",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("SSL_CERT_FILE", dir.join("roots.pem"))
+            .env("SSL_CERT_DIR", dir.join("none"))
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(st.success(), "the child's assertion failed: {st:?}");
     }
 
     #[test]

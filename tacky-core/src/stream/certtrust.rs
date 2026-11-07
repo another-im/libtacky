@@ -283,9 +283,34 @@ pub struct TrustingVerifier {
     pinned: PinnedFlag,
 }
 
+/// `host` as TLS names it: an ASCII name as it is, a Unicode (U-label)
+/// domain as its A-label (IDNA, UTS #46), which is the only form rustls
+/// takes for SNI and verification. A JID's domain is written either way
+/// (RFC 7622 §3.2), and `münchen.example` failed every candidate with
+/// "bad server name" before (RVL-RS B-L2).
+pub fn ascii_host(host: &str) -> Result<std::borrow::Cow<'_, str>, String> {
+    if host.is_ascii() {
+        return Ok(std::borrow::Cow::Borrowed(host));
+    }
+    idna::domain_to_ascii(host).map(std::borrow::Cow::Owned).map_err(|e| format!("not a domain name ({e:?})"))
+}
+
+/// The [`ServerName`] a connection to `host` verifies: [`ascii_host`]'s.
+pub fn server_name(host: &str) -> Result<ServerName<'static>, String> {
+    let ascii = ascii_host(host)?;
+    ServerName::try_from(ascii.into_owned()).map_err(|e| e.to_string())
+}
+
 impl TrustingVerifier {
     /// Wrap `inner`; a refusal no override answers is reported to `slot`.
-    pub fn new(inner: Arc<WebPkiServerVerifier>, overrides: Vec<CertOverride>, slot: RejectionSlot) -> Self {
+    /// An override's host is compared in [`ascii_host`]'s form, which is
+    /// the one the connection's name has.
+    pub fn new(inner: Arc<WebPkiServerVerifier>, mut overrides: Vec<CertOverride>, slot: RejectionSlot) -> Self {
+        for o in &mut overrides {
+            if let Ok(std::borrow::Cow::Owned(ascii)) = ascii_host(&o.host) {
+                o.host = ascii;
+            }
+        }
         Self { inner, overrides, slot, excepted: ExceptionFlag::default(), pinned: PinnedFlag::default() }
     }
 
@@ -709,6 +734,27 @@ mod tests {
         });
         let (v, slot) = verifier(None, vec![pin("Chat.Example", &expired_wrong_name.der)]);
         check(&v, &expired_wrong_name.der, "chat.example", now()).unwrap();
+        assert!(slot.peek().is_none());
+    }
+
+    #[test]
+    fn a_unicode_domain_is_verified_and_pinned_as_its_a_label() {
+        assert_eq!(server_name("münchen.example").unwrap().to_str(), "xn--mnchen-3ya.example");
+        assert_eq!(server_name("chat.example").unwrap().to_str(), "chat.example");
+        assert_eq!(server_name("127.0.0.1").unwrap().to_str(), "127.0.0.1");
+        assert!(server_name("bad name.example").is_err());
+        let at = |v: &TrustingVerifier, der: &[u8], host: &str| {
+            let name = server_name(host).unwrap();
+            v.verify_server_cert(&CertificateDer::from(der.to_vec()), &[], &name, &[], UnixTime::now()).map(|_| ())
+        };
+        // A CA-verified leaf for the A-label is the U-label domain's.
+        let (ca, leaf) = ca_and_leaf(&["xn--mnchen-3ya.example"], |_| ());
+        let (v, _) = verifier(Some(&ca), vec![]);
+        at(&v, &leaf.der, "münchen.example").unwrap();
+        // A pin written with the U-label answers the connection's A-label.
+        let c = self_signed(&["xn--mnchen-3ya.example"], |_| ());
+        let (v, slot) = verifier(None, vec![pin("München.example", &c.der)]);
+        at(&v, &c.der, "münchen.example").unwrap();
         assert!(slot.peek().is_none());
     }
 

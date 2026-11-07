@@ -20,7 +20,7 @@ constexpr int kFps = 15;
 
 class FakeScreen : public ScreenProducer {
  public:
-    explicit FakeScreen(int end_after_ms) : end_after_ms_(end_after_ms) {}
+    FakeScreen(int end_after_ms, int stall_ms) : end_after_ms_(end_after_ms), stall_ms_(stall_ms) {}
     ~FakeScreen() override { Stop(); }
 
     bool Start(ScreenSink* sink, std::string*) override {
@@ -32,6 +32,9 @@ class FakeScreen : public ScreenProducer {
 
     void Stop() override {
         stop_ = true;
+        if (stall_ms_ > 0 && thread_.joinable()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(stall_ms_));
+        }
         if (thread_.joinable()) thread_.join();
     }
 
@@ -66,6 +69,7 @@ class FakeScreen : public ScreenProducer {
     }
 
     const int end_after_ms_;
+    const int stall_ms_;
     ScreenSink* sink_ = nullptr;
     std::atomic<bool> stop_{false};
     std::thread thread_;
@@ -73,8 +77,8 @@ class FakeScreen : public ScreenProducer {
 
 }  // namespace
 
-std::unique_ptr<ScreenProducer> CreateFakeScreen(int end_after_ms) {
-    return std::make_unique<FakeScreen>(end_after_ms);
+std::unique_ptr<ScreenProducer> CreateFakeScreen(int end_after_ms, int stall_ms) {
+    return std::make_unique<FakeScreen>(end_after_ms, stall_ms);
 }
 
 }  // namespace tackywebrtc

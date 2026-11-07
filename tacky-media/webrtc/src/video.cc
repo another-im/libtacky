@@ -391,10 +391,34 @@ class ScreenSource : public VideoTrackSource, public ScreenSink {
     Stream* preview_ = nullptr;
 };
 
+// What a producer delivers to: the shared source while the gate is open.
+// StopScreen closes it under g_ops and leaves the producer's Stop, which
+// joins the portal's thread (inside a D-Bus call of up to 25 s when
+// xdg-desktop-portal does not answer), to a thread of its own: g_ops, and
+// with it every media op and the Tcl thread making one, never waits on the
+// portal (RVL-C L5). Nothing reaches the source once the gate is shut but a
+// frame already past it.
+class ScreenGate : public ScreenSink {
+ public:
+    explicit ScreenGate(ScreenSink* target) : target_(target) {}
+    void Shut() { open_ = false; }
+    void OnScreenFrame(const VideoFrame& frame) override {
+        if (open_) target_->OnScreenFrame(frame);
+    }
+    void OnScreenEnded(const std::string& why) override {
+        if (open_) target_->OnScreenEnded(why);
+    }
+
+ private:
+    ScreenSink* const target_;   // the process's ScreenSource, never freed
+    std::atomic<bool> open_{true};
+};
+
 // One for the process, under g_ops but for `notify`, which the producer's
 // thread reads when the capture ends by itself.
 struct SharedScreen {
     scoped_refptr<ScreenSource> source;
+    std::unique_ptr<ScreenGate> gate;
     std::unique_ptr<ScreenProducer> producer;
     std::set<uint64_t> users;
     std::mutex notify_mu;
@@ -422,27 +446,40 @@ void ScreenSource::OnScreenEnded(const std::string& why) {
 void StopScreen() {
     SharedScreen& s = Scr();
     if (!s.open) return;
-    if (s.producer != nullptr) s.producer->Stop();
+    if (s.gate != nullptr) s.gate->Shut();
+    if (s.producer != nullptr) {
+        // The producer, then the gate it delivers to, freed off g_ops. The
+        // library is never unloaded (RTLD_NODELETE), so the thread may
+        // outlive tacky_media_close.
+        std::thread([p = std::move(s.producer), g = std::move(s.gate)]() mutable {
+            p->Stop();
+            p.reset();
+            g.reset();
+        }).detach();
+    }
     s.producer.reset();
+    s.gate.reset();
     s.source->EnablePreview(nullptr);
     s.preview.reset();
     s.open = false;
 }
 
 // TACKY_MEDIA_WEBRTC_FAKE_SCREEN: 1 for the suites' synthetic screen,
-// end:<ms> for one that ends by itself after ms.
+// end:<ms> for one that ends by itself after ms, stall:<ms> for one whose
+// stop takes ms (a portal that does not answer).
 std::unique_ptr<ScreenProducer> NewScreenProducer(std::string* why) {
     const char* fake = getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
     if (fake != nullptr && *fake != '\0') {
         // Digits by hand: atoi is strtol, which glibc 2.38's headers turn
         // into __isoc23_strtol and the library's glibc floor with it.
-        int end = 0;
-        if (strncmp(fake, "end:", 4) == 0) {
-            for (const char* c = fake + 4; *c >= '0' && *c <= '9' && end < 1000000; c++) {
-                end = end * 10 + (*c - '0');
+        int end = 0, stall = 0;
+        int* n = strncmp(fake, "end:", 4) == 0 ? &end : strncmp(fake, "stall:", 6) == 0 ? &stall : nullptr;
+        if (n != nullptr) {
+            for (const char* c = strchr(fake, ':') + 1; *c >= '0' && *c <= '9' && *n < 1000000; c++) {
+                *n = *n * 10 + (*c - '0');
             }
         }
-        return CreateFakeScreen(end);
+        return CreateFakeScreen(end, stall);
     }
     return CreatePortalScreen(why);
 }
@@ -460,8 +497,10 @@ bool AcquireScreen(uint64_t user, const std::string& dir, std::string* why) {
         s.preview = std::make_unique<Stream>();
         if (!s.preview->Create("screen", dir)) s.preview.reset();
         s.source->EnablePreview(s.preview.get());
-        if (!s.producer->Start(s.source.get(), why)) {
+        s.gate = std::make_unique<ScreenGate>(s.source.get());
+        if (!s.producer->Start(s.gate.get(), why)) {
             s.producer.reset();
+            s.gate.reset();
             s.source->EnablePreview(nullptr);
             s.preview.reset();
             return false;
