@@ -291,6 +291,9 @@ pub struct Reader {
     /// closed): a cap breached there is deferred to the head's close, when
     /// the element is open in the builder and its foot is one to count.
     in_head: bool,
+    /// Whether the error [`Reader::next`] returned last refused a stanza
+    /// too large to skip ([`Reader::refused_oversize`]).
+    oversize: bool,
     /// A snapshot of `scopes.len()` and `bindings` once the stream header is
     /// read: what the namespace bookkeeping is restored to after a skipped
     /// stanza, whose own declarations were never popped (its foots were
@@ -336,6 +339,7 @@ impl Reader {
             skip_nest: 0,
             pending_head_cap: None,
             in_head: false,
+            oversize: false,
             root_scope_count: 0,
             root_bindings: HashMap::new(),
         }
@@ -355,6 +359,25 @@ impl Reader {
     /// resource the caps defend against.
     pub fn new_stream(framing: Framing) -> Self {
         Self { skip_over_cap: true, ..Self::new(framing) }
+    }
+
+    /// Whether the error [`Reader::next`] returned last was a stanza too
+    /// large to skip: past [`SKIP_CEILING`], or with a single token (a name
+    /// or an attribute value) past [`MAX_TOKEN_BYTES`], which the parser
+    /// cannot read past. The server would replay such a stanza on a resume
+    /// and it would end the stream again, so the stream reports it apart
+    /// (`ClosedCode::Oversize`) and the host binds afresh. Any other error
+    /// (not well-formed input, bytes after the footer) is not that.
+    pub fn refused_oversize(&self) -> bool {
+        self.oversize
+    }
+
+    /// Whether a top-level stanza is being read: inside one (past its
+    /// head), or in its own start tag. Not the stream header, and not the
+    /// text between stanzas.
+    fn in_stanza(&self) -> bool {
+        let (depth, content) = (self.builder.depth(), self.content_depth());
+        depth > content || (self.in_head && depth == content)
     }
 
     /// The depth at which the top-level entity these caps guard begins.
@@ -524,12 +547,13 @@ impl Reader {
                     // skip ceiling and lets the event boundary engage skip
                     // mode; the header and the between-stanzas text keep the
                     // hard 1 MiB refusal (no stanza to skip there).
-                    let bound = if self.skip_over_cap && self.builder.depth() >= self.content_depth() && self.content_depth() > 0 {
+                    let bound = if self.skip_over_cap && self.in_stanza() {
                         SKIP_CEILING
                     } else {
                         MAX_STANZA_BYTES
                     };
                     if self.stanza_bytes > bound {
+                        self.oversize = bound == SKIP_CEILING;
                         return Err(Error::Xml(format!(
                             "stanza exceeds the {bound}-byte parser limit"
                         )));
@@ -544,6 +568,7 @@ impl Reader {
                 Err(rxml::error::EndOrError::Error(rxml::Error::RestrictedXml(_)))
                     if self.stanza_bytes.saturating_add(consumed) > MAX_STANZA_BYTES =>
                 {
+                    self.oversize = self.skip_over_cap && self.in_stanza();
                     return Err(Error::Xml(format!(
                         "stanza exceeds the {MAX_STANZA_BYTES}-byte parser limit"
                     )));
@@ -700,6 +725,9 @@ impl Reader {
                         continue;
                     }
                 }
+                // Past the ceiling inside a stanza (the text between stanzas
+                // is no stanza a server replays).
+                self.oversize = self.skip_over_cap && (depth_after > content_depth || self.in_head);
                 return Err(Error::Xml(format!(
                     "stanza exceeds parser limits (size {} depth {} elements {})",
                     self.stanza_bytes,
@@ -804,6 +832,7 @@ impl Reader {
             self.pos += consumed;
             self.stanza_bytes = self.stanza_bytes.saturating_add(consumed);
             if self.stanza_bytes > SKIP_CEILING {
+                self.oversize = true;
                 return Err(Error::Xml(format!(
                     "a stanza over the {SKIP_CEILING}-byte ceiling, past which it is not skipped"
                 )));
@@ -817,9 +846,19 @@ impl Reader {
                     return Ok(Some(Incoming::Closed));
                 }
                 Err(rxml::error::EndOrError::NeedMoreData) => return Ok(None),
-                // Malformed XML inside the skipped stanza (or a token past
-                // MAX_TOKEN_BYTES): the parser cannot go on, so the stream
-                // ends, as for any not-well-formed input.
+                // A token past MAX_TOKEN_BYTES, which the parser cannot read
+                // past: a stanza too large to skip.
+                Err(rxml::error::EndOrError::Error(rxml::Error::RestrictedXml(_)))
+                    if self.stanza_bytes > MAX_STANZA_BYTES =>
+                {
+                    self.oversize = true;
+                    return Err(Error::Xml(format!(
+                        "a stanza over the {MAX_STANZA_BYTES}-byte parser limit with a token too long to skip"
+                    )));
+                }
+                // Malformed XML inside the skipped stanza: the parser cannot
+                // go on, so the stream ends, as for any not-well-formed
+                // input.
                 Err(rxml::error::EndOrError::Error(e)) => return Err(Error::Xml(e.to_string())),
             };
             match event {
@@ -1155,6 +1194,21 @@ mod tests {
             }
         };
         assert!(err.contains("ceiling"), "got {err}");
+        assert!(r.refused_oversize(), "the stream reports it apart, not to be resumed");
+    }
+
+    #[test]
+    fn a_token_past_its_bound_is_oversize_and_input_not_xml_is_not() {
+        // One attribute value longer than MAX_TOKEN_BYTES: the parser
+        // cannot read past it, so the stanza cannot be skipped.
+        let mut r = opened_stream();
+        feed_str(&mut r, &format!("<message id='{}'/>", "A".repeat(MAX_TOKEN_BYTES + 1)));
+        assert!(matches!(r.next(), Err(Error::Xml(_))));
+        assert!(r.refused_oversize());
+        let mut r = opened_stream();
+        feed_str(&mut r, "<<<&&&not xml");
+        assert!(matches!(r.next(), Err(Error::Xml(_))));
+        assert!(!r.refused_oversize(), "not well-formed input is no stanza to replay");
     }
 
     #[test]

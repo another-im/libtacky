@@ -12,10 +12,12 @@ Security
   on resume, and the stream died again -- and once resumption lapsed,
   offline storage, MAM, carbons and MUC history brought it back at every
   login: any sender could loop every device of an account for as long as the
-  stanza stayed in the archive. A stanza past a hard 16 MiB ceiling still
-  ends the stream (counting one that large is itself the resource the caps
-  defend). A keepalive after a stanza near the byte cap is no longer charged
-  to that stanza.
+  stanza stayed in the archive. The catch-up walks past a stub in the
+  archive. A stanza past a hard 16 MiB ceiling, or with a single token over
+  1 MiB, still ends the stream, now as its own CLOSED code (oversize, 8),
+  and the session does not resume after it, so the server does not replay
+  it. A keepalive after a stanza near the byte cap is no longer charged to
+  that stanza.
 
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to

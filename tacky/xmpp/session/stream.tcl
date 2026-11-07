@@ -173,6 +173,16 @@ proc ::tacky::xmpp::session::stream::OnStream {S gen h kind data} {
         closed  {
             set text [dict get $data text]
             if {$text eq ""} { set text "connection closed ([dict get $data reason])" }
+            # The core refused a stanza too large to skip (past its 16 MiB
+            # ceiling, or a token over 1 MiB): a resumed stream would have
+            # the server replay it, and the stream end again, for as long as
+            # the session lived (the reader audit of 2026-11-07, M1). The
+            # next stream binds afresh; what the server held for this
+            # session goes to its offline store and archive.
+            if {[dict get $data reason] eq "oversize"} {
+                sm::Drop $S
+                session::Log $S warning "a stanza too large to read ($text); the next connection does not resume this session"
+            }
             session::End $S transport $text
         }
     }
@@ -496,31 +506,32 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
 # One stanza for the host, with the h it answers `handled` with: one count
 # across every session (sm.tcl's base_h).
 proc ::tacky::xmpp::session::stream::Deliver {S node} {
-    if {[Get $S mode] eq "client" && [dict get $node tag] in {message presence iq}} {
+    if {[dict get $node tag] in {message presence iq}} {
         # A stub the core hands back for a stanza it refused over a parser
         # cap (a <refused xmlns='urn:tacky:refused:0'/> child, the core's
-        # new_stream reader): the stanza's name, its from/id and the cap,
-        # with no tree built. Count it for XEP-0198 so the server stops
-        # resending it, note it once, and drop it. Ending the stream on an
-        # over-cap stanza, as before, looped every device of the account
-        # (the server replays it on resume, and offline storage, MAM and
-        # carbons bring it back at every login): the reader audit of
-        # 2026-11-07, H1.
-        if {[Refused $node] ne ""} {
-            sm::Count $S $node
-            set cap [Refused $node]
+        # new_stream reader): the stanza's name, its attributes and the
+        # cap, with no tree built. Counted for XEP-0198 so that the server
+        # does not resend it (sm::Skipped), noted once, and dropped. Ending
+        # the stream on an over-cap stanza, as before, looped every device
+        # of the account (the server replays it on resume, and offline
+        # storage, MAM and carbons bring it back at every login): the reader
+        # audit of 2026-11-07, H1. A sender who writes the marker into a
+        # stanza of its own only has that stanza dropped.
+        set cap [Refused $node]
+        if {$cap ne ""} {
+            if {[Get $S mode] eq "client"} { sm::Skipped $S $node }
             set from [expr {[dict exists $node attrs] ? [dict getdef [dict get $node attrs] from ""] : ""}]
             session::Log $S debug "dropped an over-cap <[dict get $node tag]/> from \"$from\" (parser cap: $cap); counted for stream management, not delivered"
             return
         }
-        sm::Count $S $node
+        if {[Get $S mode] eq "client"} { sm::Count $S $node }
     }
     session::Emit $S [dict create type stanza h [sm::Delivered $S] node $node]
 }
 
 # The cap a stub stanza was refused over (its <refused/> child's `cap`), or
 # "" when NODE is an ordinary stanza. urn:tacky:refused:0 is the core's own
-# (tacky-core stream/xml.rs NS_REFUSED); nothing on the wire carries it.
+# (tacky-core stream/xml.rs NS_REFUSED).
 proc ::tacky::xmpp::session::stream::Refused {node} {
     foreach c [dict get $node children] {
         if {[dict get $c tag] eq "refused" && [dict get $c ns] eq "urn:tacky:refused:0"} {

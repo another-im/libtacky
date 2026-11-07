@@ -40,6 +40,7 @@ pub const CLOSED_TIMEOUT: c_int = 4;
 pub const CLOSED_RESOLVE: c_int = 5;
 pub const CLOSED_EOF: c_int = 6;
 pub const CLOSED_REFUSED: c_int = 7;
+pub const CLOSED_OVERSIZE: c_int = 8;
 
 pub const OK: c_int = 0;
 pub const E_ARG: c_int = -1;

@@ -1516,15 +1516,23 @@ a start tag. On the live server stream (`Reader::new_stream`, the native
 tree and hands back a flagged stub -- the stanza's name, namespace and the
 attributes read before the cap, plus a `<refused xmlns='urn:tacky:refused:0'
 cap='depth|attributes|elements|bytes'/>` child -- which the session
-(stream.tcl's `Deliver`/`Refused`) counts for XEP-0198, acks and drops with
-one debug line. Before (reader audit 2026-11-07, H1) a breach was CLOSED io
+(stream.tcl's `Deliver`/`Refused`, sm.tcl's `Skipped`) counts for
+XEP-0198, takes as handled and durable when everything before it is, and
+drops with one debug line. A breach inside a start tag (the byte cap on an
+attribute) waits for the head's close, the rest of the head dropped, so the
+skip counts that element's foot. Before (reader audit 2026-11-07, H1) a breach was CLOSED io
 with no stream error: the server kept the session, replayed the unacked
 stanza on resume, and the stream died again -- and after the resume window
 offline storage, MAM, carbons and MUC history replayed it at every login,
 so one such stanza from any sender looped every device of the account. A
-stanza past a hard 16 MiB skip ceiling still ends the stream (CLOSED io):
-counting a single entity that large is itself the resource the caps defend.
-`parse_element` (carried XML: SCE envelopes, bookmark blobs) and the
+stanza past a hard 16 MiB skip ceiling, or with one token (a name, an
+attribute value) over 1 MiB, which rxml cannot read past, still ends the
+stream, as CLOSED oversize (8, `Reader::refused_oversize`): counting a
+single entity that large is itself the resource the caps defend, and the
+session drops its resume id on that code (stream.tcl's `closed`), so the
+next stream binds afresh and the server does not replay it (the audit's
+M1, for this case only: not well-formed input stays CLOSED io and is
+resumed, test_chaos.tcl's chaos-malformed-stanza). `parse_element` (carried XML: SCE envelopes, bookmark blobs) and the
 STARTTLS preamble keep the hard refusal (`Reader::new`), since there is no
 stream to keep up and a breach there is a genuine error. Outbound, the
 writer holds itself
