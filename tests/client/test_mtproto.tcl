@@ -495,6 +495,21 @@ test mtproto-start-is-refused-for-what-cannot-have-one \
             [expr {"urn:tacky:mtproto-e2e:0" in [set [lindex [c.caps info vars features] 0]]}]
     } -result {{MTPROTO REFUSED unsupported} 1 0 {MTPROTO REFUSED disabled} 0}
 
+test mtproto-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a gateway without the feature is an error <MethodError> naming mtproto start; it was only logged} \
+    {*}$::mtg::common -body {
+        set ::mtg::Features 0
+        set [c mtproto info vars DomainFeat] [dict create]
+        set ::mtg::started NONE
+        set me [method_errors {
+            c mtproto start -jid romeo@tg.example -command {set ::mtg::started}
+            ::mtg::pump
+        }]
+        set e [lindex $me 0]
+        list $::mtg::started [llength $me] [dict get $e -module] [dict get $e -method] \
+            [expr {[dict get $e -acc] ne ""}] [string match "*does not relay*" [dict get $e -message]]
+    } -result {NONE 1 mtproto start 1 1}
+
 test mtproto-decline-discards-and-drops-the-row \
     {decline: <discard> to the chat, the offered row gone (chatlist <Remove>), the asker told it was discarded} \
     {*}$::mtg::common -body {
