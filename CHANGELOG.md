@@ -144,6 +144,25 @@ OMEMO
   whose key comes in after our other device's decision about it is
   decided at once rather than told and then decided.
 
+Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
+- Jingle file transfer: after the receiver's `<received/>` the sender keeps
+  the session for the receiver's `session-terminate`, which it now
+  acknowledges (XEP-0166 6.7) instead of refusing it unknown-session, and
+  ends it with its own `<success/>` 5 s later when none comes; the host
+  hears `done` at the receipt as before.
+- Rooms: a relayed invite whose inviter the room names by occupant JID
+  (Prosody, XEP-0045 7.8.2) is declined to that occupant JID; its bare JID,
+  the room's own, had the decline sent to the room, which told nobody.
+  Such an invite's `inviter` reads `""`, as the schema has it for an
+  inviter the room hides, not the room's JID.
+- Retractions: one its sender may not make (a peer naming our message, our
+  other device naming the peer's, an occupant naming another's line) is
+  dropped; it was stored as a message showing its fallback body (XEP-0424
+  6.1: such a body is never shown).
+- Reactions: an error answering our reaction in a one-to-one chat puts our
+  set on the message back as it was, with `message <Reactions>` (XEP-0444
+  3.3); a newer reaction of ours since stays.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

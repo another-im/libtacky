@@ -54,6 +54,9 @@
 #   dataChannel open  -> the file, DATA_CHUNK at a time, DATA_WINDOW in flight
 #   session-info      <checksum name=MID><file><hash algo=sha-256/></file></checksum>  (of the wire bytes)
 #   <- session-info   <received name=MID/>, then <- session-terminate <success/>  -> done
+#                     (the host hears `done` at the <received/>; the session
+#                     stays until the peer's terminate, acked as XEP-0166 §6.7
+#                     has it, or TERMINATE_WAIT_MS later we end it <success/>)
 #   no word within DONE_GRACE_MS -> failed `unconfirmed` (no upload: the peer
 #   may hold the file); <- session-terminate <media-error/> -> the receiver
 #   refused bytes that did not verify, and the file goes by upload
@@ -194,6 +197,12 @@ snit::type tacky_jinglefile {
     typevariable INCOMING_PER_PEER 8
     typevariable INCOMING_MAX      32
     typevariable DONE_GRACE_MS      30000
+    # After the receiver's <received/> the sender is done, but the session
+    # is the receiver's to end (XEP-0234 §6.6: its terminate follows the
+    # receipt) and ours to acknowledge (XEP-0166 §6.7), so it is kept this
+    # long for that terminate; a receiver that sends none gets ours,
+    # <success/>, and the session ends either way.
+    typevariable TERMINATE_WAIT_MS  5000
     # A received file with no hash yet waits this long after its last byte
     # for the sender's <checksum/> (Verify): then a file with no hash we can
     # compute is kept unverified. The
@@ -292,7 +301,12 @@ snit::type tacky_jinglefile {
     # The direct transfers not over yet, an offer still unanswered among
     # them: what `storage close_main` waits for (tacky_type MainTierBusy).
     method live_count {} {
-        return [dict size $Sessions]
+        # A sent file the receiver confirmed waits only for its terminate.
+        set n 0
+        dict for {sid s} $Sessions {
+            if {[dict get $s state] ne "done"} { incr n }
+        }
+        return $n
     }
 
     # =========================================================================
@@ -1256,6 +1270,8 @@ snit::type tacky_jinglefile {
     # stays, and its accept asks for IBB (ReplaceWithIbb).
     method EndDataChannels {why} {
         dict for {sid s} $Sessions {
+            # A file already confirmed has nothing left to send.
+            if {[dict get $s state] eq "done"} continue
             # A SOCKS5 transport set up without the proxy dials and listens
             # around it as ICE would; one set up through it stays.
             if {[dict get $s transport] eq "socks5"} {
@@ -1864,7 +1880,7 @@ snit::type tacky_jinglefile {
         }
         if {[llength [xsearch $jingle received -ns $NS_FT]] > 0} {
             if {[dict get $s direction] eq "send" && [dict get $s state] in {active flushing}} {
-                $self Done $sid
+                $self Done $sid 0
             }
         }
     }
@@ -1887,7 +1903,7 @@ snit::type tacky_jinglefile {
         }
         if {$reason eq "success" && [dict get $s direction] eq "send"
                 && [dict get $s state] in {active flushing}} {
-            $self Done $sid
+            $self Done $sid 1
             return
         }
         # The peer ended it: no terminate of ours goes back. The reason
@@ -2659,18 +2675,40 @@ snit::type tacky_jinglefile {
         $self Teardown $sid
     }
 
-    # The sender's end: the receiver said so, or the grace ran out.
-    method Done {sid} {
+    # The sender's end: the receiver said so, by its <received/> or its
+    # success terminate ($peerEnded). The host hears `done` now either way;
+    # after a <received/> the session waits in state `done` for the
+    # receiver's terminate, which HandleSessionTerminate acks and tears
+    # down (XEP-0166 §6.7: tearing it down here had that terminate refused
+    # unknown-session -- interop 2026-11-07, XEP-0166 on all three
+    # servers), and OnTerminateWait ends it with ours when none comes.
+    method Done {sid peerEnded} {
         set s [dict get $Sessions $sid]
         dict set Sessions $sid state done
-        catch {after cancel [dict get $s done_timer]}
+        foreach t {done_timer timer} {
+            catch {after cancel [dict get $s $t]}
+        }
         set hash [$self WireHash $sid [dict get $s path]]
         set url [p2p_url $hash [dict get $s name]]
         $client file p2pDone [dict get $s transfer_id] $url
         jlog inform "direct transfer $sid: sent [dict get $s name] ([dict get $s size] bytes) to [dict get $s peer]"
         set cmd [dict get $s cmd]
-        $self Teardown $sid
+        if {$peerEnded} {
+            $self Teardown $sid
+        } else {
+            dict set Sessions $sid cmd ""
+            dict set Sessions $sid term_timer [after $TERMINATE_WAIT_MS [mymethod OnTerminateWait $sid]]
+        }
         if {$cmd ne ""} { {*}$cmd ok $url $sid [dict get $s peer] }
+    }
+
+    # The receiver confirmed the file and never ended the session: we do.
+    method OnTerminateWait {sid} {
+        if {![dict exists $Sessions $sid]} return
+        dict set Sessions $sid term_timer ""
+        if {[dict get $Sessions $sid state] ne "done"} return
+        $self SendTerminate $sid [dict get $Sessions $sid peer] success
+        $self Teardown $sid
     }
 
     # =========================================================================
@@ -3552,6 +3590,12 @@ snit::type tacky_jinglefile {
     # retry is an upload); the receiver's say so.
     method OnFreshStream {args} {
         foreach sid [dict keys $Sessions] {
+            # A sent file the receiver confirmed is done; only its
+            # terminate was still to come.
+            if {[dict get $Sessions $sid state] eq "done"} {
+                $self Teardown $sid
+                continue
+            }
             dict set Sessions $sid peer_ended 1
             $self Fail $sid "stream lost" "" 0
         }
@@ -3585,7 +3629,7 @@ snit::type tacky_jinglefile {
     method Teardown {sid} {
         if {![dict exists $Sessions $sid]} return
         set s [dict get $Sessions $sid]
-        foreach t {timer offer_timer done_timer verify_timer} {
+        foreach t {timer offer_timer done_timer verify_timer term_timer} {
             catch {after cancel [dict get $s $t]}
         }
         catch {close $Fd($sid)}
@@ -3646,7 +3690,7 @@ snit::type tacky_jinglefile {
             sent 0 received 0 window 0 state new offered_hashes {} remote_hashes {} \
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \
-            timer "" offer_timer "" done_timer "" peer_ended 0 cmd "" \
+            timer "" offer_timer "" done_timer "" term_timer "" peer_ended 0 cmd "" \
             dc_retried 0 replacing_dc 0 \
             s5b_sid "" s5b_route "" s5b_local {} s5b_remote {} s5b_dst_ours "" \
             s5b_dst_theirs "" s5b_used "" s5b_peer_used "" s5b_dial "" s5b_queue {} \
