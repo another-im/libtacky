@@ -50,16 +50,18 @@
 #   and headers belong to the host that issued the slot); a download or a
 #   request follows any, ten deep. `-auto 1` marks an automatic fetch: the
 #   sender (-from) must be one `attachment_autofetch` admits (under
-#   contacts a contact or ourselves, wherever the URL is), and the URL and
+#   contacts, the default, a contact or ourselves, wherever the URL is;
+#   anyone admits any sender), and the URL and
 #   every redirect must be the account's domain or below it unless
 #   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
 #   file.tcl applies to its own downloads), and a refused hop is never
 #   dialed.
 # - `-auto 1 -sticker 1` is an automatic sticker fetch (the user,
 #   2026-10-27: stickers get an auto-download choice of their own): judged
-#   by `attachment_autofetch_stickers` (everyone, the default; contacts: a
-#   sender who is a contact, or a URL on the account's own server; never)
-#   in place of attachment_autofetch and attachment_autofetch_foreign. It is
+#   by `attachment_autofetch_stickers` (contacts, the default since 1.2.2:
+#   a sender who is a contact or ourselves, wherever the URL is; never;
+#   anyone: any sender) in place of attachment_autofetch and
+#   attachment_autofetch_foreign. It is
 #   https only, at most STICKER_MAX bytes whatever -max_bytes says, made to
 #   the public internet only (no proxy; no address of this device or of a
 #   private, shared, link-local or unique-local network, a redirect's
@@ -431,11 +433,9 @@ snit::type tacky_http {
     # wherever the url is, and the url on the account's own server (its
     # domain or below) unless `attachment_autofetch_foreign` allows any.
     method AutofetchRefusal {acc url from} {
-        set policy contacts
-        catch {
-            set v [$options(-owner) setting get -key attachment_autofetch]
-            if {$v ne ""} { set policy $v }
-        }
+        set v ""
+        catch {set v [$options(-owner) setting get -key attachment_autofetch]}
+        set policy [tacky_autofetch_policy $v]
         if {$policy eq "never"} { return "attachment_autofetch is never" }
         if {$policy eq "contacts"} {
             set client ""
@@ -453,19 +453,18 @@ snit::type tacky_http {
     }
 
     # Why an automatic sticker fetch of $url for $acc, sent by $from, is not
-    # made, "" when it is: `attachment_autofetch_stickers` everyone (unset)
-    # takes any sender, contacts a contact (or ourselves) wherever the URL
-    # is, never none; https only (an aesgcm:// share is fetched by its
+    # made, "" when it is: `attachment_autofetch_stickers` contacts (unset,
+    # the default since 1.2.2; the older `everyone` and any unknown value
+    # too) a contact (or ourselves) wherever the URL is, anyone any sender,
+    # never none; https only (an aesgcm:// share is fetched by its
     # https form). The dial to the public internet only is the transfer's.
     method StickerRefusal {acc url from} {
-        set policy everyone
-        catch {
-            set v [$options(-owner) setting get -key attachment_autofetch_stickers]
-            if {$v ne ""} { set policy $v }
-        }
+        set v ""
+        catch {set v [$options(-owner) setting get -key attachment_autofetch_stickers]}
+        set policy [tacky_autofetch_policy $v]
         if {$policy eq "never"} { return "attachment_autofetch_stickers is never" }
         if {![regexp -nocase {^https://} $url]} { return "a sticker is fetched over https only" }
-        if {$policy ne "contacts"} { return "" }
+        if {$policy eq "anyone"} { return "" }
         # The sender is judged wherever the url is (audit L1, 2026-10-27, as
         # AutofetchRefusal since 42afa22f): a stranger's sticker on our own
         # server is not fetched under `contacts` either.

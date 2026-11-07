@@ -106,7 +106,8 @@ catch {package require tacky::crypto}
 # A download the client starts by itself (rendering an inline image) passes
 # -auto 1 -from SENDER and is subject to the autofetch policy and size cap
 # (AutofetchRefusal: a sender the policy admits, wherever the url is -- a
-# stranger's file never comes by itself, not even from our own server --
+# stranger's file never comes by itself under the default `contacts`, not
+# even from our own server --
 # and a host that is our own server's or allowed by
 # attachment_autofetch_foreign); one the user asked for is never gated. Either gate ends the transfer `idle`.
 #
@@ -678,16 +679,23 @@ snit::type tacky_file {
             $AUTOFETCH_MAX_DEFAULT]
     }
 
+    # The policy `attachment_autofetch` as the gate reads it
+    # (tacky_autofetch_policy): contacts (unset, the default), never, or
+    # anyone; the older `everyone` and any unknown value are contacts.
+    method AutofetchPolicy {} {
+        return [tacky_autofetch_policy \
+            [tacky_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT]]
+    }
+
     # Defaults to "contacts": a fetch is an outbound request to a host the
-    # sender chose, so under "everyone" a stranger's message reports our IP on
+    # sender chose, so under "anyone" a stranger's message reports our IP on
     # arrival. Callers exempt the user's own sends by omitting -auto. This is
     # the sender half of the gate (AutofetchRefusal), wherever the url is.
     method AutofetchAllowed {from} {
-        switch -- [tacky_setting_get $client attachment_autofetch \
-                $AUTOFETCH_DEFAULT] {
+        switch -- [$self AutofetchPolicy] {
             never { return 0 }
-            contacts { return [$self SenderIsContact $from] }
-            default { return 1 }
+            anyone { return 1 }
+            default { return [$self SenderIsContact $from] }
         }
     }
 
@@ -719,14 +727,15 @@ snit::type tacky_file {
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
     # is. "never" refuses all. Otherwise the sender must be one the policy
-    # admits -- under `contacts` a contact, or ourselves -- wherever the url
+    # admits -- under `contacts` a contact, or ourselves; under `anyone`
+    # any sender -- wherever the url
     # is (the user, 2026-10-27: "strangers never auto-download"; until then
     # a url on our own server came from anyone), and the url's host our own
     # server's (the account's domain or a subdomain: the upload service, a
     # gateway such as tg.example.org) unless `attachment_autofetch_foreign`
     # allows any.
     method AutofetchRefusal {url from} {
-        if {[tacky_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT] eq "never"} {
+        if {[$self AutofetchPolicy] eq "never"} {
             return autofetch-blocked
         }
         if {![$self AutofetchAllowed $from]} { return autofetch-blocked }
@@ -895,8 +904,7 @@ snit::type tacky_file {
             $self AddWaiter $id $cmd $err
             dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
             dict set Transfers($id) from $opts(-from)
-            if {$opts(-auto) && [tacky_setting_get $client attachment_autofetch \
-                    $AUTOFETCH_DEFAULT] eq "never"} {
+            if {$opts(-auto) && [$self AutofetchPolicy] eq "never"} {
                 $self Terminal $id idle autofetch-blocked
                 return
             }

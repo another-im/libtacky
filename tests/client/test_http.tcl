@@ -375,7 +375,7 @@ test http-request-answers-status-body-and-url {http request answers {status body
 
 test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only within the account's domain, judges every redirect before dialing it, and needs -acc} \
     {*}$accEnv -body {
-        [the_backend] setting set -key attachment_autofetch -value everyone
+        [the_backend] setting set -key attachment_autofetch -value anyone
         set srv [srv_start]
         set cb {apply {{r} {}}}
         catch {http download -id a0 -url http://127.0.0.1:$::_port/ok -auto 1 -command $cb} m0
@@ -398,7 +398,7 @@ test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreig
         until {[[the_backend] account exists -acc user@example.com]}
         set srv [srv_start]
         set cb {apply {{r} {}}}
-        [the_backend] setting set -key attachment_autofetch -value everyone
+        [the_backend] setting set -key attachment_autofetch -value anyone
         catch {http download -id f1 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 -command $cb} m
         [the_backend] setting set -key attachment_autofetch_foreign -value 1
         call download -id f2 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1
@@ -446,7 +446,7 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
 
 # --- an automatic sticker fetch (attachment_autofetch_stickers) -----------------
 
-test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (everyone by default, contacts, never), not by attachment_autofetch or the foreign-host setting, and needs -auto; under contacts a stranger's sticker on our own server is refused too (audit L1)} \
+test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (contacts by default since 1.2.2, anyone, never; the older everyone and an unknown value are contacts), not by attachment_autofetch or the foreign-host setting, and needs -auto; under contacts a stranger's sticker on our own server is refused too (audit L1)} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
@@ -457,11 +457,20 @@ test http-download-sticker-follows-its-own-policy {a sticker is judged by attach
         set u https://stickers.example.org/s.webp
         catch {http download -id s0 -url $u -acc user@example.com -sticker 1 -command $cb} m
         lappend res $m
+        # Unset: contacts. attachment_autofetch plays no part.
+        lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
+        lappend res [[the_backend] http StickerRefusal user@example.com $u alice@example.org/phone]
+        [the_backend] setting set -key attachment_autofetch -value anyone
+        lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
         [the_backend] setting set -key attachment_autofetch -value never
-        lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
+        lappend res [[the_backend] http StickerRefusal user@example.com $u alice@example.org]
         [the_backend] setting set -key attachment_autofetch -value ""
-        [the_backend] setting set -key attachment_autofetch_stickers -value contacts
+        [the_backend] setting set -key attachment_autofetch_stickers -value anyone
         lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
+        foreach v {everyone sometimes contacts} {
+            [the_backend] setting set -key attachment_autofetch_stickers -value $v
+            lappend res [[the_backend] http StickerRefusal user@example.com $u mallory@example.org]
+        }
         lappend res [[the_backend] http StickerRefusal user@example.com $u alice@example.org/phone]
         lappend res [[the_backend] http StickerRefusal user@example.com https://upload.example.com/s.webp mallory@example.org]
         [the_backend] setting set -key attachment_autofetch_stickers -value never
@@ -469,18 +478,33 @@ test http-download-sticker-follows-its-own-policy {a sticker is judged by attach
         lappend res $m
         [the_backend] setting set -key attachment_autofetch_stickers -value ""
         lappend res [[the_backend] http StickerRefusal user@example.com http://stickers.example.org/s.webp alice@example.org]
-        set res
-    } -result {{http download: -sticker needs -auto} {} {mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)} {} {mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)} {autofetch refused: attachment_autofetch_stickers is never} {a sticker is fetched over https only}}
+        join $res \n
+    } -result {http download: -sticker needs -auto
+mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+
+mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+
+
+mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+
+mallory@example.org is not a contact (attachment_autofetch_stickers is contacts)
+autofetch refused: attachment_autofetch_stickers is never
+a sticker is fetched over https only}
 
 test http-download-sticker-dials-no-local-address {an automatic sticker fetch is made to the public internet only: a URL on this machine is never dialled} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set srv [srv_start]
+        # anyone: the policy lets it through, the dial rule is what is tried.
+        [the_backend] setting set -key attachment_autofetch_stickers -value anyone
         call download -id s2 -url https://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 -sticker 1
         set r [answer]
         call download -id s3 -url https://localhost:$::_port/ok -acc user@example.com -auto 1 -sticker 1
         set r2 [answer]
+        [the_backend] setting set -key attachment_autofetch_stickers -value ""
         srv_stop $srv
         list [lindex $r 0] [string match "*has no public address*" [lindex $r 1]] \
             [lindex $r2 0] [string match "*has no public address*" [lindex $r2 1]] [llength $::_seen]

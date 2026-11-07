@@ -54,6 +54,44 @@ snit::type tacky_setting {
     # one, and auto-fetch reaches hosts a peer names; past it the oldest goes.
     typevariable CERT_ASKED_MAX 64
 
+    # The auto-download policies (tacky_autofetch_policy) whose stored
+    # `everyone` -- the permissive value before 1.2.2 -- is rewritten as
+    # `contacts` once the store opens (MigrateAutofetch).
+    typevariable AUTOFETCH_KEYS {attachment_autofetch attachment_autofetch_stickers}
+
+    constructor {args} {
+        $self configurelist $args
+        if {$options(-store) ne ""} { $self MigrateAutofetch }
+    }
+
+    # Since 1.2.2 the auto-download policies take `contacts` (unset),
+    # `never` and `anyone`; the older `everyone` is not `anyone` but
+    # `contacts` (the user, 2026-11-08: auto-download is from contacts,
+    # and a permissive value is one nobody chose by default). A stored
+    # `everyone` -- the installation's, or an account's copy a host put
+    # there -- is rewritten as `contacts` when the store opens, so no later
+    # reading or migration meets it. Idempotent: once rewritten nothing is
+    # left to do. Not announced as <Changed>: nothing has changed for the
+    # policy, which read `everyone` as contacts already.
+    method MigrateAutofetch {} {
+        set ops {}
+        set keys {}
+        foreach key $AUTOFETCH_KEYS {
+            if {[catch {$self Get $key} v]} continue
+            if {[string tolower [string trim $v]] eq "everyone"} {
+                lappend ops [$self PutOp $key contacts]
+                lappend keys $key
+            }
+        }
+        if {$ops eq ""} return
+        if {[catch {$options(-store) commit $ops} err]} {
+            jlog warn "the auto-download policy's older `everyone` was not rewritten: $err"
+            return
+        }
+        set scope [expr {$options(-account) eq "" ? "the installation's" : "an account's"}]
+        jlog inform "$scope [join $keys { and }]: the older `everyone` rewritten as `contacts` (since 1.2.2)"
+    }
+
     # Values are stored as UTF-8 bytes. Settings are text as far as every
     # caller is concerned, so the encoding is applied here rather than leaking
     # a byte array to the UI.
@@ -259,5 +297,19 @@ proc tacky_setting_memo {script} {
         if {[incr ::tacky_setting::MemoDepth -1] == 0} {
             set ::tacky_setting::Memo {}
         }
+    }
+}
+
+# An auto-download policy's value as the gates read it (file.tcl
+# AutofetchAllowed, http.tcl AutofetchRefusal and StickerRefusal):
+# `never`, `anyone`, else `contacts` -- unset, the older `everyone` (which
+# MigrateAutofetch rewrites; one left over reads the same) and anything
+# unknown alike. `anyone` is the only permissive value: any sender,
+# strangers included, makes this device fetch a URL by itself.
+proc tacky_autofetch_policy {value} {
+    switch -- [string tolower [string trim $value]] {
+        never { return never }
+        anyone { return anyone }
+        default { return contacts }
     }
 }

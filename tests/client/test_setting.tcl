@@ -391,3 +391,40 @@ test setting-memo-cleared-by-set {a setting written inside the window is read an
             list $a [tacky_setting_get ::_memo_tacky_client memo_k]
         }
     } -result {one two}
+
+# -- the auto-download policies' older `everyone` (since 1.2.2) --------------
+#
+# `everyone` was the permissive value before 1.2.2; it is `contacts` now
+# (the user, 2026-11-08), and a store holding it is rewritten as it opens,
+# the installation's settings and an account's alike, once.
+
+test setting-autofetch-everyone-rewritten-at-open {a store holding everyone for attachment_autofetch or attachment_autofetch_stickers holds contacts once a setting instance opens it, logged once at inform; other keys and values are left alone} \
+    -setup {
+        set dir [file tempdir tacky-afmig]
+        set s [tacky_store ::afmig_store -path [file join $dir a.aps]]
+        set acc [$s account_id a@example.com]
+        $s commit [list \
+            [::tacky::core::storage::op_app_put setting attachment_autofetch [encoding convertto utf-8 everyone]] \
+            [::tacky::core::storage::op_app_put setting attachment_autofetch_stickers [encoding convertto utf-8 never]] \
+            [::tacky::core::storage::op_app_put setting theme [encoding convertto utf-8 everyone]] \
+            [::tacky::core::storage::op_module_put $acc setting attachment_autofetch_stickers [encoding convertto utf-8 Everyone]]]
+        set ::informed {}
+        set ::afmig_saved [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -defaultlevel info -logproc {apply {{msg} {
+            if {[string match *rewritten* $msg]} { lappend ::informed $msg }
+        }}}
+    } -cleanup {
+        jlog configure -logproc [lindex $::afmig_saved 0] -defaultlevel [lindex $::afmig_saved 1]
+        foreach o {::afmig_i ::afmig_a ::afmig_i2 ::afmig_a2} { catch {$o destroy} }
+        catch {$s destroy}
+        file delete -force $dir
+    } -body {
+        tacky_setting ::afmig_i -store $s
+        tacky_setting ::afmig_a -store $s -account $acc
+        set first [llength $::informed]
+        tacky_setting ::afmig_i2 -store $s
+        tacky_setting ::afmig_a2 -store $s -account $acc
+        list [afmig_i Get attachment_autofetch] [afmig_i Get attachment_autofetch_stickers] \
+            [afmig_i Get theme] [afmig_a Get attachment_autofetch_stickers] \
+            logged=$first again=[expr {[llength $::informed] - $first}]
+    } -result {contacts never everyone contacts logged=2 again=0}
