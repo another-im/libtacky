@@ -95,6 +95,13 @@ Native
   it is not compiled on any target or feature set; tacky-core/Cargo.toml
   says why (Rust review L3).
 
+Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
+- Jingle file transfer: after the receiver's `<received/>` the sender keeps
+  the session for the receiver's `session-terminate`, which it now
+  acknowledges (XEP-0166 6.7) instead of refusing it unknown-session, and
+  ends it with its own `<success/>` 5 s later when none comes; the host
+  hears `done` at the receipt as before.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

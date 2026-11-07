@@ -2627,13 +2627,15 @@ test jinglefile-remote-send {with the page's pc, the offer, the bytes and the re
         }
     }]
     update
+    # Done at the receipt; the session itself waits for romeo's terminate
+    # (XEP-0166 6.7), so it is still listed.
     set closes [llength [::ftt::calls_events <MediaDataClose>]]
     list [dict get $open -role] [dict get $open -data] [dict exists $open -video] \
         $initiates [dict get $remote -type] \
         [llength $data] [expr {$bytes eq [::ftt::read_file $path]}] $checks \
         [dict get [::ftt::last_update c] -state] [string range [dict get [::ftt::last_update c] -url] 0 3] \
         [llength [::ftt::sids c]]
-} -result {offer 1 0 1 answer 3 1 1 done p2p: 0}
+} -result {offer 1 0 1 answer 3 1 1 done p2p: 1}
 
 test jinglefile-remote-receive {with the page's pc, an offer is accepted and the page's bytes land} \
     {*}$::ftt::remote -body {
