@@ -112,6 +112,10 @@ snit::type tacky_messagestore {
     # stamp has to keep its order in. A millisecond, against the clocks'
     # five minutes a later copy is forgiven (message.tcl ResumeSkewUs).
     typevariable BelowRunUs 1000
+    # How long after a message its second archive copy may come
+    # (rearchivedCandidates): MongooseIM re-routes a dropped session's
+    # queue when its resumption ends, 600 s by default.
+    typevariable RearchiveWindowUs 900000000
 
     constructor args {
         $self configurelist $args
@@ -2146,6 +2150,47 @@ snit::type tacky_messagestore {
         $db eval {UPDATE chat_message SET server_id=$serverId
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
         return [list $ts $old]
+    }
+
+    # A message the server archived twice (MongooseIM archives again what
+    # it re-routes from a closing session's unacked queue, the first
+    # archive id's <stanza-id/> still in it): the readable rows of $chatJid
+    # either copy may already have made, each {timestamp T origin_id O
+    # from_jid F body B raw_xml X}. $innerId is the stanza-id by our
+    # account inside the copy at hand: the row holding it as its server_id
+    # is the first copy's, and the only one answered. Else the rows from
+    # $fromJid stamped from $ts - 1 s to RearchiveWindowUs after it with
+    # the copy's origin-id $originId or body $body whose stanza holds the
+    # copy's archive id $serverId (with $scan 1 only): one of them may be
+    # the second copy, stored first (a peek's page, a backward walk). Which of
+    # them names it as its inner stanza-id, and whether it is the same
+    # message, is the caller's (message.tcl RearchivedRow).
+    method rearchivedCandidates {chatJid serverId innerId fromJid ts originId body {scan 1}} {
+        set out {}
+        if {$innerId ne "" && $innerId ne $serverId} {
+            $db eval {SELECT timestamp, origin_id, from_jid, body FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND server_id != '' AND server_id=$innerId AND unreadable != 'sealed'
+                ORDER BY +timestamp LIMIT 1} r {
+                lappend out [list timestamp $r(timestamp) origin_id $r(origin_id) \
+                    from_jid $r(from_jid) body $r(body) raw_xml ""]
+            }
+            if {[llength $out]} { return $out }
+        }
+        if {!$scan || $serverId eq "" || $fromJid eq "" || ![string is entier -strict $ts]} { return {} }
+        set lo [expr {$ts - 1000000}]
+        set hi [expr {$ts + $RearchiveWindowUs}]
+        $db eval {SELECT timestamp, origin_id, from_jid, body, raw_xml FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND timestamp BETWEEN $lo AND $hi AND from_jid=$fromJid
+              AND server_id != $serverId AND unreadable != 'sealed'
+              AND ((origin_id != '' AND origin_id=$originId) OR (body != '' AND body=$body))
+              AND instr(raw_xml, $serverId) > 0
+            ORDER BY timestamp} r {
+            lappend out [list timestamp $r(timestamp) origin_id $r(origin_id) \
+                from_jid $r(from_jid) body $r(body) raw_xml $r(raw_xml)]
+        }
+        return $out
     }
 
     # --- Corrections (XEP-0308) / retractions (XEP-0424/0425) ------

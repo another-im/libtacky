@@ -415,6 +415,10 @@ snit::type tacky_message {
     # {chatJid id ...}, demoted if the answer says the ids were not its own.
     variable ProvisionalSids {}
     typevariable MaxProvisionalSids 1000
+    # Chats (-> 1) where an archive copy carrying another copy's stanza-id
+    # was filed before that copy (RearchivedRow): where the scan for it
+    # runs.
+    variable RearchivedChats {}
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
@@ -10294,6 +10298,17 @@ snit::type tacky_message {
                     sid_filled 0 sealed 0]
             }
         }
+        # The second archive copy of a message the server archived twice
+        # (RearchivedRow) is a duplicate of the row the other copy made.
+        if {$known eq "" && !$roomCopy && !$gateway && $serverId ne ""
+                && ![IsMucChatJid $chatJid]} {
+            set at [$self RearchivedRow $chatJid $serverId $msgNode $ts]
+            if {$at ne ""} {
+                jlog debug "MAM: $chatJid's archive copy '$serverId' is a second copy of the row at $at"
+                return [dict create verdict duplicate timestamp $ts stored_ts $at \
+                    clock $tsClock sid_filled 0 sealed 0]
+            }
+        }
         if {$roomCopy} {
             set inner [$self MucsubArchived $msgNode]
             if {$inner ne ""} { set msgNode $inner }
@@ -10346,6 +10361,65 @@ snit::type tacky_message {
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # A 1:1 message the server archived twice: MongooseIM re-routes what a
+    # closing session never acked and archives the re-routed stanza again,
+    # under a new id, with the first copy's <stanza-id by=us/> still in it
+    # (catchup-rooms-drop-while-walking on its rig, 2026-11-07). Each copy
+    # has an archive id of its own, so neither finds the other's row by
+    # it. The stamp of the row the other copy made, "" for none: the row
+    # holding the inner stanza-id of this copy (the first copy's), or a
+    # row whose stanza names this copy's archive id as its inner one (the
+    # second copy's, stored first). Only the same message counts
+    # (RearchivedSame): the same author, and the same origin-id or, with
+    # none, the same body. An inner stanza-id is the server's word only
+    # where it strips a sender's (ArchiveStanzaId), so one a peer forged
+    # can name nothing but a message of its own with its own words. The
+    # second way finds the pair only within one process's life: a copy
+    # filed first, the client restarted, and the other copy read is a
+    # second row still.
+    method RearchivedRow {chatJid serverId msgNode ts} {
+        set me [jid bare [$client cget -jid]]
+        set inner ""
+        foreach node [xsearch $msgNode stanza-id -ns urn:xmpp:sid:0] {
+            set by [xsearch $node -get @by]
+            if {$by ne "" && [jid matches-bare $by $me]} { set inner [xsearch $node -get @id] }
+        }
+        set from [xsearch $msgNode -get @from]
+        if {$from eq "" || ![jid valid $from]} { return "" }
+        set fromJid [NormalizeAuthorJid $chatJid $from]
+        set originId [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
+        if {$originId eq ""} { set originId [xsearch $msgNode -get @id] }
+        set body [xsearch $msgNode body -get body]
+        # The scan for a second copy stored first runs only in a chat where
+        # this process has filed one whose first was not there (below):
+        # it reads every row of the author near the stamp, and nearly every
+        # archive copy is no first of anything.
+        set scan [dict exists $RearchivedChats $chatJid]
+        set rows [$messagestore rearchivedCandidates $chatJid $serverId $inner $fromJid $ts \
+            $originId $body $scan]
+        if {![llength $rows] && $inner ne "" && $inner ne $serverId} {
+            dict set RearchivedChats $chatJid 1
+        }
+        foreach row $rows {
+            set raw [dict get $row raw_xml]
+            if {$raw ne ""} {
+                # The row's own stanza names this copy's id as its inner
+                # stanza-id by our account.
+                if {[catch {::tacky::core::xml::parse "<w xmlns='jabber:client'>$raw</w>"} wrap]} continue
+                set node [lindex [dict get $wrap children] 0]
+                if {$node eq ""} continue
+                set names 0
+                foreach sid [xsearch $node stanza-id -ns urn:xmpp:sid:0] {
+                    if {[xsearch $sid -get @id] eq $serverId
+                            && [jid matches-bare [xsearch $sid -get @by] $me]} { set names 1 }
+                }
+                if {!$names} continue
+            }
+            if {[RearchivedSame $row $fromJid $originId $body]} { return [dict get $row timestamp] }
+        }
+        return ""
     }
 
     # The own id a room's archived groupchat message from our own occupant
@@ -13941,6 +14015,17 @@ proc SidHolderDiffers {heldOrigin heldFrom fromJid originId} {
     if {![catch {jid bare $heldFrom} b]} { set heldFrom $b }
     expr {![string equal -nocase $heldFrom $fromJid]
         || ($heldOrigin ne "" && $originId ne "" && $heldOrigin ne $originId)}
+}
+
+# Whether a stored row ($held: its origin_id, from_jid and body) is the
+# message of an archive copy from $fromJid with origin-id (or @id)
+# $originId and body $body (message.tcl RearchivedRow): the same author,
+# and the same origin-id, or with either missing the same body.
+proc RearchivedSame {held fromJid originId body} {
+    set heldOrigin [dict get $held origin_id]
+    if {[SidHolderDiffers $heldOrigin [dict get $held from_jid] $fromJid $originId]} { return 0 }
+    if {$heldOrigin ne "" && $originId ne ""} { return 1 }
+    expr {$body ne "" && [dict get $held body] eq $body}
 }
 
 proc NormalizeAuthorJid {chatJid fromJid} {

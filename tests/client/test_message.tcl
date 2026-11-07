@@ -1469,6 +1469,62 @@ test message-mam-copy-not-dropped-for-a-forged-holder \
         }]
     } -result {{forger {}} {genuine real-1}}
 
+# A message the server archived twice: MongooseIM re-routes what a closing
+# session never had acked, and the re-routed copy is archived again under
+# a new id, the first id's <stanza-id/> still inside it (the integration
+# case catchup-rooms-drop-while-walking, 2026-11-07: "direct 30" twice).
+# The copy whose inner stanza-id by our account names a stored row of the
+# same author with the same body (or the same origin-id) is that row.
+proc msg_rearchived {id inner body stamp {from alice@example.com/phone} {oid ""}} {
+    set attrs [list -type chat -from $from -to $::acc]
+    if {$oid ne ""} { lappend attrs -id $oid }
+    mam_result_with $id $stamp [j message {*}$attrs {
+        j body -body $body
+        if {$inner ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by $::acc -id $inner }
+    }]
+}
+
+test message-mam-rearchived-copy-is-the-original \
+    {an archive copy carrying the stanza-id of a stored row of the same message is that row} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_rearchived A1 "" "direct 30" 2024-01-01T00:00:00.100000Z] \
+            [msg_rearchived Q1 A1 "direct 30" 2024-01-01T00:00:00.107000Z]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }
+    } -result {{{direct 30} A1}}
+
+test message-mam-rearchived-copy-before-the-original \
+    {the re-archived copy stored first: the original's copy is its duplicate} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_rearchived Q1 A1 "direct 30" 2024-01-01T00:00:00.107000Z]]]
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_rearchived A1 "" "direct 30" 2024-01-01T00:00:00.100000Z]]]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }
+    } -result {{{direct 30} Q1}}
+
+test message-mam-inner-stanza-id-of-another-message-is-no-copy \
+    {an inner stanza-id naming a row of another body, or another author, is no duplicate} \
+    {*}$msg_common \
+    -body {
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_rearchived A1 "" first 2024-01-01T00:00:00.100000Z] \
+            [msg_rearchived Q1 A1 second 2024-01-01T00:00:00.107000Z] \
+            [msg_rearchived Q2 A1 first 2024-01-01T00:00:00.200000Z mallory@example.com/x]]]
+        msg_catchup [dict create complete 1 messages [list \
+            [msg_rearchived B1 "" third 2024-01-01T00:00:01.100000Z alice@example.com/phone o-b1] \
+            [msg_rearchived Q3 B1 third 2024-01-01T00:00:01.107000Z alice@example.com/phone o-other]]]
+        list [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m content body] [dict get $m server_id]
+        }] [llength [msg_store_latest mallory@example.com]]
+    } -result {{{first A1} {second Q1} {third B1} {third Q3}} 1}
+
 test message-mam-server-id-not-timestamp {MAM result server_id in DB is archive ID, not timestamp} \
     {*}$msg_common \
     -body {
