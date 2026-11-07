@@ -557,18 +557,19 @@ def flakes(root, dirs):
         if not seen:
             continue
         failed = {}
-        for k, suites in enumerate(seen):
-            for suite, row in suites.items():
+        for k, r in enumerate(runs):
+            for suite, row in (r[s]['suites'].items() if s in r else ()):
                 for name in row[5]:
                     failed.setdefault((suite, name), []).append(k + 1)
         ran = len(seen)
         out.append('%s: %d run%s' % (TITLES.get(s, s), ran, '' if ran == 1 else 's'))
         for (suite, name), ks in sorted(failed.items()):
-            # A run whose suite never reported (it would not load) says nothing.
+            # A run whose suite never reported (its rig never started, or
+            # the suite would not load) says nothing.
             n = sum(1 for suites in seen if suite in suites)
             kind = 'FAILED every run' if len(ks) == n else 'flaky'
-            out.append('  %s %s: failed in run %s of %d (%s)' % (
-                suite, name, ', '.join(map(str, ks)), n, kind))
+            out.append('  %s %s: failed in %d of the %d runs it ran in (run %s) (%s)' % (
+                suite, name, len(ks), n, ', '.join(map(str, ks)), kind))
         if not failed:
             out.append('  no case failed')
     return '\n'.join(out) + '\n'
