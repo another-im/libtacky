@@ -71,6 +71,11 @@ proc pep_expiry_check {what us} {
     if {$us <= [clock microseconds]} {
         error "$what set: -expires is in the past"
     }
+    # XEP-0082's DateTime has four digits of year: a later stamp is written
+    # as one the reader takes for none (interop issue 1, M25).
+    if {$us > 253402300799999999} {
+        error "$what set: -expires is past the year 9999"
+    }
     return [expr {$us / 1000 * 1000}]
 }
 
@@ -110,6 +115,18 @@ snit::type tacky_pep_expiry {
     }
 
     method watch {jid us} {
+        # Our item replaced by another expiring otherwise, or not at all
+        # (another device's publish): what we published is no longer
+        # there to clear (interop issue 1, M25: it stayed pending until
+        # the next sign-in).
+        if {$jid eq [$self Me]} {
+            set pending [$self Pending]
+            # One already past is the expiry itself, which Fire and
+            # OnOwnInfo clear on the server.
+            if {$pending > 0 && $us != $pending && [clock microseconds] < $pending} {
+                $self published 0
+            }
+        }
         if {[info exists Timers($jid)]} {
             after cancel [lindex $Timers($jid) 0]
             unset Timers($jid)

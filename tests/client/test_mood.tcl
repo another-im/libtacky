@@ -416,6 +416,23 @@ test mood-expires-in-the-past-is-refused {an -expires already past, or not a num
             [expr {[llength [c.conn get_written]] - $n}]
     } -result {1 1 0}
 
+test mood-expires-past-year-9999-is-refused {M25: an -expires past 9999-12-31T23:59:59Z, which XEP-0082 cannot write and the reader would take for none, is an error and nothing is written} \
+    {*}$mood_common -body {
+        set n [llength [c.conn get_written]]
+        list [catch {c mood set -mood happy -expires 253402300800000000} e] $e \
+            [expr {[llength [c.conn get_written]] - $n}]
+    } -result {1 {mood set: -expires is past the year 9999} 0}
+
+test mood-own-expiry-replaced-by-another-device-is-not-pending {M25: our expiring mood replaced by another device's (a push of our own node without that expiry) is pending no more} \
+    {*}$mood_common -body {
+        set at [expr {([clock microseconds] + 3600000000) / 1000 * 1000}]
+        c mood set -mood hungry -expires $at
+        mood_answer [mood_last_publish] result
+        set before [expr {[c setting get -key mood_expiry_pending] == $at}]
+        c.conn feed [mood_push user@test.example.com happy]
+        list $before [c setting get -key mood_expiry_pending]
+    } -result {1 {}}
+
 test mood-arriving-expired-is-no-mood {a contact's mood whose expiry has passed is no mood: nothing kept, nothing announced} \
     {*}$mood_common -body {
         c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
