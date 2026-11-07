@@ -1,0 +1,320 @@
+# XEP-0424 Message Retraction and XEP-0425 Message Moderation end to end
+# through a real server. retra writes and retracts, in a 1:1 chat and in a
+# room it owns; retrb's row turns into a tombstone (`retracted`, no
+# content), what it said kept as its revisions (preserve_history, the
+# default). A retraction is honoured only from the author, and in a room a
+# moderation only from the room itself, on a moderator's request: retra,
+# the room's owner, moderates retrb's line, with a reason both sides see;
+# retrb, a participant, cannot moderate retra's.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::retraction_int {
+
+    variable HOST example.local
+    variable TIMEOUT 15000
+    variable A retra@example.local
+    variable B retrb@example.local
+    variable ROOM ""
+    variable Seq 0
+
+    proc settle {ms} {
+        set v [namespace current]::_settle[incr [namespace current]::Seq]
+        set $v 0
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    proc waitUntil {script {ms 15000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 [list expr $script]]} {
+            if {[clock milliseconds] > $deadline} { error "never true within $ms ms: $script" }
+            settle 100
+        }
+    }
+
+    proc awaitEvent {args} {
+        variable TIMEOUT
+        set script [lindex $args end]
+        set spec [lrange $args 0 end-1]
+        set var [namespace current]::_ev[incr [namespace current]::Seq]
+        set $var ""
+        set tag [tacky listen {*}$spec [list apply {{var argsL} { set $var $argsL }} $var]]
+        try {
+            uplevel 1 $script
+            wait_var $var $TIMEOUT
+        } on error {msg} {
+            error "no [lrange $spec 0 1] within $TIMEOUT ms ($spec): $msg"
+        } finally {
+            tacky unlisten $tag
+        }
+        return [set $var]
+    }
+
+    # A request with -command, waited for: its result, or an error.
+    proc call {args} {
+        variable TIMEOUT
+        set v [namespace current]::_call[incr [namespace current]::Seq]
+        set $v ""
+        tacky {*}$args \
+            -command [list apply {{v r} { set $v [list ok $r] }} $v] \
+            -onerror [list apply {{v e} { set $v [list error $e] }} $v]
+        wait_var $v $TIMEOUT
+        lassign [set $v] how what
+        if {$how eq "error"} { error $what }
+        return $what
+    }
+
+    proc rows {acc chat} {
+        dict get [[tacky client $acc] message messagestore get latest $chat 200] messages
+    }
+
+    # Every row of $acc's $chat whose shown text is one of $bodies.
+    proc rowsOf {acc chat args} {
+        lmap m [rows $acc $chat] {
+            if {[::test::helpers::msgText $m] ni $args} continue
+            set m
+        }
+    }
+
+    proc row {acc chat body} {
+        set found [rowsOf $acc $chat $body]
+        if {![llength $found]} { error "$acc has no row \"$body\" in $chat" }
+        lindex $found end
+    }
+
+    proc revs {acc chat id} {
+        lmap r [tacky message revisions -acc $acc -chat $chat -id $id] {
+            list [dict get $r kind] [dict get $r body]
+        }
+    }
+
+    proc account {acc} {
+        variable HOST
+        set user [lindex [split $acc @] 0]
+        tacky account add -acc $acc -password ${user}pass -domain $HOST -username $user
+        tacky account enable -acc $acc
+    }
+
+    proc setup {} {
+        variable A
+        variable B
+        variable ROOM
+        variable TIMEOUT
+        server_tacky
+        account $A
+        account $B
+        wait_events [list \
+            [list message <CatchupDone> -acc $A -jid ""] \
+            [list message <CatchupDone> -acc $B -jid ""]] $TIMEOUT
+        foreach {acc peer} [list $A $B $B $A] {
+            [tacky client $acc] omemo set_enabled -jid $peer -value 0
+        }
+        # A room of its own for every case, so no case reads another's
+        # archive.
+        set ROOM retr[clock milliseconds]@conference.example.local
+    }
+
+    proc cleanup {} {
+        server_tacky_destroy
+    }
+
+    # $acc joins ROOM as $nick; the first joiner creates it (an instant
+    # room: the empty owner form unlocks it for the second).
+    proc joinRoom {acc nick {create 0}} {
+        variable ROOM
+        variable TIMEOUT
+        awaitEvent muc <Joined> -acc $acc -jid $ROOM {
+            [tacky client $acc] muc join -jid $ROOM -nick $nick
+        }
+        if {$create} {
+            set done [namespace current]::_unlock[incr [namespace current]::Seq]
+            set $done 0
+            [tacky client $acc] muc create_instant -jid $ROOM \
+                -command [list apply {{dv args} { set $dv 1 }} $done]
+            wait_var $done $TIMEOUT
+        }
+        [tacky client $acc] omemo set_enabled -jid $ROOM?join -value 0
+    }
+
+
+    proc sendWait {from to chat peerChat body} {
+        set heard [awaitEvent message <New> -acc $to -jid $peerChat {
+            set sent [awaitEvent message <Confirmed> -acc $from -jid $chat {
+                tacky message send -acc $from -chat $chat -body $body
+            }]
+        }]
+        list [dict get $sent -id] [dict get $heard -message id]
+    }
+
+    # The row with id $id in $acc's $chat.
+    proc rowById {acc chat id} {
+        foreach m [rows $acc $chat] {
+            if {[dict get $m id] eq $id} { return $m }
+        }
+        error "$acc has no row $id in $chat"
+    }
+
+    # What a tombstone looks like from the outside: retracted, and no
+    # content left to show.
+    proc tomb {m} {
+        list [dict get $m retracted] [dict exists $m content]
+    }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::retraction_int::setup }
+        -cleanup { ::test::retraction_int::cleanup }
+    }
+
+    test retraction-int-a-1to1-retraction-leaves-a-tombstone-and-its-history \
+        {a retracted 1:1 message is a tombstone on both sides, its text kept as a revision} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            lassign [sendWait $A $B $B $A "take it back"] aid bid
+            set ev [awaitEvent message <Retracted> -acc $B -jid $A {
+                tacky message retract -acc $A -chat $B -id $aid
+            }]
+            set kinds [lmap r [tacky message revisions -acc $B -chat $A -id $bid] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+            list [expr {[dict get $ev -id] eq $bid}] [dict get $ev -moderated_by] \
+                [tomb [rowById $B $A $bid]] [tomb [rowById $A $B $aid]] $kinds
+        } -result {1 {} {1 0} {1 0} {{original {take it back}} {retract {}}}}
+
+    # XEP-0424 §6: only the author retracts. retrb sends a <retract/>
+    # naming retra's message (by the id it went out under); retra's row is
+    # untouched, and the stanza's fallback body shows nowhere.
+    test retraction-int-a-peer-cannot-retract-our-message \
+        {a retraction from the peer naming our message leaves it as it was} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            lassign [sendWait $A $B $B $A "still here"] aid bid
+            set mine [rowById $A $B $aid]
+            set origin [dict get $mine origin_id]
+            if {$origin eq ""} { set origin [dict get $mine own_id] }
+            [tacky client $B] conn writeImmediate [j message -type chat -to $A -id forged-retract-1 {
+                j retract -ns urn:xmpp:message-retract:1 -id $origin
+                j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+                j body -body "This person attempted to retract a previous message, but it's unsupported by your client."
+                j store -ns urn:xmpp:hints
+            }]
+            sendWait $B $A $A $B "after the forged retract"
+            settle 300
+            set mine [rowById $A $B $aid]
+            # Nor is the refused retraction's fallback body a message of
+            # retrb's (it was until 2026-11-07).
+            list [tomb $mine] [::test::helpers::msgText $mine] \
+                [llength [lmap m [rows $A $B] {
+                    if {![string match "*attempted to retract*" [::test::helpers::msgText $m]]} continue
+                    set m
+                }]]
+        } -result {{0 1} {still here} 0}
+
+    # In a room the author's retraction names the room's stanza-id; the
+    # other occupant's row turns into a tombstone, with its history.
+    test retraction-int-a-room-retraction-by-its-author \
+        {an author's retraction in a room makes the other occupant's row a tombstone} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable ROOM
+            joinRoom $A retra 1
+            joinRoom $B retrb
+            set chat $ROOM?join
+            lassign [sendWait $A $B $chat $chat "room take back"] aid bid
+            set ev [awaitEvent message <Retracted> -acc $B -jid $chat {
+                tacky message retract -acc $A -chat $chat -id $aid
+            }]
+            list [expr {[dict get $ev -id] eq $bid}] [tomb [rowById $B $chat $bid]] \
+                [dict getdef [rowById $B $chat $bid] has_history 0]
+        } -result {1 {1 0} 1}
+
+    # XEP-0425: the owner (a moderator) retracts retrb's line, with a
+    # reason; the room tells every occupant, retrb included, who did it
+    # and why, and both rows are tombstones. Not on Prosody: the rig's MUC
+    # loads no mod_muc_moderation, so its rooms advertise neither
+    # urn:xmpp:message-moderate:1 nor :0 ("The room does not support
+    # moderation").
+    test retraction-int-a-moderator-retracts-anothers-line-with-a-reason \
+        {the room's moderation of an occupant's message reaches both, naming the moderator and the reason} \
+        {*}$common -constraints {withServer notProsody} \
+        -body {
+            variable A
+            variable B
+            variable ROOM
+            joinRoom $A retra 1
+            joinRoom $B retrb
+            set chat $ROOM?join
+            lassign [sendWait $B $A $chat $chat "moderate me"] bid aid
+            set seen [expect_events [list [list message <Retracted> -acc $B -jid $chat]]]
+            set ev [awaitEvent message <Retracted> -acc $A -jid $chat {
+                tacky message moderate -acc $A -chat $chat -id $aid -reason "off topic"
+            }]
+            wait_expected $seen $TIMEOUT
+            list [expr {[dict get $ev -id] eq $aid}] [dict get $ev -reason] \
+                [expr {[dict get $ev -moderated_by] ne ""}] \
+                [tomb [rowById $A $chat $aid]] [tomb [rowById $B $chat $bid]]
+        } -result {1 {off topic} 1 {1 0} {1 0}}
+
+    # A participant is no moderator: the room refuses retrb's request,
+    # `moderate` fails, and retra's line stands on both sides. (On the
+    # Prosody rig it fails sooner, the room offering no moderation at all;
+    # the line stands either way.)
+    test retraction-int-a-participant-cannot-moderate \
+        {a participant's moderation request is refused and the line stays} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable ROOM
+            joinRoom $A retra 1
+            joinRoom $B retrb
+            set chat $ROOM?join
+            lassign [sendWait $A $B $chat $chat "not yours to remove"] aid bid
+            set refused [catch {call message moderate -acc $B -chat $chat -id $bid -reason "mine now"}]
+            settle 500
+            list $refused [tomb [rowById $A $chat $aid]] [tomb [rowById $B $chat $bid]]
+        } -result {1 {0 1} {0 1}}
+
+    # A fresh store walking the archive never shows the retracted text
+    # again: Prosody's archive keeps the message and the retraction, and
+    # the walk makes a tombstone of it; ejabberd's 26.09 drops the
+    # retracted message from the archive itself, and the held retraction
+    # then finds nothing to apply to. Either way no row shows the text, nor
+    # the retraction's fallback body as a message.
+    test retraction-int-a-fresh-store-never-shows-the-retracted-text \
+        {after a fresh store's catch-up a retracted 1:1 message's text is nowhere, nor the fallback} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable TIMEOUT
+            lassign [sendWait $A $B $B $A "archived then retracted"] aid bid
+            awaitEvent message <Retracted> -acc $B -jid $A {
+                tacky message retract -acc $A -chat $B -id $aid
+            }
+            sendWait $A $B $B $A "after the retraction"
+            server_tacky_destroy
+            server_tacky
+            account $B
+            wait_events [list [list message <CatchupDone> -acc $B -jid ""]] $TIMEOUT
+            call message history -acc $B -chat $A -limit 50
+            waitUntil {[llength [rowsOf $B $A "after the retraction"]]}
+            list [llength [rowsOf $B $A "archived then retracted"]] \
+                [llength [lmap m [rows $B $A] {
+                    if {![string match "*attempted to retract*" [::test::helpers::msgText $m]]} continue
+                    set m
+                }]]
+        } -result {0 0}
+}
+
+cleanupTests
