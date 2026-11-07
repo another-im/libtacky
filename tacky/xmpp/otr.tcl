@@ -265,20 +265,30 @@ proc ::tacky::xmpp::otr::state {s} {
     return [dict get [Get $s] msgstate]
 }
 
+# The strings here are chosen with if, never expr: expr's result is a value
+# Tcl reads as a number when it can, so hex of digits and one e came out
+# as Inf, and leading zeros or 0x were lost (an ssid, a fingerprint, the
+# peer's SMP question).
 proc ::tacky::xmpp::otr::describe {s} {
     set st [Get $s]
     set bold [dict get {0 "" 1 first 2 second} [dict get $st ssid_bold]]
     set smp [expr {[dict get $st smp_asked] ? "asked" : [dict get $st smpstate]}]
+    set fp ""
+    if {[dict get $st their_fp] ne ""} { set fp [hex [dict get $st their_fp]] }
+    set ssid ""
+    if {[dict get $st ssid] ne ""} { set ssid [string tolower [binary encode hex [dict get $st ssid]]] }
+    set question ""
+    if {[dict get $st smp_asked]} { set question [dict get $st smp_question] }
     return [dict create \
         state [dict get $st msgstate] \
         auth [dict get $st auth] \
         tag [dict get $st tag] \
         their_tag [dict get $st their_tag] \
-        fingerprint [expr {[dict get $st their_fp] eq "" ? "" : [hex [dict get $st their_fp]]}] \
-        ssid [expr {[dict get $st ssid] eq "" ? "" : [string tolower [binary encode hex [dict get $st ssid]]]}] \
+        fingerprint $fp \
+        ssid $ssid \
         ssid_bold $bold \
         smp $smp \
-        smp_question [expr {[dict get $st smp_asked] ? [dict get $st smp_question] : ""}] \
+        smp_question $question \
         held [expr {[dict get $st held] ne ""}]]
 }
 
