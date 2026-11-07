@@ -20,6 +20,9 @@ int tackyjson_init(Tcl_Interp *interp);
 int tackykeyring_init(Tcl_Interp *interp);
 #ifndef __EMSCRIPTEN__
 int tackynet_init(Tcl_Interp *interp);
+/* A blocking dial by tacky-core's net (net.c), through `proxy` (the -proxy
+ * dict of net::socket::connect, "" or NULL none): tls.c's socket. */
+int tackynet_dial(Tcl_Interp *interp, Tcl_Obj *host, Tcl_Obj *port, Tcl_Obj *proxy, Tcl_Channel *chan);
 #endif
 #ifndef TACKY_WITHOUT_TLS
 int tackytls_init(Tcl_Interp *interp);

@@ -207,6 +207,14 @@ Native
   URL's host and `tacky_net_tls_*` take it now, and a pin or exception
   written for the U-label matches. A refused certificate's report names the
   host as TLS saw it, the A-label (Rust review B-L2).
+- `tacky::core::net::tls::socket -proxy P` (the dict
+  `net::socket::connect` takes) dials through that SOCKS5 proxy by
+  tacky-core's own connect, the host asked of the proxy and never resolved
+  here; without it the command was `::socket`, so a host following the
+  handbook's `http::register https 443 tacky::core::net::tls::socket` on a
+  proxied account reached the server, and the resolver, directly. Such a
+  dial blocks until made (30 s at most) and takes no socket option but
+  -async (Rust review B-L3).
 
 OMEMO
 - A new-device question already answered on another device of ours is no
