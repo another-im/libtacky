@@ -280,6 +280,24 @@ test meetings-reject-leave-and-retract-send-their-answers \
         }
     } -result [list [list reject $NS_CI invite_01] [list left $NS_CI invite_01] [list retract $NS_CI invite_01]]
 
+test meetings-an-encrypted-chat-gets-no-meeting-in-the-clear \
+    {with OMEMO on for the chat, invite, accept, reject, leave and retract refuse ({MEETINGS ENCRYPTED}) and write nothing, the URL being the meeting's bearer secret; OMEMO off again, the invite goes (interop#1 S1)} \
+    {*}$mt_common -body {
+        $::_client omemo set_enabled -jid juliet@capulet.example -value 1
+        set before [llength [mt_written message]]
+        set codes {}
+        set c [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi} e o]
+        lappend codes $c [dict get $o -errorcode]
+        foreach verb {accept reject leave retract} {
+            set c [catch {tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_01} e o]
+            lappend codes $c [dict get $o -errorcode]
+        }
+        set wrote [expr {[llength [mt_written message]] - $before}]
+        $::_client omemo set_enabled -jid juliet@capulet.example -value 0
+        set c3 [catch {tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi}]
+        list $codes $wrote $c3 [expr {[llength [mt_written message]] - $before}]
+    } -result {{1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED} 1 {MEETINGS ENCRYPTED}} 0 0 1}
+
 test meetings-a-muji-call-invite-is-not-a-meeting \
     {an XEP-0482 invite to a Muji room (a group call) is groupcall's: no <Invited>} \
     {*}$mt_common -body {

@@ -33,7 +33,10 @@ if 0 {
     Missing (WIP): the server's disco#items providers are not walked (the
     server itself is asked, as XEP-0483 says it SHOULD list itself);
     remembered invitations do not outlive the process; a peer's caps are
-    not asked before inviting it.
+    not asked before inviting it; invitations and answers in an OMEMO
+    chat (an envelope for them): there every one of them is refused
+    ({MEETINGS ENCRYPTED}) rather than sent in the clear, the URL being the
+    meeting's bearer secret.
 
     Tacky API:
         tacky meetings services -acc $acc            -> list of meeting types
@@ -270,7 +273,21 @@ snit::type tacky_meetings {
         return meet-$id
     }
 
-    method Send {chat id kids} {
+    # A meeting's URL is its bearer secret (XEP-0483 section 8), and an
+    # accept repeats it. Nothing here can be sealed (OMEMO 0.3 seals a
+    # <body/> alone, and these messages bypass message.tcl's envelope), so
+    # in a chat whose OMEMO is on every meeting message is refused
+    # ({MEETINGS ENCRYPTED}) rather than sent in the clear beside the
+    # chat's sealed ones, as webxdc.tcl RefuseEncrypted does.
+    method RefuseEncrypted {what chat} {
+        if {![$client has omemo]} return
+        if {[catch {$client omemo IsEnabled $chat} on] || !$on} return
+        return -code error -errorcode {MEETINGS ENCRYPTED} \
+            "meetings $what: $chat is encrypted, and the meeting would go in the clear"
+    }
+
+    method Send {what chat id kids} {
+        $self RefuseEncrypted $what $chat
         if {[string match {*\?join} $chat]} {
             regsub {\?join$} $chat {} to
             set type groupchat
@@ -369,7 +386,7 @@ snit::type tacky_meetings {
         set meeting [dict create type [dict get $opts -type] url $url initiate_url "" \
             desc [dict get $opts -desc]]
         set id [NewId]
-        $self Send $chat $id [meetings::invite_children $meeting]
+        $self Send invite $chat $id [meetings::invite_children $meeting]
         $self Remember $id $chat out $meeting
         return $id
     }
@@ -381,7 +398,7 @@ snit::type tacky_meetings {
         set meeting ""
         if {[dict exists $Invites $id]} { set meeting [dict get $Invites $id meeting] }
         set wire [expr {$kind eq "leave" ? "left" : $kind}]
-        $self Send $chat [NewId] [list [meetings::answer_node $wire $id $meeting]]
+        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $id $meeting]]
         return ""
     }
 
