@@ -469,13 +469,15 @@ snit::type tacky_microblog {
                 enclosure { lappend enclosures $href }
             }
         }
+        # comments and reply_to are xmpp: item URIs, as the schema says: a
+        # link of another scheme (a hostile post's http://) is none.
         set replyTo ""
         foreach r [dict get $e in_reply_to] {
             set href [dict getdef $r href ""]
-            if {$href eq ""} continue
-            if {[string match xmpp:* $href]} { set replyTo $href; break }
-            if {$replyTo eq ""} { set replyTo $href }
+            if {[microblog::parse_item_uri $href] ne ""} { set replyTo $href; break }
         }
+        set comments [microblog::link $e replies comments]
+        if {[microblog::parse_item_uri $comments] eq ""} { set comments "" }
         set xhtml [expr {[dict get $e title_xhtml] eq ""
             ? "" : [::tacky::core::xml::write [dict get $e title_xhtml]]}]
         dict create id $id jid $service node $node \
@@ -487,7 +489,7 @@ snit::type tacky_microblog {
             published [Seconds [dict get $e published]] \
             updated [Seconds [dict get $e updated]] \
             categories [dict get $e categories] links $links enclosures $enclosures \
-            comments [microblog::link $e replies comments] \
+            comments $comments \
             reply_to $replyTo via [microblog::link $e via] \
             uri [microblog::item_uri $service $node $id]
     }
@@ -601,8 +603,12 @@ snit::type tacky_microblog {
         set cservice [$self CommentsService]
         set cnode [microblog::comments_node $id]
         set uri [microblog::item_uri $service $node $id]
+        # itemreply publisher: the service stamps each comment with who
+        # published it, so a comment's author can be verified (XEP-0472
+        # §4.4); a service refusing it is asked again without.
         $self MakeNode $cservice $cnode [list pubsub#access_model open pubsub#publish_model open \
-                pubsub#persist_items true pubsub#notify_retract true pubsub#max_items max] \
+                pubsub#persist_items true pubsub#notify_retract true pubsub#itemreply publisher \
+                pubsub#max_items max] \
             [list apply {{self cservice cnode uri service node id opts published command onerror made} {
                 $self Follow $cservice $cnode [list comments $uri]
                 $self PublishEntry $service $node $id $opts $published \
@@ -611,25 +617,28 @@ snit::type tacky_microblog {
             [list apply {{self service node id opts published command onerror msg} {
                 jlog warn "microblog: no comments node for $id ($msg); publishing without one"
                 $self PublishEntry $service $node $id $opts $published "" $command $onerror
-            }} $self $service $node $id $opts $published $command $onerror]
+            }} $self $service $node $id $opts $published $command $onerror] \
+            {pubsub#max_items pubsub#itemreply}
     }
 
-    # Create $node on $service with $config; a service refusing max_items=max
-    # is asked again without it, and a node already there is taken as made.
-    method MakeNode {service node config then onerror} {
+    # Create $node on $service with $config; a service refusing it is asked
+    # again without the first of $optional's options it still has (by
+    # default max_items=max), and a node already there is taken as made.
+    method MakeNode {service node config then onerror {optional {pubsub#max_items}}} {
         $client pubsub Create $service $node $config $then \
-            [mymethod OnMakeRefused $service $node $config $then $onerror]
+            [mymethod OnMakeRefused $service $node $config $then $onerror $optional]
     }
 
-    method OnMakeRefused {service node config then onerror msg} {
+    method OnMakeRefused {service node config then onerror optional msg} {
         if {[string match "*: conflict" $msg]} {
             {*}$then $node
             return
         }
-        if {[dict exists $config pubsub#max_items]} {
-            dict unset config pubsub#max_items
+        foreach k $optional {
+            if {![dict exists $config $k]} continue
+            dict unset config $k
             $client pubsub Create $service $node $config $then \
-                [mymethod OnMakeRefused $service $node $config $then $onerror]
+                [mymethod OnMakeRefused $service $node $config $then $onerror $optional]
             return
         }
         {*}$onerror $msg
@@ -675,17 +684,43 @@ snit::type tacky_microblog {
                 pubsub#persist_items true pubsub#max_items max]
         }
         $client pubsub Publish $service $node $id [microblog::entry_node $entry] $pubOptions \
-            [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] $command] \
+            [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] \
+                [expr {$service ne $me && ![dict exists $opts -access]}] \
+                [expr {[dict getdef $opts -id ""] ne ""}] $command] \
             $onerror
     }
 
     # Published: its attachments node (XEP-0470 §5.1) is made where the
     # service does not make one itself (a service doing so refuses ours,
-    # which is fine), and followed; the caller has the id at once.
-    method OnPostPublished {service node id access command given} {
+    # which is fine), and followed; the caller has the id at once. An edit
+    # of a post whose node we follow already makes nothing. The node is as
+    # open as the post's (XEP-0470 §4.1.1): on a community's feed, unless
+    # the caller named -access, the feed's access model as its disco#info
+    # meta-data says (XEP-0060 §5.4), else $access.
+    method OnPostPublished {service node id access askFeed edit command given} {
         if {$given ne ""} { set id $given }
         set anode [AttachmentsNode $service $node $id]
         set uri [microblog::item_uri $service $node $id]
+        if {$edit && [$client pubsub subscribed $service $anode] ne "-"} {
+            # Known: an edit leaves its attachments node as it is.
+        } elseif {$askFeed} {
+            ::tacky::disco::ask $client $service \
+                [mymethod OnFeedAccess $service $anode $uri $access] -node $node
+        } else {
+            $self MakeAttachments $service $anode $uri $access
+        }
+        Answer $command $id
+    }
+
+    method OnFeedAccess {service anode uri access stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set a [xsearch $stanza query x field @var pubsub#access_model value -get body]
+            if {$a in $ACCESS_MODELS} { set access $a }
+        }
+        $self MakeAttachments $service $anode $uri $access
+    }
+
+    method MakeAttachments {service anode uri access} {
         $client pubsub Create $service $anode \
             [list pubsub#access_model $access pubsub#publish_model open pubsub#persist_items true] \
             [list apply {{self service anode uri made} {
@@ -698,7 +733,6 @@ snit::type tacky_microblog {
                     jlog inform "microblog: no attachments node for $uri ($msg)"
                 }
             }} $self $service $anode $uri]
-        Answer $command $id
     }
 
     method retract {args} {
