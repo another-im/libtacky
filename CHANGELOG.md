@@ -310,6 +310,10 @@ Lows of the Tcl review (2026-11-07)
   fresh stream (as its join asked it, password and history kept) instead
   of timing out after 60 s as "Room server unreachable"; one written while
   no stream was up goes out once, from the session's queue (C-L3).
+- A room's refusal of a nick a later join superseded (join as A, then as
+  B, then the 409 for A) no longer fails the join as B and drops the
+  room's tracking, which left us in the room as B with its messages
+  dropped (C-L4).
 
 ## 1.2.0-rc5 — 2026-11-07
 

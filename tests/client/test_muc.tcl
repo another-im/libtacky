@@ -2482,6 +2482,23 @@ test muc-fresh-stream-leaves-a-join-written-offline-to-the-session \
         muc_join_presences room@muc.example.com me
     } -result 0
 
+test muc-refusal-of-a-superseded-nick-leaves-the-later-join \
+    {a join as A superseded by one as B: the room's 409 for A fails neither B nor its tracking, and B's self-presence finds the room joined} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick a -onerror {apply {{m} {}}}
+        c muc join -jid room@muc.example.com -nick b \
+            -command [list apply {{r} { lappend ::got ok }}] \
+            -onerror [list apply {{e} { lappend ::got error $e }}]
+        c.conn feed [j presence -type error -from room@muc.example.com/a {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type cancel { j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/b self 1]
+        list $::got [c muc is_joined -jid room@muc.example.com]
+    } -result {ok 1}
+
 
 # The old session's join, as the session held it back (sm.tcl FreshReplay)
 # and conn hands it over (TakeRejoins): the raw presence an older join

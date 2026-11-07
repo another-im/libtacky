@@ -2862,6 +2862,15 @@ snit::type tacky_muc {
     method OnPresenceError {roomJid nick stanza} {
         set errorType [dict get [stanza_error $stanza] condition]
 
+        # A refusal of an earlier nick, whose join a join under another
+        # nick superseded (and answered), is not the pending join's: that
+        # one stands, and its self-presence finds the room tracked.
+        if {$nick ne "" && [info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
+                && $nick ne [dict get $Rooms($roomJid) nick]} {
+            jlog debug "$roomJid: a refusal of the superseded nick $nick dropped"
+            return
+        }
+
         # A join still pending is refused (a refusal of a nick change or
         # of a status in a room we are in leaves the join alone).
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
