@@ -33,6 +33,25 @@
 # build, localhost/..., is not pulled): anotherim-server's, whose patched
 # ejabberd puts captcha_pow's SHA-256 field into a captcha-protected room's
 # join challenge too (integration/test_muc_captcha.tcl).
+#
+# What stays skipped here, and why (2026-11-07, 15 cases with
+# anotherim-server's image on the machine, 24 without it):
+#   - true lacks of 26.09: OAUTHBEARER, RFC 8414/7591 (test_oauth.tcl,
+#     seven cases); XEP-0452 MUC mention notifications (test_muc_mention.tcl).
+#   - another server's answer, ejabberd's own case running beside it:
+#     an archive without fulltext search (message-int-search-remote-reports-
+#     unsupported; ejabberd's SQL archive searches), create-account kept to
+#     Prosody's admins (register-invite-int-create-account-is-the-admins-on-
+#     prosody), a nick another session holds (groupcall-int-shared-nick:
+#     ejabberd's multi-session occupants share it), a server without CSI
+#     (csi-resume-002), a separate resource binding step (auth-int-interrupt-
+#     004: ejabberd binds inside SASL2, XEP-0386).
+#   - opt-in: the slow, strict server of sm-window-shaped-server
+#     (XMPP_C2S_RATE and the rest, above: every suite would run at its
+#     4000 B/s) and the patched room CAPTCHA of muc-captcha-int-ejabberd-
+#     room-proof-of-work-is-solved (XMPP_IMAGE, above).
+#   - without anotherim-server's image (EJABBERD_SERVER_IMAGE, below):
+#     test_schedule.tcl's five and test_clients.tcl's four.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
