@@ -143,6 +143,11 @@ Integration results, measured on 1.2.0-rc5 (2026-11-06, at commit
 MongooseIM's row is from v1.1 (2026-10-23); it was not rerun since. Skips
 are features a server or its rig lacks.
 
+[docs/rigs.md](docs/rigs.md) has the matrix behind this table: per suite
+and server, the cases that run and those skipped, with the reason, and the
+cases no server runs. `make stats` regenerates it, from a
+`tests/servers/sharded.sh all` run with `RIG_LOGS=_build/shards`.
+
 Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 

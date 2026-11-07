@@ -1592,7 +1592,10 @@ audit:
 ##   lines of code by part and the test cases the tree defines, always; the
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
-##   README is current is left unchanged whatever an old COV_DIR holds
+##   README is current is left unchanged whatever an old COV_DIR holds.
+##   docs/rigs.md's matrix of the integration suites per server comes with
+##   it (tools/rig-matrix.py), its measured part from the sharded.sh logs
+##   RIG_LOGS names (`make stats RIG_LOGS=_build/shards`), else kept
 ## docs: every generated document at once -- gen-api (tacky/core/methods.tcl),
 ##   doc (rustdoc of the three crates into $(CARGO_TARGET_DIR)/doc, never
 ##   committed; it checks tacky_ffi.h first), stats, doap and handbook.
@@ -1611,9 +1614,10 @@ audit:
 ##   committed, so the README can link it. Like stats, refreshed by `make
 ##   docs` for a release or a docs commit, and not a gate
 STATS_COV ?=
+RIG_LOGS ?=
 .PHONY: stats doap docs handbook
 stats:
-	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(TACKY_DIR)
+	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(if $(RIG_LOGS),--rig-logs $(abspath $(RIG_LOGS))) $(TACKY_DIR)
 
 doap:
 	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR)
