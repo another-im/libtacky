@@ -23,6 +23,10 @@ Native
 - tacky::crypto: the OTR and IGE handle tables free through closers of
   their own type, not typed free functions called through a cast (undefined
   behaviour, refused by -fsanitize=function and CFI; C review L3).
+- keyring: the "already open by" message reads the holder's stamp the way
+  the lock is opened, not following a link (or reparse point) and only from
+  a regular file, so it cannot echo a file planted at the lock's name (C
+  review L6, AUDIT-2026-10-13).
 
 ## 1.2.0-rc5 — 2026-11-07
 
