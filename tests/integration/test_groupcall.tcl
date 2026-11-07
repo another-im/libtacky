@@ -233,6 +233,15 @@ namespace eval ::test::groupcall_int {
         foreach k [lsort [array names Events]] {
             append out "\n  $k: [lmap e $Events($k) {lindex $e 0}]"
         }
+        # Why each leg went: a <PeerLeft>'s nick and reason (a leg that
+        # failed is not dialled again, so the mesh waits on in vain).
+        foreach k [lsort [array names Events]] {
+            foreach e $Events($k) {
+                if {[lindex $e 0] ne "<PeerLeft>"} continue
+                set ev [lindex $e 1]
+                append out "\n  $k <PeerLeft> [dict getdef $ev -nick ?]: [dict getdef $ev -reason ?]"
+            }
+        }
         return $out
     }
 
@@ -800,9 +809,13 @@ namespace eval ::test::groupcall_int {
             settle 500
             joinHosted $JULIET $call
             waitUntil {[has $JULIET <Left>]}
+            # Out of the room once the room says so: <Left> comes with the
+            # leave sent, the room's answer to it after (2026-11-07,
+            # ejabberd under six rigs: still joined at <Left>). Ten seconds
+            # for it, and still joined after them is the failure.
+            set stays [catch {waitUntil {![tacky muc is_joined -acc $::test::groupcall_int::JULIET -jid $call]} 10000}]
             list [dict get [lindex [events $JULIET <Left>] 0] -reason] \
-                [expr {$call in [tacky muc rooms -acc $JULIET]}] \
-                [tacky muc is_joined -acc $JULIET -jid $call]
+                [expr {$call in [tacky muc rooms -acc $JULIET]}] $stays
         } -result {{the call has ended} 0 0}
 
     # == Call invites as messages ==============================================

@@ -276,7 +276,12 @@ lib_pull_image() {
     return 0
   fi
   echo ">>> Pulling image: ${image}"
-  "$CTR" pull --quiet "$image"
+  # A registry that refuses (Docker Hub's pull rate limit, six rigs pulling
+  # at once, 2026-11-07) leaves the copy already here to run on.
+  if ! "$CTR" pull --quiet "$image"; then
+    "$CTR" image inspect "$image" >/dev/null 2>&1 || return 1
+    echo ">>> Pull failed; using the local ${image}"
+  fi
 }
 
 # Wait for the server to become ready.

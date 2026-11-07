@@ -48,6 +48,31 @@ namespace eval ::test::message_int {
         return [set $var]
     }
 
+    # awaitEvent's, for the first event $test (an expression over the
+    # event's dict, `ev`) holds for: a catch-up of earlier cases' rows may
+    # bring their events into the window too (2026-11-07, both servers:
+    # an <Edited> of another row, with another text, taken for this one).
+    proc awaitEventWhere {test args} {
+        variable TIMEOUT
+        set script [lindex $args end]
+        set listenerArgs [lrange $args 0 end-1]
+        set var [namespace current]::_await_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        set tag [tacky listen {*}$listenerArgs [list apply {{var test ev} {
+            if {[set $var] eq "" && [expr $test]} { set $var $ev } \
+            else { puts stderr "awaitEventWhere: passed over $ev" }
+        }} $var $test]]
+        uplevel 1 $script
+        try {
+            wait_var $var $TIMEOUT
+        } on error {msg} {
+            tacky unlisten $tag
+            error "awaitEvent timeout waiting for [lrange $listenerArgs 0 1] where $test: $msg"
+        }
+        tacky unlisten $tag
+        return [set $var]
+    }
+
     # Helper: call tacky message history with -command and wait for result
     proc historyWait {args} {
         variable TIMEOUT
@@ -130,7 +155,13 @@ namespace eval ::test::message_int {
         variable ROMEO
         variable JULIET
 
-        set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+        # The <New> of this body: another row of the chat (an OMEMO session
+        # notice is one) can come first and would be taken for it
+        # (2026-11-07, Prosody: a forward of the notice's row, a search
+        # before the needle was stored).
+        variable Want $body
+        set ev [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq $::test::message_int::Want} \
+                message <New> -acc $ROMEO -jid $JULIET {
             set client [tacky client $JULIET]
             $client conn writeImmediate [j message \
                 -type chat -to $ROMEO {
@@ -486,7 +517,8 @@ namespace eval ::test::message_int {
             }]
             set rid [dict get $sent -message id]
             set jid [dict get $heard -message id]
-            set edited [awaitEvent message <Edited> -acc $JULIET -jid $ROMEO {
+            set edited [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq "by id, edited"} \
+                    message <Edited> -acc $JULIET -jid $ROMEO {
                 tacky message edit -acc $ROMEO -chat $JULIET -id $rid -body "by id, edited"
             }]
             set reacted [awaitEvent message <Reactions> -acc $ROMEO -jid $JULIET {

@@ -268,7 +268,10 @@ namespace eval ::test::mucsub_int {
             awaitEvent message <CatchupDone> -acc $JULIET {
                 tacky account enable -acc $JULIET
             }
-            pollUntil {[count $JULIET "while away one"] && [count $JULIET "while away two"]}
+            # Both there within the suites' 30 s, not pollUntil's 10: on a
+            # loaded ejabberd rig the second came later (2026-11-07). The
+            # three seconds after are the window a second copy shows in.
+            pollUntil {[count $JULIET "while away one"] && [count $JULIET "while away two"]} 30000
             settle 3000
             list [count $JULIET "while away one"] [count $JULIET "while away two"]
         } -result {1 1}

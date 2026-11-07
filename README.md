@@ -147,6 +147,11 @@ its one failure is a hosted three-way group call whose mesh did not come
 up in time, which fails now and then on every rig under load. Skips are
 features a server or its rig lacks.
 
+[docs/rigs.md](docs/rigs.md) has the matrix behind this table: per suite
+and server, the cases that run and those skipped, with the reason, and the
+cases no server runs. `make stats` regenerates it, from a
+`tests/servers/sharded.sh all` run with `RIG_LOGS=_build/shards`.
+
 Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 

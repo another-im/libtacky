@@ -213,7 +213,11 @@ namespace eval ::test::catchup_hist {
     # as a plain client writes it, asking a receipt and markable) or
     # `omemo` (the sender's own `message send`, encrypted to the
     # recipient's device). The senders take turns, one message each.
-    proc fill {plan} {
+    # $every: the rounds between two flushes. Each sender has a stream of
+    # its own, and a loaded server reads one stream's burst before
+    # another's, so between flushes the archive's order across senders is
+    # the server's; $every 1 archives each round before the next is sent.
+    proc fill {plan {every 100}} {
         variable HOST
         variable ME
         variable Sent
@@ -241,7 +245,7 @@ namespace eval ::test::catchup_hist {
             }
             # Keep the senders' queues short: a burst of thousands waits
             # in the shaper rather than in this interpreter's memory.
-            if {$i % 100 == 99} {
+            if {$i % $every == $every - 1} {
                 flush [lmap {u n mode} $plan { string cat $u @ $HOST }]
             }
         }
@@ -697,7 +701,12 @@ namespace eval ::test::catchup_hist {
         {at the first chat's <CatchupDone> of a 600-message absence, the chat's newest page is answered at once, without an archive query, with the anchor stored before the absence beside the page's rows; the run then ends whole} \
         {*}$common -constraints {withServer lane_F1} -body {
             set senders [start 10]
-            fill [concat {*}[lmap u $senders { list $u 60 plain }]]
+            # Round by round: catchup0's newest line is then among the
+            # account archive's newest page, the peek's, whatever the
+            # server's load (2026-11-07: on a loaded Prosody rig its 60
+            # lines were archived ahead of the others' and the page held
+            # none of them).
+            fill [concat {*}[lmap u $senders { list $u 60 plain }]] 1
             arm
             set ::test::catchup_hist::Probe {}
             set OnFirstChatDone {

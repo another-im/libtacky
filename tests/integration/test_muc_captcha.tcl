@@ -201,7 +201,9 @@ namespace eval ::test::muc_captcha_int {
             lappend waits [list conn <State> -acc $acc -state connected] \
                 [list message <CatchupDone> -acc $acc]
         }
-        wait_events $waits
+        # The suites' budget, not wait_events' ten seconds: a rig that has
+        # run the whole tree catches up slowly (2026-11-07).
+        wait_events $waits 30000
         tacky listen captcha <Challenge> [list apply {{ev} {
             lappend ::test::muc_captcha_int::Challenges $ev
         }}]

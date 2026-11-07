@@ -81,12 +81,16 @@ namespace eval ::test::people_int {
             tacky account add -acc $acc -password $pass -domain $HOST -username $user
             tacky account enable -acc $acc
         }
+        # Signed in and caught up within the suites' budget: on a rig that has
+        # run the whole tree (one rig, as make test-tacky-prosody runs it) the
+        # first catch-up takes longer than wait_events' ten seconds
+        # (2026-11-07).
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {message <CatchupDone> -acc romeo@example.local}
             {conn <State> -acc juliet@example.local -state connected}
             {message <CatchupDone> -acc juliet@example.local}
-        }
+        } 30000
     }
 
     proc cleanup {} { catch {tacky destroy} }

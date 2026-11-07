@@ -6,7 +6,7 @@ only.
     python3 tools/stats.py coverage COV_DIR [ROOT]
         COV_DIR/REPORT.md from what the coverage targets leave there (and
         print it): coverage.mk's coverage-all-report runs this.
-    python3 tools/stats.py --readme [--cov COV_DIR] [--check] [ROOT]
+    python3 tools/stats.py --readme [--cov COV_DIR] [--rig-logs DIR] [--check] [ROOT]
         rewrite README.md's generated sections, each between its markers:
           <!-- stats:architecture --> ... <!-- /stats:architecture -->
           <!-- stats:summary -->   ... <!-- /stats:summary -->
@@ -18,6 +18,9 @@ only.
         from the README's architecture table and written again: they are
         the record of the last full run, which `make docs` does not repeat.
         --check writes nothing and fails when the file would change.
+        docs/rigs.md's matrix of the integration suites per server comes
+        with them (tools/rig-matrix.py; --rig-logs is its --logs, the
+        logs of a tests/servers/sharded.sh run).
 
 ROOT is the libtacky checkout (default: this file's parent directory).
 
@@ -735,7 +738,16 @@ def summary_line(code, tests, integration, cases, total_cell, run):
     return line + '\n'
 
 
-def readme(root, cov, check, path=None):
+def rig_matrix():
+    """tools/rig-matrix.py as a module (its file name is not one)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('rig_matrix', os.path.join(HERE, 'rig-matrix.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def readme(root, cov, check, path=None, rig_logs=None):
     path = path or os.path.join(root, 'README.md')
     with open(path, encoding='utf-8') as f:
         old = f.read()
@@ -751,15 +763,16 @@ def readme(root, cov, check, path=None):
     new = splice(new, 'architecture', table)
     cases = sum(row[2] for row in count_tests(root))
     new = splice(new, 'summary', summary_line(code, tests, integration, cases, cells.get('**total**', '--'), run))
+    rigs = rig_matrix().update(root, rig_logs, check)
     if check:
         if new != old:
             print('%s: the stats sections are stale: run `make docs`' % path, file=sys.stderr)
             return 1
-        return 0
+        return rigs
     if new != old:
         with open(path, 'w', encoding='utf-8') as f:
             f.write(new)
-    return 0
+    return rigs
 
 
 def main(argv):
@@ -780,18 +793,21 @@ def main(argv):
         return 0
     if args[0] == '--readme':
         cov = None
+        rig_logs = None
         check = False
         rest = []
         it = iter(args[1:])
         for a in it:
             if a == '--cov':
                 cov = next(it, None)
+            elif a == '--rig-logs':
+                rig_logs = next(it, None)
             elif a == '--check':
                 check = True
             else:
                 rest.append(a)
         root = rest[0] if rest else os.path.join(HERE, '..')
-        return readme(os.path.abspath(root), cov, check)
+        return readme(os.path.abspath(root), cov, check, rig_logs=rig_logs)
     print(__doc__)
     return 2
 

@@ -397,6 +397,17 @@ namespace eval ::test::flaky {
         sleep 500
     }
 
+    # Romeo's row for $body and Juliet's both there: the replay or the
+    # resumption has run its course, however long the rig takes to decrypt
+    # (2026-11-05: a fixed two seconds was short on a loaded rig). The
+    # sleep after it is the window a second copy would show in.
+    proc arrived {body} {
+        variable ROMEO
+        variable JULIET
+        until {[count $JULIET $ROMEO $body] >= 1 && [count $ROMEO $JULIET $body] >= 1} \
+            30000 "both rows of \"$body\""
+    }
+
     proc dumpRows {acc chat} {
         set v [namespace current]::_dump[incr [namespace current]::Seq]
         set ${v}_done 0
@@ -425,6 +436,7 @@ namespace eval ::test::flaky {
                 ::test::flaky::holdNextResume
             }
             waitConnected $ROMEO
+            arrived $b
             sleep 2000
             puts stderr "wire: juliet in [wireId $JULIET in [oid $b]] copies"
             dumpRows $JULIET $ROMEO
@@ -441,6 +453,7 @@ namespace eval ::test::flaky {
             set b [body "omemo lost ack, resumed"]
             sendIntoTheVoid $b
             waitConnected $ROMEO
+            arrived $b
             sleep 2000
             dumpRows $JULIET $ROMEO
             list [dict get [[tacky client $ROMEO] conn status] link resumed] \

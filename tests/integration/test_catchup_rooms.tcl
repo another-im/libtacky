@@ -101,6 +101,20 @@ namespace eval ::test::catchup_rooms {
         wait_value ::test::catchup_rooms::pinged [llength $accs] $TIMEOUT
     }
 
+    # $room has handled everything $acc said to it before: a room answers
+    # its disco#info in turn with the groupchat it is sent after, so the
+    # lines are archived, in the order said, when this returns. A ping to
+    # the server proves the client's stream was read, not that the room's
+    # own process (ejabberd runs one per room) got round to them.
+    proc roomFlush {acc room} {
+        variable TIMEOUT
+        set ::test::catchup_rooms::disco 0
+        [tacky client $acc] iq request -type get -to $room \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command {apply {{args} { set ::test::catchup_rooms::disco 1 }}}
+        wait_value ::test::catchup_rooms::disco 1 $TIMEOUT
+    }
+
     proc OnWire {dir xml args} {
         variable Wire
         lappend Wire [list $dir $xml]
@@ -203,6 +217,13 @@ namespace eval ::test::catchup_rooms {
                 set body "$Tag [lsearch $Rooms $room] $i"
                 $owner muc say -jid $room -body $body
                 lappend Sent($room) $body
+                # The last round one room at a time, each line archived
+                # before the next room's: the rooms' newest lines are then
+                # newest in the order of $Rooms, which the walk order is
+                # judged by. Said at once, the room processes of a loaded
+                # server may archive them in another order (ejabberd,
+                # catchup-rooms-walks-scheduled, 2026-11-05).
+                if {$i == $most - 1} { roomFlush $OWNER $room }
             }
             if {$i < $direct} {
                 set body "$Tag direct $i"
