@@ -153,6 +153,9 @@ snit::type tacky_chatlist {
         $client bus subscribe $self message:<Retracted> [mymethod OnTailChanged]
         $client bus subscribe $self message:<Status> [mymethod OnTailChanged]
         $client bus subscribe $self message:<Confirmed> [mymethod OnTailConfirmed]
+        # Rows deleted here (message delete): the preview and the tallies
+        # are the store's again, whichever rows went.
+        $client bus subscribe $self message:<Deleted> [mymethod OnChatUpdated]
         # A message this device cannot read is stored past the store's
         # announcement chats:<Updated> hears (a run, messagestore
         # absorbUnreadable), and a run that lands in a chat with nothing

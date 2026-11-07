@@ -7640,6 +7640,49 @@ snit::type tacky_message {
         return $n
     }
 
+    # delete -chat $chatJid -ids $ids
+    # Delete messages of one chat from this device's history: the rows
+    # whose ids (Message.id) are $ids, at most MaxDeleteIds of them, each
+    # with the captions folded into it (messagestore deleteRows). With
+    # `preserve_history` on (the default) they move to the store's archive,
+    # their revisions, reactions and downloaded files kept; off, they are
+    # deleted with them, their files uncached. Unlike clear_history's rows
+    # they do not come back: the ids they went by are kept, and a copy the
+    # archive, a carbon or a room's reflection brings again is dropped.
+    # Local only, nothing is retracted. Every id must name a message of the
+    # chat, or nothing is deleted. Answers the count of rows that went;
+    # emits message <Deleted> -jid $chat -ids {...} once, which the chat
+    # list hears to re-emit the chat's row (its preview and tallies).
+    typevariable MaxDeleteIds 1000
+    tackymethod delete {args} {
+        array set opts {-chat "" -ids {}}
+        array set opts $args
+        set chatJid $opts(-chat)
+        if {$chatJid eq ""} { error "delete: -chat is required" }
+        set chatJid [jid norm $chatJid]
+        set ids {}
+        foreach id $opts(-ids) {
+            if {$id ni $ids} { lappend ids $id }
+        }
+        if {![llength $ids]} { error "delete: -ids names no message" }
+        if {[llength $ids] > $MaxDeleteIds} {
+            error "delete: at most $MaxDeleteIds messages at once, [llength $ids] named"
+        }
+        foreach id $ids {
+            set ts [$messagestore stampOf $chatJid $id]
+            if {$ts eq "" || [$self MessageRowAt $chatJid $ts] eq ""} {
+                error "no message $id in $chatJid"
+            }
+        }
+        set out [$messagestore deleteRows $chatJid $ids]
+        $self UncacheUrls [dict get $out urls]
+        set gone [dict get $out ids]
+        if {[llength $gone]} {
+            $client emit message <Deleted> -jid $chatJid -ids $gone
+        }
+        return [llength $gone]
+    }
+
     # mark_own_read -chat $chatJid -timestamp $ts
     # Record that we have read this chat up to $ts. Local state only (the
     # wire marker is mark_displayed's job), and applies to MUC as well.
@@ -9952,6 +9995,14 @@ snit::type tacky_message {
                     sid_filled [dict getdef $v sid_filled 0] \
                     sealed [dict getdef $v sealed 0]]
             }
+        }
+        # A message the user deleted here (`delete`): its copy -- the
+        # archive's, a carbon, a room's reflection -- is known and dropped
+        # before anything is opened. By its stanza-id or our own id here; by
+        # an origin-id, which only its author names, once it is parsed
+        # (messagestore store).
+        if {[$messagestore isDeleted $chatJid $serverId $ownId ""]} {
+            return [dict create verdict drop timestamp $ts]
         }
         # A scheduled message of ours that its scheduler released (a carbon,
         # the archive's copy): the row this device holds, plaintext and all,

@@ -1,0 +1,326 @@
+# `message delete`: chosen messages deleted from this device's history, one
+# or several, beside `message clear_history`. The rows leave every read and
+# the chat's preview; with `preserve_history` on (the default) they move to
+# the store's archive with what they kept, off they go with their files; and
+# unlike a cleared chat's rows they never come back, from the archive, a
+# carbon or a room's reflection.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+set del_common [tacky_env -mock conn -account $acc -capture-emit 1]
+
+proc del_msg {ts args} {
+    dict merge [dict create timestamp $ts chat_jid alice@example.com \
+        from_jid alice@example.com/phone body "m$ts" server_id "s$ts" own_id "" \
+        origin_id "" raw_xml ""] $args
+}
+
+proc del_store {msgs} { $::_client message messagestore store $msgs }
+
+proc del_rows {{chat alice@example.com}} {
+    dict get [$::_client message messagestore get latest $chat 50] messages
+}
+
+proc del_bodies {{chat alice@example.com}} {
+    lmap r [del_rows $chat] { dict get $r content body }
+}
+
+# The id (Message.id) of the row with stanza-id $sid.
+proc del_id {sid {chat alice@example.com}} {
+    set ms [list $::_client message messagestore]
+    {*}$ms idAt $chat [{*}$ms serverIdTs $chat $sid]
+}
+
+proc del_emitted {module event} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] eq $module && [lindex $e 1] eq $event} {
+            lappend out [dict remove [lrange $e 2 end] -acc]
+        }
+    }
+    return $out
+}
+
+proc del_seed {} {
+    del_store [list [del_msg 1000000] [del_msg 2000000] [del_msg 3000000]]
+}
+
+# One account-catchup page as a whole run (test_message.tcl's msg_catchup).
+proc del_catchup {results} {
+    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        [dict create complete 1 messages $results]
+}
+
+proc del_mam {id from body args} {
+    set o [dict merge {stamp 2024-01-01T00:00:00Z origin_id "" to ""} $args]
+    set attrs [list -from $from]
+    if {[dict get $o to] ne ""} { lappend attrs -to [dict get $o to] }
+    if {[dict get $o origin_id] ne ""} { lappend attrs -id [dict get $o origin_id] }
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [dict get $o stamp]
+            j message -type chat {*}$attrs {
+                if {[dict get $o origin_id] ne ""} {
+                    j origin-id -ns urn:xmpp:sid:0 -id [dict get $o origin_id]
+                }
+                j body -body $body
+            }
+        }
+    }
+}
+
+proc del_att {url} {
+    dict create url $url path "" type file name [file tail $url] size 4 \
+        mime image/jpeg thumb "" thumb_width 0 thumb_height 0 kind "" duration 0
+}
+
+# A downloaded file for $url, as file.tcl keeps one (test_message_media.tcl).
+proc del_fake_download {url} {
+    set fs [list $::_client file]
+    set full [{*}$fs AttachPath $url]
+    file mkdir [file dirname $full]
+    close [open $full w]
+    {*}$fs StoreAttachKey [{*}$fs UrlHash $url] [string repeat \x01 12] [string repeat \x02 32]
+}
+
+proc del_has_file {url} {
+    set fs [list $::_client file]
+    list [file exists [{*}$fs AttachPath $url]] [llength [{*}$fs AttachKeyRow [{*}$fs UrlHash $url]]]
+}
+
+test message-delete-one \
+    {deleting one message takes its row out of the chat, archives it and tells <Deleted> once with its id} \
+    {*}$del_common -body {
+        del_seed
+        set id [del_id s2000000]
+        set n [tacky message delete -acc $acc -chat alice@example.com -ids [list $id]]
+        list $n [del_bodies] [expr {[del_emitted message <Deleted>] eq [list [list -jid alice@example.com -ids [list $id]]]}] \
+            [lmap r [$::_client message messagestore archived alice@example.com] { dict get $r body }]
+    } -result {1 {m1000000 m3000000} 1 m2000000}
+
+test message-delete-several \
+    {deleting several messages at once takes each out, answers their count and tells one <Deleted> naming them all} \
+    {*}$del_common -body {
+        del_seed
+        set ids [list [del_id s1000000] [del_id s3000000] [del_id s1000000]]
+        set n [tacky message delete -acc $acc -chat alice@example.com -ids $ids]
+        set ev [del_emitted message <Deleted>]
+        list $n [del_bodies] [llength $ev] \
+            [expr {[dict get [lindex $ev 0] -ids] eq [lrange $ids 0 1]}]
+    } -result {2 m2000000 1 1}
+
+test message-delete-newest-moves-the-preview \
+    {deleting the chat's newest message makes the one before it the chat's preview, the chat list re-emitting its row} \
+    {*}$del_common -body {
+        del_seed
+        set ::_emitted {}
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s3000000]]
+        set items [lmap e [del_emitted chatlist <Item>] {
+            if {[dict get $e -jid] ne "alice@example.com"} continue
+            dict get $e -item last_message content body
+        }]
+        list [dict get [$::_client message messagestore lastMessage alice@example.com] content body] \
+            [lindex $items end]
+    } -result {m2000000 m2000000}
+
+test message-delete-recounts-unread \
+    {a deleted unread message no longer counts as unread; the read watermark stays where it was} \
+    {*}$del_common -body {
+        del_seed
+        tacky message mark_own_read -acc $acc -chat alice@example.com -timestamp 1000000
+        set before [$::_client message messagestore unreadCount alice@example.com]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s3000000]]
+        list $before [$::_client message messagestore unreadCount alice@example.com] \
+            [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
+    } -result {2 1 1000000}
+
+test message-delete-preserving-keeps-revisions-and-files \
+    {with preserve_history on a deleted message moves to the archive with its revisions and its downloaded file kept} \
+    {*}$del_common -body {
+        del_store [list [del_msg 1000000 attachments [list [del_att https://x/a.jpg]]]]
+        del_fake_download https://x/a.jpg
+        $::_client message messagestore KeepRevision alice@example.com 1000000 edit 1500000 "earlier" {} ""
+        set kept [llength [$::_client message messagestore revisions alice@example.com 1000000]]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s1000000]]
+        list [llength [del_rows]] \
+            [lmap r [$::_client message messagestore archived alice@example.com] { dict get $r server_id }] \
+            [expr {$kept > 0 && [llength [$::_client message messagestore revisions alice@example.com 1000000]] == $kept}] \
+            [del_has_file https://x/a.jpg] \
+            [llength [tacky message media -acc $acc -chat alice@example.com -kind image]]
+    } -result {0 s1000000 1 {1 2} 0}
+
+test message-delete-not-preserving-deletes-files \
+    {with preserve_history off a deleted message is gone with its revisions and its downloaded file, nothing archived} \
+    {*}$del_common -body {
+        tacky setting set -key preserve_history -value 0
+        del_store [list [del_msg 1000000 attachments [list [del_att https://x/a.jpg]]] [del_msg 2000000]]
+        del_fake_download https://x/a.jpg
+        $::_client message messagestore KeepRevision alice@example.com 1000000 edit 1500000 "earlier" {} ""
+        set n [tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s1000000]]]
+        list $n [del_bodies] [$::_client message messagestore archived] \
+            [llength [$::_client message messagestore revisions alice@example.com 1000000]] \
+            [del_has_file https://x/a.jpg]
+    } -result {1 m2000000 {} 0 {0 0}}
+
+test message-delete-keeps-a-file-another-row-shows \
+    {with preserve_history off a deleted message's file another message still shows stays} \
+    {*}$del_common -body {
+        tacky setting set -key preserve_history -value 0
+        del_store [list [del_msg 1000000 attachments [list [del_att https://x/a.jpg]]] \
+            [del_msg 2000000 attachments [list [del_att https://x/a.jpg]]]]
+        del_fake_download https://x/a.jpg
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s1000000]]
+        del_has_file https://x/a.jpg
+    } -result {1 2}
+
+test message-delete-search-no-longer-finds-it \
+    {a deleted message is out of the chat's search} \
+    {*}$del_common -body {
+        del_store [list [del_msg 1000000 body "needle here"] [del_msg 2000000 body "needle there"]]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s1000000]]
+        lmap r [$::_client message messagestore search alice@example.com needle] {
+            dict get $r content body
+        }
+    } -result {{needle there}}
+
+foreach {preserve label} {1 on 0 off} {
+    test message-delete-not-back-from-the-archive-$label \
+        "with preserve_history $label a deleted message the archive pages again is not stored again" \
+        {*}$del_common -body {
+            tacky setting set -key preserve_history -value $preserve
+            del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1] \
+                [del_mam real-2 alice@example.com/phone two origin_id m2 stamp 2024-01-01T00:01:00Z]]
+            tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id real-1]]
+            del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1] \
+                [del_mam real-2 alice@example.com/phone two origin_id m2 stamp 2024-01-01T00:01:00Z]]
+            del_bodies
+        } -result two
+}
+
+test message-delete-cleared-rows-still-come-back \
+    {a cleared chat's rows, unlike deleted ones, are stored again from the archive} \
+    {*}$del_common -body {
+        del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1] \
+            [del_mam real-2 alice@example.com/phone two origin_id m2 stamp 2024-01-01T00:01:00Z]]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id real-1]]
+        tacky message clear_history -acc $acc -chat alice@example.com
+        del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1] \
+            [del_mam real-2 alice@example.com/phone two origin_id m2 stamp 2024-01-01T00:01:00Z]]
+        del_bodies
+    } -result two
+
+test message-delete-live-row-not-back-by-its-origin-id \
+    {a message stored live without a stanza-id and deleted is not stored again by the archive's copy, which has one, nor by a carbon of it} \
+    {*}$del_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "live"
+        }]
+        set row [lindex [del_rows] 0]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [dict get $row id]]
+        del_catchup [list [del_mam real-9 alice@example.com/phone live origin_id m1]]
+        $::_client conn feed [j message -from $::acc {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id m1 -from alice@example.com/phone -to $::acc/other {
+                        j origin-id -ns urn:xmpp:sid:0 -id m1
+                        j body -body "live"
+                    }
+                }
+            }
+        }]
+        llength [del_rows]
+    } -result 0
+
+test message-delete-another-author-same-origin-id-is-stored \
+    {an origin-id is its author's: another sender's message with the deleted one's origin-id is stored} \
+    {*}$del_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "live"
+        }]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [dict get [lindex [del_rows] 0] id]]
+        $::_client conn feed [j message -type chat -from alice@example.com/laptop -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "other"
+        }]
+        del_bodies
+    } -result other
+
+test message-delete-own-send-not-back-from-the-archive \
+    {our own message deleted here is not stored again when our archive or a carbon brings its copy} \
+    {*}$del_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "mine"
+        set row [lindex [del_rows] 0]
+        set own [dict get $row own_id]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [dict get $row id]]
+        del_catchup [list [del_mam arch-7 $acc mine origin_id $own to alice@example.com]]
+        $::_client conn feed [j message -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id $own -from $::acc/other -to alice@example.com {
+                        j origin-id -ns urn:xmpp:sid:0 -id $own
+                        j body -body "mine"
+                    }
+                }
+            }
+        }]
+        llength [del_rows]
+    } -result 0
+
+test message-delete-late-correction-is-dropped \
+    {a correction or reaction naming a deleted message is dropped, not held for it} \
+    {*}$del_common -body {
+        del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1]]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id real-1]]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m5 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "one, corrected"
+        }]
+        list [llength [del_rows]] [$::_client message messagestore pendingPatchCount alice@example.com]
+    } -result {0 0}
+
+test message-delete-takes-the-folded-caption \
+    {deleting a file takes the caption folded into it, both ids told} \
+    {*}$del_common -body {
+        del_store [list [del_msg 1000000 attachments [list [del_att https://x/a.jpg]]] \
+            [del_msg 1000500 body "its caption"] [del_msg 2000000]]
+        $::_client message messagestore foldCaption alice@example.com 1000500 1000000
+        set ids [list [del_id s1000000] [del_id s1000500]]
+        set n [tacky message delete -acc $acc -chat alice@example.com -ids [lrange $ids 0 0]]
+        list $n [del_bodies] [expr {[dict get [lindex [del_emitted message <Deleted>] 0] -ids] eq $ids}]
+    } -result {2 m2000000 1}
+
+test message-delete-unknown-id-is-an-error \
+    {an id no message of the chat has fails the call and deletes nothing} \
+    {*}$del_common -body {
+        del_seed
+        set r [catch {tacky message delete -acc $acc -chat alice@example.com \
+            -ids [list [del_id s1000000] no-such-id]} err]
+        list $r [string match "*no message no-such-id in alice@example.com*" $err] \
+            [llength [del_rows]] [del_emitted message <Deleted>]
+    } -result {1 1 3 {}}
+
+test message-delete-another-chats-id-is-an-error \
+    {an id of another chat's message is no message of this chat} \
+    {*}$del_common -body {
+        del_seed
+        del_store [list [del_msg 4000000 chat_jid bob@example.com from_jid bob@example.com/pc]]
+        set r [catch {tacky message delete -acc $acc -chat alice@example.com \
+            -ids [list [del_id s4000000 bob@example.com]]} err]
+        list $r [llength [del_rows bob@example.com]]
+    } -result {1 1}
+
+test message-delete-at-most-a-thousand \
+    {more than 1000 ids at once is refused, nothing deleted; none is refused too} \
+    {*}$del_common -body {
+        del_seed
+        set ids [list [del_id s1000000]]
+        for {set i 0} {$i < 1000} {incr i} { lappend ids x$i }
+        set r1 [catch {tacky message delete -acc $acc -chat alice@example.com -ids $ids} e1]
+        set r2 [catch {tacky message delete -acc $acc -chat alice@example.com -ids {}} e2]
+        list $r1 [string match "*at most 1000*1001*" $e1] $r2 [llength [del_rows]]
+    } -result {1 1 1 3}

@@ -631,6 +631,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/<Edited>        {dict {message message}}
         message/<Retracted>     {dict {timestamp int}}
         message/<Removed>       {dict {timestamp int}}
+        message/<Deleted>       {dict {ids list}}
         message/<Expired>       {dict {timestamp int}}
         message/<OwnRead>       {dict {timestamp int}}
         message/<Mentioned>     {dict {timestamp int}}

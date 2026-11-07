@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+History
+- `message delete {acc, chat, ids}` deletes chosen messages, one or up to
+  1000, from this device's history, beside `clear_history`: they leave
+  every read, search, media list and preview, the chat's row is
+  re-emitted, and message `<Deleted> {acc, jid, ids}` says which rows went
+  (a file's folded caption with it). With `preserve_history` on they move
+  to the store's archive with their revisions and files; off, they are
+  deleted with them. Unlike a cleared chat's rows they do not come back:
+  their ids are kept (table message_deleted) and the copy a catch-up, a
+  carbon or a room's reflection brings again is dropped, as is a late
+  correction or reaction naming one. Local only, nothing is retracted.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by

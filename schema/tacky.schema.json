@@ -6594,6 +6594,17 @@
           },
           "reply": "string"
         },
+        "delete": {
+          "kind": "request",
+          "doc": "Delete messages from this device's history: one or several rows of a chat, each with the caption folded into it. They leave every read, search, media list and preview, and the chat's preview and unread count are the rows left's (chatlist <Item>); the read watermark stays where it is. With the installation setting `preserve_history` on (the default) nothing is lost: the rows move to the store's archive as `clear_history` moves them, their revisions, reactions and downloaded files kept. Off, they are deleted with their revisions, reactions and downloaded files. Unlike `clear_history`'s rows they do not come back: the ids they went by are kept, and the copy a catch-up, a page of history, a carbon or a room's reflection brings again is dropped (a message with neither a stanza-id nor an origin-id, a bridge's, can return). Local only: nothing is retracted and the server's archive keeps them; the never-delete rule is the wire's, and this is the user's own store. Answers the count of rows that went; message <Deleted>.",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "ids": {"type": "list<string>", "required": true, "doc": "The messages' ids (Message.id), 1 to 1000 of them; a repeated id counts once. Each must name a message of the chat, or the call fails and nothing is deleted."}
+          },
+          "reply": "string"
+        },
         "edit": {
           "kind": "request",
           "doc": "Correct our own message (XEP-0308).",
@@ -7174,6 +7185,15 @@
             "newtimestamp": {"type": "int"},
             "server_status": {"type": "string"},
             "timestamp": {"type": "int"}
+          }
+        },
+        "Deleted": {
+          "doc": "Since 1.2.0. Rows were deleted from this device's history (`message delete`), one event per call: a view drops each row of `ids`. Not told for a retraction (<Retracted>) or a cleared chat (<Cleared>).",
+          "since": "1.2.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "ids": {"type": "list<string>", "required": true, "doc": "The ids (Message.id) of the rows that went: those named, then the captions folded into them."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."}
           }
         },
         "Edited": {
