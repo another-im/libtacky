@@ -132,6 +132,23 @@ test reply-fallback-live-reply-that-is-all-fallback \
     } -result {0}
 
 
+test reply-fallback-naming-only-a-subject-keeps-the-body \
+    {a <fallback for=reply/> whose only child is a <subject/> covers none of the body (XEP-0428 §2: only a childless one covers it all), and the live reply is stored} \
+    {*}$common -body {
+        set node [j message {
+            j body -body "my answer"
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j subject -start 0 -end 3 }
+        }]
+        $::_client conn feed [j message -type chat -id w2 -from alice@example.com/phone {
+            j subject -body "Re:"
+            j body -body "my answer"
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id x1
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j subject -start 0 -end 3 }
+        }]
+        list [reply::strip_fallback $node "my answer"] \
+             [$::_client message messagestore count alice@example.com]
+    } -result {{my answer} 1}
+
 test message-advertises-what-it-reads \
     {corrections, retractions, fallbacks, styling, replies, OOB and SIMS are in our disco features} \
     {*}$common -body {
