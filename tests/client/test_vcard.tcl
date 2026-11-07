@@ -144,6 +144,26 @@ test vcard-fetch-another-jid {fetch asks the JID for its vCard and returns the n
         list [xsearch $iq -get @to] [xsearch $iq -get @type] $::got
     } -result {zllsvemtjjqp@test.example.com get {fn {Jaak-Kristjan Jõeorg} given Jaak-Kristjan family Jõeorg nickname {} email {} tel {} url {} org {} orgunit {} title {} role {} bday {} desc {}}}
 
+test vcard-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused publish is an error <MethodError> naming the method and the account, never silence} \
+    {*}$vcard_common \
+    -body {
+        set ::got NONE
+        c.conn clear
+        set me [method_errors {
+            c vcard set_name -fn X -command {apply {{r} { set ::got $r }}}
+            c.conn feed [own_vcard_result [last_vcard_iq] {}]
+            update idletasks
+            set publish [last_vcard_iq]
+            c.conn feed [j iq -type error -id [xsearch $publish -get @id] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [expr {[dict get $e -acc] ne ""}] [dict get $e -message]
+    } -result {NONE 1 vcard set_name 1 forbidden}
+
 test vcard-fetch-nothing-published {item-not-found is an empty name, not an error} \
     {*}$vcard_common \
     -body {

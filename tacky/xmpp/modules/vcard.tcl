@@ -818,6 +818,7 @@ snit::type tacky_vcard {
     method set_nick {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard set_nick $opts(-command) $opts(-onerror)]
         $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
             $opts(-onerror)
     }
@@ -907,6 +908,7 @@ snit::type tacky_vcard {
     method set_fields {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard set_fields $opts(-command) $opts(-onerror)]
         set given {}
         foreach field [concat email tel [dict keys $TextFields]] {
             if {[dict exists $args -$field]} { dict set given $field [dict get $args -$field] }
@@ -1032,6 +1034,7 @@ snit::type tacky_vcard {
     method set_name {args} {
         array set opts {-fn "" -given "" -family "" -nickname "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard set_name $opts(-command) $opts(-onerror)]
         set fields [dict create fn $opts(-fn) given $opts(-given) \
             family $opts(-family) nickname $opts(-nickname)]
         $self Fetch [mymethod DoSetName $fields $opts(-command) $opts(-onerror)] \
@@ -1041,6 +1044,7 @@ snit::type tacky_vcard {
     method clear_name {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard clear_name $opts(-command) $opts(-onerror)]
         $self set_name -command $opts(-command) -onerror $opts(-onerror)
     }
 
@@ -1085,6 +1089,7 @@ snit::type tacky_vcard {
     method fetch {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard fetch $opts(-command) $opts(-onerror)]
         set target [jid bare [dict get $args -jid]]
         $client iq request -type get -to $target \
             -payload [j vCard -ns vcard-temp] \
@@ -1118,6 +1123,7 @@ snit::type tacky_vcard {
     method set_photo {args} {
         array set opts {-type image/png -data "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard set_photo $opts(-command) $opts(-onerror)]
         set do [list $opts(-type) $opts(-data) $opts(-command) $opts(-onerror)]
         $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror)
     }
@@ -1129,6 +1135,7 @@ snit::type tacky_vcard {
     method clear_photo {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client vcard clear_photo $opts(-command) $opts(-onerror)]
         $self set_photo -data "" -command $opts(-command) -onerror $opts(-onerror)
     }
 
@@ -1317,7 +1324,8 @@ snit::type tacky_vcard {
     # fetched 0.
     method get {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client vcard get \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set jid [dict getdef $args -jid ""]
         set own [$self Own]
         if {$jid eq ""} {
@@ -1522,7 +1530,8 @@ snit::type tacky_vcard {
     # alone). Answers the profile as `get` has our own.
     method set {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client vcard set \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set access [dict getdef $args -access ""]
         if {$access ni {"" contacts public}} {
             error "access must be contacts or public, not \"$access\""
