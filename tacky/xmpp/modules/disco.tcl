@@ -140,6 +140,9 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
 # and kept for the session), or as a plain request on an entity built
 # without the disco module (a test's): {*}$cmd STANZA either way.
 namespace eval ::tacky::disco {}
+
+# The release this tree is (SoftwareVersion).
+namespace eval ::tacky { variable LibraryVersion 1.2.0 }
 proc ::tacky::disco::ask {client jid cmd args} {
     if {![catch {$client has disco} has] && $has} {
         $client disco ask $jid -command $cmd {*}$args
@@ -852,16 +855,16 @@ snit::type tacky_disco {
         }]
     }
 
-    # The library's version: a build that stamps one sets ::tacky::version;
-    # otherwise the client's package, the component's, the xmpp primitives'.
+    # The library's version: ::tacky::version when a build or a host sets
+    # one, else the release this tree is, LibraryVersion (the README's
+    # "Version" line, which a release bumps together with it; test_caps
+    # holds the two equal). Until 1.2.1 it fell back to the packages'
+    # version, 0.1, which every build answered (interop issue 1, M13).
     proc SoftwareVersion {} {
         if {[info exists ::tacky::version] && $::tacky::version ne ""} {
             return $::tacky::version
         }
-        foreach pkg {tacky::xmpp::client tacky::xmpp::component tacky::xmpp} {
-            if {![catch {package present $pkg} v]} { return $v }
-        }
-        return ""
+        return $::tacky::LibraryVersion
     }
 
     # XEP-0202. The clock and the zone an answer reads, as seams: Now "" is

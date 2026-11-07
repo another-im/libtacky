@@ -144,7 +144,9 @@ snit::type tacky_caps {
     typevariable MaxMissing 4096
 
     option -client -readonly yes
-    option -node -default "https://tacky.example"
+    # XEP-0115's node: a URI of the software, the library's home (DOAP);
+    # until 1.2.1 a placeholder, https://tacky.example (interop issue 1, M13).
+    option -node -default "https://dev.another.im/another-im/libtacky"
 
     # How many disco#info queries for peers' caps may be in flight at once,
     # how many more may wait for a slot, and how long one waits for its
