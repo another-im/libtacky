@@ -222,9 +222,9 @@ test roster-invited-subscribe-is-approved-without-asking {a subscribe carrying o
         set types [roster_written_types]
         set item [lindex [$_client.conn get_written] 1]
         list $types [xsearch $item query item -get @name] \
-            [dict get $::ev -preauth] [dict get $::ev -nick] [dict get $::ev -type] \
+            [dict get $::ev -preauth] [dict get $::ev -reason] [dict get $::ev -nick] [dict get $::ev -type] \
             [llength [tacky roster invites -acc user@example.com]]
-    } -result {{{presence subscribed bob@example.com} {iq set {}} {presence subscribe bob@example.com}} Bob 1 Bob subscribe 0}
+    } -result {{{presence subscribed bob@example.com} {iq set {}} {presence subscribe bob@example.com}} Bob 1 token Bob subscribe 0}
 
 test roster-unknown-token-is-just-a-request {a subscribe with a token we never issued is an ordinary request} \
     {*}$roster_common \
@@ -236,8 +236,9 @@ test roster-unknown-token-is-just-a-request {a subscribe with a token we never i
             j preauth -ns urn:xmpp:pars:0 -token nottheone
         }]
         update idletasks
-        list [llength [$_client.conn get_written]] [dict get $::ev -preauth] [dict get $::ev -status]
-    } -result {0 0 {Hi, it's Eve}}
+        list [llength [$_client.conn get_written]] [dict get $::ev -preauth] [dict get $::ev -reason] \
+            [dict get $::ev -status]
+    } -result {0 0 {} {Hi, it's Eve}}
 
 test roster-reusable-invite-survives-use {a reusable token stays after it is used} \
     {*}$roster_common \
@@ -390,14 +391,16 @@ test roster-accept-invite-approves-the-inviters-request {without pre-approval, t
     -body {
         tacky roster accept_invite -acc user@example.com -uri "xmpp:alice@example.com?roster;preauth=T"
         set ::evs {}
-        tacky listen roster <Subscribe> {apply {{ev} { lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth]] }}}
+        tacky listen roster <Subscribe> {apply {{ev} {
+            lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth] [dict get $ev -reason]]
+        }}}
         $_client.conn clear
         $_client.conn feed [j presence -type subscribe -from eve@example.com/x]
         $_client.conn feed [j presence -type subscribe -from alice@example.com/phone]
         $_client.conn feed [j presence -type subscribe -from alice@example.com/phone]
         update idletasks
         list [roster_written_types] $::evs
-    } -result {{{presence subscribed alice@example.com}} {{eve@example.com 0} {alice@example.com 1} {alice@example.com 0}}}
+    } -result {{{presence subscribed alice@example.com}} {{eve@example.com 0 {}} {alice@example.com 1 expected} {alice@example.com 0 {}}}}
 
 # -- XEP-0100: a subscribed transport's users ---------------------------------
 #
@@ -459,14 +462,16 @@ test roster-transport-user-subscribe-is-approved-and-asked-back \
         $::_client roster StoreItem [j item -jid tr.example.org -subscription to]
         $::_client roster StoreItem [j item -jid 111@gw.example.org -subscription none]
         roster_tr_listen
+        set ::reasons {}
+        tacky listen roster <Subscribe> {apply {{ev} { lappend ::reasons [dict get $ev -reason] }}}
         $_client.conn clear
         $_client.conn feed [j presence -type subscribe -from 111@gw.example.org]
         $_client.conn feed [j presence -type subscribe -from 222@gw.example.org/bridge]
         $_client.conn feed [j presence -type subscribe -from 333@tr.example.org]
         update idletasks
         roster_answer_disco {gw.example.org tr.example.org}
-        list [roster_written_presences] $::evs
-    } -result {{{presence subscribed 111@gw.example.org} {presence subscribe 111@gw.example.org} {presence subscribed 222@gw.example.org} {presence subscribe 222@gw.example.org} {presence subscribed 333@tr.example.org} {presence subscribe 333@tr.example.org}} {{111@gw.example.org subscribe 1} {222@gw.example.org subscribe 1} {333@tr.example.org subscribe 1}}}
+        list [roster_written_presences] $::evs $::reasons
+    } -result {{{presence subscribed 111@gw.example.org} {presence subscribe 111@gw.example.org} {presence subscribed 222@gw.example.org} {presence subscribe 222@gw.example.org} {presence subscribed 333@tr.example.org} {presence subscribe 333@tr.example.org}} {{111@gw.example.org subscribe 1} {222@gw.example.org subscribe 1} {333@tr.example.org subscribe 1}} {transport transport transport}}
 
 test roster-transport-user-already-asked-is-not-asked-again \
     {a user we are subscribed to, or have a request out to, is only approved} \

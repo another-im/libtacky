@@ -51,6 +51,10 @@
 #                    at to or both; not one the account blocks), answered
 #                    with subscribed and, unless we have or asked for their
 #                    presence, a subscribe back
+#   -reason $why     why a subscribe came pre-approved (since 1.2.1):
+#                    `expected` (an inviter whose invitation we accepted),
+#                    `token` (one of our invitation tokens), `transport` (a
+#                    transport's user); "" with -preauth 0
 #   A subscribe repeated with the same nick and status inside 60 s is the
 #   same question and is said once (a transport repeats its contacts'
 #   pending requests at every login); approve, deny or any other type from
@@ -551,7 +555,7 @@ snit::type tacky_roster {
         set bare [jid norm [jid bare $from]]
         set nick [string trim [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]]
         set status [string trim [xsearch $stanza status -get body]]
-        set preauth 0
+        set preauth ""
         # XEP-0172 §4.2: the nick a subscribe carries names the person while
         # the roster does not (nick.tcl's carried nick), whoever answers it
         # and however: approved here unasked (a token, a transport's user)
@@ -564,12 +568,12 @@ snit::type tacky_roster {
             set token [xsearch $stanza preauth -ns urn:xmpp:pars:0 -get @token]
             if {[$self TakeExpected $bare]} {
                 # An inviter whose invitation we accepted asks back.
-                set preauth 1
+                set preauth expected
                 $self approve -jid $bare
             } elseif {$token ne "" && [$self TakeInvite $token]} {
                 # Ours: they were invited, so approve, add them, and ask for
                 # their presence back, all without a question.
-                set preauth 1
+                set preauth token
                 $self approve -jid $bare
                 set nameArgs {}
                 if {$nick ne ""} { lappend nameArgs -name $nick }
@@ -586,7 +590,7 @@ snit::type tacky_roster {
                 set domain [string range $bare [expr {[string first @ $bare] + 1}] end]
                 $self IfGateway $domain \
                     [mymethod TransportApprove $bare $nick $status] \
-                    [mymethod Asked $bare $type_ $nick $status 0]
+                    [mymethod Asked $bare $type_ $nick $status ""]
                 return
             }
         }
@@ -603,7 +607,7 @@ snit::type tacky_roster {
                 && [dict get $item ask] ne "subscribe")} {
             $self subscribe -jid $bare
         }
-        $self Asked $bare subscribe $nick $status 1
+        $self Asked $bare subscribe $nick $status transport
     }
 
     # Whether $domain is a gateway (XEP-0100: a disco identity of category
@@ -637,12 +641,13 @@ snit::type tacky_roster {
 
     # The rest of a subscription's handling once it is decided: a question
     # asked again the same way within SubscribeRepeatMs is not said twice,
-    # then roster <Subscribe>.
+    # then roster <Subscribe>. $preauth says why a subscribe was approved
+    # unasked (expected, token, transport: -reason), "" when it was not.
     method Asked {bare type_ nick status preauth} {
         # A subscribe asked again the same way, as a transport repeats
         # its contacts' pending requests on every login, is the same
         # question: said once per SubscribeRepeatMs.
-        if {$type_ eq "subscribe" && !$preauth} {
+        if {$type_ eq "subscribe" && $preauth eq ""} {
             set now [clock milliseconds]
             set sig [list $nick $status]
             if {[info exists AskedAt($bare)]
@@ -656,7 +661,7 @@ snit::type tacky_roster {
             unset -nocomplain AskedAt($bare)
         }
         $client emit roster <Subscribe> -jid $bare -type $type_ \
-            -nick $nick -status $status -preauth $preauth
+            -nick $nick -status $status -preauth [expr {$preauth ne ""}] -reason $preauth
     }
 
     # Whether $bare's subscribe is approved without asking as a subscribed
