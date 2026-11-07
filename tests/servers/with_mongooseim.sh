@@ -263,6 +263,13 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 [modules.mod_sasl2]
 [modules.mod_bind2]
 [modules.mod_stream_management]
+  # As ejabberd's max_ack_queue (5000): with MongooseIM's 100, a session the
+  # server writes more than 100 stanzas into without an ack (deadlink-002's
+  # 400 messages to a frozen link) is ended and its buffer re-routed to the
+  # account's next resource, which it floods past the limit in turn ("too
+  # many unacked stanzas": test_connection.tcl's stream-error case after
+  # test_connection_interrupts.tcl on the same rig).
+  buffer_max = 5000
 [modules.mod_csi]
 [modules.mod_register]
   ip_access = [

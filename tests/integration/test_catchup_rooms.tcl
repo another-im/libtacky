@@ -148,9 +148,19 @@ namespace eval ::test::catchup_rooms {
                 -command {apply {args { set ::test::catchup_rooms::made 1 }}}
             wait_value ::test::catchup_rooms::made 1 $TIMEOUT
             set ::test::catchup_rooms::j 0
+            set ::test::catchup_rooms::bm 0
             set l [tacky listen muc <Joined> -acc $ME -jid $room {apply {args { set ::test::catchup_rooms::j 1 }}}]
-            $me bookmarks item -jid $room -autojoin 1 -nick me
+            # The bookmark stored as well as the room joined: the join is
+            # local and at once, the publish waits for the server's answer
+            # and, on MongooseIM, which refuses publish-options, for three
+            # more (the node's form asked, the node configured, the bare
+            # publish; pubsub.tcl). A disable in the middle of those left
+            # the last room with no bookmark, never joined again
+            # (drop-while-walking, 2026-11-07).
+            $me bookmarks item -jid $room -autojoin 1 -nick me \
+                -command {apply {args { set ::test::catchup_rooms::bm 1 }}}
             wait_value ::test::catchup_rooms::j 1 $TIMEOUT
+            wait_value ::test::catchup_rooms::bm 1 $TIMEOUT
             tacky unlisten $l
             $owner muc say -jid $room -body "anchor $Tag $r"
         }
