@@ -169,14 +169,59 @@ if [ "${XMPP_COMPONENT_PRIVILEGE:-0}" = "1" ]; then
       roster: component_privilege"
 fi
 
+# anotherim-server's own modules (2026-11-07): its image (EJABBERD_SERVER_IMAGE,
+# dev.another.im/another-im/anotherim-server:latest by default) carries the
+# beams of the modules it adds to the release, built against this same
+# 26.09. When that image is on this machine (it is never pulled here) and
+# EJABBERD_MOD_SCHEDULE / EJABBERD_MOD_CLIENT_ACCESS do not name beams
+# already, the rig copies them out of it into its own directory and turns
+# them on, so a whole run tests what production runs: mod_schedule with its
+# stores (test_schedule.tcl, below) and mod_client_access, XEP-0494 on
+# urn:xmpp:cam:0 (test_clients.tcl). EJABBERD_SERVER_IMAGE= (empty) runs
+# the release's modules alone, as before.
+SERVER_IMAGE="${EJABBERD_SERVER_IMAGE-dev.another.im/another-im/anotherim-server:latest}"
+if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; } \
+    && "$CTR" image inspect "$SERVER_IMAGE" >/dev/null 2>&1; then
+  beam_dir="${TEST_DIR}/server-beams"
+  mkdir -p "$beam_dir"
+  ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+  if "$CTR" run --rm --user 0:0 --entrypoint sh -v "$beam_dir":/out "$SERVER_IMAGE" -c \
+      "cp $ebin/mod_schedule*.beam $ebin/mod_client_access.beam /out/ && chmod 644 /out/*.beam" >/dev/null 2>&1; then
+    [ -n "${EJABBERD_MOD_SCHEDULE-}" ] || [ ! -f "$beam_dir/mod_schedule.beam" ] \
+      || EJABBERD_MOD_SCHEDULE="$beam_dir"
+    [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ] || [ ! -f "$beam_dir/mod_client_access.beam" ] \
+      || EJABBERD_MOD_CLIENT_ACCESS="$beam_dir/mod_client_access.beam"
+    echo ">>> anotherim-server's modules from ${SERVER_IMAGE}"
+  else
+    echo "WARNING: could not copy the modules out of ${SERVER_IMAGE}; the release's modules alone" >&2
+  fi
+fi
+
+# XEP-0494 Client Access Management (tests/integration/test_clients.tcl):
+# EJABBERD_MOD_CLIENT_ACCESS names anotherim-server's mod_client_access.beam
+# (ejabberd/modules/mod_client_access), mounted into the image's ebin and
+# turned on with its defaults, as production runs it; XMPP_CLIENT_ACCESS=1
+# then tells the suites (through LIBTACKY_RUN_ARGS, as in_image.sh's list
+# names it not). The release has no such module.
+CLIENT_ACCESS_YAML=""
+CLIENT_ACCESS_MOUNT=()
+if [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; then
+  [ -f "$EJABBERD_MOD_CLIENT_ACCESS" ] || {
+    echo "with_ejabberd.sh: EJABBERD_MOD_CLIENT_ACCESS: no file $EJABBERD_MOD_CLIENT_ACCESS" >&2; exit 1; }
+  CLIENT_ACCESS_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_CLIENT_ACCESS")" && pwd)/$(basename "$EJABBERD_MOD_CLIENT_ACCESS")":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam:ro)
+  CLIENT_ACCESS_YAML="  mod_client_access: {}"
+  export XMPP_CLIENT_ACCESS=1
+  export LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-e XMPP_CLIENT_ACCESS=1"
+fi
+
 # Scheduled messages (urn:tacky:schedule:0, tests/integration/
 # test_schedule.tcl): EJABBERD_MOD_SCHEDULE names the mod_schedule beams
 # built by anotherim-server (ejabberd/modules/mod_schedule: mod_schedule,
 # and since feat/schedule a41fe22 its stores mod_schedule_mnesia, the
 # default, and mod_schedule_sql), each mounted into the pinned image's ebin
 # and the module turned on with its defaults (Mnesia: no SQL to configure);
-# XMPP_SCHEDULE=1 then tells the suites. Off by default: the release image
-# has no such module. The variable is a directory (every mod_schedule*.beam
+# XMPP_SCHEDULE=1 then tells the suites. The release image has no such
+# module: without anotherim-server's image here (above) it is off. The variable is a directory (every mod_schedule*.beam
 # in it), a list of beams, or one mod_schedule.beam (the mod_schedule_*.beam
 # beside it come along).
 SCHEDULE_YAML=""
@@ -330,6 +375,7 @@ shaper_rules:
 modules:
 ${PRIVILEGE_YAML}
 ${SCHEDULE_YAML}
+${CLIENT_ACCESS_YAML}
   mod_adhoc: {}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).
@@ -479,6 +525,7 @@ lib_pull_image "$IMAGE"
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \
   -v "${CAPTCHA_DIR}":/opt/ejabberd/captcha \
   ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
+  ${CLIENT_ACCESS_MOUNT[@]+"${CLIENT_ACCESS_MOUNT[@]}"} \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
