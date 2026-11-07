@@ -11,6 +11,13 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Registration
+- A refusal of `register invite` or `register create_account` (a server
+  without XEP-0401's commands answers item-not-found, as Openfire does)
+  called with a `-command` and no `-onerror` is now an `error
+  <MethodError>`, as a synchronous error of the call is; it was only
+  logged, and the caller never heard back.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

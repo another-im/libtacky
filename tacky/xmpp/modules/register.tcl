@@ -469,10 +469,14 @@ snit::type tacky_register {
         set client [$options(-owner) client $opts(-acc)]
         set domain [jid domain [$client cget -jid]]
         set node [::tacky::invite::CommandNode $command]
+        # Who hears a refusal (InviteRefused): the method's name and account
+        # beside the caller's two callbacks.
+        set onerror [list [expr {$command eq "invite" ? "invite" : "create_account"}] \
+            $opts(-acc) $opts(-command) $opts(-onerror)]
         $client adhoc execute -jid $domain -node $node -action execute \
             -command [mymethod OnInviteStage $client $domain $node $values 0 \
-                $opts(-command) $opts(-onerror)] \
-            -onerror [mymethod InviteRefused $opts(-onerror)]
+                $opts(-command) $onerror] \
+            -onerror [mymethod InviteRefused $onerror]
     }
 
     method OnInviteStage {client domain node values submitted command onerror stage} {
@@ -507,8 +511,20 @@ snit::type tacky_register {
         if {$command ne ""} { {*}$command $uri }
     }
 
-    method InviteRefused {onerror text} {
-        if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "register: $text" }
+    # A refusal reaches -onerror; with a -command and no -onerror it is an
+    # error <MethodError>, as a synchronous error of the call would be
+    # (tacky_call), so a caller waiting on -command is never left without
+    # an answer (a server without the command, item-not-found, did that).
+    method InviteRefused {who text} {
+        lassign $who method acc command onerror
+        if {$onerror ne ""} {
+            {*}$onerror $text
+        } elseif {$command ne ""} {
+            tacky emit error <MethodError> -module register -method $method \
+                -message $text -errorinfo $text -acc $acc
+        } else {
+            jlog warn "register $method: $text"
+        }
     }
 }
 
