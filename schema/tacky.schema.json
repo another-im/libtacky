@@ -3159,7 +3159,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Publish our avatar from image bytes (XEP-0084, and the vCard mirror where needed).",
+          "doc": "Publish our avatar from image bytes (XEP-0084, and the vCard mirror where needed). Since 1.2.1 each image, the PNG and the other rendition, may have at most 72 KiB (73,728 bytes), which keeps its stanza under 100 KiB as modern XMPP asks: a larger one is refused before anything is sent (errorcode {TACKY AVATAR TOO_LARGE}, a warning logged); scaling or compressing to fit is the host's.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

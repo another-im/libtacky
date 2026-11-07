@@ -486,6 +486,28 @@ test avatar-publish-early-failure-answers {a publish failing before the wire sti
         expr {$::avatar_err ne ""}
     } -result 1
 
+test avatar-publish-refuses-over-72-kib {an avatar over 72 KiB, the PNG or the other rendition, is refused before the wire with words saying so; 72 KiB itself goes} \
+    {*}$avatar_common \
+    -body {
+        set out {}
+        foreach {what args} [list \
+                png [list -data [string repeat x 73729]] \
+                jpeg [list -type image/jpeg -data [string repeat x 73729] -png [string repeat y 100]] \
+                fallback [list -type image/jpeg -data [string repeat x 100] -png [string repeat y 73729]]] {
+            set ::avatar_err ""
+            c.conn clear
+            c avatar publish -acc user@test.example.com {*}$args \
+                -onerror {apply {{msg} {set ::avatar_err $msg}}}
+            lappend out $what [string match "*over the 72 KiB*" $::avatar_err] \
+                [llength [c.conn get_written]]
+        }
+        set ::avatar_err ""
+        c.conn clear
+        c avatar publish -acc user@test.example.com -data [string repeat x 73728] \
+            -onerror {apply {{msg} {set ::avatar_err $msg}}}
+        lappend out at-cap $::avatar_err [expr {[llength [c.conn get_written]] > 0}]
+    } -result {png 1 0 jpeg 1 0 fallback 1 0 at-cap {} 1}
+
 test avatar-disable-clears-own-cache {a confirmed disable drops the local copy and signals removal} \
     {*}$avatar_common \
     -body {

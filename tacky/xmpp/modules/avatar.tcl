@@ -60,6 +60,12 @@ snit::type tacky_avatar {
     # than decoded and stored.
     typevariable MaxBytes 1048576
 
+    # The largest image we publish ourselves: 72 KiB, which keeps its data
+    # item's stanza (base64, a third larger) under 100 KiB, as modern XMPP
+    # asks (docs.modernxmpp.org client protocol, User Profiles). Scaling or
+    # compressing to fit is the host's; a larger one is refused.
+    typevariable PublishMaxBytes 73728
+
     # Hashes parked for JIDs not on screen (OnVCardPresence), most of them
     # room occupants: an entry per room@muc/nick that announced one, which
     # nick or photo cycling in a big room grew for the whole session (the
@@ -283,6 +289,16 @@ snit::type tacky_avatar {
         }
         lappend renditions [Rendition $opts(-data) $opts(-type) \
             $opts(-width) $opts(-height)]
+        foreach r $renditions {
+            if {[dict get $r bytes] > $PublishMaxBytes} {
+                jlog warn "avatar publish: a [dict get $r type] of [dict get $r bytes] bytes\
+                    refused, over the $PublishMaxBytes-byte cap"
+                return -code error -errorcode {TACKY AVATAR TOO_LARGE} \
+                    "avatar publish: the [dict get $r type] is [dict get $r bytes] bytes,\
+                    over the [expr {$PublishMaxBytes / 1024}] KiB an avatar may have;\
+                    scale or compress it first"
+            }
+        }
         set png [lindex $renditions 0]
 
         # Always chain: data IQs -> wait for each result -> metadata IQ.
