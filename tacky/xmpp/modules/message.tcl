@@ -4576,6 +4576,21 @@ snit::type tacky_message {
             # namespace, so the copy that goes there says so.
             lappend pointers [dict replace $threadNode ns jabber:client]
         }
+        # The peer signals: XEP-0085's <active/> (we are here, in the
+        # conversation, its section 5.1) and, to a 1:1 peer, the requests
+        # for delivery and read markers (XEP-0184/0333). Not the server's
+        # (XEP-0420 section 9: only its Table 2 stands outside an
+        # envelope), so under OMEMO 2 they ride inside, where our reader
+        # takes them too (omemo.tcl SynthesisePlain), and beside the
+        # ciphertext only for a 0.3 reader, which has nowhere else to look.
+        set signals {}
+        if {[$self WantsActive $chatJid]} {
+            lappend signals [j active -ns http://jabber.org/protocol/chatstates]
+        }
+        if {$msgType eq "chat"} {
+            lappend signals [j request -ns urn:xmpp:receipts] \
+                [j markable -ns urn:xmpp:chat-markers:0]
+        }
         set encNodes {}
         set pointersInside 0
         set pointersOutside [expr {!$encWire}]
@@ -4605,7 +4620,7 @@ snit::type tacky_message {
             set ttl [$self SendTimer $chatJid $oid $more]
             if {$ttl > 0} { lappend inside [ephemeral::node $ttl] }
             set encNodes [$client omemo encrypt_message $chatJid $body \
-                [list {*}$inside {*}$extra {*}$pointers]]
+                [list {*}$inside {*}$extra {*}$pointers {*}$signals]]
             # Whom a room send leaves out, for the row (BuiltLeftOut).
             set BuiltLeftOut [$client omemo last_left_out]
             set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
@@ -4743,14 +4758,10 @@ snit::type tacky_message {
                 j #as-is [$self SfsNode $share]
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             }
-            # XEP-0085: we are here, in the conversation (§5.1).
-            if {[$self WantsActive $chatJid]} {
-                j active -ns http://jabber.org/protocol/chatstates
-            }
-            # Ask 1:1 peers for delivery/read markers (XEP-0184/0333).
-            if {$msgType eq "chat"} {
-                j request -ns urn:xmpp:receipts
-                j markable -ns urn:xmpp:chat-markers:0
+            # The peer signals (above): in the clear only without an
+            # envelope, or for a 0.3 reader of this message.
+            if {$pointersOutside} {
+                foreach n $signals { j #as-is $n }
             }
         }]
     }

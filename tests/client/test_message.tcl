@@ -9456,7 +9456,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
             rename ::tacky_omemo::Snit_methodencrypt_message {}
             rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
-    } -result {-1 -1 0 1 1 {forwarded fallback} {secret original} omemo}
+    } -result {-1 -1 0 1 1 {forwarded fallback active request markable} {secret original} omemo}
 
 # A share that was uploaded in the clear, forwarded into an OMEMO chat: the
 # url is reused, and the share is described inside the envelope with the url
@@ -9494,7 +9494,7 @@ test message-forward-omemo-media-describes-the-share-inside \
             rename ::tacky_omemo::Snit_methodencrypt_message {}
             rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
-    } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
+    } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback active request markable} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
 
 # Encrypted media into a chat that is not encrypted: the aesgcm:// url holds
 # the media key, so it is never reused there. With a local copy the bytes go
@@ -10408,7 +10408,7 @@ test message-v2-omemo-p2p-announcement-stays-inside {under OMEMO 2 a direct file
              [llength [xsearch $stanza data]] [xsearch $fs file name -get body] \
              [xsearch $pub -get @id] [xsearch $pub -get @from] \
              [string match cid:* [xsearch $fs file thumbnail -get @uri]]
-    } -result {{file-sharing data} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
+    } -result {{file-sharing data active request markable} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
 
 test message-plain-p2p-announcement-shape {in a plain chat a direct file's announcement is XEP-0447 with the <jinglepub/> source, the thumbnail's bytes, the fallback body: no OOB, no SIMS, no url} \
     {*}$msg_common -body {
@@ -10459,7 +10459,7 @@ test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelo
         list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
              [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
              [lmap n $extra {dict get $n tag}]
-    } -result {0 0 file-sharing}
+    } -result {0 0 {file-sharing active request markable}}
 
 # ---- the forward walk's end against a server that never says complete (M2) --
 
@@ -11908,7 +11908,7 @@ test message-omemo-double-envelope-on-the-wire \
             [xsearch $s replace -get @id] [xsearch $s reply -get @id] \
             [lmap n [lindex $::_enc_seen 1] {dict get $n tag}] \
             [expr {[xsearch $s body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}]
-    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply} 1}
+    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply active request markable} 1}
 
 # An OMEMO wire never carries a cleartext XEP-0066 <x/>: the url is the
 # encrypted body's (BuildMessageStanza's own contract for oobUrl), and a
