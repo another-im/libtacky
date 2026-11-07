@@ -1095,6 +1095,7 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
     foreach {t c} {
         chat_message from_jid  chat_message invite_room  chat_unreadable_msg from_jid
         message_archive from_jid  mtproto_chat peer  chat_reader real_jid
+        message_deleted from_jid
     } {
         if {[HasColumn $db $t $c]} { RekeyColumn $db $t $c plain }
     }
@@ -1114,6 +1115,7 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
         scheduled_message   chat_jid    kept
         chat_unreadable_msg chat_jid    kept
         message_revision    chat_jid    kept
+        message_deleted     chat_jid    kept
         mtproto_file        chat_jid    kept
         chat_reader         chat_jid    kept
         roster              bare_jid    kept
