@@ -665,6 +665,35 @@ test bookmarks-autojoin-off-leaves-a-room-still-joining \
         set pres [lindex [bma_written presence] end]
         list [xsearch $pres -get @to] [xsearch $pres -get @type]
     } -result {room@muc.example.com/me unavailable}
+# -- One write of a room on the wire at a time --------------------------------
+
+# The bookmarks node's publishes, retracts and configurations written so
+# far, in order (a publish by its item's name).
+proc bma_order {} {
+    lmap iq [bma_written iq] {
+        if {[xsearch $iq pubsub publish -get @node] eq "urn:xmpp:bookmarks:1"} {
+            list publish [xsearch $iq pubsub publish item conference -get @name]
+        } elseif {[xsearch $iq pubsub retract -get @node] eq "urn:xmpp:bookmarks:1"} {
+            list retract
+        } elseif {[xsearch $iq pubsub configure -get @node] eq "urn:xmpp:bookmarks:1"} {
+            list configure [xsearch $iq -get @type]
+        } else continue
+    }
+}
+
+# Answer $iq (a written request) with $type.
+proc bma_answer_iq {iq type script} {
+    c.conn feed [uplevel 1 [list j iq -type $type -id [xsearch $iq -get @id] $script]]
+}
+
+# MongooseIM's refusal of publish-options on a node that exists.
+set bma_precondition {
+    j error -type cancel {
+        j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+    }
+}
+
 # -- A remove while the room's publish is still on its way -------------------
 
 test bookmarks-remove-waits-for-the-publish-chain-of-the-room \
@@ -685,19 +714,95 @@ test bookmarks-remove-waits-for-the-publish-chain-of-the-room \
                 j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
             }
         }
-        # The node's configuration is on the wire when the user removes it.
+        # The node's configuration is on the wire when the user removes it:
+        # the retract waits for its answer, and the chain stops there.
         c bookmarks remove -jid room@muc.example.com -leave 0
         set early [bma_pubsub_iq retract]
         bma_answer result {}
-        bma_answer result {}
-        set order [lmap iq [bma_written iq] {
-            if {[xsearch $iq pubsub publish -get @node] eq "urn:xmpp:bookmarks:1"} {
-                list publish
-            } elseif {[xsearch $iq pubsub retract -get @node] eq "urn:xmpp:bookmarks:1"} {
-                list retract
-            } else continue
-        }]
+        set order [bma_order]
         bma_answer result {}
         list $early $order [llength [c bookmarks Rows]] \
             [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
-    } -result {{} {publish publish retract} 0 {}}
+    } -result {{} {{publish Room} {configure get} {configure set} retract} 0 {}}
+
+test bookmarks-a-second-publish-waits-for-the-chain-of-the-room \
+    {a publish of a room whose publish chain is under way waits for the step on the wire, and the chain goes no further: the older publish cannot land after the newer one} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        set heard {}
+        c bookmarks item -jid room@muc.example.com -name A \
+            -command {apply {{r} {lappend ::heard A-ok}}} -onerror {apply {{m} {lappend ::heard A-$m}}}
+        bma_answer error $::bma_precondition
+        # The node's form is asked when the room is renamed.
+        set form [lindex [bma_written iq] end]
+        c bookmarks item -jid room@muc.example.com -name B \
+            -command {apply {{r} {lappend ::heard B-ok}}} -onerror {apply {{m} {lappend ::heard B-$m}}}
+        set before [bma_order]
+        bma_answer_iq $form error {
+            j error -type cancel {
+                j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        set after [bma_order]
+        bma_answer result {}
+        list $before $after $heard \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } \
+    -result {{{publish A} {configure get}} {{publish A} {configure get} {publish B}} {A-ok B-ok} {}}
+
+test bookmarks-a-publish-waits-for-the-retract-of-the-room \
+    {a publish of a room whose retract is on the wire goes once the retract has its answer} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com -leave 0
+        c bookmarks item -jid room@muc.example.com -name Again -onerror {apply {{m} {}}}
+        set before [bma_order]
+        bma_answer result {}
+        set after [bma_order]
+        bma_answer result {}
+        list $before $after [dict get [bma_row room@muc.example.com] name] \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {retract {retract {publish Again}} Again {}}
+
+test bookmarks-a-newer-write-supersedes-the-one-waiting \
+    {of the writes asked while one of the room is on the wire only the last goes: a remove after a rename sends the retract alone, and the rename's caller hears ""} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        bma_insert room@muc.example.com name Room
+        c.conn clear
+        set heard {}
+        c bookmarks item -jid room@muc.example.com -name A -onerror {apply {{m} {}}}
+        set first [lindex [bma_written iq] end]
+        c bookmarks item -jid room@muc.example.com -name B \
+            -command {apply {{r} {lappend ::heard B-ok}}} -onerror {apply {{m} {lappend ::heard B-$m}}}
+        c bookmarks remove -jid room@muc.example.com -leave 0
+        bma_answer_iq $first result {}
+        set order [bma_order]
+        bma_answer result {}
+        list $order $heard [bma_row room@muc.example.com] \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } \
+    -result {{{publish A} retract} B-ok {} {}}
+
+test bookmarks-a-chain-of-a-stream-gone-stops \
+    {a publish chain whose stream ended goes no further when a late answer comes: the next stream sends the write again on its own} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name A -onerror {apply {{m} {}}}
+        bma_answer error $::bma_precondition
+        set form [lindex [bma_written iq] end]
+        bma_new_stream
+        set fresh [bma_order]
+        c.conn clear
+        catch {bma_answer_iq $form result {}}
+        bma_order
+        list $fresh [bma_order]
+    } -result {{{publish A}} {}}
