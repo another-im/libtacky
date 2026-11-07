@@ -84,7 +84,7 @@ test roster-push-from-own-bare-jid {a push from our own bare JID is accepted} \
         rp_roster
     } -result {{alice@example.com {} both}}
 
-test roster-push-from-stranger-ignored {a push from anyone else is ignored and not answered} \
+test roster-push-from-stranger-ignored {M8: a push from anyone else is ignored and answered service-unavailable (RFC 6121 2.1.6, RFC 6120 8.2.3)} \
     {*}$roster_common \
     -body {
         rp_push evil {{-jid mallory@evil.example -subscription both}} -from mallory@evil.example
@@ -92,8 +92,10 @@ test roster-push-from-stranger-ignored {a push from anyone else is ignored and n
             if {[xsearch $st -get @id] ne "evil"} continue
             set st
         }]
-        list [rp_roster] $::rp_events [llength $answered]
-    } -result {{} {} 0}
+        set a [lindex $answered 0]
+        list [rp_roster] $::rp_events [llength $answered] [xsearch $a -get @type] [xsearch $a -get @to] \
+            [llength [xsearch $a error service-unavailable]] [llength [xsearch $a query]]
+    } -result {{} {} 1 error mallory@evil.example 1 0}
 
 test roster-push-from-own-other-resource-ignored {a push from another session of our own account is not the server's and is ignored (RFC 6121 2.1.6: absent or our bare JID)} \
     {*}$roster_common \
