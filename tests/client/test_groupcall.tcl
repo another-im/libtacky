@@ -1134,6 +1134,14 @@ test groupcall-invite-own-carbon-no-ring {our own invite, from another device of
         gc_events
     } -result {}
 
+test groupcall-own-invite-not-in-the-call-is-not-joined {M19: our own invite reads joined only while this device is in the call: one sent by groupcall invite to a call we are not in waits (pending), another device's reads elsewhere} \
+    {*}$groupcall_env -body {
+        c.groupcall invite -jid call@muc.example.com -to bob@example.com
+        set mine [gc_call_state bob@example.com]
+        c.conn feed [gc_call_invite user@test.example.com/other chat -id inv2]
+        list $mine [gc_call_state user@test.example.com] [gc_events]
+    } -result {pending elsewhere {}}
+
 test groupcall-invite-answers-not-messages {accept, reject, retract and left are not stored as messages} \
     {*}$groupcall_env -body {
         foreach tag {accept reject retract left} {

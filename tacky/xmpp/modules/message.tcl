@@ -4090,8 +4090,9 @@ snit::type tacky_message {
     }
 
     # Our own call invite to a contact, as groupcall sent it: a 1:1 chat
-    # does not echo it back, so it is stored here, ours and joined, where
-    # the next `groupcall start` in that chat looks for it.
+    # does not echo it back, so it is stored here, ours (joined when this
+    # device is in the call), where the next `groupcall start` in that
+    # chat looks for it.
     method StoreOwnInvite {chatJid stanza} {
         dict set stanza attrs from [$client cget -jid]
         set id [xsearch $stanza -get @id]
@@ -11635,8 +11636,13 @@ snit::type tacky_message {
             if {!$relayed && [string match */* $chatJid]} { dict set invite inviter "" }
             if {$body eq ""} { set body [InviteBody $invite $ownId] }
         }
-        # A group call invite is shown as the call, body or none; our own
-        # (echoed by the room, or a carbon) is a call we are in.
+        # A group call invite is shown as the call, body or none. Our own
+        # (echoed by the room, or a carbon) is a call we are in when this
+        # device is in it; another device's is a call answered elsewhere,
+        # and one this device sent while not in the call (groupcall invite,
+        # which needs no media) waits as any other: before 1.2.1 every own
+        # invite read joined, a call that never started included (interop
+        # issue 1, M19).
         set inviteState ""
         set callOwn 0
         if {$invite eq ""} {
@@ -11647,7 +11653,13 @@ snit::type tacky_message {
                     || [dict get [$self resolveSender $chatJid $msgNode] is_own]}]
                 dict set invite inviter [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
                 if {$body eq ""} { set body [CallBody $invite $callOwn] }
-                if {$callOwn} { set inviteState joined }
+                if {$callOwn} {
+                    if {[$self InCall [dict getdef $invite room ""]]} {
+                        set inviteState joined
+                    } elseif {[xsearch $msgNode -get @from] ne [$client cget -jid]} {
+                        set inviteState elsewhere
+                    }
+                }
             }
         }
         # A shared place (XEP-0080 <geoloc/>, or a geo: URI body); one that
