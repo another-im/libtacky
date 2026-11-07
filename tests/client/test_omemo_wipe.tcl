@@ -333,6 +333,29 @@ test omemo-wipe-one-unknown-device {a device on none of our lists and with no bu
         list [lindex $out 0] [string match *999* [lindex $out 1]] [srv publishes] [srv removals]
     } -result {error 1 {} {}}
 
+test omemo-wipe-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a wipe of a device we do not have is an error <MethodError> naming the method; it was only logged} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set ::got NONE
+        # The harness has no tacky front end: a stand-in hears the emit.
+        set ::me {}
+        proc ::tacky {sub args} {
+            if {$sub eq "emit" && [lrange $args 0 1] eq {error <MethodError>}} {
+                lappend ::me [lrange $args 2 end]
+            }
+        }
+        try {
+            c omemo wipe_own_device -device 999 -command {set ::got}
+            ::test::omwipe::settle
+        } finally {
+            rename ::tacky ""
+        }
+        set me $::me
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [string match *999* [dict get $e -message]]
+    } -result {NONE 1 omemo wipe_own_device 1}
+
 test omemo-wipe-refusals {a wipe is refused before the identity exists, for a bad profile or device, and while another runs} \
     {*}$common -body {
         set out {}
