@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# with_openfire.sh — spin up an Openfire XMPP server for integration testing.
+# Usage: tests/servers/with_openfire.sh <command> [args...]
+#   e.g. XMPP_PORT=25222 XMPP_HTTP_PORT=25280 XMPP_COMPONENT_PORT=25347 \
+#        tests/servers/with_openfire.sh tests/servers/omemo-bot/with_bot.sh \
+#        tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -integration
+# Run from the libtacky root. Needs podman or docker; nothing needs root
+# (see _lib.sh).
+#
+# One container, in a network namespace of its own: Openfire keeps
+# everything in its embedded HSQLDB, so nothing runs beside it. Its ports
+# are published on the host's loopback only (the client port, BOSH on
+# XMPP_HTTP_PORT, its https twin on XMPP_UPLOAD_PORT where the upload slots
+# point, the component listener); the admin console (9090, where the REST
+# API plugin answers), the connection-manager and file-transfer-proxy
+# ports stay inside, so an Openfire rig beside the Prosody, ejabberd and
+# MongooseIM ones, or another Openfire rig on other ports, shares nothing
+# with them.
+#
+# The image is Openfire 5.1.2 from its release tarball
+# (tests/servers/openfire/Dockerfile: Ignite Realtime publish no server
+# image), set up once at build time by Openfire's own autosetup, tagged by
+# what goes into it as the OMEMO bot's image is, built on first use and
+# cached. A rig's ports and secrets go into the database before the server
+# starts (openfire/OfProps.java: many of Openfire's keys are read from the
+# database alone), its certificate into the keystore, and its accounts in
+# through the REST API plugin (openfire/of-register) once it is up.
+#
+# What the server has, and what it has not (the suites' `notOpenfire`):
+#   - (filled in from the runs)
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/_lib.sh"
+
+# ─── Server config ───────────────────────────────────────────────────────────
+
+DISPLAY_NAME="Openfire"
+# Tagged by what goes into it (see the header), so rigs of different
+# checkouts side by side never retag each other's image mid-run.
+IMAGE="tacky-openfire:$(cat "$SCRIPT_DIR"/openfire/Dockerfile "$SCRIPT_DIR"/openfire/OfProps.java \
+  "$SCRIPT_DIR"/openfire/of-entrypoint "$SCRIPT_DIR"/openfire/of-register | sha256sum | cut -c1-12)"
+MAX_WAIT=120
+INTERVAL=2
+CONTAINER_NAME="openfire-rig-${PORT_HOST}-$$"
+TEST_DIR="/tmp/openfire-test-$$"
+# The REST API plugin's shared secret (the admin console's loopback only).
+RESTAPI_SECRET="tacky-rig-restapi-secret"
+
+# BOSH's https twin, where the upload slots point (the httpfileupload
+# plugin serves them on Openfire's HTTP-bind listeners): XMPP_UPLOAD_PORT,
+# else the HTTP port plus 163, as the ejabberd rig derives its own.
+UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
+export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+
+export XMPP_SERVER="openfire"
+export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
+
+# ─── Callbacks ───────────────────────────────────────────────────────────────
+
+# The REST API answering means the plugins are loaded (it is the last
+# thing the accounts need); the ports are checked from the host's side,
+# through the publishing.
+_check_ready() {
+  [ "$(timeout 10 "$CTR" exec "${CONTAINER_NAME}" curl -s -o /dev/null -w '%{http_code}' \
+      -H "Authorization: ${RESTAPI_SECRET}" \
+      http://127.0.0.1:9090/plugins/restapi/v1/users/admin 2>/dev/null)" = 200 ] \
+    && lib_port_open "${PORT_HOST}" \
+    && lib_port_open "${COMPONENT_PORT_HOST}" \
+    && lib_port_open "${HTTP_PORT_HOST}" \
+    && lib_port_open "${UPLOAD_PORT_HOST}"
+}
+
+_register_user() {
+  local container="$1" user="$2" domain="$3" pass="$4"
+  "$CTR" exec "$container" of-register "$user" "$domain" "$pass" >/dev/null 2>&1
+}
+
+# ─── Setup ───────────────────────────────────────────────────────────────────
+
+lib_cleanup_stale "$TEST_DIR" "$CONTAINER_NAME"
+trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM HUP
+
+if lib_port_open "${UPLOAD_PORT_HOST}"; then
+  echo "ERROR: 127.0.0.1:${UPLOAD_PORT_HOST} is already taken (another rig?); set XMPP_UPLOAD_PORT to a free port." >&2
+  exit 1
+fi
+
+lib_generate_certs "$TEST_DIR"
+# The keystore's import (of-entrypoint), Openfire's default password.
+openssl pkcs12 -export -passout pass:changeit -name "${DOMAIN}" \
+  -inkey "${TEST_DIR}/certs/${DOMAIN}.key" -in "${TEST_DIR}/certs/${DOMAIN}.crt" \
+  -certfile "${TEST_DIR}/certs/ca.crt" -out "${TEST_DIR}/conf/server.p12"
+chmod 644 "${TEST_DIR}/conf/server.p12"
+
+# ─── Openfire properties ─────────────────────────────────────────────────────
+
+cat > "${TEST_DIR}/conf/props" <<PROPS
+# c2s with STARTTLS on the rig's port; no direct TLS, no s2s.
+xmpp.socket.plain.port=${PORT_HOST}
+xmpp.socket.ssl.active=false
+xmpp.server.socket.active=false
+xmpp.multiplex.socket.active=false
+xmpp.proxy.enabled=false
+# XEP-0114: any component domain, with _lib.sh's secret.
+xmpp.component.socket.active=true
+xmpp.component.socket.port=${COMPONENT_PORT_HOST}
+xmpp.component.defaultSecret=${XMPP_COMPONENT_SECRET}
+xmpp.component.permission=blacklist
+# BOSH and its https twin (the upload slots).
+httpbind.enabled=true
+httpbind.port.plain=${HTTP_PORT_HOST}
+httpbind.port.secure=${UPLOAD_PORT_HOST}
+# XEP-0363's slots on the loopback, with the rig's certificate.
+plugin.httpfileupload.announcedWebProtocol=https
+plugin.httpfileupload.announcedWebHost=127.0.0.1
+plugin.httpfileupload.announcedWebPort=${UPLOAD_PORT_HOST}
+plugin.httpfileupload.maxFileSize=10485760
+# The accounts (of-register). The plugin exempts its path from the admin
+# console's login by a wildcard, which Openfire honours only when told to.
+adminConsole.access.allow-wildcards-in-excludes=true
+plugin.restapi.enabled=true
+plugin.restapi.httpAuth=secret
+plugin.restapi.secret=${RESTAPI_SECRET}
+register.inband=true
+PROPS
+chmod 644 "${TEST_DIR}/conf/props"
+
+# ─── Build the image ─────────────────────────────────────────────────────────
+
+if ! "$CTR" image exists "$IMAGE" 2>/dev/null && ! "$CTR" image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo ">>> Building ${IMAGE} (Openfire from its release tarball; a minute, once)"
+  "$CTR" build --network host -t "$IMAGE" "${SCRIPT_DIR}/openfire"
+fi
+
+# ─── Start Openfire ──────────────────────────────────────────────────────────
+
+"$CTR" run -d \
+  --name "${CONTAINER_NAME}" \
+  -p "127.0.0.1:${PORT_HOST}:${PORT_HOST}" \
+  -p "127.0.0.1:${HTTP_PORT_HOST}:${HTTP_PORT_HOST}" \
+  -p "127.0.0.1:${UPLOAD_PORT_HOST}:${UPLOAD_PORT_HOST}" \
+  -p "127.0.0.1:${COMPONENT_PORT_HOST}:${COMPONENT_PORT_HOST}" \
+  -v "${TEST_DIR}/conf":/rig:ro \
+  "${IMAGE}" >/dev/null
+
+lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
+
+# The rig's accounts (_lib.sh USERS), in one exec rather than one per account.
+for entry in "${USERS[@]}"; do
+  printf '%s %s\n' "${entry%%:*}" "${entry##*:}"
+done | "$CTR" exec -i "$CONTAINER_NAME" sh -c \
+  'rc=0; while read -r u p; do of-register "$u" '"${DOMAIN}"' "$p" || rc=1; done; exit $rc' \
+  || { echo "ERROR: the rig's accounts did not all register" >&2; exit 1; }
+
+lib_banner "$DISPLAY_NAME"
+lib_run_command "$@"

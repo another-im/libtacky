@@ -1,0 +1,16 @@
+#!/bin/sh
+# of-register user domain password: an account through the REST API plugin
+# on the admin console's loopback port (the image's equivalent of
+# prosodyctl register; with_openfire.sh, omemo-bot/with_bot.sh). The domain
+# is the server's own; the plugin takes the username alone. An account that
+# exists already answers 409, taken as done.
+set -eu
+code=$(curl -s -o /tmp/of-register.out -w '%{http_code}' \
+  -H "Authorization: $(cat /opt/openfire/restapi.secret)" \
+  -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$1\",\"password\":\"$3\"}" \
+  http://127.0.0.1:9090/plugins/restapi/v1/users)
+case $code in
+  201|409) exit 0 ;;
+  *) echo "of-register $1: HTTP $code $(cat /tmp/of-register.out 2>/dev/null)" >&2; exit 1 ;;
+esac

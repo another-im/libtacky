@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # with_bot.sh — start an OMEMO echo-bot sidecar alongside a running test
 # server (prosody from tests/servers/with_prosody.sh, ejabberd from
-# with_ejabberd.sh or MongooseIM from with_mongooseim.sh) and run <command>
-# with the bot present. Trap-driven teardown.
+# with_ejabberd.sh, MongooseIM from with_mongooseim.sh or Openfire from
+# with_openfire.sh) and run <command> with the bot present. Trap-driven
+# teardown.
 #
 # Usage:
 #   tests/servers/with_prosody.sh  tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #   tests/servers/with_ejabberd.sh tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #   tests/servers/with_mongooseim.sh tests/servers/omemo-bot/with_bot.sh <command> [args...]
+#   tests/servers/with_openfire.sh tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #
 # One container runs every bot OMEMO_BOTS names ("user:password:mode ...",
 # mode legacy, v2 or dual: see bot.py), by default three:
@@ -27,7 +29,8 @@
 #   OMEMO_SERVER_CONTAINER, OMEMO_SERVER_REGISTER
 #                         the server's container and its register command
 #                         ("prosodyctl register" / "ejabberdctl register" /
-#                         "mim-register", then user domain password), for
+#                         "mim-register" / "of-register", then user domain
+#                         password), for
 #                         more accounts
 # Plus everything the server launcher exports: SPOOF_SSL_CERT, XMPP_SERVER.
 #
@@ -128,6 +131,9 @@ case "${XMPP_SERVER-}" in
   # The image's wrapper over mongooseimctl, same argument order
   # (tests/servers/mongooseim/mim-register).
   mongoose) REGISTER=(mim-register) ;;
+  # The image's account script over the REST API plugin, same argument
+  # order (tests/servers/openfire/of-register).
+  openfire) REGISTER=(of-register) ;;
 esac
 if [ -z "$SERVER_CONTAINER" ] && [ -z "${XMPP_SERVER-}" -o "${XMPP_SERVER-}" = "prosody" ]; then
   SERVER_CONTAINER="$("$CTR" ps --filter "name=prosody-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
