@@ -99,6 +99,11 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Matrix
+- `matrix_e2e_enabled` unset is now 0: Matrix end-to-end encryption is
+  neither advertised nor registered until a host turns it on as an
+  experimental setting; the Matrix gateway ships in 1.3.
+
 Native
 - webrtc: attaching a video sender, or switching to or from the screen, on
   a pc whose video sender failed to be made or was taken away by a

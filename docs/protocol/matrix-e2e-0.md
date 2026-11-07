@@ -46,7 +46,8 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   advertises `urn:tacky:matrix-e2e:0#calls` on `G` and its user JIDs; a 1:1
   chat on such a gateway is callable.
 - The device advertises `urn:tacky:matrix-e2e:0` in its XEP-0115 caps while
-  the installation setting `matrix_e2e_enabled` is not `0`.
+  the installation setting `matrix_e2e_enabled` is `1` (unset is `0` since
+  1.2.0; the gateway ships in 1.3).
 
 ## Transport
 
@@ -195,8 +196,8 @@ One durable queue per device in the gateway, delivered in order after
 The device stores an item before it answers `result` and works it through
 right after, in order, so a room key queued before the event it opens is
 there when the event comes. An item naming another device id is answered
-`not-acceptable` + `<not-mine/>`; with `matrix_e2e_enabled` at 0 every item is
-answered `service-unavailable`.
+`not-acceptable` + `<not-mine/>`; with `matrix_e2e_enabled` at 0 or unset every
+item is answered `service-unavailable`.
 
 To-device Olm messages are opened with the session of their `sender_key`
 (several are tried, the newest first) or, for a pre-key message, a new

@@ -1263,7 +1263,8 @@ snit::type tacky_type {
                 catch {$client caps OnSetting $key $value}
             }
         }
-        # `matrix_e2e_enabled`: the feature advertised or withdrawn (matrix.tcl).
+        # `matrix_e2e_enabled`: the feature advertised or withdrawn (matrix.tcl);
+        # unset is 0, an experimental opt-in until the gateway ships in 1.3.
         if {$key eq "matrix_e2e_enabled"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client matrix OnSetting $key $value}
