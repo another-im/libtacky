@@ -498,13 +498,15 @@ snit::type tacky_message {
         # and a silent message's marker (urn:tacky:silent:0, silent-0.md);
         # since 1.1.5 captions (XEP-0367) and contact cards
         # (urn:tacky:contact:0; polls.tcl says its own); since 1.1.7
-        # XEP-0439's quick responses.
+        # XEP-0439's quick responses; since 1.2.1 XEP-0380's marker, which
+        # its 3.3 has every entity that reads it advertise.
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:tacky:silent:0 urn:xmpp:message-attaching:1
-                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response} {
+                         urn:tacky:contact:0 urn:xmpp:tmp:quick-response
+                         urn:xmpp:eme:0} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -4704,8 +4706,9 @@ snit::type tacky_message {
                 # XEP-0380: the marker naming the method, OMEMO 2's whenever
                 # the :2 element is there, else 0.3's. Our own reader goes
                 # by the <encrypted/> and never reads the marker beside it
-                # (omemo.tcl ForeignEncryption).
-                j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace \
+                # (omemo.tcl ForeignEncryption). No name: both namespaces
+                # are XEP-0380's own, for which it says none is sent.
+                j encryption -ns urn:xmpp:eme:0 -namespace \
                     [::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]]
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
@@ -4714,7 +4717,7 @@ snit::type tacky_message {
                 # known here, as nothing was encrypted) and the real text.
                 if {$omemo} {
                     j encryption -ns urn:xmpp:eme:0 \
-                        -namespace eu.siacs.conversations.axolotl -name OMEMO
+                        -namespace eu.siacs.conversations.axolotl
                 }
                 if {!$nobody} { j body -body $body }
             }

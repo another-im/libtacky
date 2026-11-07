@@ -159,6 +159,13 @@ test message-advertises-what-it-reads \
         }
     } -result {1 1 1 1 1 1 1}
 
+test message-advertises-eme-and-names-no-listed-method \
+    {urn:xmpp:eme:0 is in our disco features (XEP-0380 3.3, interop C17); the marker naming no name for a listed method is test_omemo_client's and test_omemo_muc's} \
+    {*}$common -body {
+        set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
+        list [expr {"urn:xmpp:eme:0" in $vars}]
+    } -result {1}
+
 test message-send-carries-an-origin-id \
     {a message, a correction, a reaction and a retraction each carry a XEP-0359 origin-id equal to their id} \
     {*}$common -body {

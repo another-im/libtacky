@@ -10352,7 +10352,7 @@ test message-omemo-correction-and-share-carry-the-fallback-body {an OMEMO correc
         }
         list {*}$out [xsearch $fix replace -get @id] [lmap b [xsearch $seen body] {dict get $b body}] \
             [dict get [lindex [ExtractAttachments $seen $legacy_pic_url] 0] url]
-    } -result [list 1 OMEMO 1 OMEMO m1 [list $legacy_pic_url] $legacy_pic_url]
+    } -result [list 1 {} 1 {} m1 [list $legacy_pic_url] $legacy_pic_url]
 
 test message-plain-sims-without-sources-is-not-an-attachment {a SIMS with no <sources/> on a plaintext message whose body is prose is no attachment; only an aesgcm or upload url body stands in for the missing source} \
     {*}$msg_common -body {
@@ -11856,20 +11856,20 @@ test message-omemo-wire-asks-to-be-stored \
     } -result {1 1 0 0}
 
 test message-omemo-eme-names-omemo-2 \
-    {an OMEMO 2 message carries one XEP-0380 marker for urn:xmpp:omemo:2 named OMEMO} \
+    {an OMEMO 2 message carries one XEP-0380 marker for urn:xmpp:omemo:2, with no name: XEP-0380 lists the namespace (interop C17)} \
     {*}$msg_common -body {
         set eme [xsearch [msg_omemo_wire v2] encryption -ns urn:xmpp:eme:0]
         list [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
              [xsearch [lindex $eme 0] -get @name]
-    } -result {1 urn:xmpp:omemo:2 OMEMO}
+    } -result {1 urn:xmpp:omemo:2 {}}
 
 test message-omemo-legacy-has-its-eme \
-    {a message sent under the legacy profile alone carries one XEP-0380 marker for OMEMO 0.3 named OMEMO} \
+    {a message sent under the legacy profile alone carries one XEP-0380 marker for OMEMO 0.3, with no name: XEP-0380 lists the namespace (interop C17)} \
     {*}$msg_common -body {
         set eme [xsearch [msg_omemo_wire legacy] encryption -ns urn:xmpp:eme:0]
         list [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
              [xsearch [lindex $eme 0] -get @name]
-    } -result {1 eu.siacs.conversations.axolotl OMEMO}
+    } -result {1 eu.siacs.conversations.axolotl {}}
 
 test message-extra-refuses-the-encryptions-own-elements \
     {BuildMessageStanza refuses extra nodes that are a ciphertext, an SCE envelope, an XEP-0380 marker or an XEP-0334 hint, in the clear and under OMEMO} \

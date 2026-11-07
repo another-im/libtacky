@@ -804,7 +804,7 @@ test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on bot
             [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::xmpp::client::omemo::FALLBACK_BODY]}] \
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
-    } -result {1 {one for all} {one for all} {{urn:xmpp:omemo:2 OMEMO}} 1 1 {{one for all}}}
+    } -result {1 {one for all} {one for all} {{urn:xmpp:omemo:2 {}}} 1 1 {{one for all}}}
 
 # Until 1.2.0 our own device on both lists took the peers' profile outright:
 # with the peer on 0.3 alone and the device's legacy bundle failed this

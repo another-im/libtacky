@@ -604,7 +604,7 @@ test omemo-muc-room-message-carries-the-fallback-body {an OMEMO room message goe
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
             [string first "fair verona" [::tacky::core::xml::write $s]] \
             [::t::bodies]
-    } -result {1 {{1 OMEMO}} 1 -1 {{fair verona}}}
+    } -result {1 {{1 {}}} 1 -1 {{fair verona}}}
 
 # Issue 12 (bmt, app 0.7.18): one member none of whose devices can be
 # encrypted to no longer stops the room; the others get it, the row names

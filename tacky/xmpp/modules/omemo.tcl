@@ -6278,8 +6278,7 @@ snit::type tacky_omemo {
         $client write [j message -to $jid -type chat {
             j #as-is [encToNode $enc]
             if {$p eq "v2"} {
-                j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO \
-                    -namespace [ns v2]
+                j encryption -ns $::xmpp::client::omemo::NS_EME -namespace [ns v2]
             }
             if {$stored} { j store -ns $::xmpp::client::omemo::NS_HINTS }
         }]
@@ -8192,7 +8191,7 @@ snit::type tacky_omemo {
         }
         $client write [j message -to $to -type chat {
             j #as-is $enc
-            j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO -namespace [ns v2]
+            j encryption -ns $::xmpp::client::omemo::NS_EME -namespace [ns v2]
             j store -ns $::xmpp::client::omemo::NS_HINTS
         }]
         jlog debug "ATM: trust message to $to ([llength $owners] key owner(s))"
