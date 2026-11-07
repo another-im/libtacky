@@ -142,6 +142,16 @@ proc ::ibbt::lastError {who} {
     return $cond
 }
 
+# The sids of the <close/>s $who sent the other side.
+proc ::ibbt::closes {who} {
+    set out {}
+    foreach s $::ibbt::Wire($who) {
+        set sid [xsearch $s close -ns $::ibbt::NS -get @sid]
+        if {$sid ne ""} { lappend out $sid }
+    }
+    return $out
+}
+
 # ---- caps ---------------------------------------------------------------
 
 test ibb-feature-advertised {the client claims the IBB feature in its caps} \
@@ -249,7 +259,7 @@ test ibb-send-one-block-in-flight {a second send before the ack is a caller erro
 
 # ---- what ends a stream -------------------------------------------------------
 
-test ibb-wrong-seq-ends-the-stream {a block out of order is unexpected-request and an error event} \
+test ibb-wrong-seq-ends-the-stream {a block out of order is unexpected-request, a <close/> to the sender and an error event} \
     {*}$::ibbt::common -body {
         d ibb handler -sid s1 -command [list ::ibbt::accepting d]
         c ibb open -to $::ibbt::RFULL -sid s1 -command [list ::ibbt::ack s1]
@@ -260,14 +270,12 @@ test ibb-wrong-seq-ends-the-stream {a block out of order is unexpected-request a
         }]
         ::ibbt::pump
         set errs [::ibbt::events d error s1]
-        # The stream is gone: a well-formed block after it is item-not-found.
-        set ::ibbt::Acks(s1) ""
-        c ibb send -sid s1 -bytes abc -command [list ::ibbt::ack s1]
-        ::ibbt::pump
+        # XEP-0047 2.2: the recipient MUST close the stream, so the sender's
+        # side of it is gone too.
         list [::ibbt::lastError d] [llength $errs] \
             [string match "*out of order*" [dict get [lrange [lindex $errs 0] 1 end] -reason]] \
-            $::ibbt::Acks(s1)
-    } -result {item-not-found 1 1 {err item-not-found}}
+            [::ibbt::closes d] [catch {c ibb send -sid s1 -bytes abc}]
+    } -result {unexpected-request 1 1 s1 1}
 
 test ibb-data-from-a-stranger-is-refused {only the opener may fill the stream} \
     {*}$::ibbt::common -body {
@@ -467,6 +475,28 @@ test ibb-data-larger-than-negotiated-ends-the-stream {a block over the opened bl
         list [::ibbt::lastError d] [dict get [lrange [lindex $errs 0] 1 end] -reason] \
             [::ibbt::received d s1]
     } -result {bad-request {block larger than the negotiated size} {}}
+
+test ibb-an-error-to-a-block-closes-the-stream {a block the peer answers with an error ends our stream with a <close/> to the peer (XEP-0047 2.2), and the sender hears err with the condition} \
+    {*}$::ibbt::common -body {
+        d ibb handler -sid s1 -command [list ::ibbt::accepting d]
+        c ibb open -to $::ibbt::RFULL -sid s1 -command [list ::ibbt::ack s1]
+        ::ibbt::pump
+        set ::ibbt::Acks(s1) ""
+        c ibb send -sid s1 -bytes abc -command [list ::ibbt::ack s1]
+        update
+        set id [xsearch [lindex [c conn get_written] end] -get @id]
+        c conn clear
+        c conn feed [j iq -type error -id $id -from $::ibbt::RFULL -to $::ibbt::JFULL {
+            j error -type cancel { j unexpected-request -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        set closes {}
+        foreach s [c conn get_written] {
+            set sid [xsearch $s close -ns $::ibbt::NS -get @sid]
+            if {$sid ne ""} { lappend closes [xsearch $s -get @to] $sid }
+        }
+        list $::ibbt::Acks(s1) $closes [catch {c ibb send -sid s1 -bytes more}]
+    } -result [list {err unexpected-request} [list $::ibbt::RFULL s1] 1]
 
 test ibb-data-before-accept-is-refused {a block for a stream offered but not yet accepted is item-not-found and never delivered} \
     {*}$::ibbt::common -body {

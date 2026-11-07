@@ -32,8 +32,10 @@
 #   $client ibb forget  -sid S     ;# drop a handler that never saw an open
 #
 # Sequence numbers start at 0 and wrap at 65535 (XEP-0047 2.2). A block out
-# of order ends the stream on both sides: unexpected-request to the sender,
-# `error` to the handler. A disconnect fails every stream with `disconnected`.
+# of order ends the stream on both sides: unexpected-request and a <close/>
+# to the sender, `error` to the handler. An error to a block we sent closes
+# our stream the same way (XEP-0047 2.2: the sender MUST close it). A
+# disconnect fails every stream with `disconnected`.
 # The <message/> form of the XEP is not spoken; an <open stanza='message'/>
 # is refused.
 
@@ -121,8 +123,11 @@ snit::type tacky_ibb {
         if {![info exists Out($sid)]} return
         dict set Out($sid) inflight 0
         if {[xsearch $stanza -get @type] eq "error"} {
-            # XEP-0047 2.2: an error to a block ends the stream.
+            # XEP-0047 2.2: an error to a block ends the stream, and the
+            # sender MUST close it.
+            set peer [dict get $Out($sid) peer]
             unset Out($sid)
+            $self SendClose $peer $sid
             $self Callback $cmd err [$self ErrorText $stanza]
             return
         }
@@ -136,9 +141,13 @@ snit::type tacky_ibb {
         if {![info exists Out($sid)]} { error "ibb close: no open stream $sid" }
         set peer [dict get $Out($sid) peer]
         unset Out($sid)
+        $self SendClose $peer $sid $opts(-command)
+    }
+
+    method SendClose {peer sid {cmd ""}} {
         $client iq request -type set -to $peer \
             -payload [j close -ns $NS -sid $sid] \
-            -command [mymethod OnClosed $opts(-command)]
+            -command [mymethod OnClosed $cmd]
     }
 
     method OnClosed {cmd stanza} {
@@ -261,18 +270,21 @@ snit::type tacky_ibb {
         if {![string is integer -strict $seq] || $seq != [dict get $st seq]} {
             unset In($sid)
             $self IqError $stanza unexpected-request
+            $self SendClose [dict get $st peer] $sid
             $self EventTo $st $sid error -reason "block out of order (seq $seq, expected [dict get $st seq])"
             return
         }
         if {[catch {binary decode base64 -strict [xsearch $node -get body]} bytes]} {
             unset In($sid)
             $self IqError $stanza bad-request
+            $self SendClose [dict get $st peer] $sid
             $self EventTo $st $sid error -reason "block is not base64"
             return
         }
         if {[string length $bytes] > [dict get $st block]} {
             unset In($sid)
             $self IqError $stanza bad-request
+            $self SendClose [dict get $st peer] $sid
             $self EventTo $st $sid error -reason "block larger than the negotiated size"
             return
         }
