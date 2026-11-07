@@ -322,6 +322,11 @@ Lows of the Tcl review (2026-11-07)
   told as a room affiliation change (<AffiliationChanged>, and as the room
   gone for an outcast): a person is not a room, and the message goes to
   the message module (C-L6).
+- Both of our devices answering one call: the one the caller does not take
+  ends as other_device ("answered on another device") on the caller's
+  retract, or at the setup watch when the caller says nothing, instead of
+  a missed call, or a failed one with a session-terminate for a sid the
+  caller holds with the other device (C-L7).
 
 ## 1.2.0-rc5 — 2026-11-07
 
