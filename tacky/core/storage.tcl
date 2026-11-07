@@ -1198,11 +1198,40 @@ proc ::tacky::core::storage::MergeAccounts {db} {
         foreach drop [lrange $ids 1 end] {
             foreach t $tables {
                 $db eval "UPDATE OR IGNORE \"$t\" SET account_id = \$keep WHERE account_id = \$drop"
+                if {$t in {chat_message message_archive}} { MoveAccountMessages $db $t $drop $keep }
                 $db eval "DELETE FROM \"$t\" WHERE account_id = \$drop"
             }
             $db eval {DELETE FROM accounts WHERE id = $drop}
         }
         $db eval {UPDATE accounts SET bare_jid = $n WHERE id = $keep AND bare_jid != $n}
+    }
+}
+
+# The message rows of account $drop that met a row of $keep at their chat
+# and instant (MergeAccounts' UPDATE OR IGNORE left them): one that is the
+# same message as a row of $keep's chat (origin-id, stanza id or own id)
+# is kept once, as $keep's; another moves a microsecond on until its
+# instant is free, as MoveMessage moves a row between chats. Nothing that
+# is a message is lost.
+proc ::tacky::core::storage::MoveAccountMessages {db table drop keep} {
+    set cols [$db eval {SELECT name FROM pragma_table_info($table)}]
+    set left [$db eval "SELECT rowid, chat_jid, timestamp FROM \"$table\" WHERE account_id = \$drop ORDER BY rowid"]
+    foreach {r c ts} $left {
+        set same 0
+        foreach id {origin_id server_id own_id} {
+            if {$id ni $cols} continue
+            set v [$db onecolumn "SELECT \"$id\" FROM \"$table\" WHERE rowid = \$r"]
+            if {$v ne "" && [$db exists "SELECT 1 FROM \"$table\" WHERE account_id = \$keep
+                    AND chat_jid = \$c AND \"$id\" = \$v"]} {
+                set same 1
+                break
+            }
+        }
+        if {$same} continue
+        while {[$db exists "SELECT 1 FROM \"$table\" WHERE account_id = \$keep AND chat_jid = \$c AND timestamp = \$ts"]} {
+            incr ts
+        }
+        $db eval "UPDATE \"$table\" SET account_id = \$keep, timestamp = \$ts WHERE rowid = \$r"
     }
 }
 

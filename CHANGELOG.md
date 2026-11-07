@@ -391,6 +391,10 @@ Lows of the Tcl review (2026-11-07)
   closes include the XEP-0490 items it read and did not apply (a stanza-id
   by a third party, a secret chat's): the call tier took them as new at
   every lock and told a spurious notify <SealedRead> (B-L5).
+- Stores: merging two account rows of one JID (an account added under two
+  spellings) no longer deletes the dropped account's messages that fall at
+  the instant of another message of the kept one: they move a microsecond
+  on, and only the same message is kept once (E-L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 
