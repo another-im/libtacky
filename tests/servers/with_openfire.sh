@@ -70,6 +70,14 @@
 #   - an offline store flushed at presence with no stanza-id and in no
 #     order within a millisecond, its copies archived twice: off here
 #     (xmpp.offline.type=drop), as the other rigs have none.
+# And (2026-11-07, at 1.2.0): a pubsub member still refused a whitelist
+#   node's items after a result for its affiliation (test_pep_access); a
+#   visitor's voice request refused with bad-request (test_muc_config); a
+#   <private/> message carbon-copied all the same (XEP-0280 §6,
+#   test_two_devices); a one-to-one message with no id of its own and no
+#   live stanza-id, which nothing names in the archive, so a row deleted
+#   here comes back with it (each copy answered twice besides,
+#   test_message_delete); no XEP-0425 moderation (test_retraction).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

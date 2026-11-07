@@ -359,9 +359,37 @@ proc ::tacky::xmpp::session::stream::Dispatch {S node} {
         }
         handshake { OnHandshake $S $node }
         sasl      { sasl::Handle $S $node }
-        bind      { bind::Handle $S $node }
-        sm        { sm::Handle $S $node }
+        bind      { if {![bind::Handle $S $node]} { HoldEarly $S $node } }
+        sm        { if {![sm::Handle $S $node]} { HoldEarly $S $node } }
         ready     { OnActive $S $node }
+    }
+}
+
+# A stanza that came between the RFC 6120 bind and the stream's ready (the
+# bind's answer in, XEP-0198's <enabled/> not yet): routed to the full JID
+# just bound, before stream management counts, so the server will not send
+# it again. Held, and handed to the host once ready (DeliverEarly), not
+# counted: the server's h starts after <enabled/>. Bounded: past EARLY_MAX
+# the rest is dropped with a line, as before.
+namespace eval ::tacky::xmpp::session::stream { variable EARLY_MAX 200 }
+proc ::tacky::xmpp::session::stream::HoldEarly {S node} {
+    variable EARLY_MAX
+    if {[dict get $node tag] ni {message presence iq}
+            || [dict get $node ns] ni {"" jabber:client}} return
+    set early [Get $S early]
+    if {[llength $early] >= $EARLY_MAX} {
+        session::Log $S debug "a <[dict get $node tag]/> before the stream was ready dropped (the hold is full)"
+        return
+    }
+    lappend early $node
+    Set $S early $early
+}
+
+proc ::tacky::xmpp::session::stream::DeliverEarly {S} {
+    set early [Get $S early]
+    Set $S early {}
+    foreach node $early {
+        session::Emit $S [dict create type stanza h [sm::Delivered $S] node $node]
     }
 }
 

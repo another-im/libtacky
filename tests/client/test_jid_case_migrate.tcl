@@ -131,6 +131,25 @@ test jidcase-migrate-merges-account-rows {two account rows of one JID become the
         }
     } -result {{1 ivan@example.com} {1 5 two 1 6 one}}
 
+test jidcase-migrate-merged-account-keeps-a-message-at-the-same-instant \
+    {merging two account rows of one JID, a message of the dropped one at the instant of another message of the kept one moves a microsecond on, and one that is the same message is kept once (the review's E-L3)} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (2, 'ivan@example.com', 2)}
+            jm_msg bob@example.com 6 one origin_id o1
+            jm_msg bob@example.com 9 nine origin_id o9
+            db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, origin_id) VALUES (2, 'bob@example.com', 6, 'two', 'o2')}
+            db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, origin_id) VALUES (2, 'bob@example.com', 9, 'nine again', 'o9')}
+        }
+        jm_open_and_read $path {
+            db eval {SELECT account_id, timestamp, body FROM chat_message ORDER BY timestamp}
+        }
+    } -result {1 6 one 1 7 two 1 9 nine}
+
 # The whole install: accounts.db's row and the per-account file named after
 # the host's spelling, as a build before kept them.
 test jidcase-migrate-install-renames-the-store {an install whose account was added as Ivan@Example.com: listed, found and opened as ivan@example.com, its store file renamed with its sidecars, its chats merged} \

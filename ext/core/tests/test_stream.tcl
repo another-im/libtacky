@@ -214,6 +214,12 @@ check "the core refuses a fingerprint that is not 32 bytes of hex" {[errname {ta
 check "an exception's too" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x ignore_until 5 ignore_sha256 AB:CD}}}}] eq "ARG"}
 check "and an override without a host" {[errname {tacky::core::stream connect $h1 {domain x overrides {{sha256_hex 00}}}}] eq "ARG"}
 check "overrides that are no list are Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x overrides "\{"}}] eq "TCL"}
+# One Tcl value handed for both overrides and proxy, read as a list and
+# then as a dict with a duplicate key (which drops an element an override
+# was read from): the strings taken from it are held until connect has
+# read them (RVL-C L2), and the config is refused, nothing read freed.
+set shared [list {} [list host a.example sha256 [string repeat 00 32]] {} [list host b.example sha256 [string repeat 11 32]]]
+check "overrides and proxy sharing one value with a duplicate key are refused, the strings intact" {[errmsg {tacky::core::stream connect $h1 [list domain x overrides $shared proxy $shared]}] eq "proxy takes a dict with a host and a port" && [lindex $shared 1] eq [list host a.example sha256 [string repeat 00 32]]}
 check "a proxy that is no dict is Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x proxy {host}}}] eq "TCL"}
 check "a proxy without a host, or with an empty one, is ARG" {[errmsg {tacky::core::stream connect $h1 {domain x proxy {port 1080}}}] eq "proxy takes a dict with a host and a port" && [errname {tacky::core::stream connect $h1 {domain x proxy {host {} port 1080}}}] eq "ARG"}
 check "a proxy's port is 1 to 65535, and required" {[errmsg {tacky::core::stream connect $h1 {domain x proxy {host h port 0}}}] eq "proxy's port must be 1 to 65535" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h port 65536}}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h}}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h port p}}}] eq "ARG"}

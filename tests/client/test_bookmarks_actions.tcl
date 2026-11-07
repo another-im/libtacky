@@ -613,3 +613,91 @@ test bookmarks-write-given-up-on-by-the-client-stays-pending \
         c iq failAll "account closed"
         dict keys [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {room@muc.example.com}
+
+# -- A room whose join is in flight (the Tcl review's Lows, 2026-11-07) -------
+
+# Join presences written to $room/$nick since the last clear.
+proc bma_join_presences {room nick} {
+    set n 0
+    foreach st [bma_written presence] {
+        if {[xsearch $st -get @to] eq "$room/$nick" && [xsearch $st -get @type] eq ""
+                && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+            incr n
+        }
+    }
+    return $n
+}
+
+test bookmarks-autojoin-skips-a-room-still-joining \
+    {an autojoin room whose join is in flight (a fresh stream's rejoin after <Left>) is not joined a second time by the bookmark fetch} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        c.conn clear
+        c bookmarks AutojoinOne room@muc.example.com
+        c bookmarks AutojoinAll
+        bma_join_presences room@muc.example.com me
+    } -result 1
+
+test bookmarks-remove-leaves-a-room-still-joining \
+    {a bookmark removed while its room's join is in flight leaves the room: the join does not complete into a room the user left} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        c.conn clear
+        c bookmarks remove -jid room@muc.example.com
+        set pres [lindex [bma_written presence] end]
+        list [xsearch $pres -get @to] [xsearch $pres -get @type]
+    } -result {room@muc.example.com/me unavailable}
+
+test bookmarks-autojoin-off-leaves-a-room-still-joining \
+    {another device turning autojoin off while the room's join is in flight leaves the room} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        bma_insert room@muc.example.com nick me autojoin 1
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        c.conn clear
+        bma_event me Room false
+        set pres [lindex [bma_written presence] end]
+        list [xsearch $pres -get @to] [xsearch $pres -get @type]
+    } -result {room@muc.example.com/me unavailable}
+# -- A remove while the room's publish is still on its way -------------------
+
+test bookmarks-remove-waits-for-the-publish-chain-of-the-room \
+    {a remove of a room whose publish chain (MongooseIM's refused options, form, configure, publish again) is still under way goes out only once the chain has its answer, so the chain's last publish cannot put the item back after the retract} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room -onerror {apply {{m} {}}}
+        bma_answer error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }
+        bma_answer error {
+            j error -type cancel {
+                j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        # The node's configuration is on the wire when the user removes it.
+        c bookmarks remove -jid room@muc.example.com -leave 0
+        set early [bma_pubsub_iq retract]
+        bma_answer result {}
+        bma_answer result {}
+        set order [lmap iq [bma_written iq] {
+            if {[xsearch $iq pubsub publish -get @node] eq "urn:xmpp:bookmarks:1"} {
+                list publish
+            } elseif {[xsearch $iq pubsub retract -get @node] eq "urn:xmpp:bookmarks:1"} {
+                list retract
+            } else continue
+        }]
+        bma_answer result {}
+        list $early $order [llength [c bookmarks Rows]] \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {{} {publish publish retract} 0 {}}

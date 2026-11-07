@@ -6374,6 +6374,56 @@ test message-autoreceipt-markable \
         msg_written_marker received urn:xmpp:chat-markers:0
     } -result m2
 
+test message-receipt-beside-a-body-keeps-the-body \
+    {a live message whose body travels with a receipt or a displayed marker is stored, the marker taken too (the review's B-L1)} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id m9 -from alice@example.com/phone {
+            j body -body "piggybacked"
+            j received -ns urn:xmpp:receipts -id earlier
+        }]
+        $::_client conn feed [j message -type chat -id m10 -from alice@example.com/phone {
+            j body -body "read and replied"
+            j displayed -ns urn:xmpp:chat-markers:0 -id earlier
+        }]
+        $::_client conn feed [j message -type chat -id m11 -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id earlier
+        }]
+        lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+            dict get $m content body
+        }
+    } -result {piggybacked {read and replied}}
+
+test message-held-thumbnails-are-capped \
+    {the XEP-0231 thumbnails archived rows name while their chat is quiet are held at most MaxHeldThumbs, the newest kept (the review's L-RVL4)} \
+    {*}$msg_common \
+    -body {
+        set [$::_client message info vars InPage] 1
+        set [$::_client message info vars Live] 0
+        set msg [j message -type chat -from alice@example.com/phone -id x]
+        for {set i 0} {$i < 250} {incr i} {
+            $::_client message FetchThumbnails alice@example.com $msg [list -origin_id o$i] \
+                [list [dict create url https://x.example/$i.png thumb_cid cid$i thumb_cid_type image/png]]
+        }
+        set held [set [$::_client message info vars HeldThumbs]]
+        set [$::_client message info vars InPage] 0
+        list [llength $held] [lindex $held 0 2] [lindex $held end 2]
+    } -result {200 cid50 cid249}
+
+test message-read-points-known-include-the-items-skipped \
+    {what the full client hands the call tier as the node's read points holds the items it skipped (a stanza-id by a third party), so the call tier does not read them as new at each lock (the review's B-L5)} \
+    {*}$msg_common \
+    -body {
+        set [$::_client message info vars MdsKnown] 1
+        $::_client message ApplyMdsItems [list [j item -id carol@example.com {
+            j displayed -ns urn:xmpp:mds:displayed:0 {
+                j stanza-id -ns urn:xmpp:sid:0 -id s9 -by mallory@example.com
+            }
+        }]]
+        $::_client message readPointsKnown
+    } -result {1 {carol@example.com s9}}
+
 test message-autoreceipt-none \
     {a plain message triggers no receipt} \
     {*}$msg_common \
@@ -12051,6 +12101,17 @@ test message-catchup-refused-frontier-is-rewritten-at-the-start \
         $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}]
         msg_ready
         expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $t0]}
+    } -result 1
+
+test message-catchup-refused-frontier-keeps-its-origin \
+    {a refused frontier's origin (where the walks since the last complete one began proving the archive) is kept when it is rewritten, so the complete end still takes back the brackets those walks left (the review's L-RVL1)} \
+    {*}$msg_common -body {
+        set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
+        set from [expr {$t0 - 3600000000}]
+        msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
+        $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}] $from
+        msg_ready
+        expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $from]}
     } -result 1
 
 test message-room-peek-answered-after-a-leave-settles \

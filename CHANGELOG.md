@@ -109,6 +109,14 @@ Catch-up
   otherwise the join asks for the time since its newest stored message.
 
 Rooms
+- In a room that vouches for no XEP-0421 occupant ids (MongooseIM), a live
+  correction, author's retraction or reaction from an occupant is taken by
+  its nick, as XEP-0308 §5, XEP-0424 and XEP-0444 have it there: a
+  correction or retraction only for a message that came while the same
+  occupant was present (a nick that left and came back, or another one,
+  may not); history and the archive still cannot say who held a nick, and
+  stay dropped. Until now all three were dropped there, and the other
+  occupants never saw an edit, a retraction or a reaction.
 - A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
   from an earlier connection) is joined with no history to replay even
   before anything of it is stored here: the catch-up's first archive page
@@ -116,6 +124,12 @@ Rooms
   the second and its archive to the microsecond, the two together filed
   the newest messages ahead of older ones from the same second, and a read
   point set on another device left those older ones unread.
+
+PEP
+- `pubsub set_configuration` sends its values alone when the service
+  refuses the node's own form back (not-acceptable or bad-request; Openfire
+  5.1 over the empty pubsub#collection it offers), as the publish path
+  already did: a node's access model could not be changed on Openfire.
 
 Strangers
 - The archive catch-up judges the written-to rule over a page as a whole
@@ -187,6 +201,43 @@ Native
   Cargo.lock as rustls-webpki's optional dependency, which nothing enables:
   it is not compiled on any target or feature set; tacky-core/Cargo.toml
   says why (Rust review L3).
+- tacky_core.h: the wake may also run on the host's thread inside
+  tacky_stream_send and tacky_stream_open, when an element would take the
+  unwritten bytes past 8 MiB and so ends the connection, and
+  TACKY_STREAM_E_CLOSED lists every call that still answers (release,
+  set_max_bytes and finish were missing; Rust review A-L3, A-N4).
+- stream: after the host's polite close no ELEMENT or FOOTER follows, as
+  tacky_core.h says: what the I/O thread had queued before it took the
+  close is dropped, as an impolite close drops it, instead of being parsed
+  and delivered in the grace (Rust review A-L4).
+- TLS: a platform root store that loaded empty is no longer kept for the
+  process: the next connection (the stream, `tacky_net_tls_*`, host-meta)
+  reads it again, so a sandbox or a machine given its certificates after
+  the first dial, a pinned self-hosted server among them, connects without
+  a restart (AUDIT-2026-10-13, Rust review B-L1).
+- TLS: a Unicode (U-label) domain is verified as its A-label (IDNA, UTS
+  #46): `user@münchen.example` resolved its SRV records and then failed
+  every candidate with "bad server name"; the stream, host-meta, a wss
+  URL's host and `tacky_net_tls_*` take it now, and a pin or exception
+  written for the U-label matches. A refused certificate's report names the
+  host as TLS saw it, the A-label (Rust review B-L2).
+- `tacky::core::net::tls::socket -proxy P` (the dict
+  `net::socket::connect` takes) dials through that SOCKS5 proxy by
+  tacky-core's own connect, the host asked of the proxy and never resolved
+  here; without it the command was `::socket`, so a host following the
+  handbook's `http::register https 443 tacky::core::net::tls::socket` on a
+  proxied account reached the server, and the resolver, directly. Such a
+  dial blocks until made (30 s at most) and takes no socket option but
+  -async (Rust review B-L3).
+- tacky::core::stream connect holds every string it takes from inside a
+  config value (an override's host and fingerprints, the proxy's host and
+  login) until the core has read them, so one Tcl value handed for two keys
+  and re-typed by the second cannot free one under the call (C review L2).
+- webrtc: letting the shared screen go (the last pc holding it closed or
+  moved to the camera) no longer holds every media op while the portal's
+  producer stops: its frames are cut off at once and the stop, which can sit
+  in a D-Bus call to xdg-desktop-portal for up to 25 s, finishes on a
+  thread of its own (C review L5).
 
 OMEMO
 - A new-device question already answered on another device of ours is no
@@ -280,6 +331,10 @@ Bookmarks
   with its fetch's write-back. A refusal settles a write, as before; one
   of type wait (the request's own timeout) and an undefined-condition (our
   own answer for a request given up at `account disable`) are tried again.
+- A remove of a room whose publish is still under way (MongooseIM's
+  four round trips) waits for that publish's answer: sent at once, the
+  retract reached the server before the chain's last publish, which put
+  the item back, and the next fetch brought the room back too.
 
 Avatars
 - An avatar image is fetched once per contact and hash: the same XEP-0084
@@ -294,6 +349,111 @@ Rooms
   (conflict, or not-acceptable from a room that locks nicks down) goes once
   more under the reserved nick the room named, and is answered with it.
   `muc reserved_nick` still asks on request.
+
+Lows of the Tcl review (2026-11-07)
+- An autojoin room whose join is already in flight (the fresh stream's
+  rejoin after <Left>, a join of the host's) is not joined a second time
+  when the session's bookmark fetch lands: the room got two join presences
+  after every non-resumed reconnect, and replayed its history twice
+  (C-L1).
+- A bookmark removed (`bookmarks remove`, the GUI's Leave Room), retracted
+  by another device or set to autojoin off while its room's join is still
+  in flight leaves the room: the join used to complete into a room the
+  user had left, unbookmarked, until the next fresh stream (C-L2).
+- A room join the old stream had written and the server had acked, still
+  unanswered when a non-resumed reconnect came, is written again on the
+  fresh stream (as its join asked it, password and history kept) instead
+  of timing out after 60 s as "Room server unreachable"; one written while
+  no stream was up goes out once, from the session's queue (C-L3).
+- A room's refusal of a nick a later join superseded (join as A, then as
+  B, then the 409 for A) no longer fails the join as B and drops the
+  room's tracking, which left us in the room as B with its messages
+  dropped (C-L4).
+- Status codes in an occupant's bodyless groupchat message are no longer
+  taken as the room's configuration change (<ConfigChanged>, a disco#info
+  asked again, the host told that logging or anonymity changed): only the
+  room's own message, from its bare JID, says so (C-L5).
+- A roster contact's message carrying muc#user status 101 is no longer
+  told as a room affiliation change (<AffiliationChanged>, and as the room
+  gone for an outcast): a person is not a room, and the message goes to
+  the message module (C-L6).
+- Both of our devices answering one call: the one the caller does not take
+  ends as other_device ("answered on another device") on the caller's
+  retract, or at the setup watch when the caller says nothing, instead of
+  a missed call, or a failed one with a session-terminate for a sid the
+  caller holds with the other device (C-L7).
+- OMEMO: a plain message (no key exchange) whose session's identity is not
+  the device row's pin, which a store whose rows disagree can hold, is
+  told untrusted with its chain put back, instead of raising on the key
+  exchange's saved state and reading as malformed (D-L1).
+- OMEMO: a device-list notification from someone with no subscription whom
+  this account wrote to (the stranger rule's written-to case since 1.2.0)
+  is taken, as their messages are; a new device of theirs was seen only at
+  our next send (D-L3).
+- A live one-to-one message whose body travels with a receipt or a chat
+  marker (a bridge, a client that piggybacks <received/> or <displayed/>)
+  is stored as well as taken as the marker: the body was dropped live,
+  though the archive's copy of it was kept (B-L1).
+- The XEP-0231 thumbnails archived rows name while their chat is quiet are
+  held at most 200, the newest kept: a long walk of thumbnailed rows asked
+  one BoB fetch per row at once at its settle (L-RVL4).
+- Polls: in a room whose poll row has no occupant id the creator is asked
+  by nick, which someone else may hold by now; that answer is kept and
+  shown but no longer closes the poll for good with its tallies (B-L2).
+- An automatic download of an mxc:// url is made only for a Matrix chat's
+  sender: an mxc:// share in any other chat had the account's Matrix
+  gateway fetch from a homeserver the sender chose; one the user asks for
+  still goes (B-L3).
+- Session: a stanza routed to the newly bound JID between an RFC 6120 bind
+  and XEP-0198's <enabled/> (a message, a roster push, an iq get) is held
+  and handed to the host once the stream is ready, uncounted, instead of
+  being dropped without a word (A-L1).
+- Session: a server that binds and then drops the connection without a
+  stream error, again and again, is backed off as one ending each stream
+  with the same error: the waits climb the backoff instead of redialling
+  every second for ever (A-L3).
+- The call tier's throwaway stores (tacky-call-*.aps and their -wal and
+  -shm) a crash or a kill left in the cache directory are deleted once the
+  next process holds the profile's lock; they could not be read (their key
+  died with them) but piled up (E-L1).
+- Catch-up: a walk frontier refused as the anchor (stamped above every
+  stored row) keeps its origin when the run rewrites it, so the complete
+  end still takes back the brackets the walks since the last complete one
+  left; they were swept again as stale holes, extra fetches only (L-RVL1).
+- A catch-up or a first walk no longer stores an archived message from a
+  JID the account blocks (XEP-0191, bare, full or domain): the server
+  keeps such messages from us live, but its archive brought back those
+  from before the block, stored and alerted on (B-L6).
+- A stanza held across a tier switch is reported handled only once the
+  adopting client has put it through its handler, so a Durable the adopter
+  makes meanwhile no longer acks held stanzas it has not stored yet
+  (A-L2).
+- The read points the full client hands the call tier as the main tier
+  closes include the XEP-0490 items it read and did not apply (a stanza-id
+  by a third party, a secret chat's): the call tier took them as new at
+  every lock and told a spurious notify <SealedRead> (B-L5).
+- Stores: merging two account rows of one JID (an account added under two
+  spellings) no longer deletes the dropped account's messages that fall at
+  the instant of another message of the kept one: they move a microsecond
+  on, and only the same message is kept once (E-L3).
+- HANDBOOK: `message history` says a page drawn while a catch-up covers
+  the chat may span stretches the walk has yet to fill, to be read again
+  at <CatchupDone> (L-RVL3).
+
+Tests
+- The rig suites that want one live session of each peer (test_caps2,
+  test_jinglefile_s5b, _p2p, _jet2, test_mtproto_direct) sign in accounts
+  of their own: on a rig running the whole tree they met a session of
+  romeo or juliet an earlier suite left for resumption and failed their
+  setups.
+- test_mucsub too: its offline subscriber missed a line when the suite
+  followed test_groupcall or test_flaky_send on an ejabberd rig.
+- test_stickers and test_message's mixed-case case too: on MongooseIM
+  they met romeo's sessions and OMEMO devices of earlier suites.
+- test_bookmarks too: its sign-out case compares the whole list, and
+  romeo's carried the rooms test_flaky_send and test_muc_own_nick left.
+- test_ephemeral too, and test_message's forged stanza-id case waits for
+  the <New> of its own body.
 
 ## 1.2.0-rc5 — 2026-11-07
 

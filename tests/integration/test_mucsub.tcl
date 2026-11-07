@@ -24,8 +24,8 @@ namespace eval ::test::mucsub_int {
     variable HOST "example.local"
     variable TIMEOUT 10000
 
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "mucsa@example.local"
+    variable JULIET "mucsb@example.local"
     variable ROOM ""
     variable CHAT ""
     variable roomSeq 0
@@ -156,19 +156,19 @@ namespace eval ::test::mucsub_int {
         variable JULIET
 
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass \
-            -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass \
-            -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password mucsapass \
+            -domain $HOST -username mucsa
+        tacky account add -acc $JULIET -password mucsbpass \
+            -domain $HOST -username mucsb
 
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
 
         wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
-            {message <CatchupDone> -acc juliet@example.local}
+            {conn <State> -acc mucsa@example.local -state connected}
+            {conn <State> -acc mucsb@example.local -state connected}
+            {message <CatchupDone> -acc mucsa@example.local}
+            {message <CatchupDone> -acc mucsb@example.local}
         }
     }
 
@@ -296,7 +296,7 @@ namespace eval ::test::mucsub_int {
                 lappend theirs [list [jid bare [dict get $s jid]] [dict get $s nick]]
             }
             list $mine $theirs
-        } -result {{juliet 1} {{juliet@example.local juliet}}}
+        } -result {{juliet 1} {{mucsb@example.local juliet}}}
 
     test mucsub-int-join-takes-over-and-leave-hands-back \
         {joined, the room's message arrives once by groupchat; after leaving, mucsub delivers again} \

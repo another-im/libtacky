@@ -10,8 +10,8 @@
  *   tacky::core::net::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
  *                           ?-ignore-until SECONDS? ?-ignore-sha256 SHA256?
  *                           ?-close-wait-ms MS? ?-handshake-wait-ms MS? -> CHAN
- *   tacky::core::net::tls::socket ?-cafile PATH? ?-servername HOST? ?-pin SHA256?
- *                      ?-ignore-until SECONDS? ?-ignore-sha256 SHA256?
+ *   tacky::core::net::tls::socket ?-cafile PATH? ?-servername HOST? ?-proxy P?
+ *                      ?-pin SHA256? ?-ignore-until SECONDS? ?-ignore-sha256 SHA256?
  *                      ?-close-wait-ms MS? ?-handshake-wait-ms MS?
  *                      ?socket options...? HOST PORT                -> CHAN
  *   tacky::core::net::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
@@ -39,6 +39,14 @@
  * `socket` is `::socket` (options passed through, -async included) and then
  * `import -servername HOST`: what `http::register https 443
  * tacky::core::net::tls::socket` calls. `-server` is refused: this is a client.
+ * `-proxy P` (the dict net::socket::connect takes, "" none) dials through
+ * that SOCKS5 proxy instead, by tacky-core's own connect: the proxy is asked
+ * for HOST, which is never looked up here, and nothing falls back to a direct
+ * connect. Such a dial blocks until it is made (30 s at most; -async is
+ * accepted and changes nothing), and takes no other socket option. A host
+ * whose account goes through a proxy registers `http::register https 443
+ * [list tacky::core::net::tls::socket -proxy $P]`: without it the HTTPS
+ * request would reach the server, and its name the resolver, directly.
  * `-close-wait-ms` is how long a close waits for the channel below to take
  * the ciphertext still held here (CLOSE_FLUSH_MS, 3 s, when not given; 0 to
  * 600000): a test sets it short so the bound, not the clock, is what it
@@ -1170,13 +1178,13 @@ SocketCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const char *server = NULL, *cafile = NULL;
     trust_opts trust = {NULL, NULL, NULL, NULL, NULL};
-    Tcl_Obj *cmd;
+    Tcl_Obj *cmd, *proxy = NULL;
     Tcl_Channel ch;
-    Tcl_Size i;
+    Tcl_Size i, passed = 0;
     int mode, code;
     (void) cd;
     if (objc < 3) {
-        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-pin sha256? ?-ignore-until seconds? ?-ignore-sha256 sha256? ?-close-wait-ms ms? ?-handshake-wait-ms ms? ?options...? host port");
+        Tcl_WrongNumArgs(interp, 1, objv, "?-cafile path? ?-servername host? ?-proxy proxy? ?-pin sha256? ?-ignore-until seconds? ?-ignore-sha256 sha256? ?-close-wait-ms ms? ?-handshake-wait-ms ms? ?options...? host port");
         return TCL_ERROR;
     }
     cmd = Tcl_NewListObj(0, NULL);
@@ -1188,23 +1196,37 @@ SocketCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             if (opt[1] == 'c') cafile = Tcl_GetString(objv[i + 1]);
             else server = Tcl_GetString(objv[i + 1]);
             i++;
+        } else if (strcmp(opt, "-proxy") == 0 && i + 1 < objc - 2) {
+            proxy = objv[++i];
         } else if (i + 1 < objc - 2 && trust_opt(opt, objv[i + 1], &trust)) {
             i++;
         } else if (strcmp(opt, "-server") == 0) {
             Tcl_DecrRefCount(cmd);
             return atcl_error(interp, PKG, TACKY_NET_TLS_E_ARG, "ARG", "tacky::core::net::tls::socket is a client: no -server");
         } else {
+            if (strcmp(opt, "-async") != 0) passed++;
             Tcl_ListObjAppendElement(NULL, cmd, objv[i]);
         }
     }
-    Tcl_ListObjAppendElement(NULL, cmd, objv[objc - 2]);
-    Tcl_ListObjAppendElement(NULL, cmd, objv[objc - 1]);
     if (!server) server = Tcl_GetString(objv[objc - 2]);
-    code = Tcl_EvalObjEx(interp, cmd, TCL_EVAL_DIRECT);
-    Tcl_DecrRefCount(cmd);
-    if (code != TCL_OK) return code;
-    ch = Tcl_GetChannel(interp, Tcl_GetString(Tcl_GetObjResult(interp)), &mode);
-    if (!ch) return TCL_ERROR;
+    if (proxy != NULL && Tcl_GetCharLength(proxy) > 0) {
+        /* Through the proxy, by tacky-core's dial as net::socket::connect
+         * makes it: ::socket would resolve and connect around it. */
+        Tcl_DecrRefCount(cmd);
+        if (passed > 0) {
+            return atcl_error(interp, PKG, TACKY_NET_TLS_E_ARG, "ARG",
+                              "-proxy takes no socket options but -async: the proxy is dialled, not HOST");
+        }
+        if (tackynet_dial(interp, objv[objc - 2], objv[objc - 1], proxy, &ch) != TCL_OK) return TCL_ERROR;
+    } else {
+        Tcl_ListObjAppendElement(NULL, cmd, objv[objc - 2]);
+        Tcl_ListObjAppendElement(NULL, cmd, objv[objc - 1]);
+        code = Tcl_EvalObjEx(interp, cmd, TCL_EVAL_DIRECT);
+        Tcl_DecrRefCount(cmd);
+        if (code != TCL_OK) return code;
+        ch = Tcl_GetChannel(interp, Tcl_GetString(Tcl_GetObjResult(interp)), &mode);
+        if (!ch) return TCL_ERROR;
+    }
     if (do_import(interp, ch, server, cafile, &trust) != TCL_OK) {
         Tcl_Obj *saved = Tcl_GetObjResult(interp);
         Tcl_Obj *opts;

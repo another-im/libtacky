@@ -362,12 +362,12 @@ test bookmarks-xep0402-server-never-asks-private-xml \
         bl_connect 1 [list $NS_PO]
         c bookmarks item -jid r@muc.example.com -nick me
         c bookmarks remove -jid r@muc.example.com -leave 0
+        # The server takes both writes (one it never answered goes again);
+        # the retract goes once the room's publish has its answer.
+        bl_answer_iq [lindex [bl_pep] end] result {}
         lappend out [llength [bl_iqs $NS_PRIVATE]] \
             [lmap iq [bl_pep] { dict get [lindex [dict get [lindex [dict get $iq children] 0] children] 0] tag }]
-        # The server took both writes (one it never answered goes again).
-        foreach iq [bl_pep] {
-            if {[xsearch $iq -get @type] eq "set"} { bl_answer_iq $iq result {} }
-        }
+        bl_answer_iq [lindex [bl_pep] end] result {}
         c.conn fire_disconnect gone
         bl_connect 0 [list urn:xmpp:bookmarks:1#compat]
         lappend out [llength [bl_iqs $NS_PRIVATE]] \

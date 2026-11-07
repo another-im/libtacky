@@ -80,7 +80,8 @@ extern "C" {
  * an open before OPEN. */
 #define TACKY_STREAM_E_STATE       (-2)
 /* The connection has ended (CLOSED was polled or is waiting): only
- * tacky_stream_poll, tacky_stream_info, tacky_stream_stats and
+ * tacky_stream_poll, tacky_stream_release, tacky_stream_info,
+ * tacky_stream_stats, tacky_stream_set_max_bytes, tacky_stream_finish and
  * tacky_stream_destroy still answer. */
 #define TACKY_STREAM_E_CLOSED      (-3)
 /* out_cap is too small for the result; *out_len holds its length. */
@@ -266,7 +267,9 @@ typedef struct {
  * having nothing to having something, and again only after poll has once
  * answered kind 0. It may also run on the host's own thread from inside a
  * call: from tacky_stream_close(s, 0), which queues CLOSED itself, from a
- * tacky_stream_connect whose thread cannot start, and in
+ * tacky_stream_connect whose thread cannot start, from a
+ * tacky_stream_send or tacky_stream_open whose element would take the
+ * bytes not yet on the wire past 8 MiB (which ends the connection), and in
  * a browser build (which has no I/O thread) from any call or callback. It
  * must only nudge the host's event loop and must not call into the
  * library. It never runs once tacky_stream_destroy has

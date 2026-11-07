@@ -12,25 +12,25 @@ package require tacky::xmpp::client
 
 namespace eval ::test::caps2_int {
     variable HOST "example.local"
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "capsa@example.local"
+    variable JULIET "capsb@example.local"
 
     proc setup {} {
         variable ROMEO
         variable JULIET
         variable HOST
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password capsapass -domain $HOST -username capsa
+        tacky account add -acc $JULIET -password capsbpass -domain $HOST -username capsb
         set seen [expect_events {
-            {presence <Changed> -acc romeo@example.local -jid juliet@example.local}
-            {presence <Changed> -acc juliet@example.local -jid romeo@example.local}
+            {presence <Changed> -acc capsa@example.local -jid capsb@example.local}
+            {presence <Changed> -acc capsb@example.local -jid capsa@example.local}
         }]
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
         wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {conn <State> -acc juliet@example.local -state connected}
+            {conn <State> -acc capsa@example.local -state connected}
+            {conn <State> -acc capsb@example.local -state connected}
         }
         server_befriend $ROMEO $JULIET
         wait_expected $seen

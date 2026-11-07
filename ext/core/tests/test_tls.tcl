@@ -987,6 +987,60 @@ set s [tacky::core::net::tls::socket -cafile $pem2 -pin [dict get $cert sha256] 
 check "and its pin accepts it all the same" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
 close $srv2
+
+puts "-- through a SOCKS5 proxy"
+# A proxy in a child tclsh (the dial through it blocks this interpreter):
+# it answers the greeting with no-auth, notes the host it is asked for and
+# relays to the test server whatever that host is.
+set proxyscript [file join $tmp socks.tcl]
+set f [open $proxyscript w]
+puts $f {
+    set target [lindex $argv 0]
+    fconfigure stdout -buffering line
+    proc done {a b args} { catch {close $a}; catch {close $b} }
+    proc accept {c addr p} {
+        fconfigure $c -translation binary -blocking 1
+        binary scan [read $c 2] cucu v n
+        read $c $n
+        puts -nonewline $c "\x05\x00"; flush $c
+        binary scan [read $c 4] cucucucu v cmd r atyp
+        binary scan [read $c 1] cu len
+        set host [read $c $len]
+        binary scan [read $c 2] Su dport
+        puts "asked $atyp $host $dport"
+        set u [socket 127.0.0.1 $::target]
+        fconfigure $u -translation binary
+        puts -nonewline $c "\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00"; flush $c
+        fconfigure $c -blocking 0; fconfigure $u -blocking 0
+        fcopy $c $u -command [list done $c $u]
+        fcopy $u $c -command [list done $u $c]
+    }
+    set l [socket -server accept -myaddr 127.0.0.1 0]
+    puts "port [lindex [fconfigure $l -sockname] 2]"
+    vwait forever
+}
+close $f
+set px [open |[list [info nameofexecutable] $proxyscript $port] r]
+gets $px line
+regexp {^port (\d+)$} $line -> pport
+set P [list host 127.0.0.1 port $pport]
+check "-proxy that is no proxy dict is ARG" {[errname {tacky::core::net::tls::socket -proxy {port 1} localhost $port}] eq "ARG"}
+check "-proxy takes no socket option but -async" {[errname {tacky::core::net::tls::socket -proxy $P -myaddr 127.0.0.1 localhost $port}] eq "ARG"}
+set s [tacky::core::net::tls::socket -cafile $pem -servername localhost -proxy $P -async via-the-proxy.invalid $port]
+set r [get_blocking $s /hello]
+gets $px asked
+check "socket -proxy dials the proxy, which is asked for the host by name (never resolved here)" {[string match "*\r\n\r\nhello over tls" $r] && $asked eq "asked 3 via-the-proxy.invalid $port"}
+close $s
+set s [tacky::core::net::tls::socket -cafile $pem -proxy "" localhost $port]
+check "an empty -proxy is none: ::socket as before" {[tacky::core::net::tls::handshake $s] == 1}
+close $s
+set dead [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
+set dport [lindex [fconfigure $dead -sockname] 2]
+close $dead
+check "a proxy that is not there is the dial's error, no direct connect" {[errname {tacky::core::net::tls::socket -cafile $pem -proxy [list host 127.0.0.1 port $dport] localhost $port}] eq "IO"}
+catch {exec kill [pid $px]}
+catch {close $px}
+
 # A NUL in a subject (an O of "bank.example\0.attacker"): reported as
 # U+FFFD, so a consumer reading a C string does not stop at it.
 set pem3 [file join $tmp nul.pem]

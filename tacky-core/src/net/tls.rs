@@ -10,7 +10,6 @@ use std::io::{ErrorKind, Read, Write};
 use std::sync::Arc;
 
 use rustls::ClientConnection;
-use rustls::pki_types::ServerName;
 use crate::stream::transport::{TlsTrust, Verdicts, tls_config_flagged};
 
 use crate::view::{CertReportView, tacky_str_t, tacky_net_tls_info_t};
@@ -74,7 +73,7 @@ pub(crate) fn new(
     ca_file: &str,
     overrides: Vec<crate::stream::certtrust::CertOverride>,
 ) -> Result<Tls, (c_int, String)> {
-    let name = ServerName::try_from(server_name.to_owned())
+    let name = crate::stream::certtrust::server_name(server_name)
         .map_err(|e| (TACKY_NET_TLS_E_ARG, format!("bad server name {server_name:?}: {e}")))?;
     let mut trust = if ca_file.is_empty() {
         TlsTrust::native()

@@ -1357,6 +1357,7 @@ version = "1.0.0-beta1"
 dependencies = [
  "base64",
  "hickory-resolver",
+ "idna",
  "libc",
  "minidom",
  "rcgen",

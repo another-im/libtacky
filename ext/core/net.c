@@ -365,6 +365,49 @@ ds_str(Tcl_DString *ds)
     return r;
 }
 
+/* -proxy P read into its three strings and its port: NULL, or the reason
+ * it is refused. The strings are initialised either way; the caller frees
+ * them (and wipes the login, a secret). */
+static const char *
+proxy_parts(Tcl_Obj *proxy, Tcl_DString *phost, Tcl_WideInt *pport, Tcl_DString *puser, Tcl_DString *ppass)
+{
+    Tcl_Obj *v;
+    Tcl_DStringInit(phost);
+    Tcl_DStringInit(puser);
+    Tcl_DStringInit(ppass);
+    *pport = 0;
+    if (proxy == NULL || Tcl_GetCharLength(proxy) == 0) return NULL;
+    Tcl_DStringFree(phost);
+    if (atcl_dict_get(NULL, proxy, "host", &v) != TCL_OK || v == NULL
+        || !strict_utf8(v, phost) || Tcl_DStringLength(phost) == 0) {
+        return "-proxy takes a dict with a host and a port";
+    }
+    if (atcl_dict_get(NULL, proxy, "port", &v) != TCL_OK || v == NULL
+        || Tcl_GetWideIntFromObj(NULL, v, pport) != TCL_OK || *pport < 1 || *pport > 65535) {
+        return "-proxy's port must be 1 to 65535";
+    }
+    Tcl_DStringFree(puser);
+    Tcl_DStringFree(ppass);
+    if (atcl_dict_get(NULL, proxy, "username", &v) == TCL_OK && v != NULL && !strict_utf8(v, puser)) {
+        return "-proxy's username must be text";
+    }
+    if (atcl_dict_get(NULL, proxy, "password", &v) == TCL_OK && v != NULL && !strict_utf8(v, ppass)) {
+        return "-proxy's password must be text";
+    }
+    return NULL;
+}
+
+static void
+proxy_free(Tcl_DString *phost, Tcl_DString *puser, Tcl_DString *ppass)
+{
+    /* The login is a secret: gone from memory with the call. */
+    memset(Tcl_DStringValue(puser), 0, (size_t) Tcl_DStringLength(puser));
+    memset(Tcl_DStringValue(ppass), 0, (size_t) Tcl_DStringLength(ppass));
+    Tcl_DStringFree(phost);
+    Tcl_DStringFree(puser);
+    Tcl_DStringFree(ppass);
+}
+
 /* tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? ?-public BOOL? -command CB */
 static int
 ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -439,35 +482,11 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         return net_arg(interp, "host must be a name or an address");
     }
 
-    Tcl_DStringInit(&phost);
-    Tcl_DStringInit(&puser);
-    Tcl_DStringInit(&ppass);
-    if (proxy != NULL && Tcl_GetCharLength(proxy) > 0) {
-        Tcl_Obj *v;
-        const char *why = NULL;
-        Tcl_DStringFree(&phost);
-        if (atcl_dict_get(NULL, proxy, "host", &v) != TCL_OK || v == NULL
-            || !strict_utf8(v, &phost) || Tcl_DStringLength(&phost) == 0) {
-            why = "-proxy takes a dict with a host and a port";
-        } else if (atcl_dict_get(NULL, proxy, "port", &v) != TCL_OK || v == NULL
-            || Tcl_GetWideIntFromObj(NULL, v, &pport) != TCL_OK || pport < 1 || pport > 65535) {
-            why = "-proxy's port must be 1 to 65535";
-        } else {
-            Tcl_DStringFree(&puser);
-            Tcl_DStringFree(&ppass);
-            if (atcl_dict_get(NULL, proxy, "username", &v) == TCL_OK && v != NULL
-                && !strict_utf8(v, &puser)) {
-                why = "-proxy's username must be text";
-            } else if (atcl_dict_get(NULL, proxy, "password", &v) == TCL_OK && v != NULL
-                && !strict_utf8(v, &ppass)) {
-                why = "-proxy's password must be text";
-            }
-        }
+    {
+        const char *why = proxy_parts(proxy, &phost, &pport, &puser, &ppass);
         if (why != NULL) {
             Tcl_DStringFree(&host);
-            Tcl_DStringFree(&phost);
-            Tcl_DStringFree(&puser);
-            Tcl_DStringFree(&ppass);
+            proxy_free(&phost, &puser, &ppass);
             return net_arg(interp, why);
         }
     }
@@ -490,12 +509,7 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         : tacky_net_socket_new_via(h, (uint16_t) port, ds_str(&phost), (uint16_t) pport, ds_str(&puser),
                                    ds_str(&ppass), (uint32_t) timeout, tn_wake, (void *) c->id);
     Tcl_DStringFree(&host);
-    Tcl_DStringFree(&phost);
-    /* The login is a secret: gone from memory with the call. */
-    memset(Tcl_DStringValue(&puser), 0, (size_t) Tcl_DStringLength(&puser));
-    memset(Tcl_DStringValue(&ppass), 0, (size_t) Tcl_DStringLength(&ppass));
-    Tcl_DStringFree(&puser);
-    Tcl_DStringFree(&ppass);
+    proxy_free(&phost, &puser, &ppass);
     if (c->s == NULL) {
         /* The host and the port were checked here: what is left is a
          * thread that would not start. */
@@ -527,6 +541,69 @@ CancelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     rc = tacky_net_socket_cancel(c->s);
     if (rc != TACKY_NET_OK) return atcl_error(interp, PKG, rc, code_name(rc), tacky_net_last_error());
     return TCL_OK;
+}
+
+/* tls.c's `socket -proxy P` (core.h): HOST:PORT through the proxy, dialled
+ * by tacky_net_socket_new_via as connect dials it and waited for here (the
+ * library's own bound, 30 s), its socket a registered channel as connect's
+ * CB hands it. An empty P is a direct dial by the same core. */
+int
+tackynet_dial(Tcl_Interp *interp, Tcl_Obj *host, Tcl_Obj *port, Tcl_Obj *proxy, Tcl_Channel *chan)
+{
+    Tcl_DString h, phost, puser, ppass;
+    Tcl_WideInt p, pport;
+    tacky_net_socket_t *s;
+    tacky_net_socket_event_t ev;
+    const char *why;
+    int rc;
+    if (Tcl_GetWideIntFromObj(NULL, port, &p) != TCL_OK || p < 1 || p > 65535) {
+        return net_arg(interp, "port must be 1 to 65535");
+    }
+    Tcl_DStringInit(&h);
+    if (!strict_utf8(host, &h) || Tcl_DStringLength(&h) == 0) {
+        Tcl_DStringFree(&h);
+        return net_arg(interp, "host must be a name or an address");
+    }
+    if ((why = proxy_parts(proxy, &phost, &pport, &puser, &ppass)) != NULL) {
+        Tcl_DStringFree(&h);
+        proxy_free(&phost, &puser, &ppass);
+        return net_arg(interp, why);
+    }
+    s = tacky_net_socket_new_via(ds_str(&h), (uint16_t) p, ds_str(&phost), (uint16_t) pport,
+                                 ds_str(&puser), ds_str(&ppass), 0, NULL, NULL);
+    Tcl_DStringFree(&h);
+    proxy_free(&phost, &puser, &ppass);
+    if (s == NULL) {
+        const char *e = tacky_net_last_error();
+        return atcl_error(interp, PKG, TACKY_NET_E_IO, "IO",
+                          Tcl_GetString(Tcl_ObjPrintf("cannot start the connect: %s", e && *e ? e : "no thread")));
+    }
+    for (;;) {
+        memset(&ev, 0, sizeof ev);
+        rc = tacky_net_socket_poll(s, &ev);
+        if (rc != TACKY_NET_OK || ev.done) break;
+        Tcl_Sleep(5);
+    }
+    if (rc != TACKY_NET_OK) {
+        rc = atcl_error(interp, PKG, TACKY_NET_E_IO, "IO",
+                        Tcl_GetString(Tcl_ObjPrintf("poll failed: %s", tacky_net_last_error())));
+    } else if (!ev.ok) {
+        Tcl_Obj *msg = Tcl_ObjPrintf("couldn't open socket: %s (%s)", Tcl_GetString(view_str(ev.error)),
+                                     kind_name(ev.kind));
+        Tcl_IncrRefCount(msg);
+        rc = atcl_error(interp, PKG, TACKY_NET_E_IO, "IO", Tcl_GetString(msg));
+        Tcl_DecrRefCount(msg);
+    } else {
+        Tcl_Obj *d = success(interp, &ev);
+        Tcl_Obj *name;
+        Tcl_IncrRefCount(d);
+        (void) atcl_dict_get(NULL, d, "channel", &name);
+        *chan = Tcl_GetChannel(interp, Tcl_GetString(name), NULL);
+        Tcl_DecrRefCount(d);
+        rc = TCL_OK;
+    }
+    tacky_net_socket_destroy(s);
+    return rc;
 }
 
 /* The socket commands, created from Tackycore_Init (core.h). */

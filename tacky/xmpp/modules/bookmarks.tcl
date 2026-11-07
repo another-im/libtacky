@@ -40,7 +40,7 @@
 # tacky bookmarks request -acc $jid
 # tacky bookmarks item -acc $jid -jid $roomJid ?-name ...? ?-autojoin ...? ?-nick ...? ?-password ...?
 # tacky bookmarks remove -acc $jid -jid $roomJid ?-leave 0|1?
-#   -leave defaults to 1 (leaves the room first if currently joined, matching
+#   -leave defaults to 1 (leaves the room first if in it or joining it, matching
 #   the native GUI's "Leave Room" menu item, which is this call unadorned).
 #   Pass -leave 0 to drop the bookmark without leaving a room you're in -
 #   a plain unstar, as opposed to leaving-and-forgetting.
@@ -249,6 +249,14 @@ snit::type tacky_bookmarks {
     variable Pending {}
     variable PendingLoaded 0
     variable PendingSeq 0
+    # The publishes on PEP still under way (room -> seq), and the removes
+    # held behind them (room -> {seq command onerror}): a publish chain is
+    # up to four round trips (pubsub.tcl publishPrivate), and a retract of
+    # the same room sent meanwhile reached the server before the chain's
+    # last publish, which put the item back (MongooseIM, 2026-11-07). The
+    # retract goes once the chain has its answer, whatever the answer.
+    variable Chain {}
+    variable Held {}
 
     method PendingAll {} {
         if {!$PendingLoaded} {
@@ -452,6 +460,14 @@ snit::type tacky_bookmarks {
             $self WriteLegacy $bm(jid) [mymethod OnPublishResult $bm(jid) $command $onerror $seq]
             return
         }
+        # A newer publish of the room replaces a remove held behind the
+        # one before it: the room is wanted again.
+        if {[dict exists $Held $bm(jid)]} {
+            set held [dict get $Held $bm(jid)]
+            dict unset Held $bm(jid)
+            if {[lindex $held 1] ne ""} { {*}[lindex $held 1] "" }
+        }
+        dict set Chain $bm(jid) $seq
         $client pubsub publishPrivate urn:xmpp:bookmarks:1 [$self BookmarkItemNode bm] \
             {pubsub#persist_items true pubsub#max_items max
              pubsub#send_last_published_item never pubsub#access_model whitelist} \
@@ -468,6 +484,14 @@ snit::type tacky_bookmarks {
     # tacky/xmpp/client/client.tcl's ::tacky_bg), which the frontend already surfaces.
     method OnPublishResult {jid command onerror seq stanza} {
         if {$seq ne ""} { $self Settled $jid $seq $stanza }
+        if {[dict exists $Chain $jid] && [dict get $Chain $jid] eq $seq} {
+            dict unset Chain $jid
+            if {[dict exists $Held $jid]} {
+                lassign [dict get $Held $jid] rseq rcommand ronerror
+                dict unset Held $jid
+                $self SendRetract $jid $rseq $rcommand $ronerror
+            }
+        }
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$command ne ""} { {*}$command "" }
             return
@@ -631,6 +655,20 @@ snit::type tacky_bookmarks {
         # The next session fetches private XML again before writing it;
         # changes made meanwhile wait for that fetch (WriteLegacy).
         set LegacyFetched 0
+        # The stream's requests are answered by now or never will be: a
+        # held remove stays noted (RetryPending sends it on the next
+        # stream) and its caller hears what a cut-off retract says.
+        set Chain {}
+        set cut $Held
+        set Held {}
+        dict for {jid held} $cut {
+            lassign $held rseq rcommand ronerror
+            $self OnRetractResult $jid $rcommand $ronerror $rseq [j iq -type error {
+                j error -type cancel {
+                    j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                }
+            }]
+        }
     }
 
     method ResolveMucStatus {jid} {
@@ -694,14 +732,14 @@ snit::type tacky_bookmarks {
         }
     }
 
-    # Remove a bookmark, leaving the room first if currently joined unless
+    # Remove a bookmark, leaving the room first if in it or joining it unless
     # -leave 0 asks to just unstar it and stay.
     method remove {args} {
         array set opts {-leave 1}
         array set opts $args
         set jid [jid norm [jid bare $opts(-jid)]]
         set doLeave [expr {$opts(-leave) ni {0 false}}]
-        if {$doLeave && [$client muc is_joined -jid $jid]} {
+        if {$doLeave && [$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
 
@@ -715,6 +753,10 @@ snit::type tacky_bookmarks {
         if {[$self Legacy]} {
             $self WriteLegacy $jid [mymethod OnRetractResult $jid \
                 [dict getdef $args -command ""] $onerror $seq]
+            return
+        }
+        if {[dict exists $Chain $jid]} {
+            dict set Held $jid [list $seq [dict getdef $args -command ""] $onerror]
             return
         }
         $self SendRetract $jid $seq [dict getdef $args -command ""] $onerror
@@ -863,7 +905,7 @@ snit::type tacky_bookmarks {
     }
 
     method LeaveIfJoined {jid} {
-        if {[$client muc is_joined -jid $jid]} {
+        if {[$self InOrJoining $jid]} {
             $client muc leave -jid $jid
         }
     }
@@ -1309,10 +1351,18 @@ snit::type tacky_bookmarks {
         $self OnLegacyWritten $waiting $stanza
     }
 
+    # Whether we are in $jid or a join of it is in flight: a room joining
+    # already (a fresh stream's rejoin after <Left>, a join of the host's)
+    # is neither joined a second time nor left behind by a removal.
+    method InOrJoining {jid} {
+        if {[$client muc is_joined -jid $jid]} { return 1 }
+        expr {![catch {$client muc IsJoining $jid} joining] && $joining}
+    }
+
     method AutojoinAll {} {
         foreach row [$self Rows] {
             if {![dict get $row autojoin]} continue
-            if {[$client muc is_joined -jid [dict get $row jid]]} continue
+            if {[$self InOrJoining [dict get $row jid]]} continue
             $self Join [dict get $row jid] [dict get $row nick] [dict get $row password]
         }
     }
@@ -1321,7 +1371,7 @@ snit::type tacky_bookmarks {
         set row [$self Row $jid]
         if {$row eq ""} return
         if {![dict get $row autojoin]} return
-        if {[$client muc is_joined -jid $jid]} return
+        if {[$self InOrJoining $jid]} return
         $self Join $jid [dict get $row nick] [dict get $row password]
     }
 

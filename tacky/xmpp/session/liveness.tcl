@@ -155,7 +155,10 @@ proc ::tacky::xmpp::session::liveness::JumpedSinceTick {S now} {
 proc ::tacky::xmpp::session::liveness::Ready {S} {
     variable STREAM_ERROR_SETTLE
     set serr [Get $S last_serr ""]
-    if {$serr ne "" && [Get $S attempt] > 0} {
+    # Keyed on the condition, "" for an end with none (an EOF, a reset): a
+    # server that binds and then drops the connection each time is backed
+    # off as one that ends each stream with the same error is.
+    if {[Get $S attempt] > 0} {
         P $S streak [list [Get $S attempt] $serr [expr {[Now] + $STREAM_ERROR_SETTLE}]]
     } else {
         P $S streak ""
@@ -383,7 +386,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     # and the wait is no instant failure's either.
     set streak [G $S streak]
     P $S streak ""
-    if {$serr ne "" && $streak ne ""} {
+    if {$streak ne ""} {
         lassign $streak was cond until
         if {$cond eq $serr && $now < $until} {
             set attempt $was
