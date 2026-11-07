@@ -1644,7 +1644,16 @@ every room's `<CatchupDone>`, with nothing missed and with a backlog over
 ten chats and a few rooms, as a timeline of events and IQ round trips; and
 `tests/client/bench_catchup_page.tcl` is the walk's CPU per archived result
 through mock_conn, no server, quick enough to run after every change (each
-header has its command and knobs). Integration suites
+header has its command and knobs). `tests/client/catchup_fuzz.tcl` is the
+catch-up's model-based fuzzer (a simulated server and archive against one
+client; `test_catchup_fuzz.tcl` replays the seeds that once lost
+messages). Its default events never start a walk from a stamp of ours (a
+pending send, a wake), so a server clock behind ours could not cost a row
+there and RVL-TCL M1 (2026-11-07) went unseen; `-wake 1` adds a sleep with
+the link dead under it, a send the link lost, and room trims, and each run
+counts its walks from a stamp (`fromStart`, the sweep's last line). What
+it still does not model: SM, OMEMO, MUC/Sub, two rooms, gateways.
+Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);
 two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`

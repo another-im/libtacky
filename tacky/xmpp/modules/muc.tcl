@@ -793,8 +793,13 @@ snit::type tacky_muc {
     # this connection's disco#info answers: a message written to a private
     # room before the join is encrypted and waits for it. Only the features
     # below are kept; "-" is a room seen with none of them, unlike a room
-    # never seen.
-    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0}
+    # never seen. urn:xmpp:mam:2 says whether the room keeps an archive,
+    # which a join asking for no history needs to know before the room's
+    # disco#info answers (join, ArchivesNow).
+    typevariable RememberedFeatures {muc_membersonly muc_nonanonymous urn:xmpp:occupant-id:0 urn:xmpp:mam:2}
+    # How far before the newest stored row a join without the room's
+    # archive asks the history from (ReadRoomHistory), in seconds.
+    typevariable RoomHistoryMarginS 300
     # room -> its kept features, as read or written once (each presence
     # asks).
     variable KeptFeaturesOf -array {}
@@ -1208,7 +1213,7 @@ snit::type tacky_muc {
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
         if {$opts(-history) eq "" && [$self ArchiveRead $opts(-jid)]} {
-            set opts(-history) {maxstanzas 0}
+            set opts(-history) [$self ReadRoomHistory $opts(-jid)]
         }
         set historyAttrs [$self HistoryAttrs $opts(-history)]
         # Not thrown: bookmarks joins every autojoin room in one loop, and
@@ -1310,6 +1315,34 @@ snit::type tacky_muc {
     # 2026-11-06). A room not read yet keeps the history: its first join's
     # page stores it, and a room whose messages no archive holds is told
     # only this way.
+    # The history a join of a room read from its archive asks for
+    # (ArchiveRead): none while the room says it still keeps the archive
+    # (ArchivesNow), which the catch-up then reads; else the span since
+    # its newest stored row, less RoomHistoryMarginS for the two clocks
+    # (XEP-0045 §7.2.13, `seconds`: counted on the room's own clock from
+    # now, so ours only measures the absence). A room whose owner turned
+    # archiving off, or whose archive was never said to be there, kept
+    # nothing of an absence with no history asked (RVL-TCL M3).
+    method ReadRoomHistory {roomJid} {
+        if {[$self ArchivesNow $roomJid]} { return {maxstanzas 0} }
+        set newest ""
+        catch {set newest [$client message messagestore maxTimestamp $roomJid?join]}
+        if {![string is wide -strict $newest]} { return {} }
+        set gone [expr {max(([clock microseconds] - $newest) / 1000000, 0)}]
+        return [list seconds [expr {$gone + $RoomHistoryMarginS}]]
+    }
+
+    # Whether the room says it keeps an archive (urn:xmpp:mam:2): its
+    # disco#info of this connection, else what it said last time it
+    # answered (KeptFeatures). 0 for a room that never said: its rows
+    # kept from before urn:xmpp:mam:2 was among the remembered features
+    # cannot tell.
+    method ArchivesNow {roomJid} {
+        set info [$self InfoOf $roomJid]
+        if {[dict get $info fetched]} { return [expr {"urn:xmpp:mam:2" in [dict get $info features]}] }
+        expr {"urn:xmpp:mam:2" in [$self KeptFeatures $roomJid]}
+    }
+
     method ArchiveRead {roomJid} {
         if {[catch {$client message messagestore newestArchived $roomJid?join} newest]} {
             return 0

@@ -29,7 +29,7 @@ proc pl_plain {jid} { $::_client omemo set_enabled -jid $jid -value 0 }
 proc pl_counts {poll} { lmap o [dict get $poll options] { dict get $o count } }
 
 # Join $::ROOM as `me` (occupant id occ-me where the room vouches for ids).
-proc pl_join {{features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0}}} {
+proc pl_join {{features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2}}} {
     $::_client conn configure -bound-jid user@test.example.com/res
     $::_client conn fire_ready 0
     $::_client muc join -jid $::ROOM -nick me

@@ -90,7 +90,27 @@ History
   it. A keepalive after a stanza near the byte cap is no longer charged to
   that stanza.
 
+Catch-up
+- A walk from a send still pending or from before a sleep continues after
+  the stored message at or below that moment, not from a time of our
+  clock, which a server more than 5 (30) minutes behind filtered short:
+  the messages it stamped below were never fetched, and nothing marked
+  them. With none stored, the time is put on the server's clock
+  (XEP-0202, asked once a session and kept) or taken 2 hours earlier.
+- An account with no archive (its disco#info lists none, or the archive
+  is refused as service-unavailable or feature-not-implemented) is not
+  asked at the catch-up and gets no holes, those of earlier runs taken
+  back (`<CatchupDone> -reason no-archive`); paging back to such a hole no
+  longer stops the chat there. A room the same.
+- A room read from its archive is joined with no history only while it
+  says it keeps one (urn:xmpp:mam:2, now remembered with its features);
+  otherwise the join asks for the time since its newest stored message.
+
 Strangers
+- The archive catch-up judges the written-to rule over a page as a whole
+  and keeps what it dropped for the rest of the run: a reply above our
+  own older message to its sender (a first walk reads newest first) is
+  no longer dropped.
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by
   another device of ours) or asked to subscribe to (a roster item at none
