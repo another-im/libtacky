@@ -185,7 +185,7 @@ proc calltier_last_presence {} {
     return $p
 }
 
-test calltier-initial-presence-carries-the-caps {the call tier's bind sends an available presence with priority 0 and its caps node} \
+test calltier-initial-presence-carries-the-caps {the call tier's bind sends an available presence with no priority (0, left out) and its caps node} \
     {*}$tier_env -body {
         c.conn clear
         c.conn fire_ready 0
@@ -194,7 +194,7 @@ test calltier-initial-presence-carries-the-caps {the call tier's bind sends an a
         list [dict get $p tag] [xsearch $p -get @type] [xsearch $p show -get body] \
             [xsearch $p priority -get body] [expr {$ver ne ""}] \
             [expr {$ver eq [c caps HashDiscoQuery [c disco query]]}]
-    } -result {presence {} {} 0 1 1}
+    } -result {presence {} {} {} 1 1}
 
 test calltier-asks-the-read-points-after-the-presence {a fresh call-tier session asks the XEP-0490 node once, after its initial presence, as the full tier's <Ready> requests wait for it} \
     {*}$tier_env -body {

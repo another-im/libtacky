@@ -10101,7 +10101,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "follow_mood": {"type": "bool", "required": false, "doc": "Since 1.0.0-beta8. Whether the status follows our mood (XEP-0107, the default): while on, the status sent is the mood's text (or its value in words); since 1.1.0-beta1, with no mood to show, the XEP-0108 activity's text (or its specific or general activity in words); empty with neither; it moves with the mood or activity set here or on another of our devices. Omitted, a `status` given turns it off (an explicit status) and otherwise it stays as it was."},
-            "priority": {"type": "int", "required": false, "doc": "The priority."},
+            "priority": {"type": "int", "required": false, "doc": "The priority, -128..127, 0 when never set. Since 1.2.1 a priority of 0 is left out of the presence sent (modern XMPP: every device gets every message; RFC 6121 makes an absent priority 0); any other is sent."},
             "show": {"type": "string", "required": true, "doc": "available, chat, away, xa or dnd."},
             "status": {"type": "string", "required": false, "doc": "The explicit status text; giving it stops the status following the mood unless `follow_mood` is given too."}
           },

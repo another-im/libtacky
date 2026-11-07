@@ -93,7 +93,7 @@ test presence-tiers-call-tier-set-is-the-next-full-clients {a show set in the ca
         set own [pst_own]
         pst_ready
         list $own [pst_last_presence] [c setting get -key presence_show]
-    } -result {{xa {} 0 1} {xa {} 0} xa}
+    } -result {{xa {} 0 1} {xa {} {}} xa}
 
 test presence-tiers-full-tier-without-a-copy-writes-one {a full client whose own store holds a show and accounts.db no copy yet (an older libtacky) writes the copy at construction, for the call tier after it} \
     {*}$pst_env -body {
@@ -114,7 +114,7 @@ test presence-tiers-no-copy-is-available {with nothing kept anywhere the call ti
         pst_client call
         pst_ready
         list [pst_own] [pst_last_presence]
-    } -result {{available {} 0 1} {{} {} 0}}
+    } -result {{available {} 0 1} {{} {} {}}}
 
 test presence-tiers-call-tier-says-the-mood-text {a status following our mood goes out from the call tier, which has no mood module, as the full tier last sent it} \
     {*}$pst_env -body {
@@ -132,6 +132,6 @@ test presence-tiers-call-tier-says-the-mood-text {a status following our mood go
         pst_client call
         pst_ready
         list [pst_own] [pst_last_presence]
-    } -result {{away {on holiday} 0 1} {away {on holiday} 0}}
+    } -result {{away {on holiday} 0 1} {away {on holiday} {}}}
 
 cleanupTests

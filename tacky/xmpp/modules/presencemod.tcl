@@ -547,7 +547,9 @@ snit::type tacky_presence {
     }
 
     # The <presence/> that says who we are: <show/> unless available,
-    # <status/> when there is text, <priority/>, and the caps node
+    # <status/> when there is text, <priority/> only when not 0 (modern
+    # XMPP leaves it out: every device gets every message; RFC 6121 4.7.2.3
+    # makes an absent one 0), and the caps node
     # (XEP-0115) the bare bind presence always carried.
     method ownStanza {} {
         set show [dict get $Own show]
@@ -563,7 +565,7 @@ snit::type tacky_presence {
         j presence {
             if {$show ne "available"} { j show -body $show }
             if {$status ne ""} { j status -body $status }
-            j priority -body $priority
+            if {$priority != 0} { j priority -body $priority }
             j #as-is $caps
             if {$caps2 ne ""} { j #as-is $caps2 }
             j x -ns vcard-temp:x:update {

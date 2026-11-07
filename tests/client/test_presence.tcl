@@ -285,7 +285,7 @@ test presence-set-available-omits-show {available is no <show/>, an empty status
         c presence set -show available -status ""
         set st [lindex [c.conn get_written] end]
         list [own_presence_shape] [xsearch $st show -get node] [xsearch $st status -get node]
-    } -result {{{} {} {} 0 1} {} {}}
+    } -result {{{} {} {} {} 1} {} {}}
 
 test presence-set-offline-sends-nothing {set with no stream up is kept for the bind, not written} \
     {*}$presence_common -body {
@@ -358,7 +358,7 @@ test presence-own-garbage-settings-fall-back {a stored show outside the five or 
         c2.conn fire_ready 0
         set st [last_own_presence c2.conn]
         list [c2 presence own] [xsearch $st show -get node] [xsearch $st priority -get body]
-    } -result {{show available status kept priority 0 idle_since 0 follow_mood 0 explicit_status kept} {} 0}
+    } -result {{show available status kept priority 0 idle_since 0 follow_mood 0 explicit_status kept} {} {}}
 
 test presence-bound-sends-the-stored-presence {a fresh session sends the stored show and status with the caps node} \
     {*}$presence_common -body {
@@ -367,7 +367,7 @@ test presence-bound-sends-the-stored-presence {a fresh session sends the stored 
         c.conn clear
         c.conn fire_ready 0
         list [llength [own_presences_written]] [own_presence_shape]
-    } -result {1 {{} xa afk 0 1}}
+    } -result {1 {{} xa afk {} 1}}
 
 test presence-bound-default-is-bare {with nothing set the bind presence is the bare one: no show, no status, the caps node} \
     {*}$presence_common -body {
@@ -376,7 +376,7 @@ test presence-bound-default-is-bare {with nothing set the bind presence is the b
         c.conn fire_ready 0
         set st [last_own_presence]
         list [own_presence_shape] [xsearch $st show -get node] [xsearch $st status -get node]
-    } -result {{{} {} {} 0 1} {} {}}
+    } -result {{{} {} {} {} 1} {} {}}
 
 test presence-changed-carries-show-and-status {<Changed> says the best resource's show and status, offline once it is gone} \
     {*}$presence_common -body {
