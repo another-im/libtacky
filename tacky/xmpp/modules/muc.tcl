@@ -3351,8 +3351,14 @@ snit::type tacky_muc {
                 set roomJid [jid norm [jid bare $from]]
                 # Sent while we are out of the room, so a room we know
                 # (bookmarked) vouches for itself where a joined one would.
-                if {![$client message IsKnownRoom $roomJid]
-                        && [$self Stranger $from $stanza]} { return 1 }
+                # A roster contact is a person, not a room: its status
+                # 101 tells nothing of our affiliation anywhere, and the
+                # message is the message module's.
+                if {![$client message IsKnownRoom $roomJid]} {
+                    if {[$self Stranger $from $stanza]} { return 1 }
+                    if {![catch {$client roster subscription -jid $roomJid} sub]
+                            && $sub in {to from both}} { return 0 }
+                }
                 set itemAffil [xsearch $mucX item -get @affiliation]
                 set itemJid [xsearch $mucX item -get @jid]
                 $self NoteAffiliation $roomJid $itemJid $itemAffil

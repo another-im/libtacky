@@ -481,6 +481,20 @@ test strangers-affiliation-change-from-a-lookalike-of-a-muc-service-is-dropped \
              [$::_client muc is_joined -jid known@muc.example.org]
     } -result {0 0 muc.example.org?x@evil.example 1}
 
+test strangers-affiliation-change-from-a-contact-is-no-room-notice \
+    {a status 101 from a roster contact that is no room we know is not told as an affiliation change, nor taken as the room gone} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid romeo@montague.example -subscription both]
+        $::_client conn feed [j message -from romeo@montague.example {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -jid user@test.example.com -affiliation outcast
+                j status -code 101
+            }
+        }]
+        list [st_muc_events <AffiliationChanged>] [st_muc_events <RoomGone>]
+    } -result {0 0}
+
 # The archive meets the rule as live does (audit S2): a stranger's message
 # the server kept while we were away is not stored, not alerted on and,
 # sealed, never opened (no pre-key spent, nothing sent back); a contact's

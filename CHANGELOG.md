@@ -318,6 +318,10 @@ Lows of the Tcl review (2026-11-07)
   taken as the room's configuration change (<ConfigChanged>, a disco#info
   asked again, the host told that logging or anonymity changed): only the
   room's own message, from its bare JID, says so (C-L5).
+- A roster contact's message carrying muc#user status 101 is no longer
+  told as a room affiliation change (<AffiliationChanged>, and as the room
+  gone for an outcast): a person is not a room, and the message goes to
+  the message module (C-L6).
 
 ## 1.2.0-rc5 — 2026-11-07
 
