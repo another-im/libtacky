@@ -110,6 +110,9 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
   other device naming the peer's, an occupant naming another's line) is
   dropped; it was stored as a message showing its fallback body (XEP-0424
   6.1: such a body is never shown).
+- Reactions: an error answering our reaction in a one-to-one chat puts our
+  set on the message back as it was, with `message <Reactions>` (XEP-0444
+  3.3); a newer reaction of ours since stays.
 
 ## 1.2.0-rc5 — 2026-11-07
 

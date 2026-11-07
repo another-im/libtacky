@@ -384,6 +384,11 @@ snit::type tacky_message {
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
+    # Our reaction sends a bounce may still name (SetReactions,
+    # RevertReaction): stanza id -> {chat target target_ts sender label old
+    # sent at}, the newest ReactionSendsMax of them.
+    variable ReactionSends {}
+    typevariable ReactionSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
 
@@ -2456,6 +2461,8 @@ snit::type tacky_message {
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
                 if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
+                # A reaction of ours refused: no row to fail, the set reverted.
+                if {[$self RevertReaction $chatJid $id]} return
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
@@ -8449,7 +8456,7 @@ snit::type tacky_message {
         # Megolm event of its own (matrix.tcl React), after the set is ours
         # here.
         set matrix [$self MatrixRoutes $chatJid]
-        if {$matrix} { set old [$messagestore ownReactions $chatJid $targetId $ownId] }
+        set old [$messagestore ownReactions $chatJid $targetId $ownId]
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
             $emojis [clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
@@ -8458,7 +8465,36 @@ snit::type tacky_message {
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        $self SendReactions $toJid $msgType $targetId $emojis
+        set rid [$self SendReactions $toJid $msgType $targetId $emojis]
+        dict set ReactionSends $rid [dict create chat $chatJid target $targetId \
+            target_ts $targetTs sender $ownId label $ownLabel old $old sent $emojis \
+            at [clock microseconds]]
+        if {[dict size $ReactionSends] > $ReactionSendsMax} {
+            set ReactionSends [dict remove $ReactionSends [lindex [dict keys $ReactionSends] 0]]
+        }
+    }
+
+    # A bounce of our reaction send $id (XEP-0444 3.3: the receiver may
+    # refuse it with an error naming the stanza, and the sender MUST revert
+    # the reactions to their previous state -- interop 2026-11-07, XEP-0444
+    # on all three servers): our set on the target goes back to what it was
+    # before the send, unless a newer reaction of ours has replaced it
+    # since. 1 when $id was such a send (handled), else 0.
+    method RevertReaction {chatJid id} {
+        if {![dict exists $ReactionSends $id]} { return 0 }
+        set r [dict get $ReactionSends $id]
+        dict unset ReactionSends $id
+        if {[jid norm [dict get $r chat]] ne [jid norm $chatJid]} { return 0 }
+        if {[dict get $r at] < [clock microseconds] - $BounceWindowUs} { return 1 }
+        set target [dict get $r target]
+        if {[$messagestore ownReactions $chatJid $target [dict get $r sender]] ne [dict get $r sent]} {
+            return 1
+        }
+        jlog inform "reaction $id to $target in $chatJid refused: our reactions back to what they were"
+        $messagestore applyReaction $chatJid $target [dict get $r sender] [dict get $r label] 1 \
+            [dict get $r old] [clock microseconds] local
+        $self EmitReactionPatch $chatJid [dict get $r target_ts]
+        return 1
     }
 
     # Wire id an XEP-0308 correction / XEP-0424 retraction must reference:
@@ -8588,6 +8624,7 @@ snit::type tacky_message {
             }
             j store -ns urn:xmpp:hints
         }]
+        return $rid
     }
 
     # history -chat $chatJid ?-before $ts? ?-after $ts? ?-limit 50?
