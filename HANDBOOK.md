@@ -1991,7 +1991,7 @@ Attachments on disk: downloads, reads, exports, and the direct (Jingle) file off
 - `cancel`: Stop a download or a direct transfer.
 - `decline`: Decline a direct file offer.
 - `describe`: What is on disk for a source, without transferring anything.
-- `download`: Fetch a source to disk and answer the local path: "" for a file kept encrypted at rest (read it with `read`) and for an automatic download the policy held back. A failed download is an error reply with the reason, a cancelled one the error `cancelled` (both used to answer "").
+- `download`: Fetch a source to disk and answer the local path: "" for a file kept encrypted at rest (read it with `read`) and for an automatic download the policy held back. An automatic download of a Matrix file (mxc://) is made only for a Matrix chat's sender (since 1.2.0): the account's Matrix gateway fetches it, and an mxc:// in any other chat would have it fetch from a homeserver the sender chose. A failed download is an error reply with the reason, a cancelled one the error `cancelled` (both used to answer "").
 - `export`: Write a source's plaintext to a path the user chose.
 - `get_thumbnail`: The thumbnail a host kept for a source with `set_thumbnail`, from the account's store; `data` is empty when none is kept. Reading one marks it used, so the cap drops it last.
 - `keep`: Copy one of our transient URLs into the personal storage and answer the new URL.

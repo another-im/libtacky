@@ -4918,7 +4918,7 @@
         },
         "download": {
           "kind": "request",
-          "doc": "Fetch a source to disk and answer the local path: \"\" for a file kept encrypted at rest (read it with `read`) and for an automatic download the policy held back. A failed download is an error reply with the reason, a cancelled one the error `cancelled` (both used to answer \"\").",
+          "doc": "Fetch a source to disk and answer the local path: \"\" for a file kept encrypted at rest (read it with `read`) and for an automatic download the policy held back. An automatic download of a Matrix file (mxc://) is made only for a Matrix chat's sender (since 1.2.0): the account's Matrix gateway fetches it, and an mxc:// in any other chat would have it fetch from a homeserver the sender chose. A failed download is an error reply with the reason, a cancelled one the error `cancelled` (both used to answer \"\").",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
