@@ -466,6 +466,17 @@ test captcha-pow-from-an-unknown-asker-is-the-hosts \
         list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
     } -result {pw6 0 {}}
 
+# Until 1.2.0 the parser read `example.com?x@evil.example` as our bare
+# domain with a ?query, so OwnServer solved a stranger's proof of work as
+# our server's, unasked and unshown (the review of 2026-11-07, H1).
+test captcha-pow-from-a-lookalike-of-our-server-is-the-hosts \
+    {a proof of work from a user whose localpart holds a ? (example.com?x at evil.example) is a stranger's, not our server's: the host hears the <Challenge> marked known 0 and nothing is solved or sent} \
+    {*}$captcha_common \
+    -body {
+        $::_client.conn feed [captcha_pow_msg example.com?x@evil.example pw9 b 0 example.com?x@evil.example]
+        list [dict get $::ch -id] [dict get $::ch -known] [captcha_pow_iq 100]
+    } -result {pw9 0 {}}
+
 test captcha-pow-refused-falls-back-to-the-host \
     {a solution the room refuses gives the host the <Challenge> after all, which it can answer (the image beside the proof)} \
     {*}$captcha_common \

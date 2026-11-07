@@ -4063,7 +4063,7 @@
       },
       "events": {
         "Challenge": {
-          "doc": "Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not. A proof of work from our server, or from a room we are joining, is not told (the library answers it) unless its label or prefix is refused, it is not found within 90 seconds or the challenger refuses the answer (since 1.1.16).",
+          "doc": "Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not. A proof of work from our own server (a stanza from our server's bare domain or our own bare JID; a user whose name begins with our domain is nobody's server) or from a room we are joining is not told (the library answers it) unless its label or prefix is refused, it is not found within 90 seconds or the challenger refuses the answer (since 1.1.16).",
           "since": "1.0.0-beta2",
           "args": {
             "about": {"type": "string", "required": true, "doc": "The form's from field: the entity our held stanza was addressed to (the room joined), empty when absent."},

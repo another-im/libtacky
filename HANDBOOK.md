@@ -2615,7 +2615,7 @@ Events:
     captcha <Challenge> {about: string, acc: jid, form: DataForm, from: jid, id: string,
                          known: bool, media: {string: AdhocStageMedia}, text: string}
 
-- `<Challenge>`: Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not. A proof of work from our server, or from a room we are joining, is not told (the library answers it) unless its label or prefix is refused, it is not found within 90 seconds or the challenger refuses the answer (since 1.1.16).
+- `<Challenge>`: Someone asks us to solve a CAPTCHA. Only a message whose form is FORM_TYPE urn:xmpp:captcha and whose challenge field repeats the message's id is one; a carbon is not. A proof of work from our own server (a stanza from our server's bare domain or our own bare JID; a user whose name begins with our domain is nobody's server) or from a room we are joining is not told (the library answers it) unless its label or prefix is refused, it is not found within 90 seconds or the challenger refuses the answer (since 1.1.16).
 
 ## chatsync
 
@@ -3811,7 +3811,19 @@ JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation table:
 
 ```
   parsing     [local@]domain[/resource][?query], the ?query being Tacky's
-              own addressing (room@muc?join), never a JID's
+              own addressing (room@muc?join), never a JID's. A localpart
+              may hold a `?` (RFC 7622 forbids only space and " & ' / :
+              < > @ there), so `myserver.org?x@evil.com` is the user
+              `myserver.org?x` at evil.com, and a ?query is read only
+              after a domain -- what it is for. Until 1.2.0 the localpart
+              class refused `?` and that address parsed as the bare
+              domain myserver.org with a query `x@evil.com`: a remote
+              user with a `?` in their name passed as our own server or
+              a gateway wherever a module compared `jid bare` with a
+              domain (the review of 2026-11-07, H1). Nothing of ours
+              puts a query on the wire, so a stanza whose from or to
+              carries one is refused where stanzas come in
+              (client.tcl ingressAddresses, component.tcl).
   valid       parses, each part at most 1023 bytes of UTF-8 (3.2-3.4), no
               control character anywhere, no space or " & ' / : < > @ in
               a localpart (3.3.1), no space in a domain, and a domain's
@@ -6013,7 +6025,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | RFC 5122 | **XMPP URIs.** One strict `xmpp:` parser (authority, path, query, fragment; RFC 3986 percent-decoding, `+` kept, non-UTF-8 refused) and builder, used for roster invitations and device-link logins and, since 1.2.0, every query type of XEP-0147's registry (`account parse_uri`). The `roster`, `register` and `login` query types are acted on; the others are read for the host to act on. | 🔵 MOSTLY |
 | RFC 5929 | **tls-server-end-point binding.** Computed from the server certificate with its own signature hash (SHA-256 for MD5/SHA-1) on the native transports; used by HT-SHA-256-ENDP FAST tokens. Not used for SCRAM (the `sasl` crate cannot bind it). | 🔵 MOSTLY |
 | RFC 6120 | **XMPP Core.** Sans-io stream: mandatory STARTTLS, SASL, resource binding, stream errors (the redial backs off across the same one after each bind), bound-JID check, stream header and bind-reply checks, `<see-other-host/>` redirects; unhandled IQs answered service-unavailable. An XML console per account (`account xml_console`, `<XmlConsole>` events) shows the whole stream with SASL/FAST secrets, the resume id and passwords redacted, never stored or logged, and the session reports what it negotiated (`account server_info`'s connection block, `conn status`'s link). | 🔵 MOSTLY |
-| RFC 6121 | **IM and Presence.** Roster fetch, versioning (when advertised, and on any Bind 2 session, whose get goes before the server's own post-auth features) and pushes (own account only); subscriptions and pre-approval; per-resource presence. | 🔵 MOSTLY |
+| RFC 6121 | **IM and Presence.** Roster fetch, versioning (when advertised, and on any Bind 2 session, whose get goes before the server's own post-auth features) and pushes (from no `from`, our own bare JID or our server's bare domain); subscriptions and pre-approval; per-resource presence. | 🔵 MOSTLY |
 | RFC 7395 | **WebSocket.** Native and browser transport, `xmpp` subprotocol, `<open/>`/`<close/>` framing with the `<open/>` checked, `see-other-uri` redirects (wss:// never downgraded); SCRAM there says gs2 `n` when not offered -PLUS, the TLS being the HTTP server's and not the XMPP server's to bind (ejabberd refuses `y` over wss://). | 🔵 MOSTLY |
 | RFC 7590 | **TLS.** rustls, TLS 1.2/1.3, WebPKI against the XMPP domain plus user pins; no plaintext fallback. | 🔵 MOSTLY |
 | RFC 7622 | **Address format.** JIDs split, length- and character-checked and case-folded in Tcl (width mapping; an `xn--` A-label kept as written, so 0.9.9-alpha1's stored JIDs are found, and compared as the U-label it spells), the `jid` crate in Rust. Missing: NFC and the PRECIS disallowed-code-point checks in Tcl, so Tcl and Rust can disagree on compatibility forms. | 🟡 WIP |
@@ -6058,7 +6070,7 @@ The rows named `urn:tacky:*` are libtacky's own extensions. Each one, and those 
 | XEP-0172 | **User Nickname.** Publishes, clears and receives nicks through PEP (newest item only), and reads the nick in subscription requests and in 1:1 messages (§4.2, §4.3): the newest one a person's own bare JID sent names their chat row and their messages while the roster has no name and they publish no nick; never a room's, a PM's or a relayed one, and never for a JID the roster names. | 🔵 MOSTLY |
 | XEP-0176 | **Jingle ICE-UDP.** Candidates with credentials on every trickled transport-info, early candidates buffered, the peer's ICE restart followed (only when both ufrag and pwd are new; candidates under its known ufrag without a pwd applied). Not signalled: TCP candidates, our own restarts. | 🔵 MOSTLY |
 | XEP-0184 | **Delivery Receipts.** Requested on 1:1 sends and answered (only to those who see our presence), together with the XEP-0333 `received` in one stanza and without a `store` hint; receipts found in MAM applied too. A bounce from the peer's side (type=error) fails the send even after our server's ack, and only then is a status sent. | 🔵 MOSTLY |
-| XEP-0191 | **Blocking Command.** Support read from the server's disco#info, blocklist fetch, block/unblock, strictly validated pushes from own account only, `<blocked/>` bounces reported. Since 1.1.9 a block, unblock or report of a JID at a gateway (a domain whose disco#info has a gateway identity and lists urn:xmpp:blocking, or urn:xmpp:reporting:1 for a report) is also sent to that gateway, which the account's server never tells; its refusal is blocking <GatewayError>. | 🔵 MOSTLY |
+| XEP-0191 | **Blocking Command.** Support read from the server's disco#info, blocklist fetch, block/unblock, strictly validated pushes (from no `from`, our own bare JID or our server's bare domain; a user whose name begins with our domain is nobody's server), `<blocked/>` bounces reported. Since 1.1.9 a block, unblock or report of a JID at a gateway (a domain whose disco#info has a gateway identity and lists urn:xmpp:blocking, or urn:xmpp:reporting:1 for a report) is also sent to that gateway, which the account's server never tells; its refusal is blocking <GatewayError>. | 🔵 MOSTLY |
 | XEP-0198 | **Stream Management.** Enable/resume (also inline in SASL2), durable-gated acks, replay of unacked stanzas (stanzas only: a console's other elements are neither counted nor replayed; after a stream error over a stanza the one written last is not replayed and its row fails with the condition, the rest are replayed once), a send window (5,000 stanzas, 32 KiB) that holds sends back until the acks come; a held resume id is always offered, so the server's `<failed h/>` trims the replay. | 🔵 MOSTLY |
 | XEP-0199 | **XMPP Ping.** Answers pings and advertises the feature; pings the server as keepalive when there is no stream management; pings rooms for MUC self-ping. | 🔵 MOSTLY |
 | XEP-0201 | **Message Threads.** `<thread parent/>` sent, parsed, stored and paged; per-chat thread lists. | 🔵 MOSTLY |

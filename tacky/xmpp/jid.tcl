@@ -4,7 +4,19 @@
 # table:
 #
 #   parsing     [local@]domain[/resource][?query], the ?query being Tacky's
-#               own addressing (room@muc?join), never a JID's
+#               own addressing (room@muc?join), never a JID's. A localpart
+#               may hold a `?` (RFC 7622 forbids only space and " & ' / :
+#               < > @ there), so `myserver.org?x@evil.com` is the user
+#               `myserver.org?x` at evil.com, and a ?query is read only
+#               after a domain -- what it is for. Until 1.2.0 the localpart
+#               class refused `?` and that address parsed as the bare
+#               domain myserver.org with a query `x@evil.com`: a remote
+#               user with a `?` in their name passed as our own server or
+#               a gateway wherever a module compared `jid bare` with a
+#               domain (the review of 2026-11-07, H1). Nothing of ours
+#               puts a query on the wire, so a stanza whose from or to
+#               carries one is refused where stanzas come in
+#               (client.tcl ingressAddresses, component.tcl).
 #   valid       parses, each part at most 1023 bytes of UTF-8 (3.2-3.4), no
 #               control character anywhere, no space or " & ' / : < > @ in
 #               a localpart (3.3.1), no space in a domain, and a domain's
@@ -53,7 +65,9 @@ namespace eval ::jid {
     variable MAX_PART 1023
     # No space in a localpart or a domain (RFC 7622 §3.3, §3.2); a resource
     # - a room nick - may have them.
-    variable pattern {^(?:([^@/?\s]+)@)?([^/@?\s]+)(?:/(.+?))?(?:\?(.+))?$}
+    # A localpart may hold `?` (see the header); a domain may not, so the
+    # ?query begins at the first `?` after the domain.
+    variable pattern {^(?:([^@/\s]+)@)?([^/@?\s]+)(?:/(.+?))?(?:\?(.+))?$}
 
     # Width mapping (PRECIS 4.2, IDNA 2008's mapping): U+FF01..U+FF5E are
     # the fullwidth forms of U+0021..U+007E.
