@@ -2052,6 +2052,165 @@ test muc-join-answered-in-time-does-not-time-out {a join the room answers is not
         list $::got [c muc is_joined -jid room@muc.example.com] [llength [c.conn get_written]]
     } -result {ok 1 0}
 
+# The join's wait runs on the link's clock (muc.tcl JoinClock): a room
+# has JoinTimeoutMs of a live stream to answer, a join waits for the link
+# while it is down (iq's -offline-timeout) and not at all while the host
+# has suspended the session, and a timer due on the wall clock after the
+# machine slept waits out what the running clock says is left. Through
+# 1.2.1 each was "the room did not answer" (2026-11-08).
+proc muc_wait {ms} {
+    set ::muc_waited 0
+    after $ms {set ::muc_waited 1}
+    vwait ::muc_waited
+}
+
+proc muc_join_watched {room} {
+    c.conn configure -bound-jid user@test.example.com/res
+    set ::got {}
+    set ::errev {}
+    tacky listen muc <Error> {apply {{ev} { lappend ::errev [dict get $ev -error] }}}
+    c muc join -jid $room -nick me \
+        -command [list apply {{r} { lappend ::got ok }}] \
+        -onerror [list apply {{e} { lappend ::got [list error $e] }}]
+}
+
+test muc-join-asked-while-the-link-is-down-waits-for-it \
+    {a join asked while the link is down is not given up at the join timeout: the room answers once the stream is back} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 20
+        try {
+            c.conn fire_state waiting
+            muc_join_watched room@muc.example.com
+            muc_wait 200
+            set during [list $::got $::errev [c muc IsJoining room@muc.example.com]]
+            c.conn fire_ready 1
+            c.conn feed [muc_presence from room@muc.example.com/me self 1]
+            muc_wait 100
+            list $during $::got $::errev [c muc is_joined -jid room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {{{} {} 1} ok {} 1}
+
+test muc-join-pending-when-the-link-drops-gets-its-wait-again \
+    {a join pending when the link drops waits for the link, and the room has its full wait on the stream that follows: a silent one is given up then} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 100
+        try {
+            muc_join_watched room@muc.example.com
+            muc_wait 60
+            c.conn fire_state waiting
+            muc_wait 200
+            set during [list $::got $::errev [c muc IsJoining room@muc.example.com]]
+            c.conn fire_ready 0
+            muc_wait 60
+            set early [list $::got [c muc IsJoining room@muc.example.com]]
+            muc_wait 200
+            list $during $early $::got $::errev [c muc IsJoining room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {{{} {} 1} {{} 1} {{error {The room did not answer}}} remote-server-timeout 0}
+
+test muc-join-waits-no-clock-while-suspended \
+    {a join pending while the host has suspended the session is not given up meanwhile: the room answers once the session is resumed} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        muc_join_timeout 20
+        try {
+            muc_join_watched room@muc.example.com
+            c.conn fire_state suspended
+            muc_wait 200
+            set during [list $::got $::errev [c muc IsJoining room@muc.example.com]]
+            c.conn fire_ready 1
+            c.conn feed [muc_presence from room@muc.example.com/me self 1]
+            muc_wait 100
+            list $during $::got $::errev [c muc is_joined -jid room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+        }
+    } -result {{{} {} 1} ok {} 1}
+
+test muc-join-while-down-is-answered-at-the-offline-timeout \
+    {a join asked while the link stays down is still answered, at the offline timeout of a request} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        set oldOff [c iq cget -offline-timeout]
+        muc_join_timeout 20
+        c iq configure -offline-timeout 150
+        try {
+            c.conn fire_state waiting
+            muc_join_watched room@muc.example.com
+            muc_wait 60
+            set early $::got
+            muc_wait 300
+            list $early $::got $::errev [c muc IsJoining room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+            c iq configure -offline-timeout $oldOff
+        }
+    } -result {{} {{error {The room did not answer}}} remote-server-timeout 0}
+
+test muc-join-timer-due-after-a-sleep-waits-out-the-running-clock \
+    {a join timer due on the wall clock after the machine slept is not the room's silence: what the running clock says is left is waited out, and the room's answer read meanwhile joins} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        set oldMono $::tacky_muc::MonoCmd
+        set ::fakeMono 1000
+        set ::tacky_muc::MonoCmd {set ::fakeMono}
+        set oldSlack $::tacky_muc::JoinSleptSlackMs
+        set ::tacky_muc::JoinSleptSlackMs 20
+        muc_join_timeout 150
+        try {
+            muc_join_watched room@muc.example.com
+            # Asleep: the wall clock goes on, the running clock does not.
+            after 400
+            update
+            set woke [list $::got $::errev [c muc IsJoining room@muc.example.com]]
+            c.conn feed [muc_presence from room@muc.example.com/me self 1]
+            incr ::fakeMono 200
+            muc_wait 300
+            list $woke $::got $::errev [c muc is_joined -jid room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+            set ::tacky_muc::MonoCmd $oldMono
+            set ::tacky_muc::JoinSleptSlackMs $oldSlack
+        }
+    } -result {{{} {} 1} ok {} 1}
+
+test muc-join-timer-after-a-sleep-still-gives-a-silent-room-up \
+    {a join whose running clock has passed its wait after a sleep is given up as before} \
+    {*}$muc_common \
+    -body {
+        set old $::tacky_muc::JoinTimeoutMs
+        set oldMono $::tacky_muc::MonoCmd
+        set ::fakeMono 1000
+        set ::tacky_muc::MonoCmd {set ::fakeMono}
+        set oldSlack $::tacky_muc::JoinSleptSlackMs
+        set ::tacky_muc::JoinSleptSlackMs 20
+        muc_join_timeout 150
+        try {
+            muc_join_watched room@muc.example.com
+            after 400
+            update
+            set woke [c muc IsJoining room@muc.example.com]
+            incr ::fakeMono 200
+            muc_wait 300
+            list $woke $::got $::errev [c muc IsJoining room@muc.example.com]
+        } finally {
+            muc_join_timeout $old
+            set ::tacky_muc::MonoCmd $oldMono
+            set ::tacky_muc::JoinSleptSlackMs $oldSlack
+        }
+    } -result {1 {{error {The room did not answer}}} remote-server-timeout 0}
+
 test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answers -onerror} \
     {*}$muc_common \
     -body {
