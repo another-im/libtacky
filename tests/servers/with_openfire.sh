@@ -27,7 +27,49 @@
 # through the REST API plugin (openfire/of-register) once it is up.
 #
 # What the server has, and what it has not (the suites' `notOpenfire`):
-#   - (filled in from the runs)
+#   - classic XEP-0045 MUC at conference.<domain> with XEP-0421 occupant
+#     ids, a XEP-0359 stanza-id on room messages and MAM on rooms (the
+#     monitoring plugin); no MUC/Sub, no XEP-0317 hats, no XEP-0425
+#     moderation, no XEP-0452 mention notifications;
+#   - PEP and a pubsub.<domain> service, XEP-0398 avatar conversion;
+#   - XEP-0363 from the httpfileupload plugin on BOSH's https listener,
+#     XEP-0357 push (pushnotification), XEP-0114 components (the rig's is
+#     gateway.<domain>: component.<domain> is Openfire's own);
+#   - SASL1 with SCRAM-SHA-1(-PLUS), resource binding, SM with resumption,
+#     CSI, carbons, blocking, vCard, roster versioning, XEP-0077;
+#   - none of SASL2, Bind 2 or FAST, OAuth sign-in, XEP-0494, XEP-0158 on
+#     registration, XEP-0401 invitations, XEP-0215 external services,
+#     subscription pre-approval or XEP-0313 preferences.
+#
+# Openfire's own faults the suites ran into (2026-11-07, 5.1.2), each where
+# it bites:
+#   - pubsub#max_items "max" never answered (fixed upstream, OF-3416, in
+#     the image: openfire/patches/), and still failed as a publish-options
+#     precondition against a node's number (test_mds);
+#   - one-to-one messages get no XEP-0359 stanza-id though the account
+#     advertises urn:xmpp:mam:2, and a forged one goes through
+#     (test_message, test_mds); the account archive orders by sentDate
+#     while paging by messageID, which under concurrent senders can skip a
+#     message at a page's edge; the room archive answers the log's numeric
+#     id as <result id> for messages whose stanza-id and RSM first/last
+#     are UUIDs, and orders a page by the millisecond (test_catchup_rooms,
+#     test_tier_keep, test_album);
+#   - XEP-0334 hints ignored: OTR and <no-store/> messages archived, the
+#     bodiless <store/> one not (test_otr; test_flaky_send turns off the
+#     XEP-0466 timer test_ephemeral's archive leaves behind);
+#   - a XEP-0191 block listed but not applied to the blocked JID's
+#     messages (test_blocking);
+#   - a pubsub member affiliation stored as outcast (test_mood_geoloc),
+#     PEP notifications filtered by caps even for explicit subscribers
+#     (test_microblog), the vCard converter ignoring an empty <metadata/>
+#     (test_avatar), a node's own configuration form refused back
+#     (libtacky retries with its fields alone, pubsub.tcl);
+#   - a component's second stream on a taken domain closed with no stream
+#     error (test_component); two sessions under one room nick renamed
+#     together (test_muc_own_nick);
+#   - an offline store flushed at presence with no stanza-id and in no
+#     order within a millisecond, its copies archived twice: off here
+#     (xmpp.offline.type=drop), as the other rigs have none.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1041,7 +1041,7 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
 - Parallel shell calls share one working directory: use absolute paths and
   `git -C`, never a `cd` another call could race.
 - Integration rigs (`tests/servers/with_prosody.sh`, `with_ejabberd.sh`,
-  `with_mongooseim.sh`) run on the host from the checkout root. `run.tcl -integration` takes suites
+  `with_mongooseim.sh`, `with_openfire.sh`) run on the host from the checkout root. `run.tcl -integration` takes suites
   by path (`integration/test_x.tcl`, several at once). The Prosody rig needs `PROSODY_MODULES_CACHE`
   in a directory you own. `tests/servers/sharded.sh -n N -base PORT prosody
   ejabberd` (`make test-tacky-rigs`, SHARDS=3, PORT_BASE=20000) runs N rigs
@@ -1058,7 +1058,17 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   releases are not on a public registry), with PostgreSQL and RustFS (S3,
   for XEP-0363) in one network namespace that only its ports leave; its
   header lists what MongooseIM lacks and the faults the suites hit
-  (`notMongoose` marks each skip with its reason). The
+  (`notMongoose` marks each skip with its reason). The Openfire rig
+  (`make test-tacky-openfire`, 18222/18280/18347 and 18443 by default;
+  `sharded.sh openfire`) is Openfire 5.1.2 from its release tarball with
+  the monitoring, httpfileupload, pushnotification and restAPI plugins,
+  set up once at image build (`tests/servers/openfire/`), one container in
+  a namespace of its own; its component is `gateway.example.local`
+  (`XMPP_COMPONENT_DOMAIN`: Openfire keeps `component.<domain>` for
+  itself), the image carries one upstream fix (`patches/`), and its header
+  lists what Openfire lacks and its faults (`notOpenfire`).
+  `XMPP_PULL=0` makes any rig take a server image already pulled (Docker
+  Hub's anonymous limit). The
   ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
   messages, roster presence, pubsub iqs) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
   the grant arrives as a `<message>` on every connect. Server logs drop lines
