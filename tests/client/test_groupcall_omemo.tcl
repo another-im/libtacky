@@ -454,6 +454,42 @@ test groupcall-omemo-seal-failure-is-not-redialled {a leg failed closed on its s
             [dict get [::test::gcomemo::row bob] leg]
     } -result {1 2 failed failed 0 1 connecting}
 
+
+# Keys that are slow to come (a loaded server, a long device list) are no
+# seal that failed: the leg fails with timeout, not security-error, goes out
+# unsealed never, and is dialled again as a dropped leg is.
+test groupcall-omemo-keys-late-leg-is-redialled {a leg whose participant's keys did not come in time fails with timeout, unsealed never, and is dialled again} \
+    {*}$::test::gcomemo::env -body {
+        set ::test::gcomemo::expect $::tacky_groupcall::EXPECT_MS
+        set ::tacky_groupcall::EXPECT_MS 5
+        ::test::gcomemo::up
+        ::test::gcomemo::room \
+            [::test::gcomemo::presence romeo -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        ::test::gcomemo::join
+        ::test::gcomemo::answerExtdisco
+        set rsid [::test::gcomemo::sidOf romeo]
+        # The PEP server is never answered: romeo's keys never come.
+        mockmedia::drive localDescription [::test::gcomemo::pcOf $rsid] $::test::gcomemo::OFFER offer
+        after 150 {set ::test::gcomemo::waited 1}
+        vwait ::test::gcomemo::waited
+        set ::tacky_groupcall::EXPECT_MS $::test::gcomemo::expect
+        set term [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-terminate]
+        set inits 0
+        set plain 0
+        foreach w [c conn get_written] {
+            set jg [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+            if {$jg eq "" || [xsearch $jg -get @action] ne "session-initiate"} continue
+            incr inits
+            if {[xsearch [::test::gcomemo::transportOf $jg] fingerprint \
+                    -ns $::test::gcomemo::NS_DTLS -get node] ne ""} { incr plain }
+        }
+        set joined 0
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <PeerJoined>}} { incr joined }
+        }
+        list [xsearch $term reason * -get tag] $inits $plain [expr {$joined >= 2}]
+    } -result {timeout 0 0 1}
+
 # -- Whose word the device is --
 
 test groupcall-omemo-device-only-from-the-rooms-word {a device counts only from the room's presence of a participant with their real full JID, and only for that JID} \

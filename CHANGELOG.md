@@ -130,6 +130,16 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Calls
+- A group-call leg whose participant's OMEMO keys did not come within the
+  wait (a loaded server, a long device list) fails with `timeout`, not
+  `security-error`: neither side takes it for a seal failure, so it is
+  dialled again like a dropped leg (at most three times, each wait twice
+  the last) instead of never, and the mesh of a three-party call no longer
+  stays one leg short. It never goes out unsealed; a seal that will not
+  open, or a device undecided, declined or changed, still fails closed and
+  is not redialled.
+
 Matrix
 - `matrix_e2e_enabled` unset is now 0: Matrix end-to-end encryption is
   neither advertised nor registered until a host turns it on as an

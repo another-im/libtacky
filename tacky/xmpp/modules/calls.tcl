@@ -1585,7 +1585,15 @@ snit::type tacky_calls {
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}] $cb]
                     return
                 }
-                $self FailCall $sid "OMEMO keys for $peer unavailable: $sealed" security-error
+                # A group-call leg whose keys did not come in time (a loaded
+                # server, a long device list) failed on no seal: it fails
+                # with timeout, which neither side takes for a seal failure,
+                # and groupcall dials it again (MaybeRedial, bounded), each
+                # try finding the fetch further along. It never goes out
+                # unsealed. A refused encrypt (TERMINAL) stays a seal failure.
+                set why [expr {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY"
+                               && $anyMode ? "timeout" : "security-error"}]
+                $self FailCall $sid "OMEMO keys for $peer unavailable: $sealed" $why
                 return
             }
             # The device that announced itself is the one that opens it, and
@@ -1605,7 +1613,11 @@ snit::type tacky_calls {
                 # path, gets a bare security-error, not our trust decision
                 # about their device in clear (the audit of 2026-10-26 #45).
                 lassign [calls_unsealed_reason $peer $dev $trust] why text
-                $self FailCall $sid $why security-error ""
+                # A key still not in after the wait is the same timeout as a
+                # not-ready encrypt for a group-call leg (above); a key
+                # undecided, declined or changed is the person's to settle.
+                set jr [expr {$trust eq "" && $anyMode ? "timeout" : "security-error"}]
+                $self FailCall $sid $why $jr ""
                 return
             }
             set jingle $sealed
