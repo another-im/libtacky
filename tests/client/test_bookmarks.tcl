@@ -521,12 +521,23 @@ test bookmarks-pin-wire-shape \
             [xsearch $conf -get @name] [bm_pin_row room@muc.example.com]
     } -result {1 Room {1 unspecified}}
 
+# Helper: answer every iq written so far with a result, so the room's
+# write on the wire is done and the next goes at once (one write of a room
+# on the wire at a time, since 1.2.1).
+proc bm_settle {} {
+    foreach iq [c.conn get_written] {
+        if {[dict get $iq tag] ne "iq"} continue
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id]]
+    }
+}
+
 test bookmarks-unpin-removes-the-element \
     {unpinning republishes the bookmark without <pinned/> and get says pinned 0} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@muc.example.com name "Room"
         c bookmarks pin -jid room@muc.example.com -pinned 1
+        bm_settle
         c.conn clear
         c bookmarks pin -jid room@muc.example.com -pinned 0
         set iq [lindex [c.conn get_written] end]
@@ -577,7 +588,10 @@ test bookmarks-pin-keeps-notification-and-foreign-extensions \
             }
         }]
         c bookmarks set_notification -jid room@muc.example.com -value never
+        bm_settle
+        c.conn clear
         c bookmarks pin -jid room@muc.example.com -pinned 1
+        bm_settle
         c.conn clear
         c bookmarks set_notification -jid room@muc.example.com -value on-mention
         set iq [lindex [c.conn get_written] end]

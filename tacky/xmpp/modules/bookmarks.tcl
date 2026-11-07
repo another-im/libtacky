@@ -249,14 +249,20 @@ snit::type tacky_bookmarks {
     variable Pending {}
     variable PendingLoaded 0
     variable PendingSeq 0
-    # The publishes on PEP still under way (room -> seq), and the removes
-    # held behind them (room -> {seq command onerror}): a publish chain is
-    # up to four round trips (pubsub.tcl publishPrivate), and a retract of
-    # the same room sent meanwhile reached the server before the chain's
-    # last publish, which put the item back (MongooseIM, 2026-11-07). The
-    # retract goes once the chain has its answer, whatever the answer.
-    variable Chain {}
-    variable Held {}
+    # One write of a room on PEP at a time. Busy: the write on the wire
+    # (room -> seq), a publish chain or a retract; Next: the write waiting
+    # behind it (room -> {op seq command onerror}), the latest asked, a
+    # newer one superseding it (its caller hears ""). A publish chain is up
+    # to four round trips (pubsub.tcl publishPrivate), and a retract of the
+    # same room sent meanwhile reached the server before the chain's last
+    # publish, which put the item back (MongooseIM, 2026-11-07); a second
+    # publish beside the first could land before the first's last step,
+    # and a publish beside a retract before the retract, where the server
+    # does not take one account's requests in order. A chain with a write
+    # behind it goes no further than the step on the wire (Live), and the
+    # write goes once that step has its answer, whatever the answer.
+    variable Busy {}
+    variable Next {}
 
     method PendingAll {} {
         if {!$PendingLoaded} {
@@ -307,7 +313,7 @@ snit::type tacky_bookmarks {
     method RetryPending {} {
         dict for {jid w} [$self PendingAll] {
             if {[dict get $w op] eq "retract"} {
-                $self SendRetract $jid [$self MarkPending $jid retract] "" [list jlog warn]
+                $self Retract $jid [$self MarkPending $jid retract] "" [list jlog warn]
                 continue
             }
             set row [$self Row $jid]
@@ -320,6 +326,42 @@ snit::type tacky_bookmarks {
             array set bm $row
             $self Publish bm "" [list jlog warn]
         }
+    }
+
+    # A write of $jid asked while another is on the wire: it waits for that
+    # one's answer, and supersedes any write already waiting. A publish
+    # keeps the row it was asked with ($row): the room's own events of the
+    # writes before it may come back meanwhile, and are not what it says.
+    method Queue {jid op seq command onerror {row ""}} {
+        if {[dict exists $Next $jid]} {
+            set old [dict get $Next $jid]
+            dict unset Next $jid
+            if {[dict get $old command] ne ""} { {*}[dict get $old command] "" }
+        }
+        dict set Next $jid [dict create op $op seq $seq command $command onerror $onerror \
+            row $row]
+    }
+
+    # Whether publish $seq of $jid goes on with its chain: it is still the
+    # room's write on the wire, and nothing waits behind it.
+    method Live {jid seq} {
+        expr {[dict exists $Busy $jid] && [dict get $Busy $jid] eq $seq
+            && ![dict exists $Next $jid]}
+    }
+
+    # Write $seq of $jid has its answer: the write waiting behind it goes.
+    method Done {jid seq} {
+        if {![dict exists $Busy $jid] || [dict get $Busy $jid] ne $seq} return
+        dict unset Busy $jid
+        if {![dict exists $Next $jid]} return
+        set w [dict get $Next $jid]
+        dict unset Next $jid
+        if {[dict get $w op] eq "retract"} {
+            $self SendRetract $jid [dict get $w seq] [dict get $w command] [dict get $w onerror]
+            return
+        }
+        $self SendPublish [dict get $w row] [dict get $w seq] [dict get $w command] \
+            [dict get $w onerror]
     }
 
     # XEP-0402: a server that keeps XEP-0048 clients' bookmarks in step
@@ -460,18 +502,21 @@ snit::type tacky_bookmarks {
             $self WriteLegacy $bm(jid) [mymethod OnPublishResult $bm(jid) $command $onerror $seq]
             return
         }
-        # A newer publish of the room replaces a remove held behind the
-        # one before it: the room is wanted again.
-        if {[dict exists $Held $bm(jid)]} {
-            set held [dict get $Held $bm(jid)]
-            dict unset Held $bm(jid)
-            if {[lindex $held 1] ne ""} { {*}[lindex $held 1] "" }
+        if {[dict exists $Busy $bm(jid)]} {
+            $self Queue $bm(jid) publish $seq $command $onerror [array get bm]
+            return
         }
-        dict set Chain $bm(jid) $seq
+        $self SendPublish [array get bm] $seq $command $onerror
+    }
+
+    method SendPublish {row seq command onerror} {
+        array set bm $row
+        dict set Busy $bm(jid) $seq
         $client pubsub publishPrivate urn:xmpp:bookmarks:1 [$self BookmarkItemNode bm] \
             {pubsub#persist_items true pubsub#max_items max
              pubsub#send_last_published_item never pubsub#access_model whitelist} \
-            [mymethod OnPublishResult $bm(jid) $command $onerror $seq]
+            [mymethod OnPublishResult $bm(jid) $command $onerror $seq] \
+            [mymethod Live $bm(jid) $seq]
     }
 
     # The publish/retract IQs above are otherwise fire-and-forget (no
@@ -484,15 +529,12 @@ snit::type tacky_bookmarks {
     # tacky/xmpp/client/client.tcl's ::tacky_bg), which the frontend already surfaces.
     method OnPublishResult {jid command onerror seq stanza} {
         if {$seq ne ""} { $self Settled $jid $seq $stanza }
-        if {[dict exists $Chain $jid] && [dict get $Chain $jid] eq $seq} {
-            dict unset Chain $jid
-            if {[dict exists $Held $jid]} {
-                lassign [dict get $Held $jid] rseq rcommand ronerror
-                dict unset Held $jid
-                $self SendRetract $jid $rseq $rcommand $ronerror
-            }
-        }
-        if {[xsearch $stanza -get @type] ne "error"} {
+        # A chain cut short by a newer write of the room: that write is
+        # the room's now, and says what became of it.
+        set superseded [expr {[dict exists $Busy $jid] && [dict get $Busy $jid] eq $seq
+            && [dict exists $Next $jid]}]
+        $self Done $jid $seq
+        if {$superseded || [xsearch $stanza -get @type] ne "error"} {
             if {$command ne ""} { {*}$command "" }
             return
         }
@@ -505,6 +547,7 @@ snit::type tacky_bookmarks {
     # OnPublishResult's does; a refusal with no $onerror raises.
     method OnRetractResult {jid command onerror seq stanza} {
         $self Settled $jid $seq $stanza
+        $self Done $jid $seq
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$command ne ""} { {*}$command "" }
             return
@@ -655,19 +698,26 @@ snit::type tacky_bookmarks {
         # The next session fetches private XML again before writing it;
         # changes made meanwhile wait for that fetch (WriteLegacy).
         set LegacyFetched 0
-        # The stream's requests are answered by now or never will be: a
-        # held remove stays noted (RetryPending sends it on the next
-        # stream) and its caller hears what a cut-off retract says.
-        set Chain {}
-        set cut $Held
-        set Held {}
-        dict for {jid held} $cut {
-            lassign $held rseq rcommand ronerror
-            $self OnRetractResult $jid $rcommand $ronerror $rseq [j iq -type error {
-                j error -type cancel {
-                    j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
-                }
-            }]
+        # The stream's requests are answered by now or never will be, and
+        # a chain of it goes no further (Live): a write waiting behind one
+        # stays noted (RetryPending sends it on the next stream) and its
+        # caller hears what a cut-off write says.
+        set Busy {}
+        set cut $Next
+        set Next {}
+        set gone [j iq -type error {
+            j error -type cancel {
+                j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        # One that raises (no -onerror) keeps neither the others nor the
+        # rest of <Disconnect> from theirs.
+        dict for {jid w} $cut {
+            set on [expr {[dict get $w op] eq "retract" ? "OnRetractResult" : "OnPublishResult"}]
+            if {[catch {$self $on $jid [dict get $w command] [dict get $w onerror] \
+                    [dict get $w seq] $gone} err]} {
+                after idle [list error $err]
+            }
         }
     }
 
@@ -755,14 +805,20 @@ snit::type tacky_bookmarks {
                 [dict getdef $args -command ""] $onerror $seq]
             return
         }
-        if {[dict exists $Chain $jid]} {
-            dict set Held $jid [list $seq [dict getdef $args -command ""] $onerror]
+        $self Retract $jid $seq [dict getdef $args -command ""] $onerror
+    }
+
+    # Retract $jid on PEP once no other write of it is on the wire.
+    method Retract {jid seq command onerror} {
+        if {[dict exists $Busy $jid]} {
+            $self Queue $jid retract $seq $command $onerror
             return
         }
-        $self SendRetract $jid $seq [dict getdef $args -command ""] $onerror
+        $self SendRetract $jid $seq $command $onerror
     }
 
     method SendRetract {jid seq command onerror} {
+        dict set Busy $jid $seq
         $client iq request -type set \
             -command [mymethod OnRetractResult $jid $command $onerror $seq] -payload \
             [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -847,10 +903,13 @@ snit::type tacky_bookmarks {
             return
         }
 
-        # Handle item publications
+        # Handle item publications. A room with a write of ours waiting
+        # (Next) keeps its local row: that write is newer than any event
+        # of the room, our own earlier writes' coming back included, and
+        # puts the server right.
         xsearch $eventNode items item -script itemNode {
             set jid [ItemJid $itemNode]
-            if {$jid eq ""} continue
+            if {$jid eq "" || [dict exists $Next $jid]} continue
 
             set old [$self Row $jid]
             $self StoreItem $jid $itemNode
@@ -877,7 +936,7 @@ snit::type tacky_bookmarks {
         # and its echo leaves nothing -- `remove -leave 0` stays.
         xsearch $eventNode items retract -script retractNode {
             set jid [ItemJid $retractNode]
-            if {$jid eq ""} continue
+            if {$jid eq "" || [dict exists $Next $jid]} continue
             if {[$self Row $jid] eq ""} continue
 
             $self Delete $jid

@@ -197,4 +197,34 @@ namespace eval ::test::bookmarks_int {
             list [set $done] [expr {[serverItem $ROMEO] eq "" ? "gone" : "on the server"}] \
                 [llength [tacky bookmarks get -acc $ROMEO]]
         } -result {ok gone 0}
+
+    # Writes of one room asked back to back: one on the wire at a time, so
+    # each lands in the order asked and the server keeps the last (a second
+    # publish, or a publish behind a retract, could otherwise overtake the
+    # one before on a server that answers out of order or in four steps).
+    test bookmarks-int-writes-back-to-back-keep-the-last \
+        {a rename, a second rename, a remove and the bookmark again, asked without waiting, leave the server and the local list with the last} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable ROOM
+            variable TIMEOUT
+            set done [namespace current]::_last
+            set $done ""
+            tacky bookmarks item -acc $ROMEO -jid $ROOM -name "First"
+            tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Second"
+            tacky bookmarks remove -acc $ROMEO -jid $ROOM -leave 0
+            tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Last" \
+                -command [list apply {{var args} { set $var ok }} $done] \
+                -onerror [list apply {{var msg} { set $var $msg }} $done]
+            wait_var $done $TIMEOUT
+            # Long enough for a write still on its way to land.
+            set tick [namespace current]::_tick
+            set $tick 0
+            after 3000 [list set $tick 1]
+            vwait $tick
+            set conf [serverItem $ROMEO]
+            list [set $done] [expr {$conf eq "" ? "not on the server" : [xsearch $conf -get @name]}] \
+                [lmap row [tacky bookmarks get -acc $ROMEO] { dict get $row name }]
+        } -result {ok Last Last}
 }

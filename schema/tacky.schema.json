@@ -3386,7 +3386,8 @@
             "nick": {"type": "string", "required": false, "doc": "Our nick there."},
             "password": {"type": "string", "required": false, "doc": "The room password."}
           },
-          "reply": "string"
+          "reply": "string",
+          "notes": "Since 1.2.1 one write of a room is on the wire at a time: an item or a remove of a room whose earlier write the server has not answered waits for that answer and goes then, with the room as it is by that time, and a write still waiting is superseded by a newer one of the same room, its caller answered \"\" (the newer write is what the room comes to). A publish still recovering a refused publish-options (MongooseIM's four round trips) stops at the step on the wire when another write of the room is asked, and answers \"\" too."
         },
         "leave": {
           "kind": "notify",
@@ -3428,7 +3429,8 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
             "leave": {"type": "bool", "required": false, "doc": "0 keeps us in the room."}
           },
-          "reply": "string"
+          "reply": "string",
+          "notes": "The local row goes at once; the retract waits for a write of the room still on the wire and cuts a publish chain short (see `item`, since 1.2.1), so the publish cannot put the item back. An item of the room asked before the retract went supersedes it, and this call answers \"\"."
         },
         "request": {
           "kind": "request",
