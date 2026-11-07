@@ -588,3 +588,32 @@ test iq-refuse-answers-once-across-failall "a refused request that failAll answe
     update
     set ::got
 } -result {{account removed}}
+
+# --- the id count across a kept stream (the review of 2026-11-07, A-H1) ---
+
+test iq-seed-starts-the-ids-above-the-count-given "seed N numbers the next request N+1; a seed below what was given already changes nothing" {*}$common -body {
+    .iq request -type get -payload [j query -ns urn:test]
+    set first [xsearch [lindex $iq_test_sent end] -get @id]
+    .iq seed 40
+    .iq request -type get -payload [j query -ns urn:test]
+    set seeded [xsearch [lindex $iq_test_sent end] -get @id]
+    .iq seed 3
+    .iq request -type get -payload [j query -ns urn:test]
+    list $first $seeded [xsearch [lindex $iq_test_sent end] -get @id] [.iq counter]
+} -result {1 41 42 42}
+
+test iq-an-answer-to-an-earlier-module-s-id-is-unrequested "with the count carried on, an answer under an id the earlier module gave reaches no handler of this one" {*}$common -body {
+    iq .old -send-command iqTestSendCmd -own-jid-command iqTestOwnJid
+    .old request -type get -payload [j query -ns urn:test:old]
+    set oldId [xsearch [lindex $iq_test_sent end] -get @id]
+    .iq seed [.old counter]
+    .old destroy
+    set ::got {}
+    .iq request -type get -payload [j query -ns urn:test:new] \
+        -command {apply {{st} { lappend ::got [xsearch $st 0 -get ns] }}}
+    set newId [xsearch [lindex $iq_test_sent end] -get @id]
+    .iq feed [j iq -type result -id $oldId -from server.example.org { j query -ns urn:test:old }]
+    set stray $::got
+    .iq feed [j iq -type result -id $newId -from server.example.org { j query -ns urn:test:new }]
+    list [expr {$newId != $oldId}] $stray $::got
+} -result {1 {} urn:test:new}

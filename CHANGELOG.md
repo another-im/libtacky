@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Session
+- The iq id count goes with a stream kept across a tier switch: the next
+  client's requests are numbered above the last one's, so an answer to
+  the old client's request still on its way (a catch-up page, a roster
+  get) is dropped as unrequested instead of reaching a request of the new
+  client made under the same id (the review of 2026-11-07, A-H1).
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by

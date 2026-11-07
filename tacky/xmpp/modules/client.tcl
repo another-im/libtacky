@@ -382,6 +382,12 @@ snit::type tacky_client {
     variable Handed 0
     # 1 when the adopted stream bound afresh between the two clients.
     variable AdoptFresh 0
+    # The iq id count the stream's previous client reached, for this
+    # client's iq module (the constructor seeds it after Adopt): the two
+    # clients' requests share one stream, so they share one id space, or an
+    # answer to the old client's request still on its way would be taken
+    # by a request of this one made under the same id.
+    variable AdoptIqCounter ""
 
     # The constructor's half of an adoption: HANDOVER is what HandOver
     # returned; the conn's callbacks are pointed here.
@@ -392,6 +398,7 @@ snit::type tacky_client {
         set LedgerSubs [dict get $handover subs]
         set WireCaps [dict get $handover wirecaps]
         set WirePresence [dict get $handover wirepresence]
+        set AdoptIqCounter [dict getdef $handover iqcounter ""]
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -413,7 +420,11 @@ snit::type tacky_client {
     # neither closes nor destroys it) and it writes nothing. A full client
     # leaves its rooms first, as the closed stream left them until now: the
     # call tier keeps no rooms, and the account's next full client joins
-    # its autojoin rooms again through its bookmarks.
+    # its autojoin rooms again through its bookmarks. The iq id count goes
+    # with the stream (iqcounter): the next client's requests are numbered
+    # above this one's, so an answer to a request of ours still on its way
+    # (a catch-up page, a roster get) finds no request of the next client
+    # under its id and is dropped, not handed to that client's handler.
     method HandOver {} {
         if {$Handed || $conn eq "" || !$options(-enabled)} { return "" }
         if {[$conn state] eq "disconnected"} { return "" }
@@ -437,7 +448,7 @@ snit::type tacky_client {
         set options(-enabled) 0
         $iq configure -refuse "account handed over"
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
-            wirepresence $WirePresence]
+            wirepresence $WirePresence iqcounter [$iq counter]]
     }
 
     proc HoldStanza {c stanza} {
@@ -710,6 +721,7 @@ snit::type tacky_client {
         # Create IQ handler
         install iq using iq $self.iq -send-command [mymethod write] \
             -own-jid-command [mymethod cget -jid]
+        if {$AdoptIqCounter ne ""} { $iq seed $AdoptIqCounter }
         $self SetEnabled -enabled $options(-enabled)
 
         # Create internal pub/sub bus

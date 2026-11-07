@@ -28,7 +28,13 @@ snit::type iq {
     # {*}$cmdPref $stanza
     variable ResponseHandlers
 
-    # Counter for generating unique IQ IDs
+    # Counter for generating unique IQ IDs. One id space per stream: a
+    # module that takes over a stream another module was using (the
+    # client's tier switch keeps the stream, client.tcl HandOver) is seeded
+    # with that module's count (`seed`), so an answer to a request the
+    # earlier module made, still on its way, meets no request of this one
+    # with the same id and is dropped as unrequested rather than handed to
+    # the wrong handler (the review of 2026-11-07, A-H1).
     variable idCounter 0
 
     # Command prefix to be invoke for sending stanzas (be that
@@ -227,6 +233,14 @@ snit::type iq {
     proc Key {jid id} {
         if {$jid ne "" && [jid valid $jid]} { set jid [jid compared $jid] }
         return $jid,$id
+    }
+
+    # The count the ids are made from, and how to carry it on to the
+    # module that takes this one's stream: `seed N` starts this module's
+    # ids above N (nothing when N is below what it has given already).
+    method counter {} { return $idCounter }
+    method seed {n} {
+        if {[string is entier -strict $n] && $n > $idCounter} { set idCounter $n }
     }
 
     # Registers handler for incoming iq requests of $type (= get|set) and containing a payload of $ns
