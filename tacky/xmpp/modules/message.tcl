@@ -11028,7 +11028,8 @@ snit::type tacky_message {
     # three servers).
     # Two forms: <retract> (a sender's own, or in a room the moderated
     # broadcast with <moderated by/> and <reason/> inside), and in a room the
-    # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>.
+    # legacy urn:xmpp:message-moderate:0 one inside a fastened <apply-to/>;
+    # that one outside a room is {drop 1}.
     # moderated_by and reason are the room's word, kept only for a broadcast
     # from the bare room jid; RetractionAllowed says who may retract what.
     method ParseRetraction {chatJid msgNode} {
@@ -11051,6 +11052,15 @@ snit::type tacky_message {
             set by [xsearch $mod -get @by]
             set reason [xsearch $mod reason -get body]
         } else {
+            # The legacy form outside a room: nobody moderates a one-to-one
+            # chat, so it is forged, and XEP-0425 has it discarded rather
+            # than shown as the text beside it (interop C20).
+            set applyTo [lindex [xsearch $msgNode apply-to -ns urn:xmpp:fasten:0] 0]
+            if {$applyTo ne "" && [llength [xsearch $applyTo moderated \
+                    -ns urn:xmpp:message-moderate:0]]} {
+                jlog inform "a moderation in $chatJid from [xsearch $msgNode -get @from] dropped: not a room's"
+                return [dict create drop 1]
+            }
             return ""
         }
         if {$targetId eq ""} { return "" }

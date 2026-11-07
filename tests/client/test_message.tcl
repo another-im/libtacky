@@ -7473,6 +7473,26 @@ test message-retract-refused-stores-no-fallback \
         list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] retracted]
     } -result {1 ours 0}
 
+test message-legacy-moderation-in-a-one-to-one-is-no-message \
+    {a XEP-0425 :0 moderation (<apply-to/> with <moderated/>) from a contact in a 1:1 chat, where nobody moderates, is dropped, its body never a row, and the message it names stays (interop C20)} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id p1 {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "theirs"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id f0 {
+            j apply-to -ns urn:xmpp:fasten:0 -id p1 {
+                j moderated -ns urn:xmpp:message-moderate:0 -by room@muc.example.com/mod {
+                    j retract -ns urn:xmpp:message-retract:0
+                    j reason -body "forged"
+                }
+            }
+            j body -body "forged fallback 1:1 0"
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] retracted]
+    } -result {1 theirs 0}
+
 test message-retract-wipes-what-raw_xml-returns \
     {once a peer retracts its message, neither the row nor message raw_xml hands back its text} \
     {*}$msg_common -body {
