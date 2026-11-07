@@ -1594,6 +1594,9 @@ snit::type tacky_messagestore {
         if {$targetId eq "" || $senderId eq ""} { return "" }
         # Nor a reaction to one whose end has passed (L8).
         if {[$self expired $chatJid $targetId]} { return "" }
+        # Nor to one the user deleted here (deleteRows), a poll's vote
+        # among them: what they asked to delete gets no new part.
+        if {[$self deletedId $chatJid $targetId]} { return "" }
         set ts [Int $ts]
         set isOwn [expr {$isOwn ? 1 : 0}]
         set out ""

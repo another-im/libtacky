@@ -272,7 +272,7 @@ test message-delete-own-send-not-back-from-the-archive \
     } -result 0
 
 test message-delete-late-correction-is-dropped \
-    {a correction or reaction naming a deleted message is dropped, not held for it} \
+    {a correction naming a deleted message is dropped, not held for it} \
     {*}$del_common -body {
         del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1]]
         tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id real-1]]
@@ -443,3 +443,47 @@ test message-delete-direct-send-is-never-announced \
         $::_client message OnP2pOutcome bob@example.com own1000000 1000000 $att "" "" "" cancelled
         list $::del_cancelled [del_messages_written] [del_emitted message <Status>]
     } -result {1000000 0 {}}
+
+# --- Late reactions and votes (the review of 2026-11-07, M1) -----------------
+
+proc del_reaction_rows {} {
+    [[$::_client store] db] eval {SELECT count(*) FROM message_reaction}
+}
+
+foreach {preserve label} {1 on 0 off} {
+    test message-delete-late-reaction-is-dropped-$label \
+        "with preserve_history $label a reaction arriving for a deleted message is dropped, not kept as an orphan" \
+        {*}$del_common -body {
+            tacky setting set -key preserve_history -value $preserve
+            $::_client omemo set_enabled -jid alice@example.com -value 0
+            del_catchup [list [del_mam real-1 alice@example.com/phone one origin_id m1]]
+            tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id real-1]]
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+                j reactions -ns urn:xmpp:reactions:0 -id m1 { j reaction -body 👍 }
+            }]
+            list [del_reaction_rows] [del_emitted message <Reactions>]
+        } -result {0 {}}
+}
+
+test message-delete-late-poll-vote-is-dropped \
+    {a vote arriving for a deleted poll is dropped, not kept as an orphan} \
+    {*}$del_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -id p1 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id p1
+            j body -body "📊 Poll: Lunch?"
+            j poll -ns urn:fluux:poll:0 {
+                j title -body Lunch?
+                j option -emoji 1️⃣ -body Pizza
+                j option -emoji 2️⃣ -body Sushi
+            }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:fluux:poll:0 { j body }
+        }]
+        set row [lindex [del_rows] 0]
+        set kind [dict get $row content type]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [dict get $row id]]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id v1 {
+            j reactions -ns urn:xmpp:reactions:0 -id p1 { j reaction -body 1️⃣ }
+        }]
+        list $kind [del_reaction_rows]
+    } -result {poll 0}
