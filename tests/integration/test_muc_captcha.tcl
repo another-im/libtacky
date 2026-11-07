@@ -322,7 +322,7 @@ namespace eval ::test::muc_captcha_int {
         }
     }
     if {[::tcltest::testConstraint withServer] && [::tcltest::testConstraint notProsody]
-            && [::tcltest::testConstraint notMongoose]} {
+            && [::tcltest::testConstraint notMongoose] && [::tcltest::testConstraint notOpenfire]} {
         set pow [probeRoomPow]
         ::tcltest::testConstraint roomPow [expr {$pow eq "pow"}]
         ::tcltest::testConstraint noRoomPow [expr {$pow eq "image"}]
@@ -330,7 +330,7 @@ namespace eval ::test::muc_captcha_int {
 
     test muc-captcha-int-ejabberd-image-captcha-is-the-hosts \
         {ejabberd's own captcha-protected room challenges with the image alone (no proof of work in a room's challenge on 26.09): the host hears <Challenge>, answers the key, and romeo is in} \
-        -constraints {withServer notProsody notMongoose noRoomPow} \
+        -constraints {withServer notProsody notMongoose notOpenfire noRoomPow} \
         -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
         -cleanup { ::test::muc_captcha_int::cleanup } \
         -body {
@@ -362,7 +362,7 @@ namespace eval ::test::muc_captcha_int {
     # debug tap shows the challenge as it came and the answer as it went.
     test muc-captcha-int-ejabberd-room-proof-of-work-is-solved \
         {ejabberd's own captcha-protected room (patched for captcha_pow) challenges with the proof of work: the library solves it, answers SHA-256 alone to the room, and romeo is in with no <Challenge>} \
-        -constraints {withServer notProsody notMongoose roomPow} \
+        -constraints {withServer notProsody notMongoose notOpenfire roomPow} \
         -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
         -cleanup { ::test::muc_captcha_int::cleanup } \
         -body {

@@ -35,7 +35,8 @@
 #
 # MongooseIM has neither (`notMongoose` on every test): no OAUTHBEARER, no
 # authorization server, no X-OAUTH2; its own token sign-in is X-OAUTH
-# (mod_auth_token), which libtacky does not speak.
+# (mod_auth_token), which libtacky does not speak. Nor has Openfire
+# (`notOpenfire`): no OAUTHBEARER, no X-OAUTH2, no authorization server.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -181,7 +182,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-begin-answers-an-authorization-url \
         {oauth_begin learns the authorization server from the XMPP server and answers its /authorize URL with a code request, PKCE S256, the out-of-band redirect, the state, and the scope xmpp with offline_access, which the metadata lists and without which Prosody issues no refresh token} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { server_tacky } \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
@@ -204,7 +205,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-finish-signs-in-and-stores-the-tokens \
         {the code from the authorization page, brought to oauth_finish, makes the account with no password, holds the access and refresh tokens, the token endpoint and the client id and secret registration issued, and signs in} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
             variable TEST
@@ -219,7 +220,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-oauth-sign-in-is-issued-a-fast-token \
         {the OAUTHBEARER sign-in asks for a FAST token inline, and the row holds it} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
             variable TEST
@@ -230,7 +231,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-wrong-state-is-refused \
         {oauth_finish with a state that is not oauth_begin's is refused and makes no account} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { server_tacky } \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
@@ -243,7 +244,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-clients-list-shows-the-session-and-the-grant \
         {clients list shows this device's session under its user-agent id, connected, with its software and no password, and the OAuth grant as an entry of its own with the registered client's uri (see the header for why the two are apart)} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
             variable TEST
@@ -259,7 +260,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-next-sign-in-is-by-fast \
         {signed in again, the device presents its FAST token: clients list shows fast and no password on its session, and the grant still listed} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
             variable TEST
@@ -276,7 +277,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-token-the-host-got-signs-in \
         {an access token the host got itself, given to add -oauth_token on another device with no password, signs in by OAUTHBEARER} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
             variable TEST
@@ -293,7 +294,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-ejabberd-x-oauth2-token-signs-in \
         {on ejabberd, a token ejabberdctl issued, given to add -oauth_token with no password, signs in by X-OAUTH2 and is issued a FAST token} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky } \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
@@ -362,7 +363,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-ejabberd-page-signs-in-by-x-oauth2 \
         {on ejabberd, oauth_begin answers its own page (the implicit grant, scope sasl_auth, the JID fixed), the token its redirect carries, brought to oauth_finish -url, makes the account with no password and signs in by X-OAUTH2, a FAST token following} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky } \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
@@ -388,7 +389,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-ejabberd-next-sign-in-is-by-fast \
         {signed in by ejabberd's page once, the device signs in again with its FAST token} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky } \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {
@@ -409,7 +410,7 @@ namespace eval ::test::oauth_int {
 
     test oauth-int-ejabberd-wrong-password-is-the-servers-error \
         {a wrong password on ejabberd's page redirects with error=badpass, which oauth_finish -url reports, making no account} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky } \
         -cleanup { ::test::oauth_int::cleanup } \
         -body {

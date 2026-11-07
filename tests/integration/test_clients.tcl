@@ -1,7 +1,7 @@
 # XEP-0494 Client Access Management against a real server: `clients list`
 # and `clients revoke` from one device, about two others.
 #
-# Prosody only (with_prosody.sh; `notEjabberd notMongoose`): its community
+# Prosody only (with_prosody.sh; `notEjabberd notMongoose notOpenfire`): its community
 # mod_client_management is the one implementation, and it still speaks its pre-XEP namespace
 # (xmpp:prosody.im/protocol/manage-clients), which clients.tcl falls back
 # to; ejabberd has none. The server keys a SASL2 client by its user-agent
@@ -157,7 +157,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-list-shows-both-devices \
         {clients list shows the asking device and a linked phone under their user-agent ids, connected, with their device names, by password and by fast} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -177,7 +177,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-the-linked-phone-needs-a-password-reset-and-kills-its-token \
         {clients revoke of a linked phone answers the password-reset-required error, since link_device's session signed in with the password under the phone's user-agent id and the server records the phone as password-authenticated, yet the phone's FAST token is revoked all the same and its next sign-in is refused} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -195,7 +195,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-a-password-session-needs-a-password-reset \
         {clients revoke of a device that signed in with the password fails with the password-reset-required answer} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -212,7 +212,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-an-unknown-client-fails \
         {clients revoke of an id the server never saw answers an error} \
-        -constraints {withServer notEjabberd notMongoose} \
+        -constraints {withServer notEjabberd notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
