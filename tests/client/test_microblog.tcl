@@ -235,6 +235,20 @@ test microblog-posts-of-a-feed-that-is-not-there-are-none-and-before-pages \
             [dict get [lindex [lindex $r 1] 0] verified]
     } -result {{ok {}} 5 x9 1}
 
+test microblog-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refusal of the feed (forbidden) is an error <MethodError> naming the method and the account; it was only logged} \
+    {*}$common -body {
+        set ::mb_r NONE
+        set me [method_errors {
+            $::_client microblog posts -acc $acc -jid bob@test.example.com \
+                -command {apply {{r} { set ::mb_r [list ok $r] }}}
+            mb_refuse forbidden
+        }]
+        set e [lindex $me 0]
+        list $::mb_r [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] \
+            [string match *forbidden* [dict get $e -message]]
+    } -result [list NONE 1 microblog posts $acc 1]
+
 # -- notifications --------------------------------------------------------------
 
 test microblog-a-contacts-post-and-retract-are-told \

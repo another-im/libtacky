@@ -439,6 +439,24 @@ proc caps_version_asked {from} {
         [llength [xsearch $r query os]]
 }
 
+test caps-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused software_version or time is an error <MethodError> naming the method and the account, never silence} \
+    {*}$caps_account -body {
+        set ::got NONE
+        set me [method_errors {
+            foreach m {software_version time} {
+                tacky caps $m -acc user@example.com -to alice@example.com/pc \
+                    -command {apply {{r} { set ::got $r }}}
+                set iq [lindex [$::_client.conn get_written] end]
+                $::_client.conn feed [j iq -type error -id [xsearch $iq -get @id] -from alice@example.com/pc {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+            update idletasks
+        }]
+        list $::got [lmap e $me { list [dict get $e -module] [dict get $e -method] [dict get $e -acc] }]
+    } -result {NONE {{caps software_version user@example.com} {caps time user@example.com}}}
+
 test caps-version-is-private-by-default {with software_version_private unset, a version query is refused service-unavailable, a contact's too, and jabber:iq:version is still advertised} {*}$caps_account -body {
     tacky setting set -key software_version_private -value ""
     $::_client roster StoreItem [j item -jid friend@example.com -subscription both]

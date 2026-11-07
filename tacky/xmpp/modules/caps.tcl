@@ -501,6 +501,8 @@ snit::type tacky_caps {
     method software_version {args} {
         set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
+        dict set opts -onerror [tacky_onerror $client caps software_version \
+                [dict get $opts -command] [dict get $opts -onerror]]
 
         set payload [j query -ns jabber:iq:version]
         set iqArgs [list -type get -payload $payload \
@@ -568,6 +570,8 @@ snit::type tacky_caps {
     # -onerror as text.
     method time {args} {
         set opts [dict merge [dict create -to "" -command "" -onerror ""] $args]
+        dict set opts -onerror [tacky_onerror $client caps time \
+                [dict get $opts -command] [dict get $opts -onerror]]
         set iqArgs [list -type get -payload [j time -ns urn:xmpp:time] \
             -command [mymethod OnTime [dict get $opts -command] \
                 [dict get $opts -onerror] [clock milliseconds]]]

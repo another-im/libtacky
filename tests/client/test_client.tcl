@@ -382,6 +382,21 @@ test client-password-rejected {a rejected change reports through -onerror and ch
         list $::pw_err [expr {[$::_client cget -password] eq $before}]
     } -result {{Too weak} 1}
 
+test client-password-rejected-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a rejected change is an error <MethodError> naming account change_password and the account, never silence} \
+    {*}$pw_common \
+    -body {
+        set ::got NONE
+        set me [method_errors {
+            $::_client change_password -password newpass -command {apply {{r} { set ::got $r }}}
+            pw_reply -type error {
+                j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {NONE 1 account change_password user@test.example.com}
+
 test client-password-rejected-no-text {a rejected change with no text falls back to the condition} \
     {*}$pw_common \
     -body {

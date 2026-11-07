@@ -507,6 +507,8 @@ snit::type tacky_payment {
 
     method get_invoice {args} {
         set opts [dict merge {-target "" -command "" -onerror ""} $args]
+        dict set opts -onerror [tacky_onerror $client payment get_invoice \
+                [dict get $opts -command] [dict get $opts -onerror]]
         set jid [dict get $opts -jid]
         if {![jid valid $jid]} { error "payment get_invoice: no JID: $jid" }
         set service [string trim [dict get $opts -service]]

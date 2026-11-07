@@ -1248,6 +1248,7 @@ snit::type tacky_client {
     method change_password {args} {
         array set opts {-command "" -onerror "" -old_password ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $self account change_password $opts(-command) $opts(-onerror)]
 
         set payload [j query -ns jabber:iq:register {
             j username -body [$conn cget -username]
@@ -1335,6 +1336,7 @@ snit::type tacky_client {
     method unregister {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $self account unregister $opts(-command) $opts(-onerror)]
         set first [expr {![llength $Unregistering]}]
         lappend Unregistering [list $opts(-command) $opts(-onerror)]
         if {!$first} return

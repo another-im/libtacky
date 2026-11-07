@@ -7771,6 +7771,20 @@ test message-moderate-error-maps-condition \
         set got
     } -result {You do not have permission to delete messages in this room}
 
+test message-moderate-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a rejected moderation is an error <MethodError> naming the method and the account, never silence} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        set ::got NONE
+        set me [method_errors {
+            tacky message moderate -acc $acc -chat room@conf.example.com?join \
+                -timestamp $ts -command [list apply {{r} { set ::got $r }}]
+            msg_fail_last_iq forbidden
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result [list NONE 1 message moderate $acc {You do not have permission to delete messages in this room}]
+
 test message-moderate-error-unknown-condition {an unmapped condition still reports} \
     {*}$msg_common -body {
         set ts [msg_feed_room srv1]

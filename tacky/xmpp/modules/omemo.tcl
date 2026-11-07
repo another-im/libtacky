@@ -6311,6 +6311,7 @@ snit::type tacky_omemo {
     method own_devices {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo own_devices $opts(-command) $opts(-onerror)]
         $self TakeInventory [mymethod OnOwnDevicesInventory $opts(-command) $opts(-onerror)]
     }
 
@@ -6366,6 +6367,8 @@ snit::type tacky_omemo {
     method wipe_own_device {args} {
         array set opts {-command "" -onerror "" -profile both}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo wipe_own_device \
+                $opts(-command) $opts(-onerror)]
         if {![info exists opts(-device)] || ![isDeviceId $opts(-device)]} {
             return -code error -errorcode {OMEMO BAD_ARGS} \
                 "wipe_own_device: -device must be a device id"
@@ -6380,6 +6383,8 @@ snit::type tacky_omemo {
     method wipe_own_devices {args} {
         array set opts {-command "" -onerror "" -profile both -include_self 0}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo wipe_own_devices \
+                $opts(-command) $opts(-onerror)]
         $self WipeOwn all $opts(-profile) [string is true -strict $opts(-include_self)] \
             $opts(-command) $opts(-onerror)
     }

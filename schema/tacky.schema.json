@@ -4840,7 +4840,7 @@
           }
         },
         "MethodError": {
-          "doc": "A method failed and the request had no -onerror.",
+          "doc": "A method failed and the request had no -onerror: an error of the call itself, or a refusal that came later (a server's error answer) of a call made with a -command.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid"},

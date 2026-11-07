@@ -423,7 +423,8 @@ snit::type tacky_linkmeta {
     method preview {args} {
         set url [string trim [dict getdef $args -url ""]]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client linkmeta preview \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set why [$self Refusal $url]
         if {$why ne ""} {
             if {$onerror ne ""} {

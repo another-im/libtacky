@@ -81,6 +81,7 @@ snit::type tacky_nick {
     method set {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client nick set $opts(-command) $opts(-onerror)]
         $client vcard set_nick -nick $opts(-nick)
         if {[dict getdef $args -bookmarks ""] eq "skip"} {
             $client bookmarks default_nick -nick $opts(-nick)
@@ -111,6 +112,7 @@ snit::type tacky_nick {
     method publish {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client nick publish $opts(-command) $opts(-onerror)]
         set nick $opts(-nick)
         $client pubsub publishItem $NS [j item {
             j nick -ns $::tacky_nick::NS -body $nick
@@ -124,7 +126,8 @@ snit::type tacky_nick {
             [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node "http://jabber.org/protocol/nick"
             }] -command [mymethod OnFetchResult $jid [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]]
+                [tacky_onerror $client nick fetch \
+                        [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
 
     method OnPublishResult {nick userCmd onerror stanza} {

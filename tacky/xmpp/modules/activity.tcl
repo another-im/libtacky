@@ -110,11 +110,13 @@ snit::type tacky_activity {
         }
         set expires [pep_expiry_check activity [dict getdef $args -expires 0]]
         $self Publish [Status $general $specific $text $expires] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client activity set \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method clear {args} {
-        $self Publish "" [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Publish "" [dict getdef $args -command ""] [tacky_onerror $client activity clear \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method Publish {st command onerror} {

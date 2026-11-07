@@ -369,6 +369,22 @@ test content-last-activity-asks-and-reads \
         list [xsearch $q -get @to] [xsearch $q query -get ns] $::la
     } -result {4711@gw.example.org jabber:iq:last {{seconds 903 status {Gone fishing}} err}}
 
+test content-last-activity-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused roster last_activity is an error <MethodError> naming the method and the account, never silence} \
+    {*}$common -body {
+        $::_client conn clear
+        set ::la NONE
+        set me [method_errors {
+            $::_client roster last_activity -jid x@gw.example.org -command {apply {{r} { set ::la $r }}}
+            set q [lindex [$::_client conn get_written] end]
+            $::_client iq feed [j iq -type error -id [xsearch $q -get @id] -from x@gw.example.org {
+                j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }]
+        set e [lindex $me 0]
+        list $::la [llength $me] [dict get $e -module] [dict get $e -method] [expr {[dict get $e -acc] ne ""}]
+    } -result {NONE 1 roster last_activity 1}
+
 test content-styling-flatten-for-a-gateway \
     {styling::flatten takes the directives out and gives the styles as entities over the plain text} \
     -body {

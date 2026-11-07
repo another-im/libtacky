@@ -86,6 +86,20 @@ test avatar-publish-without-a-png-is-refused \
         list [llength [c.conn get_written]] [string match *image/png* $::err]
     } -result {0 1}
 
+test avatar-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a publish refused before the wire (no image/png) is an error <MethodError> naming the method and the account, never silence} \
+    {*}$av_common -body {
+        c.conn clear
+        set ::got NONE
+        set me [method_errors {
+            c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg \
+                -command {apply {{r} { set ::got $r }}}
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] \
+            [string match *image/png* [dict get $e -message]]
+    } -result {NONE 1 avatar publish user@test.example.com 1}
+
 test avatar-publish-jpeg-carries-its-png \
     {a JPEG publish with -png writes the PNG's data item first, then the JPEG's, and metadata named by the PNG's hash with both infos, the PNG first; the PNG is what we cache} \
     {*}$av_common -body {

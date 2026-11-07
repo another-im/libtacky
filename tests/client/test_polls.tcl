@@ -578,6 +578,25 @@ test polls-results-asks-the-creator \
         list $ask $a $b [dict get [pl_poll $CHAT] results]
     } -result [list [list {alice@example.org/pc get} [list f1 $ROOM]] {{4 1 0} 1 0} {0 1 0} 0]
 
+test polls-results-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, the creator's refusal is an error <MethodError> naming polls results and the account, never silence} \
+    {*}$common -body {
+        pl_join
+        pl_occupant alice occ-a alice@example.org/pc
+        pl_room_poll alice occ-a f1 s-1
+        set ::got NONE
+        $::_client conn clear
+        set me [method_errors {
+            tacky polls results -acc $acc -jid $CHAT -id s-1 -command {apply {{p} { set ::got $p }}}
+            set st [lindex [pl_written iq] end]
+            $::_client conn feed [j iq -type error -id [xsearch $st -get @id] -from alice@example.org/pc {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result [list NONE 1 polls results $acc {polls results: the creator answered service-unavailable}]
+
 test polls-results-refused-in-a-1-1-chat-and-without-a-real-jid \
     {polls results is for a room's poll whose creator the room shows a real JID for} \
     {*}$common -body {

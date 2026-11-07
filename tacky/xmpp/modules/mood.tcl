@@ -122,11 +122,13 @@ snit::type tacky_mood {
         }
         set expires [pep_expiry_check mood [dict getdef $args -expires 0]]
         $self Publish [Status $mood $text $spec $sns $expires] \
-            [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+            [dict getdef $args -command ""] [tacky_onerror $client mood set \
+                    [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method clear {args} {
-        $self Publish "" [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Publish "" [dict getdef $args -command ""] [tacky_onerror $client mood clear \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method Publish {st command onerror} {

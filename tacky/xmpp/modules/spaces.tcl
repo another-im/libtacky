@@ -358,6 +358,7 @@ snit::type tacky_spaces {
     method list {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces list $opts(-command) $opts(-onerror)]
         set service [$self Service]
         set tag [incr ListSeq]
         set Lists($tag) [dict create left 2 states {} service $service \
@@ -460,6 +461,7 @@ snit::type tacky_spaces {
     method create {args} {
         array set opts {-command "" -onerror "" -private 0}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces create $opts(-command) $opts(-onerror)]
         set name [string trim $opts(-name)]
         if {$name eq ""} { error "spaces create: -name is empty" }
         set exposure [expr {[string is true -strict $opts(-private)] ? "private" : "public"}]
@@ -510,6 +512,7 @@ snit::type tacky_spaces {
     method join {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces join $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
         $self Subscribe [dict get $r service] [dict get $r node] \
             [list apply {{self command state} {
@@ -521,6 +524,7 @@ snit::type tacky_spaces {
     method leave {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces leave $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
         set me [$self Me]
         set node [dict get $r node]
@@ -532,6 +536,7 @@ snit::type tacky_spaces {
     method delete {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces delete $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
         set node [dict get $r node]
         $self Pubsub [dict get $r service] set [j pubsub -ns $NS_OWNER {
@@ -550,6 +555,7 @@ snit::type tacky_spaces {
     method add_room {args} {
         array set opts {-command "" -onerror "" -name ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces add_room $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
         set room [jid norm $opts(-room)]
         if {![jid valid $room] || [jid resource $room] ne "" || [jid username $room] eq ""} {
@@ -565,6 +571,8 @@ snit::type tacky_spaces {
     method remove_room {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client spaces remove_room \
+                $opts(-command) $opts(-onerror)]
         set r [::tacky::spaces::ref $opts(-jid)]
         set room [jid norm $opts(-room)]
         set node [dict get $r node]

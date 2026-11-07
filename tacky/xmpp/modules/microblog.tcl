@@ -563,7 +563,8 @@ snit::type tacky_microblog {
             }
         }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog publish \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set id [dict getdef $args -id ""]
         if {$id eq ""} {
             $self PublishPrepared $service $node [NewId] $args "" "" $command $onerror
@@ -705,7 +706,8 @@ snit::type tacky_microblog {
         set id [dict getdef $args -id ""]
         if {$id eq ""} { error "microblog retract: -id is required" }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog retract \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client pubsub Items $service $node {} [list $id] \
             [mymethod OnRetractFetched $service $node $id $command $onerror] \
             [list apply {{self service node id command onerror msg} {
@@ -748,7 +750,8 @@ snit::type tacky_microblog {
         lassign [$self FeedOf posts {*}$args] service node
         set page [Page posts {*}$args]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog posts \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client pubsub Items $service $node $page {} \
             [list apply {{self service node max command page} {
                 set posts [::tacky_microblog::Sorted decreasing [$self Views $service $node $page]]
@@ -801,7 +804,8 @@ snit::type tacky_microblog {
         if {$id eq ""} { error "microblog comments: -id is required" }
         set page [Page comments {*}$args]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog comments \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self PostRef comments $service $node $id \
             [list apply {{self page command onerror post cservice cnode} {
                 [$self cget -client] pubsub Items $cservice $cnode $page {} \
@@ -826,7 +830,8 @@ snit::type tacky_microblog {
         if {$id eq ""} { error "microblog comment: -id is required" }
         if {[string trim $text] eq ""} { error "microblog comment: -content is required" }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog comment \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self PostRef comment $service $node $id \
             [mymethod CommentOn $text $command $onerror] $onerror
     }
@@ -854,7 +859,8 @@ snit::type tacky_microblog {
         set cid [dict getdef $args -comment ""]
         if {$id eq "" || $cid eq ""} { error "microblog retract_comment: -id and -comment are required" }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog retract_comment \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self PostRef retract_comment $service $node $id \
             [list apply {{self cid command onerror post cservice cnode} {
                 [$self cget -client] pubsub Retract $cservice $cnode $cid true $command $onerror
@@ -902,7 +908,8 @@ snit::type tacky_microblog {
         }
         set anode [AttachmentsNode $service $node $id]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog react \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set me [$self Own]
         set change [dict create]
         if {[dict exists $args -reactions]} { dict set change reactions $reactions }
@@ -971,7 +978,8 @@ snit::type tacky_microblog {
         set id [dict getdef $args -id ""]
         if {$id eq ""} { error "microblog attachments: -id is required" }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog attachments \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client pubsub Items $service [AttachmentsNode $service $node $id] {} {} \
             [list apply {{command page} {
                 set out {}
@@ -1073,7 +1081,8 @@ snit::type tacky_microblog {
             error "microblog feeds: not a bare JID: \"$service\""
         }
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog feeds \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client iq request -type get -to $service -payload [j query -ns $NS_DISCO_ITEMS] \
             -command [mymethod OnFeedItems $service $command $onerror]
     }
@@ -1142,7 +1151,8 @@ snit::type tacky_microblog {
             pubsub#max_items max]
         set description [dict getdef $args -description ""]
         if {$description ne ""} { lappend config pubsub#description $description }
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client microblog create_feed \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self MakeNode $service $node $config \
             [list apply {{command made} { ::tacky_microblog::Answer $command $made }} \
                 [dict getdef $args -command ""]] \

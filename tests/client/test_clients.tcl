@@ -62,6 +62,22 @@ test clients-list-reply-from-a-stranger-is-ignored \
         set ::got
     } -result none
 
+test clients-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused list is an error <MethodError> naming the method and the account, never silence} \
+    {*}$clients_common \
+    -body {
+        set ::got NONE
+        set me [method_errors {
+            c clients list -command {apply {{l} { set ::got ok }}}
+            c.conn feed [j iq -type error -id [xsearch [last_written] -get @id] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {NONE 1 clients list user@test.example.com}
+
 test clients-list-error-reply-is-an-error \
     {an error answer to list reaches -onerror with the server's text} \
     {*}$clients_common \

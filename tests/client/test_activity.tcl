@@ -145,6 +145,20 @@ test activity-refused-publish-answers-the-error {a refused publish reaches -oner
         list $::err [c activity list] $::act_events
     } -result {{Could not publish the activity: feature-not-implemented} {} {}}
 
+test activity-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused publish is an error <MethodError> naming the method and the account, never silence} \
+    {*}$act_common -body {
+        set ::got NONE
+        set me [method_errors {
+            c activity set -activity working -command {apply {{r} { set ::got $r }}}
+            act_answer [act_last_publish] error {
+                j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result {NONE 1 activity set user@test.example.com {Could not publish the activity: feature-not-implemented}}
+
 test activity-contact-is-stored-and-announced-once {a contact's activity is kept per bare JID and announced once; the same again is no event} \
     {*}$act_common -body {
         c.conn feed [act_push Alice@Example.com [act_node traveling on_a_train "to Milano"]]

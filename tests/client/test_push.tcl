@@ -116,6 +116,24 @@ test push-enable-sends-jid-and-node \
             [xsearch $enable -get @jid] [xsearch $enable -get @node]
     } -result {set user@test.example.com enable urn:xmpp:push:0 push.example.org device-node}
 
+test push-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused enable is an error <MethodError> naming the method and the account, never silence} \
+    {*}$push_common \
+    -body {
+        c.conn clear
+        set ::got NONE
+        set me [method_errors {
+            c push enable -serviceJid push.example.org -node device-node -command {apply {{r} { set ::got $r }}}
+            set iq [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from user@test.example.com {
+                j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [expr {[dict get $e -acc] ne ""}]
+    } -result {NONE 1 push enable 1}
+
 test push-enable-without-node-is-refused \
     {enable with no -node is a caller error and sends nothing: XEP-0357 puts a node on every enable} \
     {*}$push_common \

@@ -383,14 +383,16 @@ snit::type tacky_bookmarks {
             $client iq request -type get \
                 -payload [j query -ns $NS_PRIVATE { j storage -ns $NS_LEGACY }] \
                 -command [mymethod OnLegacyResult [dict getdef $args -command ""] \
-                    [dict getdef $args -onerror ""]]
+                    [tacky_onerror $client bookmarks request \
+                            [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
             return
         }
         $client iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:bookmarks:1
             }] -command [mymethod OnResult [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]]
+                [tacky_onerror $client bookmarks request \
+                        [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
 
     # Add or update a bookmark
@@ -431,7 +433,8 @@ snit::type tacky_bookmarks {
             $client emit bookmarks <Changed> -action add -jid $bm(jid)
         }
         $self AutojoinOne $bm(jid)
-        $self Publish bm [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Publish bm [dict getdef $args -command ""] [tacky_onerror $client bookmarks item \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # Publish one bookmark (the array named $bmVar) as its own item, with the
@@ -705,14 +708,16 @@ snit::type tacky_bookmarks {
         $self Delete $jid
         $client emit bookmarks <Changed> -action remove -jid $jid
         set seq [$self MarkPending $jid retract]
+        # A refusal reaches the caller's -onerror, else error <MethodError> (tacky_onerror).
+        set onerror [tacky_onerror $client bookmarks remove \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
 
         if {[$self Legacy]} {
             $self WriteLegacy $jid [mymethod OnRetractResult $jid \
-                [dict getdef $args -command ""] [dict getdef $args -onerror ""] $seq]
+                [dict getdef $args -command ""] $onerror $seq]
             return
         }
-        $self SendRetract $jid $seq [dict getdef $args -command ""] \
-            [dict getdef $args -onerror ""]
+        $self SendRetract $jid $seq [dict getdef $args -command ""] $onerror
     }
 
     method SendRetract {jid seq command onerror} {

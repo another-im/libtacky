@@ -291,6 +291,22 @@ test linkmeta-preview-refusals \
         list $a $b $c $d
     } -result {{linkmeta preview: link_previews is not always} {linkmeta preview: a preview is made of an https link only} {linkmeta preview: the page has nothing to show} {linkmeta preview: no route}}
 
+test linkmeta-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a page with nothing to show is an error <MethodError> naming the method and the account; it was silence} \
+    {*}$common -body {
+        lm_setup always
+        dict set ::lm_pages https://ex.example/empty [list 200 "<html><head></head></html>"]
+        set ::got NONE
+        set me [method_errors {
+            tacky linkmeta preview -acc $acc -url https://ex.example/empty -command {apply {{r} { set ::got $r }}}
+            for {set i 0} {$i < 200 && ![llength $::_method_errors]} {incr i} {
+                after 10 {set ::lm_tick 1}; vwait ::lm_tick
+            }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result [list NONE 1 linkmeta preview $acc {linkmeta preview: the page has nothing to show}]
+
 test linkmeta-disabled-account-fetches-nothing \
     {a disabled account's preview is refused and its send fetches nothing} \
     {*}$common -body {

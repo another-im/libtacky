@@ -100,6 +100,18 @@ test mamprefs-a-refusal-reaches-onerror-with-the-servers-text \
         set ::mp_got
     } -result {error {No preferences here}}
 
+test mamprefs-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused set_prefs is an error <MethodError> naming the method and the account, never silence} \
+    {*}$mp_common -body {
+        set ::mp_got NONE
+        set me [method_errors {
+            tacky mam set_prefs -default never -acc $::acc -command [list apply {{r} { set ::mp_got [list ok $r] }}]
+            mp_refuse [mp_iq] feature-not-implemented "No preferences here"
+        }]
+        set e [lindex $me 0]
+        list $::mp_got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result [list NONE 1 mam set_prefs $::acc {No preferences here}]
+
 test mamprefs-bad-arguments-send-nothing \
     {an unknown default, a full JID, or a JID in both lists is refused before any IQ goes} \
     {*}$mp_common -body {

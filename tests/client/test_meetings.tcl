@@ -109,6 +109,20 @@ test meetings-create-refused-passes-the-text-and-the-retry \
         set ::mt_got
     } -result {error {Quota reached. You can only request 5 meetings a day (retry at 2017-12-03T23:42:05Z)}}
 
+test meetings-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, the quota refusal is an error <MethodError> naming the method and the account, never silence} \
+    {*}$mt_common -body {
+        set ::mt_got NONE
+        set me [method_errors {
+            tacky meetings create -type jitsi -acc $::acc \
+                -command {apply {{r} { set ::mt_got [list ok $r] }}}
+            mt_answer $::mtQuota
+        }]
+        set e [lindex $me 0]
+        list $::mt_got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] \
+            [string match {Quota reached*} [dict get $e -message]]
+    } -result {NONE 1 meetings create romeo@montague.tld 1}
+
 test meetings-create-refuses-a-result-without-a-usable-url \
     {a result whose URL is no https or web+ URL (a javascript: one) answers an error, never the URL} \
     {*}$mt_common -body {

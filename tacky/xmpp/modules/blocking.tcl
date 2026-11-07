@@ -273,6 +273,7 @@ snit::type tacky_blocking {
     method block {args} {
         array set opts {-jid {} -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client blocking block $opts(-command) $opts(-onerror)]
         if {[llength $opts(-jid)] == 0} {
             error "blocking block: -jid must name at least one JID"
         }
@@ -295,6 +296,7 @@ snit::type tacky_blocking {
     method unblock {args} {
         array set opts {-jid {} -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client blocking unblock $opts(-command) $opts(-onerror)]
         set jids {}
         foreach j_ $opts(-jid) { lappend jids [Entry $j_] }
         $client iq request -type set \
@@ -308,6 +310,8 @@ snit::type tacky_blocking {
     method unblock_all {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client blocking unblock_all \
+                $opts(-command) $opts(-onerror)]
         $self unblock -command $opts(-command) -onerror $opts(-onerror)
     }
 
@@ -318,6 +322,7 @@ snit::type tacky_blocking {
         array set opts {-jid "" -reason "" -text "" -ids {} -report_origin 0
                         -third_party 0 -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client blocking report $opts(-command) $opts(-onerror)]
         if {![jid valid $opts(-jid)]} {
             error "blocking report: \"$opts(-jid)\" is not a JID"
         }

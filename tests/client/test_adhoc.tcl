@@ -244,6 +244,24 @@ test adhoc-bob-data-beside-the-command {a <data/> that is the command's sibling 
         list [dict get $::stage media qr type] [expr {[dict get $::stage media qr data] eq $png}]
     } -result {image/png 1}
 
+test adhoc-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused command is an error <MethodError> naming the method and the account, never silence} \
+    {*}$adhoc_common \
+    -body {
+        c.conn clear
+        set ::got NONE
+        set me [method_errors {
+            c adhoc execute -jid $gw -node nosuch -command {apply {{r} { set ::got $r }}}
+            set iq [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $gw {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update idletasks
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -message]
+    } -result {NONE 1 adhoc execute {The command failed (item-not-found)}}
+
 test adhoc-bob-data-not-its-cid-is-refused {a <data/> whose bytes do not hash to the cid it names is no media} \
     {*}$adhoc_common \
     -body {

@@ -650,6 +650,23 @@ test file-keep-without-storage-fails {keep against a server with no storage serv
     set ::_why
 } -result {no personal storage advertised by server}
 
+test file-keep-refusal-without-onerror-is-a-method-error {with a -command and no -onerror, keep against a server with no storage service is an error <MethodError> naming the method; it was only logged} {*}$file_env -body {
+    $::_client conn clear
+    $::_client file DiscoverService [list apply {{s} {}}]
+    $::_client file OnDiscoItems [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#items { j item -jid upload.test.example.com }
+    }]
+    $::_client file OnDiscoInfo upload.test.example.com {} [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:xmpp:http:upload:0 }
+    }]
+    set ::got NONE
+    set me [method_errors {
+        $::_client file keep -url https://x/y.png -command [list apply {{u} { set ::got $u }}]
+    }]
+    set e [lindex $me 0]
+    list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -message]
+} -result {NONE 1 file keep {no personal storage advertised by server}}
+
 # --- storage round-trip ---------------------------------------------------
 
 # The stored dict has no `path`, as rows written before it existed do not: the

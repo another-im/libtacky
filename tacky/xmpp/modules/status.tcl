@@ -73,7 +73,9 @@ snit::type tacky_status {
         set mood [list -text $line]
         if {[dict exists $args -expires]} { lappend mood -expires [dict get $args -expires] }
         if {[dict exists $args -command]} { lappend mood -command [dict get $args -command] }
-        if {[dict exists $args -onerror]} { lappend mood -onerror [dict get $args -onerror] }
+        # A refusal of the mood under it names this method (tacky_onerror).
+        lappend mood -onerror [tacky_onerror $client status set \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client mood set {*}$mood
         $self Follow
     }
@@ -81,7 +83,9 @@ snit::type tacky_status {
     method clear {args} {
         set mood {}
         if {[dict exists $args -command]} { lappend mood -command [dict get $args -command] }
-        if {[dict exists $args -onerror]} { lappend mood -onerror [dict get $args -onerror] }
+        # A refusal of the mood under it names this method (tacky_onerror).
+        lappend mood -onerror [tacky_onerror $client status clear \
+            [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client mood clear {*}$mood
         $self Follow
     }

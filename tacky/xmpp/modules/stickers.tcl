@@ -201,7 +201,8 @@ snit::type tacky_stickers {
 
     method import_pack {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers import_pack \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $self Retrieve import_pack [dict get $args -uri] \
             [mymethod Import] $command $onerror
     }
@@ -209,7 +210,8 @@ snit::type tacky_stickers {
     method fetch_pack {args} {
         set uri [string trim [dict get $args -uri]]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers fetch_pack \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         if {[dict exists $PackCache $uri]} {
             set info [dict get $PackCache $uri info]
             Answer $command [PackView $info $uri [$self HeldVerified [dict get $info id]]]
@@ -319,7 +321,8 @@ snit::type tacky_stickers {
 
     method catalogue {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers catalogue \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set service [string trim [dict getdef $args -jid ""]]
         if {$service eq ""} {
             set service pubsub.[jid domain [$client cget -jid]]
@@ -503,7 +506,8 @@ snit::type tacky_stickers {
     method remove_pack {args} {
         set id [dict get $args -id]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers remove_pack \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         if {![$self Has $id]} {
             error "stickers remove_pack: no sticker pack \"$id\""
         }
@@ -525,7 +529,8 @@ snit::type tacky_stickers {
         set url [string trim [dict getdef $args -url ""]]
         set path [dict getdef $args -path ""]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers add \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         if {($url eq "") == ($path eq "")} {
             error "stickers add: give -url or -path, one of them"
         }
@@ -570,7 +575,8 @@ snit::type tacky_stickers {
     # uploaded, then uploaded in turn and added in one republish.
     method add_files {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers add_files \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set paths [dict get $args -paths]
         if {[dict exists $args -name]} {
             error "stickers add_files: -name names one sticker (add's); each file here is named by its file"
@@ -714,7 +720,8 @@ snit::type tacky_stickers {
     # item retracted once the server has it, as AddImages does.
     method remove {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers remove \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set packId [dict get $args -pack_id]
         set stickerId [dict get $args -sticker_id]
         if {![$self Has $packId]} {
@@ -752,7 +759,8 @@ snit::type tacky_stickers {
 
     method create_pack {args} {
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stickers create_pack \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         set name [string trim [dict get $args -name]]
         set summary [string trim [dict getdef $args -summary ""]]
         set catalogue [string trim [dict getdef $args -catalogue ""]]
