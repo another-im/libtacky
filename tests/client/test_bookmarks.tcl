@@ -120,6 +120,19 @@ test bookmarks-room-state-disconnect-resets {disconnect clears tracked room stat
         bm_state room@muc.example.com
     } -result {idle {}}
 
+test bookmarks-republishing-a-nickless-bookmark-adds-no-nick {M16: a bookmark stored without a nick (another device's) republished by item keeps none; a new one takes the default nick} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert theirs@muc.example.com name Theirs autojoin 1
+        c.conn clear
+        c bookmarks item -jid theirs@muc.example.com -autojoin 0
+        set conf1 [lindex [xsearch [lindex [c.conn get_written] end] pubsub publish item conference -ns urn:xmpp:bookmarks:1] 0]
+        c bookmarks item -jid new@muc.example.com -autojoin 0
+        set conf2 [lindex [xsearch [lindex [c.conn get_written] end] pubsub publish item conference -ns urn:xmpp:bookmarks:1] 0]
+        list [llength [xsearch $conf1 nick]] [xsearch $conf1 -get @autojoin] \
+            [expr {[xsearch $conf2 nick -get body] eq [c bookmarks default_nick]}]
+    } -result {0 false 1}
+
 test bookmarks-wire-publish {item publishes a XEP-0402 item with whitelist publish-options} \
     {*}$bookmarks_common \
     -body {

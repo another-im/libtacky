@@ -3384,7 +3384,7 @@
             "autojoin": {"type": "bool", "required": false, "doc": "Join at every start."},
             "jid": {"type": "jid", "required": true, "doc": "The room's JID."},
             "name": {"type": "string", "required": false, "doc": "The bookmark's name."},
-            "nick": {"type": "string", "required": false, "doc": "Our nick there."},
+            "nick": {"type": "string", "required": false, "doc": "Our nick there. A new bookmark without one takes default_nick; an existing one without one (another device's) keeps none (since 1.2.1)."},
             "password": {"type": "string", "required": false, "doc": "The room password."}
           },
           "reply": "string"

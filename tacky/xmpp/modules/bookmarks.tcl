@@ -427,7 +427,11 @@ snit::type tacky_bookmarks {
             }
         }
 
-        if {$bm(nick) eq ""} {
+        # A new bookmark takes the default nick; one another device
+        # published without a nick keeps none (a join falls back to the
+        # default anyway), so republishing it adds nothing it lacked
+        # (interop issue 1, M16).
+        if {$bm(nick) eq "" && !$existed} {
             set bm(nick) [$self default_nick]
         }
 
