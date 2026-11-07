@@ -1123,17 +1123,14 @@ them. Line numbers drift.
   aesgcm one is still decrypted in memory, since the AES-GCM open is
   one-shot (file.tcl OnDownloaded, `p2p_land`). Needs a streaming open in
   tacky-crypto.
-- **Store renames (MoveStore), two edges.** The Tcl review of 2026-11-07
-  (E-L4): a main file's move that fails after a sidecar moved, the sidecar's
-  move back failing too, opens the old main without its `-wal` (committed
-  frames not checkpointed are not seen) and the next start orphans the new
-  `-wal` (`file rename` without `-force`), modules/storage.tcl MoveStore. And
-  the profile lock is tacky_type's: a second process of an older build, or
+- **Store renames (MoveStore) and a second process.** The Tcl review of
+  2026-11-07 (E-L4; its other edge, a split pair, is fixed in 1.2.1): the
+  profile lock is tacky_type's, so a second process of an older build, or
   a host that opens a store outside it, can rename files a first one has
   open; SQLite still locks the same inodes, but a DELETE-journal
   transaction of the first (Rekey) writes `<old>.aps-journal`, which the
   second never sees as hot, and an older build under the old name makes an
-  empty `<old>.aps`. Both need two failures or two processes.
+  empty `<old>.aps`. Needs two processes.
 - **By design, noted.** `account link_device` and `oauth_begin` with junk
   device or client names dial and answer after the 20 s connect timeout.
   The 16-sender cap on expected hashes fails open to "unverified"
