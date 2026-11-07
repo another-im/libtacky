@@ -227,7 +227,8 @@ snit::type tacky_stories {
         }
         set caption [dict getdef $args -caption ""]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stories publish \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client file upload -path $path -command [mymethod OnUploaded $path $caption $expires $command $onerror]
     }
 
@@ -304,7 +305,8 @@ snit::type tacky_stories {
         set id [dict getdef $args -id ""]
         if {$id eq ""} { error "stories delete: -id is required" }
         $self Load
-        $self Retract $id [dict getdef $args -command ""] [dict getdef $args -onerror ""]
+        $self Retract $id [dict getdef $args -command ""] [tacky_onerror $client stories delete \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     # A fresh session: our own stories' timers again, and the ones that
@@ -320,7 +322,8 @@ snit::type tacky_stories {
         $self Load
         set who [string trim [dict getdef $args -jid ""]]
         set command [dict getdef $args -command ""]
-        set onerror [dict getdef $args -onerror ""]
+        set onerror [tacky_onerror $client stories list \
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         if {$who eq ""} {
             $self Prune
             set out [dict values $Seen]
