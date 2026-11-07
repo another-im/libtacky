@@ -19,6 +19,19 @@ Registration
   logged, and the caller never heard back. The same for a room's refusal
   of a XEP-0317 hats command (`muc create_hat` and the rest).
 
+Rooms
+- `muc affiliation` takes our own change into the room's member list on
+  the room's result, not only when the room tells its occupants about it:
+  Openfire tells no one when someone outside the room gains or loses an
+  affiliation, so a private room's OMEMO readers missed a new member.
+
+PEP
+- When a server refuses a node's own configuration form sent back with our
+  fields in it (Openfire offers pubsub#collection empty and refuses that
+  very value), the configuration goes again as our fields alone, which the
+  service merges (XEP-0060 8.2.4); a node stuck at another access model
+  (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.
