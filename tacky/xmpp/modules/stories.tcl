@@ -53,10 +53,12 @@ namespace eval stories {
 }
 
 # The Atom entry of a story: one <link rel='enclosure'/> (the media, its
-# caption as the link's title), the entry's title the caption too.
+# caption as the link's title), the entry's title the caption too, and
+# its <author/> the publisher (RFC 4287 4.1.2: an entry not in a feed with
+# one MUST have an author).
 proc stories::entry_node {story} {
     set s [dict merge {url "" mime "" caption "" atom_id "" title ""
-        published "" updated ""} $story]
+        published "" updated "" author "" author_jid ""} $story]
     set title [dict get $s title]
     if {$title eq ""} { set title [dict get $s caption] }
     set link [dict create rel enclosure href [dict get $s url]]
@@ -64,7 +66,8 @@ proc stories::entry_node {story} {
     if {[dict get $s caption] ne ""} { dict set link title [dict get $s caption] }
     microblog::entry_node [dict create atom_id [dict get $s atom_id] \
         title $title published [dict get $s published] \
-        updated [dict get $s updated] links [list $link]]
+        updated [dict get $s updated] links [list $link] \
+        author [dict get $s author] author_jid [dict get $s author_jid]]
 }
 
 proc stories::parse_entry {node} {
@@ -244,7 +247,8 @@ snit::type tacky_stories {
         set entry [stories::entry_node [dict create url $url \
             mime [attachment_mime [file tail $path]] caption $caption \
             atom_id "tag:[jid domain $me],[clock format $now -format %Y-%m-%d -gmt 1]:stories-$id" \
-            published [Stamp $now] updated [Stamp $now]]]
+            published [Stamp $now] updated [Stamp $now] \
+            author [jid username $me] author_jid $me]]
         # The node's access by publish-options (not its pubsub#type, which
         # XEP-0501 §4 names: docs/features.md's Missing); its expiry is ours
         # to enforce (XEP-0501 §5: retracted when it expires), as a node's

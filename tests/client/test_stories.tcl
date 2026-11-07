@@ -104,6 +104,15 @@ test stories-an-uploaded-story-is-published-and-its-expiry-kept \
             [expr {abs([dict get $own $id] - [clock seconds] - 3600) < 5}]
     } -result {urn:xmpp:pubsub-social-feed:stories:0 https://up.example/beach.jpg image/jpeg {At the beach} {FORM_TYPE pubsub#access_model pubsub#persist_items pubsub#max_items} ok 1 1}
 
+test stories-a-story-entry-names-its-author \
+    {M7: the published entry carries <author/> with our name and xmpp: URI (RFC 4287 4.1.2)} \
+    {*}$common -body {
+        $::_client stories OnUploaded /tmp/beach.jpg {At the beach} 3600 {} {} https://up.example/beach.jpg
+        set pub [st_wire [st_last]]
+        set a [lindex [xsearch $pub pubsub publish item entry author -ns http://www.w3.org/2005/Atom] 0]
+        list [xsearch $a name -get body] [xsearch $a uri -get body]
+    } -result {user xmpp:user@test.example.com}
+
 test stories-our-story-is-retracted-when-it-expires \
     {a story of ours is retracted (notify) once its expiry passes, here one published long enough ago, and forgotten in the store} \
     {*}$common -body {
