@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+Strangers
+- With `messages_from_strangers` at 0, someone this account has written to
+  in a one-to-one chat (a message of ours in that chat, sent here or by
+  another device of ours) or asked to subscribe to (a roster item at none
+  with ask="subscribe") is no stranger: their reply, its correction and a
+  call from them are no longer dropped, live or at the catch-up
+  (anotherim-js issue 85). Replies older builds dropped are not fetched
+  again.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

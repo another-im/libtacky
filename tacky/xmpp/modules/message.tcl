@@ -2626,6 +2626,20 @@ snit::type tacky_message {
         # nobody (roster transportUser, which the subscription
         # auto-approval asks too).
         if {[$client roster transportUser $fromBare]} { return 0 }
+        # Someone this account has asked to subscribe to, whose answer is
+        # still out: a roster item at none with ask="subscribe" (a host's
+        # "Add contact" on a stranger's notice sends that request, and the
+        # reply to it must not be dropped while the request waits).
+        if {[catch {$client roster askedFor $fromBare} asked] == 0 && $asked} { return 0 }
+        # Someone this account has written to in a one-to-one chat: a row
+        # of ours in the chat of that bare JID (messagestore hasOwn), sent
+        # here or by another device of ours and stored from a carbon or the
+        # archive. Their answer was asked for (anotherim-js issue 85: "Alice
+        # writes to Bob, who is not in her contacts ... Bob answers ...
+        # Alice sees nothing", live or at the catch-up). The store is the
+        # account's own and asked afresh each time, so nothing here goes
+        # stale.
+        if {[catch {$messagestore hasOwn [jid norm $fromBare]} wrote] == 0 && $wrote} { return 0 }
         return 1
     }
 

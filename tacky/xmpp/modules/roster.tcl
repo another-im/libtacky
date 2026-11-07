@@ -343,6 +343,15 @@ snit::type tacky_roster {
         expr {$sub in {to both}}
     }
 
+    # Whether this account asked for $bare's presence and has no answer
+    # yet: a roster item at ask="subscribe" (RFC 6121 2.1.2.2), whatever its
+    # subscription. The stranger rule (message IsStranger) admits it: the
+    # account reached out.
+    method askedFor {bare} {
+        if {[catch {[$self S] roster_item [$self A] [jid norm $bare]} item]} { return 0 }
+        expr {$item ne "" && [dict getdef $item ask ""] eq "subscribe"}
+    }
+
     # Remove a roster item
     method remove {args} {
         set jid [jid norm [dict get $args -jid]]
