@@ -1883,9 +1883,13 @@ snit::type tacky_muc {
         if {$row eq "" || [dict getdef [dict get $row invite] kind ""] ne "room"} return
         set invite [dict get $row invite]
         set relayed [string match {*\?join} $chatJid]
-        if {$relayed && [dict getdef $invite inviter ""] ne ""} {
-            $self decline -jid [dict get $invite room] \
-                -to [dict get $invite inviter] -reason $opts(-reason)
+        # The inviter as the room named it (ParseInvite's decline_to: an
+        # occupant JID kept whole); a row stored before 1.2.0 has only the
+        # bare `inviter`, which for an occupant was the room's own JID and
+        # names nobody to tell.
+        set to [dict getdef $invite decline_to [dict getdef $invite inviter ""]]
+        if {$relayed && $to ne "" && $to ne [dict get $invite room]} {
+            $self decline -jid [dict get $invite room] -to $to -reason $opts(-reason)
         }
         {*}$store setInviteState $chatJid $ts declined
         if {$relayed && [{*}$store onlyDeclinedInvites $chatJid]} {

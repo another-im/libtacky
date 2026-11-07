@@ -1303,6 +1303,18 @@ test muc-decline-invite-forgets-room {declining tells the inviter through the ro
              [muc_rows room@muc.example.com?join] $::gone
     } -result {room@muc.example.com alice@example.com {not now} 0 room@muc.example.com?join}
 
+test muc-decline-invite-to-an-occupant-inviter {a relayed invite whose inviter the room names by occupant JID is declined to that occupant JID, not to the room itself (XEP-0045 7.8.2, interop 2026-11-07 on Prosody)} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-occ inviter room@muc.example.com/Alice]
+        set content [dict get [muc_latest room@muc.example.com?join] content]
+        c muc decline_invite -chat room@muc.example.com?join \
+            -timestamp [muc_invite_ts room@muc.example.com?join]
+        set m [lindex [c.conn get_written] end]
+        list [dict get $content inviter] [dict get $content body] [xsearch $m -get @to] \
+             [xsearch $m x -ns http://jabber.org/protocol/muc#user decline -get @to]
+    } -result {{} {alice invites you} room@muc.example.com room@muc.example.com/Alice}
+
 test muc-decline-invite-keeps-history {declining in a room with history keeps the invite as a record} \
     {*}$muc_common \
     -body {

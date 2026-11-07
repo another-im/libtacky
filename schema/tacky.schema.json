@@ -1096,7 +1096,7 @@
         "first_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the oldest message counted; the newest is `last_ts`, which is also the row's own timestamp (the run moves there as newer ones join it, told as `message <Removed>` and `<New>`)."},
         "heading": {"type": "int", "doc": "`location` only (since 1.1.5): a live location's heading in degrees from north, 0..359, absent when not told."},
         "id": {"type": "string", "doc": "`call_invite`: the XEP-0482 invite id the answers to it name."},
-        "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides). For a relayed (XEP-0045) invite it is only the room's word."},
+        "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides; since 1.2.0 also a relayed invite naming its inviter by occupant JID, which before read as the room's own bare JID). For a relayed (XEP-0045) invite it is only the room's word."},
         "jid": {"type": "jid", "doc": "`contact` only (since 1.1.5): the shared contact's bare JID, '' when the card names only phones. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member)."},
         "kind": {"type": "string", "doc": "`service` only (since 1.1.5, urn:tacky:service:0, docs/protocol/service-0.md): what happened: `pin` (the row's reply_to_ts is the pinned message), `ttl`, `screenshot`, `joined`, `theme`, `gift`, `photo-suggested`, `custom`, or another a newer gateway sends, which a host shows as `body`."},
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
@@ -8229,7 +8229,7 @@
         },
         "decline_invite": {
           "kind": "request",
-          "doc": "Turn down the group chat invite stored as a message, named by its chat and timestamp. A relayed (XEP-0045) invite sends its inviter a decline through the room; a direct (XEP-0249) one has no decline to send and is only marked. The row reads `declined` (`message <Edited>`), unless that leaves a room's `room?join` chat holding nothing but declined invites -- a room never joined -- which is dropped whole (`chatlist <Remove>`). Does nothing for a row that is not an invite.",
+          "doc": "Turn down the group chat invite stored as a message, named by its chat and timestamp. A relayed (XEP-0045) invite sends its inviter a decline through the room, addressed to the inviter as the room named it (since 1.2.0 an occupant JID is kept whole: before, its bare JID, the room's own, had the decline go to the room and reach nobody); a direct (XEP-0249) one has no decline to send and is only marked. The row reads `declined` (`message <Edited>`), unless that leaves a room's `room?join` chat holding nothing but declined invites -- a room never joined -- which is dropped whole (`chatlist <Remove>`). Does nothing for a row that is not an invite.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

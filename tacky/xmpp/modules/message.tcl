@@ -12192,7 +12192,10 @@ proc ReplyBody {msgNode body} {
 #   direct    XEP-0249: <x jabber:x:conference jid=.../> from the inviter.
 # A relayed one often carries both; the mediated reading wins, since the
 # direct element's sender there is the room. `inviter` is a bare JID, ""
-# when the room does not say.
+# when the room does not say or names the inviter by occupant JID (7.8.2
+# allows that; its bare JID is the room's own). `decline_to` is the address
+# a decline names, the inviter as the room gave it: the occupant JID kept
+# whole, a real JID bare (muc decline_invite).
 proc ParseInvite {msgNode} {
     set from [xsearch $msgNode -get @from]
     # Neither kind is a room's traffic: an occupant posting one to the room
@@ -12217,9 +12220,23 @@ proc ParseInvite {msgNode} {
     }
     if {![jid valid $room] || [jid username $room] eq ""
             || [jid resource $room] ne "" || [jid query $room] ne ""} { return "" }
-    set inviter [expr {[jid valid $inviter] ? [jid norm [jid bare $inviter]] : ""}]
+    set declineTo ""
+    if {[jid valid $inviter]} {
+        set bare [jid norm [jid bare $inviter]]
+        if {$relayed && $bare eq [jid norm $room] && [jid resource $inviter] ne ""} {
+            # An occupant of the room: a decline to the room's bare JID
+            # would be addressed to the room itself and reach nobody.
+            set declineTo [jid norm $inviter]
+            set inviter ""
+        } else {
+            set inviter $bare
+            set declineTo $bare
+        }
+    } else {
+        set inviter ""
+    }
     dict create kind room room [jid norm $room] inviter $inviter \
-        reason $reason password $password relayed $relayed
+        reason $reason password $password relayed $relayed decline_to $declineTo
 }
 
 # An XEP-0482 invite to a Muji call (urn:xmpp:call-invites:0 <invite> with
