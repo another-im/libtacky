@@ -170,4 +170,137 @@ test streamcaps-depth-no-loop {an over-MAX_DEPTH message does not loop the victi
         }
     } -result {looped 0 readies_grew 0 after_arrived 1}
 
+# The same poison in the archive: sent while the victim is signed out, it
+# comes back by the catch-up walk inside <result><forwarded/></result> (and
+# by offline storage), where it ended the stream at every login before the
+# fix. The walk (and its peek) read one row a page here, so that a page
+# holds nothing but the stub: the walk must go on past it to the messages
+# behind, and the next login must be as quiet.
+namespace eval ::test::streamcaps {
+    variable ME xmlcapa@example.local
+    variable states {}
+
+    proc onState {ev} {
+        variable ME
+        variable states
+        if {[dict get $ev -acc] eq $ME} { lappend states [dict get $ev -state] }
+    }
+    proc connects {} {
+        variable states
+        llength [lsearch -all -exact $states connected]
+    }
+
+    # Sign the victim in and wait for its walk: {count queries}.
+    proc comeBack {} {
+        variable ME
+        set ::test::streamcaps::pages 0
+        set ::test::streamcaps::settled 0
+        set ::test::streamcaps::count ""
+        set q [tacky listen mam <QueryEnd> -acc $ME \
+            {apply {{ev} { incr ::test::streamcaps::pages }}}]
+        set d [tacky listen message <CatchupDone> -acc $ME -jid "" \
+            {apply {{ev} {
+                set ::test::streamcaps::count [dict get $ev -count]
+                set ::test::streamcaps::settled 1
+            }}}]
+        tacky account enable -acc $ME
+        try {
+            wait_var ::test::streamcaps::settled 60000
+        } finally {
+            tacky unlisten $q
+            tacky unlisten $d
+        }
+        list $::test::streamcaps::count $::test::streamcaps::pages
+    }
+
+    proc rawPing {id} {
+        variable HOST
+        rawSend "<iq type='get' id='$id' to='$HOST'><ping xmlns='urn:xmpp:ping'/></iq>"
+        if {![rawWait "id=\['\"\]$id\['\"\]"]} { error "attacker: no answer to ping $id" }
+    }
+
+    proc stored {text} {
+        variable ME; variable ATTACKER; variable HOST
+        set bodies {}
+        foreach m [dict get [[tacky client $ME] message messagestore get latest $ATTACKER@$HOST 100] messages] {
+            lappend bodies [::test::helpers::msgText $m]
+        }
+        expr {$text in $bodies}
+    }
+}
+
+test streamcaps-archive-walk-goes-past {an over-cap message in the archive comes back by the catch-up as a dropped stub: the walk goes on past it, the message behind it is stored, and no login loops} \
+    -constraints {withServer ejabberdOnly} -setup {
+        set ::test::streamcaps::savedPageMax $::tacky_message::ForwardPageMax
+        set ::test::streamcaps::savedPeekMax $::tacky_message::PeekPageMax
+        set ::tacky_message::ForwardPageMax 1
+        set ::tacky_message::PeekPageMax 1
+        server_tacky
+        set ::test::streamcaps::states {}
+        set ::test::streamcaps::stag [tacky listen conn <State> ::test::streamcaps::onState]
+    } -cleanup {
+        catch {tacky unlisten $::test::streamcaps::stag}
+        catch {::test::streamcaps::cleanup}
+        catch {server_tacky_destroy}
+        set ::tacky_message::ForwardPageMax $::test::streamcaps::savedPageMax
+        set ::tacky_message::PeekPageMax $::test::streamcaps::savedPeekMax
+    } -body {
+        namespace eval ::test::streamcaps {
+            tacky account add -acc $ME -password ${VICTIM}pass -domain $HOST -username $VICTIM
+            # Signed in, with a message of the attacker's stored live: the
+            # anchor the next login's walk continues after.
+            comeBack
+            attackerConnect
+            rawSend "<message to='$ME' id='anchor2' type='chat'><body>anchor2</body></message>"
+            set end [expr {[clock milliseconds] + 10000}]
+            while {![stored anchor2] && [clock milliseconds] < $end} {
+                after 200 {set ::test::streamcaps::tick 1}
+                vwait ::test::streamcaps::tick
+            }
+            if {![stored anchor2]} { error "the anchor was not stored" }
+            tacky account disable -acc $ME
+            # Right after the stored anchor: the poison, the message behind
+            # it, and more after, so that the peek's one-row page does not
+            # reach the anchor and the forward walk reads the archive from
+            # it, a row a page.
+            rawSend [poison poison2 110]
+            rawSend "<message to='$ME' id='after2' type='chat'><body>after2</body></message>"
+            for {set i 0} {$i < 55} {incr i} {
+                rawSend "<message to='$ME' id='fill$i' type='chat'><body>fill $i</body></message>"
+            }
+            rawPing flush2
+            set before [connects]
+            # Each walk page's row count, as OnCatchup is handed it: the
+            # first page after the anchor is the poison alone, a stub the
+            # session dropped, so it holds no row -- and the walk must ask
+            # for the next one all the same.
+            set ::test::streamcaps::walkRows {}
+            set tr [list apply {{cmd op} {
+                lappend ::test::streamcaps::walkRows [llength [dict get [lindex $cmd end] messages]]
+            }}]
+            trace add execution ::tacky_message::Snit_methodOnCatchup enter $tr
+            try {
+                lassign [comeBack] count pages
+            } finally {
+                trace remove execution ::tacky_message::Snit_methodOnCatchup enter $tr
+            }
+            set rows $::test::streamcaps::walkRows
+            # Let a loop show itself, as in the live case.
+            after 4000 {set ::test::streamcaps::waited 1}
+            vwait ::test::streamcaps::waited
+            set first [list reconnects [expr {[connects] - $before - 1}] \
+                after2_stored [stored after2] poison_stored [stored poison] \
+                stub_page_empty [expr {[lindex $rows 0] == 0}] walked_past [expr {[llength $rows] > 2}] \
+                fill_stored [stored {fill 54}]]
+            # The next login: the stub is behind the walk, nothing loops.
+            tacky account disable -acc $ME
+            set before [connects]
+            comeBack
+            after 3000 {set ::test::streamcaps::waited 1}
+            vwait ::test::streamcaps::waited
+            lappend first second_reconnects [expr {[connects] - $before - 1}]
+            set first
+        }
+    } -result {reconnects 0 after2_stored 1 poison_stored 0 stub_page_empty 1 walked_past 1 fill_stored 1 second_reconnects 0}
+
 cleanupTests
