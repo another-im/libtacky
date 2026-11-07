@@ -1021,6 +1021,9 @@ snit::type tacky_bookmarks {
         set NS $NOTIFY_NS
         set otherExtChildren {}
         set otherSettings {}
+        # What the setting we replace held (its <advanced/>), carried over
+        # to the new one: XEP-0492 §3 MUST NOT delete or alter it.
+        set kept {}
         if {$extNode ne ""} {
             foreach child [dict get $extNode children] {
                 if {[dict get $child tag] eq "notify" && [dict get $child ns] eq $NS} {
@@ -1043,7 +1046,10 @@ snit::type tacky_bookmarks {
                             [dict exists $attrs identity-type]
                                 ? [dict get $attrs identity-type] : ""
                         }]
-                        if {$setCat eq $category && $setType eq $type} continue
+                        if {$setCat eq $category && $setType eq $type} {
+                            lappend kept {*}[dict get $setting children]
+                            continue
+                        }
                         if {$category eq "" && $type eq ""
                                 && [IsLegacySelector $setCat $setType]} continue
                         lappend otherSettings $setting
@@ -1059,7 +1065,7 @@ snit::type tacky_bookmarks {
             if {$category ne ""} { dict set attrs identity-category $category }
             if {$type ne ""} { dict set attrs identity-type $type }
             lappend newSettings [dict create tag $value ns $NS attrs $attrs \
-                body "" tail "" children {}]
+                body "" tail "" children $kept]
         }
         set children $otherExtChildren
         if {[llength $newSettings] > 0} {

@@ -412,6 +412,41 @@ test bookmarks-notification-set-keeps-advanced \
             [xsearch $notify advanced quiet-hours -get @from]
     } -result {{never advanced on-mention} 22:00}
 
+test bookmarks-notification-rewrite-keeps-the-settings-own-advanced \
+    {rewriting the account-wide value carries the <advanced/> inside the setting it replaces over to the new one (XEP-0492 §3 MUST NOT delete or alter it); another client's setting keeps its own} \
+    {*}$bookmarks_common \
+    -body {
+        c configure -jid user@test.example.com/res
+        c.conn feed [j message -from user@test.example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 {
+                    j item -id room@muc.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -autojoin false {
+                            j extensions {
+                                j notify -ns urn:xmpp:notification-settings:1 {
+                                    j never -identity-category client -identity-type phone {
+                                        j advanced { j night -ns urn:example:night }
+                                    }
+                                    j always {
+                                        j advanced { j rule -ns urn:example:rules -day sunday }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }]
+        c.conn clear
+        c bookmarks set_notification -jid room@muc.example.com -value on-mention
+        set iq [lindex [c.conn get_written] end]
+        set notify [lindex [xsearch $iq pubsub publish item conference extensions notify \
+            -ns urn:xmpp:notification-settings:1] 0]
+        list [lmap ch [dict get $notify children] { dict get $ch tag }] \
+            [xsearch $notify on-mention advanced rule -get @day] \
+            [llength [xsearch $notify never advanced night]]
+    } -result {{never on-mention} sunday 1}
+
 test bookmarks-notification-unspecified-clears {setting back to unspecified removes the entry, not just its value} \
     {*}$bookmarks_common \
     -body {
