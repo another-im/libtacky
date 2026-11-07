@@ -353,6 +353,10 @@ Lows of the Tcl review (2026-11-07)
   and XEP-0198's <enabled/> (a message, a roster push, an iq get) is held
   and handed to the host once the stream is ready, uncounted, instead of
   being dropped without a word (A-L1).
+- Session: a server that binds and then drops the connection without a
+  stream error, again and again, is backed off as one ending each stream
+  with the same error: the waits climb the backoff instead of redialling
+  every second for ever (A-L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 

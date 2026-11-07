@@ -1235,6 +1235,27 @@ test sm-serr-the-backoff-grows-across-the-same-stream-error {the same stream err
     lappend out [retry_of [rig::notable]]
 } -result {100 1 200 2 6000 3 100 100}
 
+test sm-the-backoff-grows-across-drops-right-after-the-bind {a server that binds and then drops the connection without a stream error, again and again: the waits climb the backoff instead of starting over at every bind; a stream that stood past the settle time starts over (the review's A-L3)} -body {
+    set S [ready -autoreconnect 1 -backoff {100 200 6000 9000} -ping-interval 0]
+    set out {}
+    drop
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 100
+    rig::events
+    drop
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 200
+    rig::events
+    drop
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 6000
+    rig::events
+    rig::advance 60000
+    rig::events
+    drop
+    lappend out [retry_of [rig::notable]]
+} -result {100 200 6000 100}
+
 # -- elements that are no stanza ------------------------------------------------------
 
 test sm-serr-a-console-element-is-no-stanza {a top-level element that is no stanza (a console's own) is written but not counted, not kept and not replayed: the server's h counts the message alone} -body {
