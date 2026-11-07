@@ -226,7 +226,7 @@ Requests
   status, activity, tune, geoloc, nick, avatar, vcard, clients, meetings,
   blocking, disco, caps, spaces, stickers, stories, search, linkmeta,
   payment, push, mam, roster, account, adhoc, mucsub, pubsub, mtproto,
-  omemo, polls, bookmarks, muc.
+  omemo, polls, bookmarks, muc, message.
 
 Rooms
 - `muc affiliation` takes our own change into the room's member list on

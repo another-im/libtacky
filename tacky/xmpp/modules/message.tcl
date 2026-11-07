@@ -6461,6 +6461,8 @@ snit::type tacky_message {
         array set opts {-chat "" -name "" -size 0 -mime "" \
             -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client message upload_slot \
+                $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         lassign [$self DeriveAddressing $chatJid] msgType
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
@@ -8753,6 +8755,7 @@ snit::type tacky_message {
         set args [$self RowArgs $args]
         array set opts {-reason "" -command "" -onerror ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client message moderate $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         if {[$self MessageRowAt $chatJid $opts(-timestamp)] eq ""} {
             error "That message is not in this chat"
@@ -9750,7 +9753,8 @@ snit::type tacky_message {
         # A remote search the archive refuses or cannot run fails through
         # -onerror, as `cancel` answers it; -source both falls back to the
         # store instead.
-        set onerror [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]
+        set onerror [tacky_onerror $client message search $callback \
+            [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         switch -exact -- $source {
