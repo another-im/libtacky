@@ -21,7 +21,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::open -command CB            -> handle (tackysessionN)
     tacky::xmpp::session::configure H ?-option value ...?
     tacky::xmpp::session::connect H | close H | destroy H
-    tacky::xmpp::session::send H NODE | handled H N | durable H | durable_all
+    tacky::xmpp::session::send H NODE | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
     tacky::xmpp::session::suspend H | network_changed H       -> 0|1
     tacky::xmpp::session::active H 0|1 | online H 0|1          (online -> 0|1)
     tacky::xmpp::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?

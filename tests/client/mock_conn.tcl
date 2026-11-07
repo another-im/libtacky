@@ -195,6 +195,12 @@ snit::type mock_conn {
         {*}$options(-onconsole) $dir $xml $bytes
     }
 
+    # The requests the client gave up on (the real conn's `withdraw`), as
+    # {id to} in order; the mock has no queue to take them off.
+    variable withdrawn {}
+    method withdraw {id {to ""}} { lappend withdrawn [list $id $to]; return 1 }
+    method get_withdrawn {} { return $withdrawn }
+
     method durable {args} { incr durables; lappend durableMarks $fed }
     method get_durables {} { return $durables }
     method get_durable_marks {} { return $durableMarks }
@@ -458,6 +464,7 @@ snit::type mock_conn {
 
     method clear {} {
         set written {}
+        set withdrawn {}
     }
 }
 

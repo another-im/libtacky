@@ -1559,6 +1559,14 @@ proc muc_with_ping_clock {tick idle retry script} {
     }
 }
 
+# The stream up (bound and fresh), as the self-pings need since 2026-11-07:
+# none is made while the iq module is not live.
+proc muc_ping_stream_up {} {
+    c.conn configure -bound-jid user@test.example.com/res
+    c.conn fire_ready 0
+    update
+}
+
 proc muc_wait {ms} {
     after $ms {set ::muc_waited 1}
     vwait ::muc_waited
@@ -1683,6 +1691,7 @@ test muc-self-ping-retries-after-a-transient-error \
     {*}$muc_common \
     -body {
         muc_with_ping_clock 10 100000 30 {
+            muc_ping_stream_up
             muc_join room@muc.example.com me
             c.conn clear
             c bus publish <Resumed>
@@ -1713,6 +1722,7 @@ test muc-self-ping-idle-room-in-a-live-session \
     {*}$muc_common \
     -body {
         muc_with_ping_clock 10 40 30 {
+            muc_ping_stream_up
             muc_join room@muc.example.com me
             c.conn clear
             muc_wait 200
@@ -1742,6 +1752,7 @@ test muc-self-ping-not-sent-before-the-join-completes \
     {*}$muc_common \
     -body {
         muc_with_ping_clock 10 20 20 {
+            muc_ping_stream_up
             muc_join room1@muc.example.com me
             c muc join -jid room2@muc.example.com -nick me
             c.conn clear
@@ -1749,6 +1760,22 @@ test muc-self-ping-not-sent-before-the-join-completes \
             lsort -unique [lmap iq [muc_self_ping_iqs] { xsearch $iq -get @to }]
         }
     } -result {room1@muc.example.com/me}
+
+test muc-self-ping-not-sent-while-the-link-is-down \
+    {a joined room is not pinged while there is no stream to answer (the iq module not live): nothing queues up offline, and the resume pings it once} \
+    {*}$muc_common \
+    -body {
+        muc_with_ping_clock 10 20 20 {
+            muc_ping_stream_up
+            muc_join room@muc.example.com me
+            c.conn fire_interrupted "connection reset by peer"
+            c.conn clear
+            muc_wait 150
+            set offline [llength [muc_self_ping_iqs]]
+            c.conn fire_ready 1
+            list $offline [llength [muc_self_ping_iqs]] [c muc is_joined -jid room@muc.example.com]
+        }
+    } -result {0 1 1}
 
 test muc-self-ping-answer-for-an-earlier-join-is-ignored \
     {an answer to a ping of a room since left and joined again does not act on the new join} \

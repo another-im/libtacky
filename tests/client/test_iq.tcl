@@ -461,7 +461,7 @@ test iq-request-refused-by-the-stream-is-answered-policy-violation-once \
         list $r $sync [llength $::iq_calls] [xsearch $a -get @type] [xsearch $a -get @from] \
             [xsearch $a error -get @type] [xsearch $a error * -get tag] \
             [string match "Not sent: send: the element is 5000 bytes*over the 4096*" [xsearch $a error text -get body]]
-    } -result {{} 0 1 error peer@example.org modify policy-violation 1}
+    } -result {1 0 1 error peer@example.org modify policy-violation 1}
 
 # --- a result the stream refuses to write (XEP-0478) ---
 
@@ -617,3 +617,46 @@ test iq-an-answer-to-an-earlier-module-s-id-is-unrequested "with the count carri
     .iq feed [j iq -type result -id $newId -from server.example.org { j query -ns urn:test:new }]
     list [expr {$newId != $oldId}] $stray $::got
 } -result {1 {} urn:test:new}
+
+# --- a request given up on is withdrawn (the review of 2026-11-07, A-M1) ---
+
+proc iqTestWithdraw {id to} { lappend ::iq_test_withdrawn [list $id $to] }
+
+test iq-timeout-withdraws-the-request "a request its timeout answers is withdrawn from the stream, by its id and to, and one answered in time is not" {*}$common -body {
+    set ::iq_test_withdrawn {}
+    .iq configure -withdraw-command iqTestWithdraw
+    .iq live 1
+    set ::got {}
+    .iq request -type set -to server.example.org -timeout 20 \
+        -payload [j query -ns jabber:iq:register] \
+        -command {apply {{st} { lappend ::got [dict get [stanza_error $st] condition] }}}
+    set timedOut [xsearch [lindex $iq_test_sent end] -get @id]
+    .iq request -type get -timeout 20 -payload [j query -ns urn:test] \
+        -command {apply {{st} { lappend ::got [xsearch $st -get @type] }}}
+    set answered [xsearch [lindex $iq_test_sent end] -get @id]
+    .iq feed [j iq -type result -id $answered -from server.example.org]
+    after 60 {set ::iq_test_wait 1}
+    vwait ::iq_test_wait
+    list $::got $::iq_test_withdrawn
+} -result {{result remote-server-timeout} {{1 server.example.org}}}
+
+test iq-offline-timeout-withdraws-the-request "a request made with no session, answered by the offline deadline, is withdrawn: the one waiting for the link" {*}$common -body {
+    set ::iq_test_withdrawn {}
+    .iq configure -withdraw-command iqTestWithdraw -offline-timeout 20
+    .iq live 0
+    set ::got {}
+    .iq request -type set -payload [j query -ns jabber:iq:register { j remove }] \
+        -command {apply {{st} { lappend ::got [dict get [stanza_error $st] condition] }}}
+    after 60 {set ::iq_test_wait 1}
+    vwait ::iq_test_wait
+    list $::got $::iq_test_withdrawn
+} -result {remote-server-timeout {{1 {}}}}
+
+test iq-failall-withdraws-every-request "failAll withdraws every request it answers" {*}$common -body {
+    set ::iq_test_withdrawn {}
+    .iq configure -withdraw-command iqTestWithdraw
+    .iq request -type get -payload [j query -ns urn:test:a]
+    .iq request -type get -to room@muc.example.org -payload [j query -ns urn:test:b]
+    .iq failAll "account closed"
+    lsort $::iq_test_withdrawn
+} -result {{1 {}} {2 room@muc.example.org}}

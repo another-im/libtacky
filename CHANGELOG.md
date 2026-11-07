@@ -13,6 +13,12 @@ Session
   rolled-back stanzas are sent again on the stream after it instead of
   being acked by the call tier's (or the unlocked client's) first Durable
   and lost (A-H2).
+- A request answered by its timeout is withdrawn from the stream's
+  queues (`conn withdraw`, session `withdraw`): an account removal or
+  password change made with the link down and told as failed is no
+  longer carried out when the link returns, nor replayed on the next
+  session, and a room's self-pings are not made while the link is down,
+  so none pile up ahead of the user's sends (A-M1).
 
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to

@@ -672,6 +672,39 @@ test sm-r14-a-fresh-session-replays-no-answered-request {a refused resume does n
     list [string match *id='q1'* $w] [string match *id='q2'* $w]
 } -result {0 1}
 
+test sm-r14-a-withdrawn-request-is-not-written {a request queued while no stream was ready and then withdrawn (the host's iq gave up on it) is not written at the ready; the other one is; a withdraw of an id nobody queued takes nothing} -body {
+    set S [rig::new]
+    tacky::xmpp::session::send $S [j iq -type set -id q1 { j query -ns jabber:iq:register { j remove } }]
+    tacky::xmpp::session::send $S [j iq -type get -id q2 -to example.test { j ping -ns urn:xmpp:ping }]
+    set n [list [tacky::xmpp::session::withdraw $S q1] [tacky::xmpp::session::withdraw $S q9] [rig::st pending]]
+    rig::connect
+    set w [rig::wire]
+    list $n [string match *id='q1'* $w] [string match *id='q2'* $w]
+} -result {{1 0 1} 0 1}
+
+test sm-r14-a-withdrawn-request-is-not-replayed {a request out unacknowledged and then withdrawn is replayed neither by a resume nor by a fresh session, and the rest of the queue is} -body {
+    set out {}
+    foreach mode {resumed failed} {
+        set S [ready -autoreconnect 1 -backoff {100}]
+        tacky::xmpp::session::send $S [j iq -type get -id q1 -to example.test { j ping -ns urn:xmpp:ping }]
+        tacky::xmpp::session::send $S [j message -id m1 -to you@example.test { j body -body hi }]
+        rig::wire
+        set before [rig::st unacked]
+        set n [tacky::xmpp::session::withdraw $S q1 example.test]
+        set after [rig::st unacked]
+        drop
+        rig::advance 100
+        set ::rig::Server(resume) $mode
+        set ::rig::Server(failed_h) 0
+        set ::rig::Server(resume_h) 0
+        rig::open
+        rig::login
+        set w [rig::wire]
+        lappend out [list $before $n $after [string match *id='q1'* $w] [string match *id='m1'* $w]]
+    }
+    set out
+} -result {{2 1 1 0 1} {2 1 1 0 1}}
+
 test sm-r14-a-forged-answer-marks-nothing-answered {a `result` with a pending request's id from anyone but the entity asked does not mark the request answered: a fresh session still replays it (the audit of 2026-10-26 #23)} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     tacky::xmpp::session::send $S [j iq -type get -id q1 -to example.test { j ping -ns urn:xmpp:ping }]

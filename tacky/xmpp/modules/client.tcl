@@ -454,9 +454,15 @@ snit::type tacky_client {
             -onstanza [list ::tacky_client::HoldStanza $c] \
             -onready [list ::tacky_client::HoldReady $c]
         set Handed 1
+        # Every request of ours still out is answered now, while the
+        # stream is still ours to take them off (WithdrawRequest): one
+        # waiting offline would otherwise go out under the next client,
+        # which has no handler for its answer, and one unacknowledged be
+        # replayed for nothing. A handler that asks again is refused.
+        $iq configure -refuse "account handed over"
+        catch {$iq failAll "account handed over"}
         set conn ""
         set options(-enabled) 0
-        $iq configure -refuse "account handed over"
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
             wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld]
     }
@@ -731,7 +737,8 @@ snit::type tacky_client {
 
         # Create IQ handler
         install iq using iq $self.iq -send-command [mymethod write] \
-            -own-jid-command [mymethod cget -jid]
+            -own-jid-command [mymethod cget -jid] \
+            -withdraw-command [mymethod WithdrawRequest]
         if {$AdoptIqCounter ne ""} { $iq seed $AdoptIqCounter }
         $self SetEnabled -enabled $options(-enabled)
 
@@ -974,6 +981,17 @@ snit::type tacky_client {
 
     # Whether a burst's commit failed on this stream (AckHeld).
     method ackHeld {} { return $AckHeld }
+
+    # A request the iq module gave up on (its timeout answered the caller,
+    # failAll): off the stream's queues, so one made while the link was
+    # down is not written when it returns, nor replayed on the next session
+    # (iq.tcl -withdraw-command, conn withdraw). Nothing without a conn.
+    method WithdrawRequest {id to} {
+        if {$conn eq ""} return
+        if {[catch {$conn withdraw $id $to} err]} {
+            jlog debug "a request given up on was not withdrawn: $err" -obj $self
+        }
+    }
 
     # A message with a body or a payload of an encryption (OMEMO's, JET's
     # key transport): one whose writes must precede it.

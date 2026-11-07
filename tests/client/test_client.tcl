@@ -497,6 +497,41 @@ test client-unregister-link-drop-waits {a link that drops while the removal is o
         lrange [unreg_after { $::_client.conn fire_interrupted "connection reset by peer" }] 0 1
     } -result {pending 1}
 
+# A request made while the link is down that its offline deadline answers
+# is withdrawn from the stream (iq.tcl -withdraw-command, conn withdraw): the
+# server never gets what the caller was told had failed (the review of
+# 2026-11-07, A-M1).
+test client-unregister-timed-out-is-withdrawn {an unregister made with the link down, answered by its offline deadline, tells -onerror, clears the removal and is taken off the stream; the account stays} \
+    {*}$pw_common \
+    -body {
+        $::_client iq configure -offline-timeout 20
+        set ::unreg pending
+        $::_client unregister -onerror {apply {{msg} {set ::unreg [list error $msg]}}}
+        set id [xsearch [lindex [$::_client.conn get_written] end] -get @id]
+        after 80 {set ::unreg_wait 1}
+        vwait ::unreg_wait
+        # The removal is over: a new call asks the server again.
+        set before [llength [$::_client.conn get_written]]
+        $::_client unregister
+        list $::unreg [expr {[$::_client.conn get_withdrawn] eq [list [list $id ""]]}] \
+            [$::_client cget -enabled] [tacky account get -acc user@test.example.com -field enabled] \
+            [expr {[llength [$::_client.conn get_written]] - $before}]
+    } -result {{error {No response from the server}} 1 1 1 1}
+
+test client-password-timed-out-is-withdrawn {a password change made with the link down, answered by its offline deadline, tells -onerror and is taken off the stream: the old password stays} \
+    {*}$pw_common \
+    -body {
+        $::_client iq configure -offline-timeout 20
+        set before [$::_client cget -password]
+        set ::pw_err pending
+        $::_client change_password -password newpass -onerror {apply {{msg} {set ::pw_err $msg}}}
+        set id [xsearch [lindex [$::_client.conn get_written] end] -get @id]
+        after 80 {set ::pw_wait 1}
+        vwait ::pw_wait
+        list $::pw_err [expr {[$::_client.conn get_withdrawn] eq [list [list $id test.example.com]]}] \
+            [expr {[$::_client cget -password] eq $before}]
+    } -result {{No response from the server} 1 1}
+
 test client-unregister-a-second-call-shares-the-answer {a second unregister while one is out sends nothing more and hears the same answer} \
     {*}$pw_common \
     -body {

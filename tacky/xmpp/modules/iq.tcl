@@ -1,5 +1,9 @@
 if 0 {
     To set up this module you need to give it a `-send-command` option and to call its `feed` method with incoming stanzas.
+    A `-withdraw-command` (called with the id and the `to` of a request this
+    module gave up on: its timeout, failAll) lets the owner take the request
+    off its stream's queues, so one that waited for a link is not written
+    when the link returns (the review of 2026-11-07, A-M1).
 
     To use this module:
     $client iq handler get|set $ns $command
@@ -44,6 +48,15 @@ snit::type iq {
     # Command prefix returning our bound JID ("" before bind); used to
     # decide which senders may answer server-directed requests
     option -own-jid-command -default ""
+
+    # Command prefix called as {*}$cmd $id $to when a request is given up
+    # on before any answer came (AnswerError: its timeout, failAll, a
+    # refusal): the owner takes it off its stream's queues, where a request
+    # made offline waits for the link and one unacknowledged waits for a
+    # replay, so the server never gets what the caller was told had failed
+    # (a password change, an account removal) and a room's self-pings do
+    # not pile up offline. "" asks nothing of anyone.
+    option -withdraw-command -default ""
 
     # Milliseconds to wait for a response before answering the handler
     # ourselves. 0 waits forever.
@@ -353,13 +366,18 @@ snit::type iq {
         $self AnswerError $key cancel undefined-condition $text
     }
 
-    # Forget the request under $key and answer its handler with the error
-    # stanza its peer would have sent.
+    # Forget the request under $key -- the stream's copy with it, so it is
+    # not written later (-withdraw-command) -- and answer its handler with
+    # the error stanza its peer would have sent.
     method AnswerError {key errType condition text} {
         if {![info exists ResponseHandlers($key)]} return
         set handler $ResponseHandlers($key)
         lassign $Pending($key) _timeout to id
         $self Forget $key
+        if {$options(-withdraw-command) ne ""
+                && [catch {{*}$options(-withdraw-command) $id $to} err]} {
+            jlog warn "iq: the request given up on was not withdrawn: $err" -id $id
+        }
         set optionalFrom {}
         if {$to ne ""} {
             set optionalFrom [list -from $to]

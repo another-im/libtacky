@@ -465,15 +465,23 @@ snit::type tacky_muc {
     }
 
     # Ping each joined room that is due and not already being pinged; keep
-    # ticking while any room is joined.
+    # ticking while any room is joined. No ping while there is no stream
+    # to answer it (the iq module not live: the link is down and the
+    # session is bringing it back, which under -autoreconnect no
+    # <Disconnect> says): one made now would wait in the session's queue
+    # and go out when the link returned, one per room per retry, ahead of
+    # the user's sends, and say nothing of the room -- a fresh session
+    # settles the rooms itself (OnFreshStream) and a resumed one pings
+    # them (OnResumed). The review of 2026-11-07, A-M1.
     method PingTick {} {
         set PingTimer ""
         set now [clock milliseconds]
         set any 0
+        set live [$client iq IsLive]
         foreach roomJid [array names Rooms] {
             if {![dict get $Rooms($roomJid) joined]} continue
             set any 1
-            if {[dict get $Rooms($roomJid) pinging]} continue
+            if {!$live || [dict get $Rooms($roomJid) pinging]} continue
             if {$now >= [dict get $Rooms($roomJid) nextPing]} {
                 $self SelfPing $roomJid
             }
