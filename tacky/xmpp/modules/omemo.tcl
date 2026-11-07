@@ -8024,8 +8024,9 @@ snit::type tacky_omemo {
     # Sending (AtmDecided, on every trust the user sets by hand, a scanned
     # Trust Message URI's included, never a blind trust): a trust message
     # (tm.tcl, usage urn:xmpp:atm:1, encryption urn:xmpp:omemo:2) in an
-    # OMEMO 2 SCE envelope (encrypt_content: the recipient's usable devices
-    # and ours), a <store/> hint and no body. Authenticating a contact's key
+    # OMEMO 2 SCE envelope keyed for the recipient's and our own devices
+    # whose keys are authenticated alone (AtmEncrypt), a <store/> hint and
+    # no body. Authenticating a contact's key
     # tells our own devices that key, and the contact our own authenticated
     # keys; authenticating one of our devices tells our devices every key we
     # have authenticated and distrusted; a distrust goes to our own devices.

@@ -2482,7 +2482,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "domain": {"type": "string", "required": false, "doc": "Accepted for old hosts and ignored: the domain is the JID's."},
-            "fast_token": {"type": "string", "required": false, "doc": "A FAST token to store with the account."},
+            "fast_token": {"type": "string", "required": false, "doc": "A FAST token to store with the account; it needs token-mechanism and user-agent-id beside it (the token is bound to both), as token does."},
             "host": {"type": "string", "required": false, "doc": "A host to dial in place of the domain (the certificate is still the domain's)."},
             "i2p": {"type": "bool", "required": false, "doc": "Go through I2P: its router's SOCKS proxy at `proxy`, or at 127.0.0.1:4447 (i2pd's and Java I2P's default) when that is empty. The server is named to it, so an .i2p or .b32.i2p address resolves there. No login is made up (I2P's SOCKS proxies take none and keep no streams apart by one); one in `proxy` is used as given. Everything `proxy` says holds (no SRV, no direct fallback, calls refused). `tor` and `i2p` are not both set: an account that would have both is refused. Since 1.0.0-rc8."},
             "oauth_client_id": {"type": "string", "required": false, "doc": "The OAuth form: the client id the tokens were issued to, for renewing them."},
@@ -2494,7 +2494,7 @@
             "port": {"type": "int|string", "required": false, "doc": "The TCP port; 5222, or 5223 under direct TLS, when left out or empty."},
             "proxy": {"type": "string", "required": false, "doc": "A SOCKS5 proxy every connection of the account goes through, `socks5://[user:pass@]host:port` (an IPv6 host in brackets); empty or left out dials directly. Through it the XMPP link names the server to the proxy and looks nothing up itself (no SRV, no host-meta), every HTTP transfer of the account goes the same way, nothing falls back to a direct connection, and calls and data-channel transfers are refused (their ICE would go around it)."},
             "tls": {"type": "string", "required": false, "doc": "`starttls` (the default) or `direct` (XEP-0368)."},
-            "token": {"type": "string", "required": false, "doc": "The linked-device form: a FAST token in place of the password. On an existing account it replaces the account's token, and the old one's expiry, count and any invalidation asked for it are forgotten."},
+            "token": {"type": "string", "required": false, "doc": "The linked-device form: a FAST token in place of the password, with token-mechanism and user-agent-id beside it (the token is bound to both; without them it is an error). On an existing account it replaces the account's token, and the old one's expiry, count and any invalidation asked for it are forgotten."},
             "token-mechanism": {"type": "string", "required": false, "doc": "The HT-SHA-256-* mechanism the token was issued for."},
             "tor": {"type": "bool", "required": false, "doc": "Go through Tor: at `proxy`, or at 127.0.0.1:9050 when that is empty, on circuits of the account's own (a random SOCKS5 login per account unless `proxy` names one). Everything `proxy` says holds. Not with `i2p` (since 1.0.0-rc8)."},
             "user-agent-id": {"type": "string", "required": false, "doc": "The XEP-0388 user-agent id the token is bound to."},
@@ -6040,7 +6040,7 @@
       "events": {}
     },
     "mam": {
-      "doc": "XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiving preferences (`prefs`, `set_prefs`) are reserved since 1.1.6 and not implemented.",
+      "doc": "XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiving preferences (`prefs`, `set_prefs`, implemented since 1.1.9).",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/mam.tcl"],
       "methods": {
@@ -8130,7 +8130,7 @@
       "methods": {
         "accept_invite": {
           "kind": "request",
-          "doc": "Accept the group chat invite stored as a message (content type `invite`), named by its chat and timestamp: the room is bookmarked with autojoin and the password the invite carried (which never reaches the host), so it is joined. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Does nothing for a row that is not an invite.",
+          "doc": "Accept the group chat invite stored as a message (content type `invite`), named by its chat and timestamp: the room is bookmarked with autojoin and the password the invite carried, so it is joined. The password is kept with the stored invite and is not in its content (`message` rows); the muc `<Invite>` event of the same invitation carries it, for a host that joins by hand. Accepting one declined earlier takes the decline back. Every invite to the room then reads `joined` and comes again as `message <Edited>`. Since 1.2.1 a join the room refuses for good (not a wait-type or passing condition) takes the bookmark back to what it was, none when accepting made it, and the invites read `pending` again. Does nothing for a row that is not an invite.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8786,7 +8786,7 @@
             "continue": {"type": "string"},
             "from": {"type": "jid"},
             "jid": {"type": "jid"},
-            "password": {"type": "string"},
+            "password": {"type": "string", "doc": "The room's password the invitation carried, \"\" for none: the one place it reaches the host (the stored invite's content leaves it out; `accept_invite` joins with it)."},
             "reason": {"type": "string"},
             "request": {"type": "bool", "doc": "1 for a mediated invitation from a room we neither know nor admit, passed only because it names a roster contact as `from` and the room's disco#info says it is a conference: `from` is the room's unchecked word, so show it as a request for the user to accept or decline, never join on it unasked. 0 otherwise. Before 1.0.0-beta2 such an invitation was dropped as a stranger's."}
           }

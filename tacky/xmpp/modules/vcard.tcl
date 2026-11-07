@@ -1653,8 +1653,12 @@ snit::type tacky_vcard {
         $self SetTemp [::tacky::vcardmap::Changes $all] $access $command $onerror
     }
 
-    # A server with XEP-0398's urn:xmpp:pep-vcard-conversion:0 builds the
-    # vcard-temp copy from the PEP nodes itself, so none is written here.
+    # A server with XEP-0398's urn:xmpp:pep-vcard-conversion:0 is taken to
+    # build the vcard-temp copy from the PEP nodes itself, so none is
+    # written here. Prosody's mod_vcard_legacy does, for the whole profile;
+    # XEP-0398 covers only the avatar, and ejabberd, which advertises it,
+    # converts the avatar alone, so there vcard-temp stays as it was (the
+    # interop runs of 2026-11-07; writing it there is a choice still open).
     # Under "contacts only" the promise then rests on that server's bridge
     # serving vcard-temp by the vCard4 node's presence access model, which
     # XEP-0398 does not require and libtacky cannot check (the final audit
