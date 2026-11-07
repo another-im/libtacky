@@ -16,8 +16,7 @@
 # the foreign client publishes moves A's and B's read points.
 #
 # The room cases need a room that stamps stanza-ids (its archive): the
-# ejabberd rig's rooms have mam on; the Prosody rig's conference component
-# has no muc_mam, so they are not run there.
+# ejabberd rig's rooms have mam on, the Prosody rig's mod_muc_mam.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -322,7 +321,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-room-read-on-a-reaches-b-and-a-foreign-client \
         {what A reads in a room moves B's read point there, and the foreign client's fetch finds the room's bare JID, the room as `by` and the room's stanza-id} \
-        {*}$common -constraints {withServer notProsody notMongoose} -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROOM
             variable B
             ::test::mds_int::joinRoom
@@ -340,7 +339,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-room-read-on-a-foreign-client-moves-a-and-b \
         {the foreign client flagging the room by the room's stanza-id moves A's and B's read points there} \
-        {*}$common -constraints {withServer notProsody notMongoose} -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROMEO
             variable ROOM
             variable B

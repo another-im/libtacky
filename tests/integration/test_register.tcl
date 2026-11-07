@@ -160,7 +160,7 @@ namespace eval ::test::register_int {
 
     test register-int-unregister-answers-and-never-redials \
         {XEP-0077 3.2 on ejabberd: account unregister of a signed-in account answers success (ejabberd's result comes from the session's full JID, then <conflict/> "User removed"), the account is disabled and dials no more, and the server no longer takes its password} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -187,9 +187,13 @@ namespace eval ::test::register_int {
                 $enabled [expr {"connecting" in $after || "connected" in $after}]
         } -result {{ok {}} 1 0 0}
 
+    # The binding is the server's: ejabberd offers no -PLUS on its
+    # websocket and refuses y with "Invalid channel binding", so gs2 n;
+    # Prosody's mod_websocket offers SCRAM-*-PLUS over the listener's TLS,
+    # and the session binds tls-exporter as it does on a stream.
     test register-int-scram-over-websocket \
-        {RFC 7395 on ejabberd: an account with a wss:// endpoint signs in with SCRAM, gs2 n (ejabberd offers no -PLUS there and refuses y with "Invalid channel binding")} \
-        -constraints {withServer notProsody notMongoose} \
+        {RFC 7395: an account with a wss:// endpoint signs in with SCRAM over the websocket, gs2 n on ejabberd (no -PLUS there), tls-exporter on Prosody} \
+        -constraints {withServer notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -201,6 +205,7 @@ namespace eval ::test::register_int {
             wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
             set link [dict get [[tacky client $jid] conn status] link]
             list [dict get $link transport] [string match SCRAM-* [dict get $link sasl_mechanism]] \
-                [dict get $link channel_binding]
-        } -result {websocket 1 {}}
+                [expr {[dict get $link channel_binding] eq
+                    ($::env(TACKY_SERVER) eq "prosody" ? "tls-exporter" : "")}]
+        } -result {websocket 1 1}
 }

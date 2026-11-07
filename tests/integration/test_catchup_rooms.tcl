@@ -11,9 +11,13 @@
 # a room's newest page (its peek), one with no `to` the account's.
 #
 # The recipient, catchupb, and the room owner, catchup9, are accounts no
-# other suite uses this way; catchup8 writes the 1:1 backlog. ejabberd
-# only: the Prosody rig's MUC keeps no archive (no mod_muc_mam), so a room
-# there has nothing to walk.
+# other suite uses this way; catchup8 writes the 1:1 backlog. On ejabberd
+# and on Prosody (its rig's rooms archive with mod_muc_mam, 50 a page, and
+# serve ejabberd's kick_session through the rig's mod_rig_api), but for
+# the moderated case on Prosody: mod_muc_moderation keeps a tombstone
+# under the moderated row's id, so the room's peek holds that id, no walk
+# is asked, and the case's subject, a walk after an id the archive
+# dropped, never arises there.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -504,7 +508,7 @@ namespace eval ::test::catchup_rooms {
 
     test catchup-rooms-every-room-whole \
         {five rooms with 120 lines each and a 1:1 backlog, all missed while away: every room and the 1:1 come back whole, in order, once each} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer} -body {
             setup 120 300
             comeBack
             verify
@@ -515,7 +519,7 @@ namespace eval ::test::catchup_rooms {
     # walks go 4, 2, 0.
     test catchup-rooms-walks-scheduled \
         {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
-        {*}$common -constraints {withServer notProsody lane_O2} -body {
+        {*}$common -constraints {withServer lane_O2} -body {
             variable Rooms
             setup {120 20 120 20 120} [expr {[pageSize] * 3}]
             comeBack
@@ -567,7 +571,7 @@ namespace eval ::test::catchup_rooms {
     # stanzas and 10 MB for five minutes away.
     test catchup-rooms-short-absence-costs-the-missed-rows \
         {five rooms with three new lines each and three 1:1 messages missed: the reconnect asks every archive from just below its anchor, walks nothing, replays no join history, and the rooms answer with about the missed rows and the anchors (under 40 results, under 60 KB of them); every room and the 1:1 end whole} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer} -body {
             setup 3 3
             comeBack
             set t [tally "short absence"]
@@ -589,7 +593,7 @@ namespace eval ::test::catchup_rooms {
     # them asking the room's default history (CATCHUP3-REPORT §5).
     test catchup-rooms-stale-joins-are-not-replayed \
         {a disable with five room joins unacknowledged: the next enable joins each room once, all five without history, and no room replays its history} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer} -body {
             variable StaleUnacked
             setup 3 3 0 1
             comeBack
@@ -712,7 +716,7 @@ namespace eval ::test::catchup_rooms {
     # has moved past the lines the cut walk never brought.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer notProsody lane_O2} -body {
+        {*}$common -constraints {withServer lane_O2} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1

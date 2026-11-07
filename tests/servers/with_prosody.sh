@@ -35,6 +35,57 @@
 # consent=granted and scope=xmpp answers, for the redirect_uri
 # urn:ietf:wg:oauth:2.0:oob, a page whose <input name="authorization_code">
 # carries the code in its value.
+#
+# Beside sign-in (2026-11-07): XEP-0363 on upload.example.local (Prosody's
+# mod_http_file_share) and RFC 7395 (mod_websocket) on an https listener,
+# XMPP_UPLOAD_PORT, with the paths ejabberd's rig serves (/upload, /ws);
+# XEP-0065 on proxy.example.local (mod_proxy65, XMPP_PROXY65_PORT); room
+# archives (mod_muc_mam, every room, Prosody's 50 a page kept) with
+# XEP-0425 moderation (community mod_muc_moderation); rooms unlocked at
+# their creation; and ejabberd's kick_session, the one mod_http_api
+# command the suites call, served by the rig's own module
+# (tests/servers/prosody/mod_rig_api.lua).
+#
+# What the suites skip here (notProsody, or a constraint the rig leaves
+# unset), and why:
+#   - MUC/Sub (test_mucsub.tcl): ejabberd's own protocol; Prosody has none.
+#   - XEP-0317 hat commands (test_muc_hats.tcl): Prosody 13 shows hats in
+#     presence but has no XEP-0317 commands; the community
+#     mod_muc_hats_adhoc offers admin-only commands of its own node.
+#   - XEP-0158 CAPTCHA and the proof of work (test_register.tcl's three
+#     captcha cases, test_muc_captcha.tcl): ejabberd's captcha_cmd and
+#     captcha_pow; Prosody has neither on registration or rooms.
+#   - ejabberd's OAuth (test_oauth.tcl's oauth-int-ejabberd-*): its own
+#     token commands and page; Prosody's mod_http_oauth2 has cases of its
+#     own in the suite, which run.
+#   - Scheduled messages (test_schedule.tcl): urn:tacky ejabberd module.
+#   - An account set aside by any user (test_register_invite.tcl): Prosody
+#     keeps XEP-0401 create-account to its admins (a case asserts that).
+#   - An invite the room refuses (test_muc_invite.tcl): Prosody lets any
+#     occupant invite into an open room, and a members-only room answers
+#     forbidden rather than ejabberd's not-allowed message.
+#   - 250-message archive pages (test_catchup.tcl's big-pages case): the
+#     rig keeps Prosody's default of 50 a page, so the walk's small pages
+#     are what this rig checks.
+#   - A walk after an id the room's archive dropped
+#     (test_catchup_rooms.tcl's moderated case): mod_muc_moderation keeps
+#     a tombstone under the id, so no walk is asked.
+#   - A space's list after its deletion (test_spaces.tcl's first case):
+#     Prosody's util/pubsub service:delete leaves the node in its
+#     subscriptions index, and the next <subscriptions/> raises in
+#     flatten_subscriptions and is never answered (13.0 and trunk,
+#     2026-11-07).
+#   - A file through the proxy (test_jinglefile_s5b.tcl's
+#     through-mod-proxy65 case): mod_proxy65's relay (server.link, a
+#     4096-byte buffer) holds the file's last partial block until the
+#     sender closes, so the receiver ends 30 s late and the sender, given
+#     no word, fails `unconfirmed`, in most runs (13.0, 2026-11-07).
+#   - The shaped server (test_sm_window.tcl): ejabberd's c2s shaper and
+#     max_ack_queue knobs, opt-in there too.
+#   - CSI on the stream (test_connection_interrupts.tcl's serverCsi case)
+#     and a bind apart from SASL (separateBind): the rig's SASL2 and Bind 2
+#     bind inline and offer no CSI module, so the noServerCsi case runs
+#     instead.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,6 +107,19 @@ TEST_DIR="/tmp/prosody-test-$$"
 ENABLE_SM=true
 MODULES_CACHE="${PROSODY_MODULES_CACHE:-/tmp/prosody-modules-cache}"
 MODULES_URL="https://hg.prosody.im/prosody-modules/archive/tip.tar.gz"
+
+# The XEP-0363 upload service's https listener (mod_http_file_share on
+# upload.${DOMAIN}, loopback): XMPP_UPLOAD_PORT, else the HTTP port plus 163,
+# as the ejabberd rig takes it; RFC 7395 (mod_websocket, wss://.../ws) is
+# served on it too. The suites that upload (test_album.tcl, test_stickers.tcl,
+# test_stories.tcl, test_mtproto_direct.tcl) run when it is set.
+UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
+export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+# The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
+# XMPP_PROXY65_PORT, else the client port plus 555, as on ejabberd's rig
+# (test_jinglefile_s5b.tcl runs when it is set).
+PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555))}"
+export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 
 export XMPP_SERVER="prosody"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
@@ -83,7 +147,9 @@ set -- "${args[@]+"${args[@]}"}"
 _check_ready() {
   "$CTR" exec "${CONTAINER_NAME}" prosodyctl about >/dev/null 2>&1 \
     && lib_port_open "${PORT_HOST}" \
-    && lib_port_open "${COMPONENT_PORT_HOST}"
+    && lib_port_open "${COMPONENT_PORT_HOST}" \
+    && lib_port_open "${UPLOAD_PORT_HOST}" \
+    && lib_port_open "${PROXY65_PORT_HOST}"
 }
 
 _register_user() {
@@ -95,6 +161,13 @@ _register_user() {
 
 lib_cleanup_stale "$TEST_DIR" "$CONTAINER_NAME"
 trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM HUP
+
+for entry in "XMPP_UPLOAD_PORT:${UPLOAD_PORT_HOST}" "XMPP_PROXY65_PORT:${PROXY65_PORT_HOST}"; do
+  if lib_port_open "${entry##*:}"; then
+    echo "ERROR: 127.0.0.1:${entry##*:} is already taken (another rig?); set ${entry%%:*} to a free port." >&2
+    exit 1
+  fi
+done
 
 lib_generate_certs "$TEST_DIR"
 
@@ -145,10 +218,16 @@ modules_enabled = {
   -- XEP-0401 (integration/test_register_invite.tcl): Prosody's own
   -- invitation commands, any user inviting a contact.
   "invites"; "invites_adhoc";
+  -- RFC 7395 on the https listener (wss://127.0.0.1:XMPP_UPLOAD_PORT/ws,
+  -- the path ejabberd's rig serves it at; integration/test_register.tcl).
+  "websocket";
+  -- The rig's own (tests/servers/prosody/): ejabberd's kick_session,
+  -- POST /api/kick_session from the loopback (mod_rig_api.lua).
+  "rig_api";
 }
 allow_user_invites = true
 allow_contact_invites = true
-plugin_paths = { "/opt/prosody-modules" }
+plugin_paths = { "/opt/rig-modules"; "/opt/prosody-modules" }
 c2s_ports = { ${PORT_HOST} }
 -- No server-to-server: the rig is one domain, and the ejabberd rig may run
 -- beside this one on the same host network (both would take 5269).
@@ -160,12 +239,28 @@ component_ports = { ${COMPONENT_PORT_HOST} }
 component_interfaces = { "127.0.0.1" }
 
 -- HTTP for the OAuth endpoints (see the header): plain, on the host's
--- loopback, and every Host header served as the test domain.
+-- loopback. Every host's routes answer under the one HTTP host 127.0.0.1,
+-- the name the URLs carry, and every Host header is served as that one:
+-- the upload component's slots and the domain's endpoints on one name.
 http_ports = { ${HTTP_PORT_HOST} }
 http_interfaces = { "127.0.0.1" }
-https_ports = { }
 http_external_url = "http://127.0.0.1:${HTTP_PORT_HOST}/"
-http_default_host = "${DOMAIN}"
+http_host = "127.0.0.1"
+http_default_host = "127.0.0.1"
+-- The https listener: XEP-0363's slots (upload.${DOMAIN} below) and RFC
+-- 7395, on the loopback with the rig's certificate, which names 127.0.0.1;
+-- a client takes no plain http slot.
+https_ports = { ${UPLOAD_PORT_HOST} }
+https_interfaces = { "127.0.0.1" }
+https_ssl = {
+  key = "/etc/prosody/certs/${DOMAIN}.key";
+  certificate = "/etc/prosody/certs/${DOMAIN}.crt";
+}
+-- The paths are the ejabberd rig's: /upload for the slots, /ws for RFC 7395.
+http_paths = { file_share = "/upload"; websocket = "/ws" }
+-- XEP-0065 (proxy.${DOMAIN} below): its streamhost on the loopback.
+proxy65_ports = { ${PROXY65_PORT_HOST} }
+proxy65_interfaces = { "127.0.0.1" }
 
 -- mod_http_oauth2. PKCE (S256) is required by default
 -- (oauth2_require_code_challenge); the grant types are the defaults spelled
@@ -202,8 +297,22 @@ Component "conference.${DOMAIN}" "muc"
     -- mention to someone who is not in it. The module's own membership
     -- check reads a store Prosody 13's MUC no longer keeps, so the rig
     -- notifies the unaffiliated too.
-    modules_enabled = { "muc_mention_notifications" }
+    -- XEP-0313 in rooms (Prosody 13's own mod_muc_mam): every room keeps
+    -- an archive and stamps stanza-ids, as on ejabberd's rig, for the
+    -- rooms' catch-up (test_catchup_rooms.tcl), a room's read point
+    -- (test_mds.tcl, test_tier_keep.tcl); XEP-0425 moderation on top of it
+    -- (the community mod_muc_moderation). The archive answers 50 a page
+    -- (max_archive_query_results, Prosody's default, kept: ejabberd's
+    -- rig walks pages of 250, this one the small ones).
+    modules_enabled = { "muc_mention_notifications"; "muc_mam"; "muc_moderation" }
     muc_mmn_notify_unaffiliated_users = true
+    muc_log_by_default = true
+    -- A room made by a join takes others at once, as on ejabberd's rig:
+    -- Prosody locks it until its owner configures it (XEP-0045 10.1.1)
+    -- and answers anyone else's join item-not-found meanwhile, and a
+    -- bookmark's autojoin makes the room before the suite's owner does
+    -- (test_tier_keep.tcl's tierkeepmds@, joined again in every case).
+    muc_room_locking = false
 
 -- XEP-0060 on pubsub.${DOMAIN} (test_pubsub_generic.tcl, test_microblog.tcl:
 -- a community's feed and the microblog comments nodes), where every user of
@@ -214,6 +323,17 @@ Component "pubsub.${DOMAIN}" "pubsub"
       ["prosody:registered"] = { "pubsub:create-node" };
     }
 
+-- XEP-0363 on upload.${DOMAIN} (Prosody 13's mod_http_file_share), its
+-- slots on the https listener above.
+Component "upload.${DOMAIN}" "http_file_share"
+    http_external_url = "https://127.0.0.1:${UPLOAD_PORT_HOST}/"
+    http_file_share_size_limit = 10485760
+
+-- XEP-0065 on proxy.${DOMAIN} (test_jinglefile_s5b.tcl), naming its
+-- loopback streamhost in its answer.
+Component "proxy.${DOMAIN}" "proxy65"
+    proxy65_address = "127.0.0.1"
+
 -- An external component (no module name: mod_component), for
 -- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
 Component "${COMPONENT_DOMAIN}"
@@ -223,7 +343,12 @@ EOF
 # ─── Start & wait ────────────────────────────────────────────────────────────
 
 lib_ensure_port_free "$CONTAINER_NAME"
-lib_pull_image "$IMAGE"
+# A pull refused (Docker Hub's unauthenticated rate limit, rigs side by
+# side each pulling) runs the image this host has already.
+if ! lib_pull_image "$IMAGE"; then
+  "$CTR" image exists "$IMAGE" || exit 1
+  echo ">>> The pull failed; running the local ${IMAGE}"
+fi
 
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
@@ -231,6 +356,7 @@ lib_pull_image "$IMAGE"
   -v "${TEST_DIR}/conf/prosody.cfg.lua":/etc/prosody/prosody.cfg.lua:ro \
   -v "${TEST_DIR}/certs":/etc/prosody/certs:ro \
   -v "${MODULES_DIR}":/opt/prosody-modules:ro \
+  -v "${SCRIPT_DIR}/prosody":/opt/rig-modules:ro \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
