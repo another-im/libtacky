@@ -335,6 +335,10 @@ Lows of the Tcl review (2026-11-07)
   this account wrote to (the stranger rule's written-to case since 1.2.0)
   is taken, as their messages are; a new device of theirs was seen only at
   our next send (D-L3).
+- A live one-to-one message whose body travels with a receipt or a chat
+  marker (a bridge, a client that piggybacks <received/> or <displayed/>)
+  is stored as well as taken as the marker: the body was dropped live,
+  though the archive's copy of it was kept (B-L1).
 
 ## 1.2.0-rc5 — 2026-11-07
 

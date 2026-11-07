@@ -2701,11 +2701,14 @@ snit::type tacky_message {
                 }
             }
         }
+        # A marker or receipt is taken; a body beside it is a message all
+        # the same, stored as the archive's copy of it is (ParseMarker).
         if {$isOwn} {
-            if {[$self HandleOwnMarker $chatJid $stanza]} return
-        } elseif {[$self HandleMarker $chatJid $stanza]} {
-            return
+            set marker [$self HandleOwnMarker $chatJid $stanza]
+        } else {
+            set marker [$self HandleMarker $chatJid $stanza]
         }
+        if {$marker && [xsearch $stanza body -get body] eq ""} return
         $self ingestLive $chatJid $stanza $isOwn
         if {!$isOwn} {
             $self AutoReceipt $chatJid $stanza

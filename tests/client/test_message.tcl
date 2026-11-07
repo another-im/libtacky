@@ -6374,6 +6374,27 @@ test message-autoreceipt-markable \
         msg_written_marker received urn:xmpp:chat-markers:0
     } -result m2
 
+test message-receipt-beside-a-body-keeps-the-body \
+    {a live message whose body travels with a receipt or a displayed marker is stored, the marker taken too (the review's B-L1)} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id m9 -from alice@example.com/phone {
+            j body -body "piggybacked"
+            j received -ns urn:xmpp:receipts -id earlier
+        }]
+        $::_client conn feed [j message -type chat -id m10 -from alice@example.com/phone {
+            j body -body "read and replied"
+            j displayed -ns urn:xmpp:chat-markers:0 -id earlier
+        }]
+        $::_client conn feed [j message -type chat -id m11 -from alice@example.com/phone {
+            j received -ns urn:xmpp:receipts -id earlier
+        }]
+        lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+            dict get $m content body
+        }
+    } -result {piggybacked {read and replied}}
+
 test message-autoreceipt-none \
     {a plain message triggers no receipt} \
     {*}$msg_common \
