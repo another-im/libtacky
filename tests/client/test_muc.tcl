@@ -4488,6 +4488,29 @@ test muc-members-notice-adds-absent {the room's notice that someone not in it be
         muc_members
     } -result {complete {benvolio@montague.lit member}}
 
+test muc-members-own-change-taken {our own affiliation change, answered by the room, changes the member list without the room's notice} \
+    {*}$muc_common -body {
+        muc_private_room {romeo@montague.lit member}
+        c.conn clear
+        set ::got ""
+        c muc affiliation -jid room@muc.example.com -target benvolio@montague.lit/x \
+            -affiliation member -command {apply {{r} { set ::got done }}}
+        set set1 [lindex [c.conn get_written] end]
+        c muc affiliation -jid room@muc.example.com -target romeo@montague.lit \
+            -affiliation none
+        set set2 [lindex [c.conn get_written] end]
+        c muc affiliation -jid room@muc.example.com -target tybalt@capulet.lit \
+            -affiliation admin
+        set set3 [lindex [c.conn get_written] end]
+        set before [muc_members]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $set1 -get @id]]
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $set2 -get @id]]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $set3 -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $before [muc_members] $::got
+    } -result {{complete {romeo@montague.lit member}} {complete {benvolio@montague.lit member}} done}
+
 test muc-members-notice-from-occupant-ignored {an occupant cannot announce affiliations} \
     {*}$muc_common -body {
         muc_private_room {romeo@montague.lit member}

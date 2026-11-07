@@ -1976,7 +1976,8 @@ snit::type tacky_muc {
         }
 
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnAffiliationSet [jid norm $opts(-jid)] $opts(-target) \
+                $opts(-affiliation) $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#admin {
                 j item {*}$itemAttrs {
                     if {$opts(-reason) ne ""} {
@@ -3381,6 +3382,19 @@ snit::type tacky_muc {
     # =====================================================================
     # Internal: IQ result handlers
     # =====================================================================
+
+    # Our own affiliation change taken: the member list has it on the
+    # room's result alone. A room tells its occupants when someone not in
+    # it gains or loses an affiliation only as it chooses (XEP-0045 9.3-9.8;
+    # Openfire 5.1 tells no one), and a private room's readers must not
+    # wait for that.
+    method OnAffiliationSet {roomJid target affil command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"
+                && $affil in {owner admin member none outcast}} {
+            $self NoteAffiliation $roomJid $target $affil
+        }
+        $self OnActionResult $command $onerror $stanza
+    }
 
     # Result handler for every change asked of a room (kick/ban/role/
     # affiliation, the owner's configuration, instant creation and
