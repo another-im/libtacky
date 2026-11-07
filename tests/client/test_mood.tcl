@@ -127,6 +127,20 @@ test mood-refused-publish-answers-the-error {a refused publish reaches -onerror 
         list $::err [dict get [c mood get -jid user@test.example.com] mood] $::mood_events
     } -result {{Could not publish the mood: no PEP for you} {} {}}
 
+test mood-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused publish is an error <MethodError> naming the method and the account, never silence} \
+    {*}$mood_common -body {
+        set ::got NONE
+        set me [method_errors {
+            c mood set -mood happy -command {apply {{r} { set ::got $r }}}
+            mood_answer [mood_last_publish] error {
+                j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] [dict get $e -message]
+    } -result {NONE 1 mood set user@test.example.com {Could not publish the mood: forbidden}}
+
 test mood-contact-notification-is-stored-and-announced {a contact's mood is kept per bare JID and announced; the same mood again is not announced twice} \
     {*}$mood_common -body {
         c.conn feed [mood_push Alice@Example.com happy "sunny day"]

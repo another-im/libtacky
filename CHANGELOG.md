@@ -222,7 +222,7 @@ Requests
   a `-command` and no `-onerror` is now an `error <MethodError>` naming
   the module, the method and the account, as a synchronous error is and as
   the register and hats refusals above are; it was dropped or only logged,
-  and the caller never heard back. Modules: captcha, microblog.
+  and the caller never heard back. Modules: captcha, microblog, mood.
 
 Rooms
 - `muc affiliation` takes our own change into the room's member list on
