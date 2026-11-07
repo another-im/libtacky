@@ -77,6 +77,22 @@ test status-set-publishes-an-undefined-mood-with-the-emoji-and-text {status set 
         ::tacky::core::xml::write $m
     } -result "<mood xmlns='http://jabber.org/protocol/mood'><undefined/><text>🌴 On vacation</text></mood>"
 
+test status-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, the refused mood under a status set is an error <MethodError> naming status set, never silence} \
+    {*}$status_common -body {
+        set ::got NONE
+        set me [method_errors {
+            c status set -text "On vacation" -command {apply {{r} { set ::got $r }}}
+            set iq [st_last_publish]
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from user@test.example.com {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {NONE 1 status set user@test.example.com}
+
 test status-set-goes-into-our-presence-status {once the server has it, our presence <status/> carries the same line, for clients that read only presence} \
     {*}$status_common -body {
         c status set -emoji "🌴" -text "On vacation"
