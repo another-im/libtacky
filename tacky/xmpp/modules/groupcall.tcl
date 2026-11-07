@@ -138,6 +138,26 @@
 # which the decrypt sets healing) is no such failure: we say
 # security-error, and dial the leg again as a dropped one.
 #
+# Sealed invites (since 1.2.1, interop#1 S1). In a chat whose OMEMO is on
+# (omemo IsEnabled), our XEP-0482 invites and answers (<invite/>,
+# <accept/>, <reject/>, <left/>, <retract/>: start, invite, join, decline,
+# leave) go inside an OMEMO 2 envelope (XEP-0420 <content/>, omemo
+# encrypt_envelope) with nothing of them beside the ciphertext, never in
+# the clear: the room's JID is where our microphone goes. OMEMO 0.3 seals
+# a body's text alone, so the envelope goes to the chat's devices on a :2
+# list and ours, one on the 0.3 list alone left out (Dino's today); a chat
+# with no :2 device to reach gets nothing. `start` and `invite` refuse
+# such a chat up front, errorcode {TACKY GROUPCALL ENCRYPTED}; an answer
+# (join's accept, decline's reject, leave's left or retract) is withheld
+# and a <Warning> says so, the join, the decline or the leave itself
+# going on. A send whose keys are still being fetched waits for them
+# (SEAL_RETRY_MS, at most SEAL_TRIES times), then is withheld as well. A
+# contact with no OMEMO at all, where the chat's default turned it off
+# (omemo DefaultPlaintext), and a chat whose OMEMO is off get them in the
+# clear as before. An enveloped invite or answer is read as a clear one is
+# (omemo SynthesisePlain puts the envelope's <content/> on the message
+# message.tcl reads).
+#
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since
 # 1.2.0). Without it the camera reaches one leg, the others only receive,
@@ -199,6 +219,10 @@ snit::type tacky_groupcall {
     typevariable ASK_RETRIES 2
     # How often in a row a leg that ended is dialled again (MaybeRedial).
     typevariable MAX_REDIALS 3
+    # A sealed invite or answer whose keys are being fetched is tried again
+    # this often, at most this many times (Deliver).
+    typevariable SEAL_RETRY_MS 500
+    typevariable SEAL_TRIES 20
 
     typevariable ROOM_CONFIG {
         muc#roomconfig_membersonly    1
@@ -298,6 +322,9 @@ snit::type tacky_groupcall {
         if {[set why [$client calls Blocked]] ne ""} { error "start: $why" }
         calls_require_media start
         set chat [ChatBare $opts(-chat)]
+        # The invite would go in the clear beside an OMEMO chat, or to no
+        # device that can read it: refused before a room is made.
+        $self Seal [$self SealKey $chat]
         set video [expr {$opts(-video) ? 1 : 0}]
         set spec [dict create chat $chat video $video \
             id [RandomHex 16] nick [RandomHex 4]]
@@ -401,7 +428,8 @@ snit::type tacky_groupcall {
         set id [dict getdef [dict get $at invite] id ""]
         if {$id eq ""} { set id [$client message CallInviteRef $opts(-chat) $opts(-timestamp)] }
         if {$id ne ""} {
-            $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id]
+            $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id] \
+                "" [dict get $at invite room]
         }
         return
     }
@@ -479,12 +507,13 @@ snit::type tacky_groupcall {
         }
         set room [jid norm [jid bare $opts(-jid)]]
         set to [jid norm [jid bare $opts(-to)]]
+        $self Seal $to
         # A hosted call's room lets in only its members.
         if {[info exists Calls($room)]} { $self Admit $room [list $to] }
         set id ""
         if {[info exists Calls($room)]} { set id [dict get $Calls($room) id] }
         if {$id eq ""} { set id [RandomHex 16] }
-        $self SendToChat $to [$self InviteNode $room $id] chat
+        $self SendToChat $to [$self InviteNode $room $id] chat $room
         return
     }
 
@@ -1714,7 +1743,7 @@ snit::type tacky_groupcall {
         $client emit groupcall <Started> -jid $room -chat $chat
         $self AdmitChat $room
         $self BeginJoin $room [dict get $spec video]
-        $self SendToChat $chat [$self InviteNode $room $id [dict get $spec video]]
+        $self SendToChat $chat [$self InviteNode $room $id [dict get $spec video]] "" $room
     }
 
     # =========================================================================
@@ -1924,7 +1953,7 @@ snit::type tacky_groupcall {
         set id [dict get $Calls($room) id]
         if {$id ne ""} {
             $self SendToChat [dict get $Calls($room) chat] \
-                [j accept -ns $NS_INVITES -id $id]
+                [j accept -ns $NS_INVITES -id $id] "" $room
         }
         $self BeginJoin $room $video
     }
@@ -1937,7 +1966,7 @@ snit::type tacky_groupcall {
         if {[dict get $call id] eq ""} return
         set tag [expr {[dict get $call ours] && ![dict get $call met] ? "retract" : "left"}]
         $self SendToChat [dict get $call chat] \
-            [j $tag -ns $NS_INVITES -id [dict get $call id]]
+            [j $tag -ns $NS_INVITES -id [dict get $call id]] "" $room
     }
 
     method Met {room} {
@@ -1947,21 +1976,105 @@ snit::type tacky_groupcall {
     # A message carrying $node to a chat: to the room for a group chat we
     # are in, else to the contact (type chat). A group chat echoes it back
     # to us; a 1:1 one does not, so an invite of ours there is stored here
-    # (message StoreOwnInvite), where the next start looks for it.
-    method SendToChat {chat node {msgType ""}} {
+    # (message StoreOwnInvite), where the next start looks for it. $room is
+    # the call's, for a <Warning> when the message is withheld (see the
+    # header, "Sealed invites").
+    method SendToChat {chat node {msgType ""} {room ""}} {
         if {$chat eq ""} return
         if {$msgType eq ""} {
             set msgType [expr {[$client muc is_joined -jid $chat]
                             && ![$client muc IsHidden $chat] ? "groupchat" : "chat"}]
         }
+        $self Deliver $chat $node $msgType $room 0
+    }
+
+    # SendToChat's message, sealed in an OMEMO chat (Seal), tried again
+    # while its keys are fetched; withheld, never sent in the clear, when
+    # it cannot be sealed.
+    method Deliver {chat node msgType room tries} {
+        set key [expr {$msgType eq "groupchat" ? "$chat?join" : $chat}]
+        if {[catch {$self Seal $key} how]} {
+            $self Withheld $room $node $how
+            return
+        }
+        set enc ""
+        if {$how eq "seal"} {
+            try {
+                set enc [$client omemo encrypt_envelope $key [list $node]]
+            } trap TACKY_OMEMO_NOT_READY {} {
+                set how wait
+            } trap TACKY_OMEMO_TERMINAL {err} {
+                $self Withheld $room $node [Unreadable $key $err]
+                return
+            }
+        }
+        if {$how eq "wait"} {
+            if {$tries >= $SEAL_TRIES} {
+                $self Withheld $room $node [Unreadable $key "its OMEMO keys did not come"]
+                return
+            }
+            after $SEAL_RETRY_MS [mymethod Deliver $chat $node $msgType $room [incr tries]]
+            return
+        }
         set id [RandomHex 8]
-        set stanza [j message -to $chat -type $msgType -id $id {
+        set plain [j message -to $chat -type $msgType -id $id {
             j #as-is $node
             j store -ns urn:xmpp:hints
         }]
-        $client write $stanza
+        if {$enc eq ""} {
+            $client write $plain
+        } else {
+            # XEP-0420 section 9: only the server's elements beside the
+            # envelope; XEP-0380's marker names OMEMO 2, and the <store/>
+            # hint keeps a bodiless message in the archive and offline.
+            $client write [j message -to $chat -type $msgType -id $id {
+                j #as-is $enc
+                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                j store -ns urn:xmpp:hints
+            }]
+        }
         if {$msgType eq "chat" && [dict get $node tag] eq "invite"} {
-            $client message StoreOwnInvite $chat $stanza
+            $client message StoreOwnInvite $chat $plain
+        }
+    }
+
+    # How a call message to $key (a contact's bare JID, room?join for a
+    # group chat) goes: clear (OMEMO off for the chat, or a contact with no
+    # OMEMO at all), seal (inside an OMEMO 2 envelope), wait (its keys are
+    # being fetched); or raise {TACKY GROUPCALL ENCRYPTED} when nothing of
+    # the chat's can read it sealed.
+    method Seal {key} {
+        if {![$client has omemo]} { return clear }
+        if {[catch {$client omemo IsEnabled $key} on] || !$on} { return clear }
+        set why [$client omemo envelope_check $key]
+        if {$why eq ""} { return seal }
+        lassign $why code msg
+        if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
+        if {![catch {$client omemo DefaultPlaintext $key} plain] && $plain} { return clear }
+        return -code error -errorcode {TACKY GROUPCALL ENCRYPTED} [Unreadable $key $msg]
+    }
+
+    # The key Seal and Deliver take for a chat `start` names.
+    method SealKey {chat} {
+        expr {[$client muc is_joined -jid $chat] && ![$client muc IsHidden $chat]
+              ? "$chat?join" : $chat}
+    }
+
+    # Words a host can show for a call message that cannot go sealed.
+    proc Unreadable {key why} {
+        if {[string match {*\?join} $key]} {
+            set who "no member of [ChatBare $key] can receive an encrypted call invite"
+        } else {
+            set who "the contact's client cannot receive an encrypted call invite"
+        }
+        return "$who, and it is not sent in the clear ($why)"
+    }
+
+    # A call message that could not go sealed: not sent, and said so.
+    method Withheld {room node why} {
+        jlog warn "groupcall: <[dict get $node tag]/> withheld: $why"
+        if {$room ne ""} {
+            $client emit groupcall <Warning> -jid $room -reason $why
         }
     }
 

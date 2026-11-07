@@ -28,6 +28,16 @@ set CAROL carol@example.com/phone
 
 # -- Helpers --
 
+# The contacts' chats with OMEMO switched off, so a call message to them goes
+# in the clear as it did before 1.2.1. With OMEMO on (the default, and this
+# client's keys never come here) it would wait for keys to seal it in
+# (test_groupcall_omemo.tcl, "Sealed invites").
+proc gc_clear_chats {} {
+    foreach jid {bob@example.com carol@example.com} {
+        c omemo set_enabled -jid $jid -value 0
+    }
+}
+
 # A MUC presence from an occupant. -contents is media -> payload dicts and
 # -preparing adds <preparing/>; with neither there is no <muji> at all.
 # -jid "" is a room that hides the JID.
@@ -1055,6 +1065,7 @@ test groupcall-invite-sends {invite writes a call-invites message naming the roo
         gc_room
         c.groupcall join -jid $ROOM -video 1
         gc_echo_preparing
+        gc_clear_chats
         c.groupcall invite -jid $ROOM -to $BOB
         set m [lindex [c.conn get_written] end]
         set inv [xsearch $m invite -ns urn:xmpp:call-invites:0 -get node]
@@ -1224,6 +1235,7 @@ test groupcall-join-from-invite {answering the stored invite: its room, the chat
 
 test groupcall-decline-invite {declining the stored invite: the chat hears reject, the row says declined} \
     {*}$groupcall_env -body {
+        gc_clear_chats
         c.conn feed [gc_call_invite $BOB chat -id inv7]
         set ts [lindex [gc_call_rows bob@example.com] 0 0]
         c.groupcall decline -chat bob@example.com -timestamp $ts
@@ -1246,6 +1258,7 @@ proc gc_bare_invite {from type id args} {
 test groupcall-decline-an-invite-with-no-id-names-its-message {declining an invite with no <invite id/> rejects by the id XEP-0482 0.1.0 §3.1 names: its origin-id, else its id; in a room the room's stanza-id} \
     {*}$groupcall_env -body {
         set out {}
+        gc_clear_chats
         c.conn feed [gc_bare_invite $BOB chat m-a -origin o-a]
         c.groupcall decline -chat bob@example.com -timestamp [lindex [gc_call_rows bob@example.com] end 0]
         lappend out [lrange [gc_invite_sent bob@example.com reject] 0 1]
@@ -1837,6 +1850,7 @@ test groupcall-rejoin-after-leaving {left a call others are still in: start goes
 
 test groupcall-start-live-in-contact-chat {a call going in a 1:1 chat is joined by start too} \
     {*}$groupcall_env -body {
+        gc_clear_chats
         c.conn feed [gc_call_invite $BOB chat -id inv6 -room call@muc.example.com]
         c.groupcall start -chat bob@example.com
         gc_answer_room call@muc.example.com there

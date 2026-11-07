@@ -49,8 +49,10 @@ set ::test::gcomemo::env [tacky_env -mock conn -capture-emit 1 \
         set ::R [omemo_peer $::test::gcomemo::ROMEO $::test::gcomemo::RDEV]
         set ::test::gcomemo::step $::tacky_calls::KEY_WAIT_STEP_MS
         set ::tacky_calls::KEY_WAIT_STEP_MS 1
+        set ::tacky_groupcall::SEAL_RETRY_MS 1
     } -extra-cleanup {
         set ::tacky_calls::KEY_WAIT_STEP_MS $::test::gcomemo::step
+        set ::tacky_groupcall::SEAL_RETRY_MS 500
         catch {$::R destroy}
         unset -nocomplain ::R
         catch {probe destroy}
@@ -562,3 +564,177 @@ test groupcall-omemo-no-device-of-ours-seals-nothing {without a device of ours o
         list [xsearch $m device -ns $::test::gcomemo::NS -get node] \
             [c.groupcall PeerDevice -room $::test::gcomemo::ROOM -peer $::test::gcomemo::RFULL]
     } -result {{} {}}
+
+# -- Sealed invites (groupcall.tcl's header, "Sealed invites"; interop#1 S1) --
+
+namespace eval ::test::gcomemo {
+    variable CALL call@muc.capulet.lit
+    variable NS_CI urn:xmpp:call-invites:0
+}
+
+# Romeo's device 4242 on his :2 list, with its :2 bundle.
+proc ::test::gcomemo::romeoOffersV2 {} {
+    variable ROMEO; variable RDEV
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+        [::xmpp::client::omemo::deviceListToNode v2 [list $RDEV]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode v2 $RDEV] $RDEV \
+        [::xmpp::client::omemo::bundleToNode [$::R bundle v2]]
+}
+
+# What juliet wrote to romeo's bare JID, the call messages, last first.
+proc ::test::gcomemo::toRomeo {} {
+    variable ROMEO
+    set out {}
+    foreach w [lreverse [c conn get_written]] {
+        if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $ROMEO} { lappend out $w }
+    }
+    return $out
+}
+
+# A message as {its children's tags beside the ciphertext, the call-invites
+# elements anywhere outside, the :2 element's rids, what romeo's 4242 reads
+# out of its envelope: the content's tags and the invite's room}.
+proc ::test::gcomemo::sealedShape {m} {
+    variable JBARE; variable NS_CI; variable NS_MUJI
+    set outside [lmap c [dict get $m children] { dict get $c tag }]
+    set clear [llength [xsearch $m * -ns $NS_CI]]
+    set enc [xsearch $m encrypted -ns urn:xmpp:omemo:2 -get node]
+    if {$enc eq ""} { return [list $outside $clear {} {}] }
+    set rids [lsort -unique [xsearch $enc header keys key -gather @rid]]
+    set d [$::R decrypt $JBARE [::xmpp::client::omemo::encFromNode $enc]]
+    if {[dict get $d status] ne "ok"} { return [list $outside $clear $rids [dict get $d status]] }
+    set env [::tacky::xmpp::sce::unwrap [dict get $d plaintext] -from $JBARE -to [$::R account_jid]]
+    set tags [lmap c [dict get $env content] { dict get $c tag }]
+    set room ""
+    foreach c [dict get $env content] {
+        if {[dict get $c tag] eq "invite"} { set room [xsearch $c muji -ns $NS_MUJI -get @room] }
+    }
+    list $outside $clear $rids [list $tags $room]
+}
+
+proc ::test::gcomemo::warnings {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lrange $e 0 1] eq {groupcall <Warning>}} { lappend out [lrange $e 2 end] }
+    }
+    return $out
+}
+
+test groupcall-omemo-invite-rides-inside-the-envelope {in a chat whose OMEMO is on, a call invite to a peer on OMEMO 2 goes inside the :2 envelope: beside the ciphertext only the marker and the <store/> hint, nothing of the invite} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffersV2
+        c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        set ms [::test::gcomemo::toRomeo]
+        lassign [::test::gcomemo::sealedShape [lindex $ms 0]] outside clear rids read
+        list [llength $ms] $outside $clear [expr {$::test::gcomemo::RDEV in $rids}] $read
+    } -result {1 {encrypted encryption store} 0 1 {invite call@muc.capulet.lit}}
+
+test groupcall-omemo-mixed-peer-gets-the-v2-devices-alone {a peer with a :2 device and a device on the 0.3 list alone: the envelope goes to the :2 device, no 0.3 element and no key for the other} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffersV2
+        set r2 [omemo_peer $::test::gcomemo::ROMEO 5151]
+        srv put $::test::gcomemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {5151}]
+        srv put $::test::gcomemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151] current \
+            [::xmpp::client::omemo::bundleToNode [$r2 bundle legacy]]
+        c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        set m [lindex [::test::gcomemo::toRomeo] 0]
+        lassign [::test::gcomemo::sealedShape $m] outside clear rids read
+        $r2 destroy
+        list [llength [xsearch $m encrypted -ns eu.siacs.conversations.axolotl]] $clear \
+            [expr {5151 in $rids}] [expr {4242 in $rids}] $read
+    } -result {0 0 0 1 {invite call@muc.capulet.lit}}
+
+test groupcall-omemo-legacy-only-peer-is-refused {to a peer whose devices are on the 0.3 list alone, invite and start refuse ({TACKY GROUPCALL ENCRYPTED}) and nothing goes to the peer} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        # The lists are in, as a chat already open has them.
+        c omemo envelope_check $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        set codes {}
+        set c [catch {c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO} e o]
+        lappend codes $c [dict get $o -errorcode] \
+            [string match "*the contact's client cannot receive an encrypted call invite*" $e]
+        set c [catch {c.groupcall start -chat $::test::gcomemo::ROMEO} e o]
+        lappend codes $c [dict get $o -errorcode]
+        ::test::gcomemo::settle
+        list $codes [llength [::test::gcomemo::toRomeo]]
+    } -result {{1 {TACKY GROUPCALL ENCRYPTED} 1 1 {TACKY GROUPCALL ENCRYPTED}} 0}
+
+test groupcall-omemo-legacy-only-answer-is-withheld {a decline in a chat whose peer has 0.3 devices alone: the row is declined, the <reject/> withheld, a <Warning> says so} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        c conn feed [j message -from $::test::gcomemo::RFULL -to $::test::gcomemo::JFULL \
+            -type chat -id m-inv {
+            j invite -ns $::test::gcomemo::NS_CI -id inv9 -video false -multi true {
+                j muji -ns $::test::gcomemo::NS_MUJI -room $::test::gcomemo::CALL
+            }
+        }]
+        set ts ""
+        foreach m [dict get [c message messagestore get latest $::test::gcomemo::ROMEO] messages] {
+            if {[dict exists $m content] && [dict get $m content type] eq "call_invite"} {
+                set ts [dict get $m timestamp]
+            }
+        }
+        c.groupcall decline -chat $::test::gcomemo::ROMEO -timestamp $ts
+        ::test::gcomemo::settle
+        set state [dict get [c message messagestore inviteAt $::test::gcomemo::ROMEO $ts] state]
+        set w [lindex [::test::gcomemo::warnings] end]
+        list $state [llength [::test::gcomemo::toRomeo]] [dict get $w -jid] \
+            [string match "the contact's client cannot receive an encrypted call invite*" [dict get $w -reason]]
+    } -result {declined 0 call@muc.capulet.lit 1}
+
+test groupcall-omemo-off-goes-in-the-clear {with the chat's OMEMO switched off, the invite goes in the clear as before} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffersV2
+        c omemo set_enabled -jid $::test::gcomemo::ROMEO -value 0
+        c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO
+        set m [lindex [::test::gcomemo::toRomeo] 0]
+        list [lmap c [dict get $m children] { dict get $c tag }] \
+            [xsearch $m invite -ns $::test::gcomemo::NS_CI muji -get @room]
+    } -result {{invite store} call@muc.capulet.lit}
+
+test groupcall-omemo-enveloped-invite-is-read {a call invite inside a :2 envelope is stored as a call invite and rings (<Invited>), as a clear one does} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        variable ::test::gcomemo::JBARE
+        set dev [c omemo device_id]
+        $::R set_device_list $::test::gcomemo::JBARE v2 [list $dev]
+        set bundle [srv item $::test::gcomemo::JBARE [::xmpp::client::omemo::bundlesNode v2 $dev] $dev]
+        $::R set_bundle $::test::gcomemo::JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle v2]
+        set inv [j invite -ns $::test::gcomemo::NS_CI -id inv5 -video true -multi true {
+            j muji -ns $::test::gcomemo::NS_MUJI -room $::test::gcomemo::CALL
+        }]
+        set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $inv] \
+            -to $::test::gcomemo::JBARE -from $::test::gcomemo::ROMEO]]
+        set r [$::R encrypt v2 [list $::test::gcomemo::JBARE] $envb]
+        c conn feed [j message -from $::test::gcomemo::RFULL -to $::test::gcomemo::JFULL \
+            -type chat -id m-sealed {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            j store -ns urn:xmpp:hints
+        }]
+        ::test::gcomemo::settle
+        set rows {}
+        foreach m [dict get [c message messagestore get latest $::test::gcomemo::ROMEO] messages] {
+            if {[dict exists $m content] && [dict get $m content type] eq "call_invite"} {
+                lappend rows [list [dict get $m content room] [dict get $m content id] \
+                    [dict get $m content video] [dict get $m content state]]
+            }
+        }
+        set rang {}
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <Invited>}} {
+                set a [lrange $e 2 end]
+                lappend rang [dict get $a -jid] [dict get $a -from] [dict get $a -video]
+            }
+        }
+        list $rows $rang
+    } -result {{{call@muc.capulet.lit inv5 1 pending}} {call@muc.capulet.lit romeo@montague.lit 1}}
