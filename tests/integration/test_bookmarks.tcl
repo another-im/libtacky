@@ -140,4 +140,34 @@ namespace eval ::test::bookmarks_int {
 
             tacky bookmarks get_notification -acc $ROMEO -jid $ROOM
         } -result never
+
+    # The account signed out the moment the bookmark went out: on a server
+    # that refuses publish-options (MongooseIM: four round trips) the chain
+    # was cut after its first step, and the next session's fetch dropped
+    # the local row too. Now the write waits in the store, goes again on
+    # the next stream, and the fetch keeps the room meanwhile.
+    test bookmarks-int-write-cut-by-a-sign-out-reaches-the-server \
+        {a bookmark whose publish was cut off by account disable is published on the next session and kept locally} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable ROOM
+            variable TIMEOUT
+
+            tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Cut short"
+            tacky account disable -acc $ROMEO
+            set seen [expect_events [list [list message <CatchupDone> -acc $ROMEO]]]
+            tacky account enable -acc $ROMEO
+            wait_expected $seen $TIMEOUT
+
+            set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+            set conf ""
+            while {[clock milliseconds] < $deadline} {
+                set conf [serverItem $ROMEO]
+                if {$conf ne ""} break
+                after 200
+            }
+            list [expr {$conf eq "" ? "not on the server" : [xsearch $conf -get @name]}] \
+                [lmap row [tacky bookmarks get -acc $ROMEO] { dict get $row jid }]
+        } -result [list "Cut short" $::test::bookmarks_int::ROOM]
 }

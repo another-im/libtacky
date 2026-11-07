@@ -229,6 +229,32 @@ PEP
   service merges (XEP-0060 8.2.4); a node stuck at another access model
   (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
 
+Bookmarks
+- A bookmark is the local copy's until the server has answered its write:
+  each publish or retract is noted in the store until then, sent again on
+  the next stream before its fetch, and the fetch keeps the noted rooms
+  as they are here. On a server that refuses publish-options (MongooseIM's
+  mod_pubsub_old: four round trips per publish) a disconnect in the middle
+  lost the bookmark on the server, and the next stream's fetch then
+  dropped the local row too. Private XML (XEP-0048) writes the noted rooms
+  with its fetch's write-back. A refusal settles a write, as before; one
+  of type wait (the request's own timeout) and an undefined-condition (our
+  own answer for a request given up at `account disable`) are tried again.
+
+Avatars
+- An avatar image is fetched once per contact and hash: the same XEP-0084
+  metadata told again before the bytes land asks the data node nothing
+  more. Prosody notifies a contact's publish twice (to our bare and our
+  full JID), and each made its own identical data fetch.
+
+Rooms
+- A join asks the room for our reserved nick first (XEP-0045 7.12, disco#info
+  node x-roomuser-item), once a session and beside the room's disco#info,
+  so it costs the join no round trip. A join the room refuses its nick
+  (conflict, or not-acceptable from a room that locks nicks down) goes once
+  more under the reserved nick the room named, and is answered with it.
+  `muc reserved_nick` still asks on request.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

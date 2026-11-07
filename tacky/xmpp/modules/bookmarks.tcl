@@ -145,6 +145,7 @@ snit::type tacky_bookmarks {
         set FetchedFrom ""
         if {[$self Storage] eq "pep"} {
             set FetchedFrom pep
+            $self RetryPending
             $self request
         }
     }
@@ -220,7 +221,97 @@ snit::type tacky_bookmarks {
         if {!$AwaitInfo} return
         set AwaitInfo 0
         set now [expr {[$self Legacy] ? "legacy" : "pep"}]
-        if {$FetchedFrom ne $now} { $self request }
+        if {$FetchedFrom ne $now} {
+            if {$now eq "pep"} { $self RetryPending }
+            $self request
+        }
+    }
+
+    # -- writes the server has not confirmed --------------------------------
+    #
+    # The local copy is the truth for a room until the server has answered
+    # its write: a publish on a server that refuses publish-options is four
+    # round trips (pubsub.tcl publishPrivate), and a disconnect, a timeout or
+    # the app's end between them left the server without the bookmark, and
+    # the next stream's fetch then dropped the local row too. So every write
+    # is noted (module bookmarks, key pending: room -> {op publish|retract
+    # seq N}, kept in the store, so a restart has it) until the server
+    # answers it; the next stream sends it again before its fetch, and a
+    # fetch lays the noted rooms over what it brings: a pending publish keeps
+    # the local row, a pending retract keeps it gone. An answer settles only
+    # the write it answers (its seq), so a newer write of the room stays
+    # noted; a refusal settles it too (the server has said no, and the next
+    # fetch is the truth), except one of type wait -- the iq's own timeout,
+    # a server that asks to come back later -- and an undefined-condition,
+    # which is what our own iq layer answers for a request it gave up on
+    # (iq failAll: the account disabled or handed to another client), so
+    # those are tried again.
+    variable Pending {}
+    variable PendingLoaded 0
+    variable PendingSeq 0
+
+    method PendingAll {} {
+        if {!$PendingLoaded} {
+            set PendingLoaded 1
+            set stored [[$self S] module_get_text [$self A] bookmarks pending]
+            set Pending {}
+            if {[catch {dict size $stored}]} { set stored {} }
+            dict for {jid w} $stored {
+                if {![jid valid $jid] || [catch {dict get $w op} op]
+                        || $op ni {publish retract}} continue
+                set seq [dict getdef $w seq 0]
+                if {![string is entier -strict $seq]} { set seq 0 }
+                if {$seq > $PendingSeq} { set PendingSeq $seq }
+                dict set Pending [jid norm $jid] [dict create op $op seq $seq]
+            }
+        }
+        return $Pending
+    }
+
+    method SavePending {} {
+        [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] \
+            bookmarks pending $Pending]]
+    }
+
+    # Note a write of $jid ($op publish or retract): its seq, for the answer.
+    method MarkPending {jid op} {
+        $self PendingAll
+        set seq [incr PendingSeq]
+        dict set Pending $jid [dict create op $op seq $seq]
+        $self SavePending
+        return $seq
+    }
+
+    # The server answered write $seq of $jid with $stanza.
+    method Settled {jid seq stanza} {
+        if {[xsearch $stanza -get @type] eq "error"
+                && ([xsearch $stanza error -get @type] eq "wait"
+                    || [$self ErrorCondition $stanza] eq "undefined-condition")} return
+        $self PendingAll
+        if {![dict exists $Pending $jid] || [dict get $Pending $jid seq] ne $seq} return
+        dict unset Pending $jid
+        $self SavePending
+    }
+
+    # A fresh stream on PEP: every write still unanswered goes again, before
+    # the fetch (OnResult keeps the rooms meanwhile). Private XML writes
+    # them with its fetch's write-back (OnLegacyResult).
+    method RetryPending {} {
+        dict for {jid w} [$self PendingAll] {
+            if {[dict get $w op] eq "retract"} {
+                $self SendRetract $jid [$self MarkPending $jid retract] "" [list jlog warn]
+                continue
+            }
+            set row [$self Row $jid]
+            if {$row eq ""} {
+                dict unset Pending $jid
+                $self SavePending
+                continue
+            }
+            array unset bm
+            array set bm $row
+            $self Publish bm "" [list jlog warn]
+        }
     }
 
     # XEP-0402: a server that keeps XEP-0048 clients' bookmarks in step
@@ -353,14 +444,15 @@ snit::type tacky_bookmarks {
     # configuring the node, never by publishing bare.
     method Publish {bmVar {command ""} {onerror ""}} {
         upvar 1 $bmVar bm
+        set seq [$self MarkPending $bm(jid) publish]
         if {[$self Legacy]} {
-            $self WriteLegacy $bm(jid) [mymethod OnPublishResult $bm(jid) $command $onerror]
+            $self WriteLegacy $bm(jid) [mymethod OnPublishResult $bm(jid) $command $onerror $seq]
             return
         }
         $client pubsub publishPrivate urn:xmpp:bookmarks:1 [$self BookmarkItemNode bm] \
             {pubsub#persist_items true pubsub#max_items max
              pubsub#send_last_published_item never pubsub#access_model whitelist} \
-            [mymethod OnPublishResult $bm(jid) $command $onerror]
+            [mymethod OnPublishResult $bm(jid) $command $onerror $seq]
     }
 
     # The publish/retract IQs above are otherwise fire-and-forget (no
@@ -371,7 +463,8 @@ snit::type tacky_bookmarks {
     # removal had never happened. Raising here instead routes the failure
     # through the normal bgerror -> `error <Background>` path (see
     # tacky/xmpp/client/client.tcl's ::tacky_bg), which the frontend already surfaces.
-    method OnPublishResult {jid command onerror stanza} {
+    method OnPublishResult {jid command onerror seq stanza} {
+        if {$seq ne ""} { $self Settled $jid $seq $stanza }
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$command ne ""} { {*}$command "" }
             return
@@ -383,7 +476,8 @@ snit::type tacky_bookmarks {
 
     # The server's answer goes to $command (with "") or $onerror, as
     # OnPublishResult's does; a refusal with no $onerror raises.
-    method OnRetractResult {jid command onerror stanza} {
+    method OnRetractResult {jid command onerror seq stanza} {
+        $self Settled $jid $seq $stanza
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$command ne ""} { {*}$command "" }
             return
@@ -610,15 +704,20 @@ snit::type tacky_bookmarks {
 
         $self Delete $jid
         $client emit bookmarks <Changed> -action remove -jid $jid
+        set seq [$self MarkPending $jid retract]
 
         if {[$self Legacy]} {
             $self WriteLegacy $jid [mymethod OnRetractResult $jid \
-                [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
+                [dict getdef $args -command ""] [dict getdef $args -onerror ""] $seq]
             return
         }
+        $self SendRetract $jid $seq [dict getdef $args -command ""] \
+            [dict getdef $args -onerror ""]
+    }
+
+    method SendRetract {jid seq command onerror} {
         $client iq request -type set \
-            -command [mymethod OnRetractResult $jid [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]] -payload \
+            -command [mymethod OnRetractResult $jid $command $onerror $seq] -payload \
             [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j retract -node urn:xmpp:bookmarks:1 -notify true {
                     j item -id $jid
@@ -644,15 +743,26 @@ snit::type tacky_bookmarks {
             return
         }
 
-        # One group: the old list goes and the new one lands together.
+        # One group: the old list goes and the new one lands together. A
+        # room whose write the server has not answered keeps its local state
+        # (PendingAll): the row, or its absence.
         set before [dict create]
         foreach row [$self Rows] { dict set before [dict get $row jid] $row }
-        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set fetched [dict create]
         xsearch $stanza pubsub items item -script itemNode {
             set jid [ItemJid $itemNode]
             if {$jid eq ""} continue
-            lappend ops [$self ItemOp $jid $itemNode]
+            dict set fetched $jid [$self ItemOp $jid $itemNode]
         }
+        dict for {jid w} [$self PendingAll] {
+            if {[dict get $w op] eq "retract"} {
+                dict unset fetched $jid
+            } elseif {[dict exists $before $jid]} {
+                dict set fetched $jid [$self PutOp [dict get $before $jid]]
+            }
+        }
+        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        lappend ops {*}[dict values $fetched]
         [$self S] commit $ops
 
         $client emit bookmarks <Changed> -action clear
@@ -1010,9 +1120,16 @@ snit::type tacky_bookmarks {
         }
         # Private XML is one document: one write carries every row.
         if {[llength $rows] && [$self Legacy]} {
-            $self WriteLegacy [lmap row $rows { dict get $row jid }] \
-                [mymethod OnPublishResult "every room" "" ""]
+            set jids [lmap row $rows { dict get $row jid }]
+            $self WriteLegacy $jids [mymethod OnLegacyAllWritten \
+                [lmap jid $jids { list $jid [$self MarkPending $jid publish] }]]
         }
+    }
+
+    # The write of every room ({jid seq} each) answered.
+    method OnLegacyAllWritten {writes stanza} {
+        foreach w $writes { $self Settled {*}$w $stanza }
+        $self OnPublishResult "every room" "" "" "" $stanza
     }
 
     # -- XEP-0048 bookmarks in XEP-0049 private XML storage ---------------
@@ -1054,6 +1171,18 @@ snit::type tacky_bookmarks {
                     dict set rows [dict get $row jid] $row
                 }
             }
+        }
+        # A write the server never answered (a disconnect, a restart) is
+        # laid over the fetched list as a change made before it, and written.
+        set unanswered {}
+        dict for {jid w} [$self PendingAll] {
+            if {![dict exists $LegacyTouched $jid]} {
+                dict set LegacyTouched $jid 1
+                lappend unanswered [list $jid [dict get $w seq]]
+            }
+        }
+        if {[llength $unanswered]} {
+            lappend LegacyWaiting [mymethod OnLegacyRetried $unanswered]
         }
         foreach jid [dict keys $LegacyTouched] {
             set local [$self Row $jid]
@@ -1119,6 +1248,13 @@ snit::type tacky_bookmarks {
             return
         }
         $self SendLegacy [list $command]
+    }
+
+    method OnLegacyRetried {writes stanza} {
+        foreach w $writes { $self Settled {*}$w $stanza }
+        if {[xsearch $stanza -get @type] eq "error"} {
+            jlog warn "bookmarks: rooms not saved: [$self ErrorCondition $stanza]"
+        }
     }
 
     method SendLegacy {commands} {

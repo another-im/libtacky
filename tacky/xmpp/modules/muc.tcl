@@ -228,6 +228,11 @@ snit::type tacky_muc {
     variable JoinResults -array {}
     # Set while JoinHidden runs join.
     variable JoiningHidden 0
+    # XEP-0045 §7.12: room -> our reserved nick there ("" for none), as the
+    # room answered disco#info node x-roomuser-item this session, and the
+    # rooms asked (ReservedAsked) so a session asks each room once.
+    variable ReservedNick -array {}
+    variable ReservedAsked -array {}
     # Our server's MUC service, found once per session (FindService): its
     # JID once ServiceFound, and the callers waiting on the probe.
     variable ServiceJid ""
@@ -291,6 +296,8 @@ snit::type tacky_muc {
         array unset JoinCallbacks *
         array unset JoinResults *
         array unset Hidden *
+        array unset ReservedNick *
+        array unset ReservedAsked *
         set ServiceFound 0
         set ServiceJid ""
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
@@ -345,6 +352,8 @@ snit::type tacky_muc {
     # of the old session's to redo) gets its messages at once, as before.
     method OnFreshStream {args} {
         incr StreamSerial
+        array unset ReservedNick *
+        array unset ReservedAsked *
         after cancel $RejoinTimer
         set RejoinTimer ""
         set actions {}
@@ -1328,19 +1337,35 @@ snit::type tacky_muc {
         set JoinTimers($opts(-jid)) \
             [after $JoinTimeoutMs [mymethod JoinTimedOut $opts(-jid)]]
 
+        # XEP-0045 §7.12: our reserved nick in the room is asked before we
+        # enter it (once a session), beside the disco#info, so it costs the
+        # join no round trip; a refusal of the join's nick is tried once
+        # more under it (OnPresenceError). A hidden room is our own.
+        if {!$JoiningHidden} { $self AskReservedNick $opts(-jid) }
+
         # The room's disco#info before the presence, so the answer is in
         # before the room's first message: what it vouches for (XEP-0421
         # occupant ids) decides how those are read. A room this join
         # creates answers item-not-found; it is asked again once in.
         $self FetchRoomInfo $opts(-jid)
 
+        dict set Rooms($opts(-jid)) enter [list $opts(-password) $historyAttrs]
+        $self SendJoinPresence $opts(-jid)
+        $self emit muc <Joining> -jid $opts(-jid)
+    }
+
+    # The join's presence, under the room's nick as Rooms has it, with the
+    # password and <history/> the join asked (Rooms enter).
+    method SendJoinPresence {roomJid} {
+        set nick [dict get $Rooms($roomJid) nick]
+        lassign [dict get $Rooms($roomJid) enter] password historyAttrs
         # Build <x xmlns='muc'> with optional children
         set mucChildren {}
-        if {$opts(-password) ne ""} {
-            lappend mucChildren password $opts(-password)
+        if {$password ne ""} {
+            lappend mucChildren password $password
         }
 
-        $client write [j presence -to $opts(-jid)/$opts(-nick) {
+        $client write [j presence -to $roomJid/$nick {
             j x -ns http://jabber.org/protocol/muc {
                 if {$mucChildren ne ""} {
                     foreach {ctag cval} $mucChildren {
@@ -1350,14 +1375,52 @@ snit::type tacky_muc {
                 if {$historyAttrs ne ""} {
                     j history {*}$historyAttrs
                 }
-                if {[dict get $Rooms($opts(-jid)) mav asked]} {
+                if {[dict get $Rooms($roomJid) mav asked]} {
                     j #as-is [::tacky::mucaffver::request \
-                        [dict get $Rooms($opts(-jid)) mav until]]
+                        [dict get $Rooms($roomJid) mav until]]
                 }
             }
         }]
+    }
 
-        $self emit muc <Joining> -jid $opts(-jid)
+    # Ask the room for our reserved nick (XEP-0045 §7.12), once a session.
+    method AskReservedNick {roomJid} {
+        if {[info exists ReservedAsked($roomJid)]} return
+        set ReservedAsked($roomJid) 1
+        $client iq request -type get -to $roomJid \
+            -command [mymethod OnReservedNickAnswer $roomJid $StreamSerial] \
+            -payload [j query -ns http://jabber.org/protocol/disco#info \
+                -node x-roomuser-item]
+    }
+
+    # The room's answer: the name of its identity, "" for none or an error.
+    # One of an earlier stream is not this session's.
+    method OnReservedNickAnswer {roomJid serial stanza} {
+        if {$serial != $StreamSerial} return
+        set nick ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set nick [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
+                identity -get @name]
+            if {$nick ne "" && ![jid valid $roomJid/$nick]} { set nick "" }
+        }
+        set ReservedNick($roomJid) $nick
+    }
+
+    # A join refused with its nick (conflict: someone else's, or not-acceptable:
+    # a room that locks nicks down, §7.12) is tried once more under our
+    # reserved nick there, when the room named one and it is another. 1 when
+    # the join went again.
+    method RetryUnderReservedNick {roomJid condition} {
+        if {$condition ni {conflict not-acceptable}} { return 0 }
+        set reserved [expr {[info exists ReservedNick($roomJid)] ? $ReservedNick($roomJid) : ""}]
+        if {$reserved eq "" || [dict getdef $Rooms($roomJid) reservedTried 0]
+                || [dict get $Rooms($roomJid) nick] eq $reserved} { return 0 }
+        jlog inform "$roomJid: the join's nick was refused ($condition);\
+            entering under our reserved nick"
+        dict set Rooms($roomJid) reservedTried 1
+        dict set Rooms($roomJid) nick $reserved
+        $self SendJoinPresence $roomJid
+        return 1
     }
 
     # Whether the room's archive has been read here: the store holds a row
@@ -2747,6 +2810,10 @@ snit::type tacky_muc {
 
         # A join still pending is refused (a refusal of a nick change or
         # of a status in a room we are in leaves the join alone).
+        if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
+                && ![info exists Hidden($roomJid)]
+                && [dict exists $Rooms($roomJid) enter]
+                && [$self RetryUnderReservedNick $roomJid $errorType]} return
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
             $self JoinResult $roomJid [dict create error $errorType]
             set text [dict get [stanza_error $stanza] text]
