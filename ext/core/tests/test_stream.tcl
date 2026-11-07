@@ -628,8 +628,13 @@ if {$relay eq ""} {
     tacky::core::stream destroy $h
     lassign [relay_stream t3 $direct] h link
     open_header $h
+    set seen [llength [lsearch -all -index 0 [evs_of $h] element]]
     tacky::core::stream send $h {tag bottomless ns urn:tacky:relay:0}
-    check "200 levels that never close end the connection, CLOSED io, not the process" {[dict get [wait_kind $h closed] reason] eq "io"}
+    # Since the reader skips an over-cap stanza to its foot (189faf37's
+    # series): 200 levels that never close are counted, not built, and the
+    # stream waits for the foot, held to the skip ceiling (16 MiB, CLOSED
+    # oversize; tacky-core tests/stream_bounds.rs).
+    check "200 levels that never close are counted, not built: nothing arrives and the connection is not ended, nor the process" {[wait_kind $h closed 0 500] eq "" && [wait_kind $h element $seen 1] eq ""}
     tacky::core::stream destroy $h
     lassign [relay_stream t4 $direct] h link
     open_header $h
