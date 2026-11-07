@@ -734,9 +734,11 @@ snit::type tacky_muc {
         set query [lindex [xsearch $stanza query -ns http://jabber.org/protocol/disco#info] 0]
         if {$query eq ""} { return "" }
         set name ""
+        set conference 0
         xsearch $query identity -script i {
-            if {[xsearch $i -get @category] eq "conference" && $name eq ""} {
-                set name [xsearch $i -get @name]
+            if {[xsearch $i -get @category] eq "conference"} {
+                if {!$conference} { set name [xsearch $i -get @name] }
+                set conference 1
             }
         }
         set form {}
@@ -757,7 +759,7 @@ snit::type tacky_muc {
         }
         return [dict create fetched 1 \
             features [lsort -unique [xsearch $query feature -gather @var]] \
-            name $name form $form kind $kind]
+            name $name form $form kind $kind conference $conference]
     }
 
     # The info dict a room's questions are answered from: the joined (or
@@ -934,6 +936,15 @@ snit::type tacky_muc {
         }
     }
 
+    # What was kept of $roomJid goes: it answered as no room.
+    method ForgetFeatures {roomJid} {
+        if {[$self KeptFeatures $roomJid] eq ""} return
+        if {![catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] muc_features $roomJid]]}]} {
+            set KeptFeaturesOf($roomJid) ""
+        }
+    }
+
     # {known 0|1 live 0|1 members_only 0|1 non_anonymous 0|1
     #  occupant_id 0|1}: `live` when the room answered this connection,
     # `known` when it did or a past one did; with $kept 1, what a past one
@@ -975,11 +986,18 @@ snit::type tacky_muc {
     # bus as muc:<PrivacyChanged> -jid $room -was $reasons -reasons $reasons
     # (RoomReasons). A private room we are in has its members asked, and
     # the occupants seen before it said so are taken; a room that is not
-    # private has none.
+    # private has none. An answer without a conference identity (XEP-0045
+    # 6.4: a room's has one) is no room's -- a contact's bare JID joined as
+    # one, answered by its server -- and is not kept: kept, it would make
+    # that contact's 1:1 chat a room for good (omemo IsRoom, PrivacyOf's
+    # `known`), its OMEMO off over the user's choice. A row kept for the
+    # JID before goes with it.
     method NoteRoomFeatures {roomJid} {
         if {[info exists Hidden($roomJid)]} return
         set info [$self InfoOf $roomJid]
-        if {[dict get $info fetched]} {
+        if {[dict get $info fetched] && ![dict getdef $info conference 1]} {
+            $self ForgetFeatures $roomJid
+        } elseif {[dict get $info fetched]} {
             set was [$self RoomReasons $roomJid 1]
             $self KeepFeatures $roomJid [dict get $info features]
             set reasons [$self RoomReasons $roomJid]
