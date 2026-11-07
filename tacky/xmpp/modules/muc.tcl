@@ -1976,7 +1976,8 @@ snit::type tacky_muc {
         }
 
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnAffiliationSet [jid norm $opts(-jid)] $opts(-target) \
+                $opts(-affiliation) $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#admin {
                 j item {*}$itemAttrs {
                     if {$opts(-reason) ne ""} {
@@ -1984,6 +1985,17 @@ snit::type tacky_muc {
                     }
                 }
             }]
+    }
+
+    # The room took our change: the member list follows it here at once.
+    # Whether the room tells its occupants of a change to someone out of it
+    # is the room's to decide (MongooseIM's does not), and a member the
+    # list missed is one an OMEMO room message is not encrypted to.
+    method OnAffiliationSet {roomJid target affil command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            $self NoteAffiliation $roomJid $target $affil
+        }
+        $self OnActionResult $command $onerror $stanza
     }
 
     # =====================================================================
