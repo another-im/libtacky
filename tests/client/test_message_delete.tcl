@@ -234,6 +234,21 @@ test message-delete-live-row-not-back-by-its-origin-id \
         llength [del_rows]
     } -result 0
 
+test message-delete-same-message-from-another-resource-is-known \
+    {in a 1:1 chat the deleted message replayed from another resource of its sender, with the same origin-id and the same text and no stanza-id (a fresh session's resource), is dropped as the duplicate check would take it} \
+    {*}$del_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "live"
+        }]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [dict get [lindex [del_rows] 0] id]]
+        $::_client conn feed [j message -type chat -from alice@example.com/tag.a1b2c3 -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j body -body "live"
+        }]
+        llength [del_rows]
+    } -result 0
+
 test message-delete-another-author-same-origin-id-is-stored \
     {an origin-id is its author's: another sender's message with the deleted one's origin-id is stored} \
     {*}$del_common -body {

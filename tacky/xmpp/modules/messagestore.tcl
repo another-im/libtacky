@@ -393,7 +393,7 @@ snit::type tacky_messagestore {
                 # known as a stored row is, and stored no more.
                 if {$dupTs eq "" && [IsDeleted $db $account $jid \
                         [dict get $m server_id] [dict get $m own_id] [dict get $m origin_id] \
-                        [dict get $m from_jid] [dict get $m from_resource]]} {
+                        [dict get $m from_jid] [dict get $m from_resource] [dict getdef $m body ""]]} {
                     set hadRealOverlap 1
                     continue
                 }
@@ -3194,13 +3194,15 @@ snit::type tacky_messagestore {
                     if {$wid eq ""} continue
                     set fj ""
                     set fr ""
+                    set bh ""
                     if {$kind eq "origin"} {
                         set fj [dict get $row from_jid]
                         set fr [dict get $row from_resource]
+                        set bh [BodyHash [dict getdef $row body ""]]
                     }
                     $db eval {INSERT OR IGNORE INTO message_deleted
-                        (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at)
-                        VALUES ($account, $chatJid, $wid, $kind, $fj, $fr, $now)}
+                        (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at, body_hash)
+                        VALUES ($account, $chatJid, $wid, $kind, $fj, $fr, $now, $bh)}
                 }
                 if {$keep} {
                     $db eval {SELECT * FROM chat_message WHERE account_id=$account
@@ -3231,23 +3233,39 @@ snit::type tacky_messagestore {
     # Whether a message of $chatJid with these ids is one the user deleted
     # here (deleteRows): its stanza-id or our own id, or its origin-id from
     # the same author (from_jid and from_resource as the row had them; ""
-    # for $fromJid skips that test), as IsDuplicate matches a row.
-    method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""}} {
-        IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource
+    # for $fromJid skips that test), as IsDuplicate matches a row -- and,
+    # as IsDuplicate since 86addf95, in a 1:1 chat from another resource of
+    # the same sender when the body is the deleted one's (its hash kept):
+    # a fresh session replays a send from a new resource, and the copy had
+    # slipped past this check and was stored again (the 1.2.0 merge review,
+    # 2026-11-07). In a room the resource is the occupant and stays part of
+    # the key.
+    method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""} {body ""}} {
+        IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource $body
     }
 
-    proc IsDeleted {db account jid serverId ownId originId fromJid fromResource} {
+    proc IsDeleted {db account jid serverId ownId originId fromJid fromResource {body ""}} {
         foreach {kind wid} [list server $serverId own $ownId] {
             if {$wid ne "" && [$db exists {SELECT 1 FROM message_deleted
                     WHERE account_id=$account AND chat_jid=$jid AND wire_id=$wid
                       AND kind=$kind}]} { return 1 }
         }
-        if {$originId ne "" && $fromJid ne "" && [$db exists {SELECT 1 FROM message_deleted
-                WHERE account_id=$account AND chat_jid=$jid AND wire_id=$originId
-                  AND kind='origin' AND from_jid=$fromJid AND from_resource=$fromResource}]} {
-            return 1
-        }
-        return 0
+        if {$originId eq "" || $fromJid eq ""} { return 0 }
+        set anyResource [expr {![string match {*\?join} $jid]}]
+        set bh [expr {$anyResource ? [BodyHash $body] : ""}]
+        $db exists {SELECT 1 FROM message_deleted
+            WHERE account_id=$account AND chat_jid=$jid AND wire_id=$originId
+              AND kind='origin' AND from_jid=$fromJid
+              AND (from_resource=$fromResource
+                   OR ($bh != '' AND body_hash=$bh))}
+    }
+
+    # The sha-256 of a body in hex, as message_deleted keeps it; "" for none.
+    proc BodyHash {body} {
+        if {$body eq ""} { return "" }
+        # As a string, not the byte array `binary encode hex` makes: the
+        # STRICT table takes TEXT, and sqlite binds a pure byte array as a BLOB.
+        string tolower [binary encode hex [tacky::crypto::digest sha-256 [encoding convertto utf-8 $body]]]
     }
 
     # Whether $id, any wire id, named a message of $chatJid deleted here

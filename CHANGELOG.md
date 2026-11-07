@@ -62,9 +62,11 @@ History
   deleted with them (a WebXDC app with its state). A send of ours still on
   its way is cancelled and never sent. Unlike a cleared chat's rows they
   do not come back: their ids are kept (table message_deleted, carried by
-  the portable backup) and the copy a catch-up, a carbon or a room's
-  reflection brings again is dropped, as is a late correction, reaction or
-  vote naming one. The read watermark is left where it is. Local only,
+  the portable backup, with the body's hash beside an origin-id) and the
+  copy a catch-up, a carbon or a room's reflection brings again is dropped
+  -- in a one-to-one chat the sender's copy from another resource too,
+  when its text is the deleted one's -- as is a late correction, reaction
+  or vote naming one. The read watermark is left where it is. Local only,
   nothing is retracted. Limits: the kept ids are never pruned (up to three
   rows a message, until the account goes); turning `preserve_history` off
   later drops a deleted row's archived copy but not the reactions, patches
