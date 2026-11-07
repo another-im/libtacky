@@ -338,3 +338,108 @@ test message-delete-has-no-cap \
             [expr {[lsort [dict get [lindex $ev 0] -ids]] eq [lsort $ids]}] \
             [llength [{*}$ms archived alice@example.com]]
     } -result {1500 1500 0 1 1 1500}
+
+# --- A send of ours still on its way (the review of 2026-11-07, H1) ----------
+
+# Our own row in $state carrying a file, as send_file leaves it.
+proc del_own_file {ts state {chat bob@example.com}} {
+    set att [dict create url "" path /outbox/pic$ts.png type image name pic$ts.png size 4 \
+        mime image/png kind "" duration 0]
+    dict create timestamp $ts chat_jid $chat from_jid $::acc from_resource res \
+        body "" server_id "" own_id own$ts origin_id own$ts raw_xml "" encryption "" \
+        attachments [list $att] server_status $state
+}
+
+proc del_messages_written {} {
+    llength [lmap s [$::_client conn get_written] {
+        if {[dict get $s tag] ne "message"} continue
+        set s
+    }]
+}
+
+# Run $script with `file cancel` recording its -id in ::del_cancelled.
+proc del_with_cancel_recorded {script} {
+    set ::del_cancelled {}
+    rename ::tacky_file::Snit_methodcancel ::tacky_file::Snit_methodcancel.real
+    proc ::tacky_file::Snit_methodcancel {type selfns win self args} {
+        lappend ::del_cancelled [dict getdef $args -id ""]
+    }
+    try {
+        uplevel 1 $script
+    } finally {
+        rename ::tacky_file::Snit_methodcancel {}
+        rename ::tacky_file::Snit_methodcancel.real ::tacky_file::Snit_methodcancel
+    }
+}
+
+foreach enc {"" omemo} {
+    test message-delete-uploading-file-is-cancelled-and-never-sent-[expr {$enc eq "" ? "plain" : $enc}] \
+        "a file of ours deleted while it uploads has its upload cancelled, and an upload finishing anyway sends nothing (encryption '$enc')" \
+        {*}$del_common -body {
+            $::_client omemo set_enabled -jid bob@example.com -value [expr {$enc eq "omemo"}]
+            set row [del_own_file 1000000 uploading]
+            dict set row encryption $enc
+            del_store [list $row]
+            set id [$::_client message messagestore idAt bob@example.com 1000000]
+            del_with_cancel_recorded {
+                tacky message delete -acc $acc -chat bob@example.com -ids [list $id]
+            }
+            $::_client conn clear
+            set att [lindex [dict get $row attachments] 0]
+            $::_client message OnUploaded bob@example.com own1000000 1000000 $att $enc \
+                https://up.example/pic.png
+            list $::del_cancelled [del_messages_written] [llength [del_rows bob@example.com]]
+        } -result {1000000 0 0}
+}
+
+test message-delete-pending-send-is-never-sent \
+    {a pending send of ours deleted before it left is not sent by a later retry, and no longer holds the chat's later sends} \
+    {*}$del_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set row [dict merge [del_own_file 1000000 pending] {attachments {} body "oops"}]
+        del_store [list $row]
+        $::_client message Hold bob@example.com own1000000 1000000
+        tacky message delete -acc $acc -chat bob@example.com \
+            -ids [list [$::_client message messagestore idAt bob@example.com 1000000]]
+        $::_client conn clear
+        $::_client message RetrySend [dict create chat_jid bob@example.com body oops \
+            own_id own1000000 encryption "" reply_id "" reply_to "" timestamp 1000000]
+        list [del_messages_written] [$::_client message HeldBefore bob@example.com 2000000]
+    } -result {0 0}
+
+test message-delete-album-uploading-is-cancelled-and-never-sent \
+    {an album of ours deleted while its files upload has the upload cancelled, and a file finishing anyway sends nothing} \
+    {*}$del_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set row [del_own_file 1000000 uploading]
+        dict set row attachments [list {*}[dict get $row attachments] {*}[dict get $row attachments]]
+        dict set row attach [dict create form album state wait]
+        del_store [list $row]
+        del_with_cancel_recorded {
+            tacky message delete -acc $acc -chat bob@example.com \
+                -ids [list [$::_client message messagestore idAt bob@example.com 1000000]]
+        }
+        $::_client conn clear
+        $::_client message OnAlbumUploaded bob@example.com own1000000 1000000 0 https://up.example/a.png
+        $::_client message AlbumSend bob@example.com own1000000 1000000
+        list $::del_cancelled [del_messages_written]
+    } -result {1000000 0}
+
+test message-delete-direct-send-is-never-announced \
+    {a file of ours deleted while it goes direct is cancelled, and a transfer finishing anyway announces nothing and fails no row} \
+    {*}$del_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set row [del_own_file 1000000 uploading]
+        del_store [list $row]
+        del_with_cancel_recorded {
+            tacky message delete -acc $acc -chat bob@example.com \
+                -ids [list [$::_client message messagestore idAt bob@example.com 1000000]]
+        }
+        $::_client conn clear
+        set ::_emitted {}
+        set att [lindex [dict get $row attachments] 0]
+        $::_client message OnP2pOutcome bob@example.com own1000000 1000000 $att "" "" "" \
+            ok p2p:abc sid1 bob@example.com/phone
+        $::_client message OnP2pOutcome bob@example.com own1000000 1000000 $att "" "" "" cancelled
+        list $::del_cancelled [del_messages_written] [del_emitted message <Status>]
+    } -result {1000000 0 {}}
