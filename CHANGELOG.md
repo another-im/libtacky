@@ -247,6 +247,14 @@ Avatars
   more. Prosody notifies a contact's publish twice (to our bare and our
   full JID), and each made its own identical data fetch.
 
+Rooms
+- A join asks the room for our reserved nick first (XEP-0045 7.12, disco#info
+  node x-roomuser-item), once a session and beside the room's disco#info,
+  so it costs the join no round trip. A join the room refuses its nick
+  (conflict, or not-acceptable from a room that locks nicks down) goes once
+  more under the reserved nick the room named, and is answered with it.
+  `muc reserved_nick` still asks on request.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

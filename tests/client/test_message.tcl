@@ -1341,6 +1341,7 @@ test message-live-room-stanza-id-needs-the-rooms-sid \
         set asked {}
         foreach st [$::_client conn get_written] {
             if {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                    && [xsearch $st query -get @node] eq ""
                     && [string match room* [xsearch $st -get @to]]} {
                 lappend asked [xsearch $st -get @to]
                 set feats [expr {[xsearch $st -get @to] eq "room@muc.example.com" ? "urn:xmpp:sid:0" : "http://jabber.org/protocol/muc"}]

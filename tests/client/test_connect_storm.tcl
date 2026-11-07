@@ -231,6 +231,8 @@ proc ::storm::disco_info_by_jid {stanzas} {
     set out [dict create]
     foreach st [::storm::iqs $stanzas] {
         if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        # A room's reserved-nick query (XEP-0045 7.12) is another node.
+        if {[xsearch $st query -get @node] ne ""} continue
         dict incr out [xsearch $st -get @to]
     }
     return $out
