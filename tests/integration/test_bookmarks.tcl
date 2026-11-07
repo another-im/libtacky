@@ -13,7 +13,7 @@ namespace eval ::test::bookmarks_int {
     variable HOST "example.local"
     variable TIMEOUT 10000
 
-    variable ROMEO "romeo@example.local"
+    variable ROMEO "bmplain@example.local"
     variable ROOM "bmtest@conference.example.local"
 
     variable _awaitCounter 0
@@ -25,13 +25,13 @@ namespace eval ::test::bookmarks_int {
         variable ROMEO
 
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass \
-            -domain $HOST -username romeo
+        tacky account add -acc $ROMEO -password bmplainpass \
+            -domain $HOST -username bmplain
         uplevel 1 $beforeEnable
         tacky account enable -acc $ROMEO
         wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
+            {conn <State> -acc bmplain@example.local -state connected}
+            {message <CatchupDone> -acc bmplain@example.local}
         }
     }
 
@@ -133,7 +133,7 @@ namespace eval ::test::bookmarks_int {
             # whole list, not one add per item.
             bringUp {
                 set seen [expect_events {
-                    {bookmarks <Changed> -acc romeo@example.local -action clear}
+                    {bookmarks <Changed> -acc bmplain@example.local -action clear}
                 }]
             }
             wait_expected $seen

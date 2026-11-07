@@ -201,6 +201,9 @@ USERS=(
   "stkb:stkbpass"
   "casea:caseapass"
   "caseb:casebpass"
+  # test_bookmarks.tcl: an account whose bookmarks only that suite writes
+  # (romeo's carry test_flaky_send's and test_muc_own_nick's rooms).
+  "bmplain:bmplainpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────

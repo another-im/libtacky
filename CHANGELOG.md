@@ -305,6 +305,8 @@ Tests
   followed test_groupcall or test_flaky_send on an ejabberd rig.
 - test_stickers and test_message's mixed-case case too: on MongooseIM
   they met romeo's sessions and OMEMO devices of earlier suites.
+- test_bookmarks too: its sign-out case compares the whole list, and
+  romeo's carried the rooms test_flaky_send and test_muc_own_nick left.
 
 ## 1.2.0-rc5 — 2026-11-07
 
