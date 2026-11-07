@@ -101,10 +101,14 @@ snit::type tacky_author {
             }
             # Historical authors from message store (occupants who left
             # but whose messages we still display).
+            # A row with no author (a notice the store keeps, a bridge's
+            # message) or one that is no JID names nobody; it must not take
+            # the whole table down with it, and with it a mention's notice.
             foreach f [$client message messagestore authors $chatJid] {
+                if {$f eq "" || [catch {jid resource $f} nick]} continue
                 dict unset present $f
                 if {[dict exists $d $f]} continue
-                dict set d $f [jid resource $f]
+                dict set d $f $nick
             }
             dict set PresenceOnly $chatJid $present
         } else {

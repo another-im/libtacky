@@ -3699,7 +3699,8 @@ snit::type tacky_messagestore {
     # Distinct senders stored for a chat.
     method authors {chatJid} {
         $db eval {SELECT DISTINCT from_jid FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'}
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND from_jid != ''}
     }
 
     # The archive cursor for a MAM page: mode `before` (first citizen at or

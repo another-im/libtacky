@@ -79,6 +79,16 @@ test author-muc-historical-from-store {MUC seeds entries from distinct from_jids
              [dict get $names room@muc.example.com/bob]
     } -result {alice bob}
 
+test author-muc-a-row-with-no-author-names-nobody {a stored room row with no author, or one that is no JID, is skipped: the table still answers (a mention's notice asks it for the sender's name)} \
+    {*}$author_common \
+    -body {
+        insert_msg room@muc.example.com?join room@muc.example.com/alice
+        insert_msg room@muc.example.com?join ""
+        insert_msg room@muc.example.com?join "@@no jid"
+        set names [tacky author get -acc $acc -chat room@muc.example.com?join]
+        list [dict get $names room@muc.example.com/alice] [dict exists $names ""] [dict size $names]
+    } -result {alice 0 1}
+
 test author-muc-pm-historical {MUC PM seeds entries from distinct from_jids in the message store} \
     {*}$author_common \
     -body {
