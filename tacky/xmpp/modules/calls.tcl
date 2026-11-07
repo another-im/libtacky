@@ -1728,8 +1728,8 @@ snit::type tacky_calls {
     # taken as plaintext only from a peer that announced no device; from one
     # that did, the plaintext beside the seal is what a server rewriting the
     # stanza would add, and the call fails closed. Returns {ok $jingle} or
-    # {failed $reason}; a verification lands on the call dict and goes out
-    # as <Encryption>.
+    # {failed $reason ?heal?} (jingle_open_transport); a verification lands
+    # on the call dict and goes out as <Encryption>.
     method OpenFingerprints {sid jingle from} {
         set sealedAny [jingle_has_sealed_fingerprint $jingle]
         if {[jingle_has_doubled_fingerprint $jingle] && [dict exists $Calls $sid]
@@ -1881,9 +1881,12 @@ snit::type tacky_calls {
 
     # A call this side cannot continue: say so, drop the media, and tell the
     # peer with the reason that names the fault.
-    method FailCall {sid reason {jingleReason general-error} {text ""}} {
+    # $seal 0: a security-error that is no seal failure for groupcall (a
+    # sealed fingerprint our broken OMEMO session could not open, which the
+    # decrypt sets healing): the leg is dialled again (TakeSealFailure).
+    method FailCall {sid reason {jingleReason general-error} {text ""} {seal 1}} {
         set call [dict get $Calls $sid]
-        if {$jingleReason eq "security-error" && [dict get $call group] ne ""} {
+        if {$jingleReason eq "security-error" && $seal && [dict get $call group] ne ""} {
             dict set SealFailed $sid 1
         }
         $self TeardownMedia $sid
@@ -3311,7 +3314,8 @@ snit::type tacky_calls {
             dict set Calls $sid peer $from
             dict set Calls $sid jingle 1
             $self AckIq $stanza
-            $self FailCall $sid [lindex $opened 1] security-error
+            $self FailCall $sid [lindex $opened 1] security-error "" \
+                [expr {[lindex $opened 2] ne "heal"}]
             return
         }
         set jingle [lindex $opened 1]
@@ -3451,7 +3455,8 @@ snit::type tacky_calls {
         set opened [$self OpenFingerprints $sid $jingle $from]
         if {[lindex $opened 0] eq "failed"} {
             $self AckIq $stanza
-            $self FailCall $sid [lindex $opened 1] security-error
+            $self FailCall $sid [lindex $opened 1] security-error "" \
+                [expr {[lindex $opened 2] ne "heal"}]
             return
         }
         set jingle [lindex $opened 1]
@@ -3694,7 +3699,8 @@ snit::type tacky_calls {
         }
         if {[lindex $opened 0] eq "failed"} {
             $self AckIq $stanza
-            $self FailCall $sid [lindex $opened 1] security-error
+            $self FailCall $sid [lindex $opened 1] security-error "" \
+                [expr {[lindex $opened 2] ne "heal"}]
             return 0
         }
         set plain [lindex $opened 1]
@@ -5001,7 +5007,8 @@ proc jingle_open_fingerprints {client jingle peer} {
 }
 
 # {ok $transport {device fingerprint trust}} with the plaintext restored,
-# {ok $transport ""} for one that was never sealed, or {failed $reason}.
+# {ok $transport ""} for one that was never sealed, or {failed $reason}
+# ({failed $reason heal} when our OMEMO session could not open it).
 proc jingle_open_transport {client transport peer} {
     set NS_DTLS $::tacky_jingle::NS_DTLS
     set NS_OMEMO_DTLS $::tacky_jingle::NS_OMEMO_DTLS
@@ -5020,8 +5027,15 @@ proc jingle_open_transport {client transport peer} {
     set d [$client omemo decryptElement $enc $peer]
     if {[dict get $d status] ne "ok"} {
         set who [expr {[dict get $d device] ne "" ? " (device [dict get $d device])" : ""}]
+        # A session of ours that is broken or missing (crypto, no_session:
+        # the decrypt has set its heal off) or an account not ready yet is
+        # no tampered seal: "heal", for a group-call leg that is dialled
+        # again once the session is whole. A payload that failed its tag,
+        # a seal not for us and the rest stay what they are.
+        set heal [expr {[dict get $d status] eq "not_ready"
+            || [dict getdef $d cause ""] in {crypto no_session} ? "heal" : ""}]
         return [list failed \
-            "sealed fingerprint could not be opened$who: [dict get $d reason]"]
+            "sealed fingerprint could not be opened$who: [dict get $d reason]" $heal]
     }
     # A device's trust no longer stops its messages being read (omemo.tcl
     # Unwrap); a call sealed by a device the user refused is refused still,

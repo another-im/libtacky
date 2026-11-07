@@ -134,6 +134,9 @@
 # failed with encryption `failed` and what was known of the device, for
 # the host to show as not verified and the person to decide; a new leg
 # comes only from the participant's own initiate or their next arrival.
+# A seal only our own OMEMO session could not read (broken or missing,
+# which the decrypt sets healing) is no such failure: we say
+# security-error, and dial the leg again as a dropped one.
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since
