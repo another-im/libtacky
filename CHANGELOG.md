@@ -301,6 +301,8 @@ Tests
   of their own: on a rig running the whole tree they met a session of
   romeo or juliet an earlier suite left for resumption and failed their
   setups.
+- test_mucsub too: its offline subscriber missed a line when the suite
+  followed test_groupcall or test_flaky_send on an ejabberd rig.
 
 ## 1.2.0-rc5 — 2026-11-07
 

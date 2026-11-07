@@ -192,6 +192,9 @@ USERS=(
   "jetb:jetbpass"
   "mtpa:mtpapass"
   "mtpb:mtpbpass"
+  # test_mucsub.tcl: the rooms' owner and the subscriber.
+  "mucsa:mucsapass"
+  "mucsb:mucsbpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────
