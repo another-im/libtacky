@@ -546,3 +546,90 @@ test message-delete-many-files-keeps-those-still-shown \
         tacky message delete -acc $acc -chat alice@example.com -ids $ids
         list [del_has_file https://x/m5.jpg] [del_has_file https://x/m4.jpg] [del_has_file https://x/m12.jpg]
     } -result {{1 2} {0 0} {0 0}}
+
+# --- Rooms (the review of 2026-11-07, L1) ------------------------------------
+
+set ROOM room@muc.example.com
+set RCHAT room@muc.example.com?join
+
+# Join $ROOM as `me` (test_polls.tcl's pl_join): the room's disco#info with
+# $features, and our self-presence carrying occupant id $myOcc ("" none).
+proc del_join {features myOcc} {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    $::_client muc join -jid $::ROOM -nick me
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::ROOM
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    $::_client conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    $::_client conn feed [j presence -from $::ROOM/me {
+        if {$myOcc ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $myOcc }
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member -jid user@test.example.com/res
+            j status -code 110
+        }
+    }]
+    $::_client omemo set_enabled -jid $::ROOM -value 0
+}
+
+# The room's reflection of the last message we wrote to it.
+proc del_reflect {sid occ} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "message" && [xsearch $st -get @to] eq $::ROOM} { set last $st }
+    }
+    dict set last attrs from $::ROOM/me
+    dict unset last attrs to
+    if {$occ ne ""} { dict lappend last children [j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ] }
+    dict lappend last children [j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $::ROOM]
+    $::_client conn feed $last
+}
+
+foreach {label features myOcc} {
+    vouched {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} occ-me
+    unvouched {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} ""
+    no-occupant-ids {http://jabber.org/protocol/muc urn:xmpp:sid:0} ""
+} {
+    test message-delete-own-room-message-not-back-by-its-reflection-$label \
+        "our own room message deleted before the room reflects it is not stored by the reflection ($label)" \
+        {*}$del_common -body {
+            del_join $features $myOcc
+            tacky message send -acc $acc -chat $RCHAT -body "oops"
+            set row [lindex [del_rows $RCHAT] 0]
+            tacky message delete -acc $acc -chat $RCHAT -ids [list [dict get $row id]]
+            del_reflect rs-1 occ-me
+            llength [del_rows $RCHAT]
+        } -result 0
+}
+
+test message-delete-room-row-not-back-from-the-room-archive \
+    {an occupant's room message deleted here is not stored again by a page of the room's archive} \
+    {*}$del_common -body {
+        del_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} occ-me
+        $::_client conn feed [j message -type groupchat -id m1 -from $ROOM/bob {
+            j body -body "theirs"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id rs-9 -by $ROOM
+        }]
+        set row [lindex [del_rows $RCHAT] 0]
+        tacky message delete -acc $acc -chat $RCHAT -ids [list [dict get $row id]]
+        set page [list [j result -ns urn:xmpp:mam:2 -id rs-9 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+                j message -type groupchat -id m1 -from $ROOM/bob {
+                    j body -body "theirs"
+                    j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+                }
+            }
+        }]]
+        lassign [$::_client message IngestMamBatch $RCHAT [dict create messages $page]] parsed toStore
+        if {[llength $toStore]} { del_store $toStore }
+        list [dict get $row content body] [llength [del_rows $RCHAT]]
+    } -result {theirs 0}
