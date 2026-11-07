@@ -570,7 +570,11 @@ namespace eval ::test::message_int {
         {a stanza-id by Romeo that Juliet wrote is not the row's server_id} \
         {*}$common -constraints {withServer notOpenfire} \
         -body {
-            set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+            # The <New> of this body, not another row of the chat (an
+            # OMEMO session notice, a line an earlier suite left).
+            variable Want "sid forged"
+            set ev [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq $::test::message_int::Want} \
+                    message <New> -acc $ROMEO -jid $JULIET {
                 [tacky client $JULIET] conn writeImmediate [j message \
                     -type chat -to $ROMEO -id forged-1 {
                         j body -body "sid forged"

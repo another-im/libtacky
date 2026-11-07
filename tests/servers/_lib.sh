@@ -204,6 +204,9 @@ USERS=(
   # test_bookmarks.tcl: an account whose bookmarks only that suite writes
   # (romeo's carry test_flaky_send's and test_muc_own_nick's rooms).
   "bmplain:bmplainpass"
+  # test_ephemeral.tcl: the account with two devices and its peer.
+  "epha:ephapass"
+  "ephb:ephbpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────
