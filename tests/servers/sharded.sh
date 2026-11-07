@@ -6,7 +6,7 @@
 #
 #   tests/servers/sharded.sh [-n SHARDS] [-base PORT_BASE] server... [-- pattern...]
 #
-#   server     prosody, ejabberd or mongooseim (with_<server>.sh)
+#   server     prosody, ejabberd, mongooseim or openfire (with_<server>.sh)
 #   -n         rigs per server (default $SHARDS, else 3)
 #   -base      the first port block (default $PORT_BASE, else 20000): rig i
 #              of the run (counted over all servers) takes the thousand
@@ -60,8 +60,8 @@ while [ "$#" -gt 0 ]; do
     -n)    shards=$2; shift 2 ;;
     -base) base=$2; shift 2 ;;
     --)    shift; patterns=("$@"); break ;;
-    prosody|ejabberd|mongooseim) servers+=("$1"); shift ;;
-    *) echo "sharded.sh: unknown argument $1 (servers: prosody ejabberd mongooseim)" >&2; exit 2 ;;
+    prosody|ejabberd|mongooseim|openfire) servers+=("$1"); shift ;;
+    *) echo "sharded.sh: unknown argument $1 (servers: prosody ejabberd mongooseim openfire)" >&2; exit 2 ;;
   esac
 done
 [ "${#servers[@]}" -gt 0 ] || { echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] server... [-- pattern...]" >&2; exit 2; }

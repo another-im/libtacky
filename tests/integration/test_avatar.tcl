@@ -299,7 +299,12 @@ namespace eval ::test::avatar_int {
         return 0
     }
 
-    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -body {
+    # Not on Openfire (`notOpenfire`): it advertises
+    # urn:xmpp:pep-vcard-conversion:0, so the mirror is its own, but its
+    # converter (UserAvatarToVCardConvertor.itemsPublished) acts only on a
+    # metadata item with an <info/>: the empty <metadata/> of a disabled
+    # avatar leaves the vCard's PHOTO in place, and juliet still reads it.
+    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -constraints {withServer notOpenfire} -body {
         variable SAMPLE_PNG_RAW
         variable SAMPLE_PNG_B64
         variable ROMEO

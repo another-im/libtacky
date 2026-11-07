@@ -9202,6 +9202,41 @@ snit::type tacky_message {
         $client mam queryChat $chatJid {*}$mamArgs
     }
 
+    # A page paged back into ($before: the stamp its cursor is at or above,
+    # "" for the chat's oldest citizen) is older than every row stored at or
+    # above that. A row of it whose stamp a stored citizen has already -- an
+    # archive stamping milliseconds (Openfire's), a burst across the page's
+    # newer edge -- goes under that row (messagestore `store`,
+    # before_stored) when the citizen is newer: one later in this page
+    # (stored before, by the peek, and here again), or one not of this page
+    # at or above $before; bumped above it as ever when it is older (earlier
+    # in this page, or below $before: the walk's, stored from the gap's
+    # other end). Bumped above a newer one, the burst read out of its order.
+    method MarkOlderThanStored {chatJid mamResult toStore before} {
+        set order [dict create]
+        set i 0
+        foreach resultNode [dict get $mamResult messages] {
+            set id [xsearch $resultNode -get @id]
+            if {$id ne "" && ![dict exists $order $id]} { dict set order $id $i }
+            incr i
+        }
+        lmap m $toStore {
+            set at [$messagestore rowAt $chatJid [dict get $m timestamp]]
+            set atSid [expr {$at eq "" ? "" : [dict getdef $at server_id ""]}]
+            if {$atSid ne ""} {
+                set mSid [dict getdef $m server_id ""]
+                if {[dict exists $order $atSid]} {
+                    set newer [expr {[dict exists $order $mSid]
+                        && [dict get $order $atSid] > [dict get $order $mSid]}]
+                } else {
+                    set newer [expr {$before eq "" || [dict get $at timestamp] >= $before}]
+                }
+                if {$newer} { dict set m before_stored 1 }
+            }
+            set m
+        }
+    }
+
     method OnFetch {chatJid before after limit callback onerror tag direction \
                     wasBounded cursorId attempt scope page mamResult} {
         if {[dict exists $mamResult error]} {
@@ -9241,6 +9276,9 @@ snit::type tacky_message {
         # (each carries a timestamp) so the hole ops below still span the
         # true archive range.
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
+        if {$direction eq "older" && [llength $toStore]} {
+            set toStore [$self MarkOlderThanStored $chatJid $mamResult $toStore $before]
+        }
         # Store the new batch (even if cancelled - data is useful). A page
         # can hold the chat's newest row (the first open's, or a newer page
         # read up to the end), so the tail moves with it like every other

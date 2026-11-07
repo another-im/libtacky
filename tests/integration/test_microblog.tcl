@@ -72,9 +72,14 @@ namespace eval ::test::microblog_int {
         -cleanup { ::test::microblog_int::cleanup }
     }
 
+    # Not on Openfire (`notOpenfire`): its PEP service filters every
+    # notification by the recipient's caps (PEPService.sendNotification:
+    # no <node>+notify feature, no message), explicit XEP-0060 subscribers
+    # included, so romeo, subscribed to his post's attachments node
+    # (answered subscription='subscribed'), never hears juliet's reaction.
     test microblog-int-a-contacts-post-commented-reacted-and-retracted \
         {romeo's post reaches juliet by +notify; she reads it, comments and reacts, which romeo hears; he retracts it and she is told} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             server_befriend $ROMEO $JULIET
             # Our caps (with +notify) are the server's to read once the
             # subscription stands; give the presence a moment.
@@ -137,8 +142,11 @@ namespace eval ::test::microblog_int {
             set posts [call microblog posts -acc $JULIET -jid $SERVICE -node montague-news]
             set un [call microblog unsubscribe -acc $JULIET -jid $SERVICE -node montague-news]
             call pubsub delete -acc $ROMEO -jid $SERVICE -node montague-news
+            # The publisher stamp is a MAY of XEP-0060 (7.1.2.1): Prosody
+            # and ejabberd stamp, Openfire never does; verified follows it.
             list $made $listed [dict get [lindex $info 1] description] $sub \
                 [lindex $::test::microblog_int::cpub 0] [dict get $p title] [dict get $p author_jid] \
-                [dict get $p verified] [llength [lindex $posts 1]] $un
+                [expr {[dict get $p verified] == ([dict get $p publisher] ne "")}] \
+                [llength [lindex $posts 1]] $un
         } -result {{ok montague-news} {{{Montague news} urn:xmpp:pubsub-social-feed:1 1}} {What the family does} {ok subscribed} ok {The ball is on Friday} romeo@example.local 1 1 {ok {}}}
 }

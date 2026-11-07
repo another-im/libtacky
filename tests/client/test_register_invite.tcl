@@ -114,3 +114,20 @@ test invite-a-refusal-reaches-the-onerror \
         }]
         list $::got [expr {$::err ne ""}]
     } -result {NONE 1}
+
+test invite-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refusal (a server without the command answers item-not-found) is an error <MethodError> naming the method and the account, never silence} \
+    {*}$inv_env -body {
+        set ::me {}
+        set tag [tacky listen error <MethodError> [list apply {{a} { lappend ::me $a }}]]
+        set ::got NONE
+        tacky register create_account -acc $acc -username x -command [list apply {{r} { set ::got $r }}]
+        set iq [last_command]
+        $::_client.conn feed [j iq -type error -from [xsearch $iq -get @to] -id [xsearch $iq -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        tacky unlisten $tag
+        set e [lindex $::me 0]
+        list $::got [llength $::me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] \
+            [string match "*item-not-found*" [dict get $e -message]]
+    } -result [list NONE 1 register create_account $acc 1]

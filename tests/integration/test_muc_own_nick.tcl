@@ -133,9 +133,13 @@ namespace eval ::test::muc_own_nick_int {
         -cleanup { ::test::muc_own_nick_int::cleanup }
     }
 
+    # Not on Openfire (`notOpenfire`): two sessions of one account under one
+    # nick are one occupant there, and A's nick change renames B too (B's
+    # own nick becomes A's new one), so "B still under the old one" never
+    # holds; B files A's message as its own all the same.
     test muc-own-nick-int-live-message-under-another-nick-is-ours-on-the-other-device \
         {A takes another nick and writes; B, still under the old one, files it live as its own: outgoing, not unread, under A's nick} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B

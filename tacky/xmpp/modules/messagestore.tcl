@@ -107,6 +107,11 @@ snit::type tacky_messagestore {
     # newest. Written in the next transaction that writes anyway (store, a
     # correction, a reaction), so a catch-up costs no write a message.
     variable Marks {}
+    # How far below the row at its stamp a row older than it may go
+    # (`store`, before_stored): the room a run of such rows with the one
+    # stamp has to keep its order in. A millisecond, against the clocks'
+    # five minutes a later copy is forgiven (message.tcl ResumeSkewUs).
+    typevariable BelowRunUs 1000
 
     constructor args {
         $self configurelist $args
@@ -408,14 +413,33 @@ snit::type tacky_messagestore {
                 if {$ts <= $prevTs} { set ts [expr {$prevTs + 1}] }
                 if {$below && [Exists $db {SELECT 1 FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}]} {
-                    # Older than the row at its stamp: the first free
-                    # microsecond below it, so it reads before it. The row
+                    # Older than the row at its stamp: under it, so it
+                    # reads before it. The row
                     # there stays where it is -- its stamp is its key, the
                     # host's handle on it, what captions attach to and what
                     # holes stand beside -- and the newcomer's stamp, a
-                    # microsecond under the archive's, is within any skew a
-                    # later copy is judged by (message.tcl Relocate).
-                    set ts [BumpTs $db $account $jid [expr {$ts - 1}] -1]
+                    # millisecond at most under the archive's, is within any
+                    # skew a later copy is judged by (message.tcl Relocate).
+                    # Several such rows with the one stamp (an archive
+                    # stamping milliseconds, Openfire's, where a burst
+                    # shares one) come oldest first, so each goes just
+                    # above the newest row below the stamp -- the one
+                    # before it; a hole marker there is no row -- within
+                    # BelowRunUs of it, and they read in their order; "the
+                    # first free microsecond below it" for each stood them
+                    # on their heads. Only with no room left there does a
+                    # row take the first free one below.
+                    set lo [One $db {SELECT MAX(timestamp) FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid
+                          AND kind != 'hole' AND timestamp < $ts}]
+                    set at [expr {$lo eq "" || $lo < $ts - $BelowRunUs
+                        ? $ts - $BelowRunUs : $lo + 1}]
+                    set at [BumpTs $db $account $jid $at 1]
+                    if {$at < $ts} {
+                        set ts $at
+                    } else {
+                        set ts [BumpTs $db $account $jid [expr {$ts - 1}] -1]
+                    }
                 } else {
                     set ts [BumpTs $db $account $jid $ts 1]
                 }

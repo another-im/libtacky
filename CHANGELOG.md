@@ -197,6 +197,36 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
   set on the message back as it was, with `message <Reactions>` (XEP-0444
   3.3); a newer reaction of ours since stays.
 
+Catch-up
+- Messages that share one archive stamp keep their order when they are
+  older than a row already stored at it: an archive stamping milliseconds
+  (Openfire's), where a burst the peek page cut shares a stamp, stored
+  them upside down below that row; each now goes just above the row before
+  it, within a millisecond. And a page paged back into whose rows tie a
+  stored row's stamp goes under that row when it is the newer one, not
+  above it.
+
+Registration
+- A refusal of `register invite` or `register create_account` (a server
+  without XEP-0401's commands answers item-not-found, as Openfire does)
+  called with a `-command` and no `-onerror` is now an `error
+  <MethodError>`, as a synchronous error of the call is; it was only
+  logged, and the caller never heard back. The same for a room's refusal
+  of a XEP-0317 hats command (`muc create_hat` and the rest).
+
+Rooms
+- `muc affiliation` takes our own change into the room's member list on
+  the room's result, not only when the room tells its occupants about it:
+  Openfire tells no one when someone outside the room gains or loses an
+  affiliation, so a private room's OMEMO readers missed a new member.
+
+PEP
+- When a server refuses a node's own configuration form sent back with our
+  fields in it (Openfire offers pubsub#collection empty and refuses that
+  very value), the configuration goes again as our fields alone, which the
+  service merges (XEP-0060 8.2.4); a node stuck at another access model
+  (an OMEMO bundle locked to whitelist, a vCard4 made public) is reopened.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

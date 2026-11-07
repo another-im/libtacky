@@ -3,7 +3,8 @@
 # room makes juliet a member, juliet keeps the room as a bookmark without
 # being in it, romeo mentions her by a XEP-0372 reference, and the room's
 # forwarded copy reaches her as message <Mentioned>. ejabberd 26.09 has no
-# such module, so the suite is Prosody's.
+# such module, nor has Openfire 5.1.2 (`notOpenfire`), so the suite is
+# Prosody's.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -37,7 +38,7 @@ namespace eval ::test::muc_mention_int {
     proc cleanup {} { catch {tacky destroy} }
 
     set common {
-        -constraints {withServer notEjabberd}
+        -constraints {withServer notEjabberd notOpenfire}
         -setup { ::test::muc_mention_int::setup }
         -cleanup { ::test::muc_mention_int::cleanup }
     }

@@ -57,7 +57,10 @@ export XMPP_CONNECT_HOST=127.0.0.1
 COMPONENT_PORT_HOST="${XMPP_COMPONENT_PORT:-5347}"
 export XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST"
 export XMPP_COMPONENT_SECRET="tacky-component-secret"
-COMPONENT_DOMAIN="component.${DOMAIN}"
+# The component's domain: XMPP_COMPONENT_DOMAIN, else component.<domain>
+# (Openfire keeps that one for itself; with_openfire.sh names another).
+COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-component.${DOMAIN}}"
+export XMPP_COMPONENT_DOMAIN="$COMPONENT_DOMAIN"
 
 USERS=(
   "test:testpass"
@@ -262,11 +265,16 @@ lib_generate_certs() {
   export SPOOF_SSL_CERT="${certs}/ca.crt"
 }
 
-# Pull the Docker image.
+# Pull the Docker image. XMPP_PULL=0 takes one already here as it is (Docker
+# Hub's anonymous pull limit, met by several lanes' rigs in one afternoon,
+# fails every rig at its pull otherwise).
 lib_pull_image() {
   local image="$1"
   # A local build has nowhere to be pulled from.
   case $image in localhost/*) return 0 ;; esac
+  if [ "${XMPP_PULL:-1}" = 0 ] && "$CTR" image exists "$image" 2>/dev/null; then
+    return 0
+  fi
   echo ">>> Pulling image: ${image}"
   "$CTR" pull --quiet "$image"
 }

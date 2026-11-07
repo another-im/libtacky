@@ -52,10 +52,13 @@ namespace eval ::test::omemo_link_int {
     }
 
     # Not on MongooseIM: the link carries a FAST token, and the rig runs
-    # without FAST (with_mongooseim.sh: no responder proof).
+    # without FAST (with_mongooseim.sh: no responder proof). Not on
+    # Openfire: it has no SASL2 and no FAST (XEP-0388, XEP-0484), so
+    # link_device answers "the server offers no FAST token for
+    # HT-SHA-256-NONE" 1.5 s after the link session is up.
     test omemo-link-int-both-devices-end-up-verified \
         {a device made from a QR link verifies the device that showed it, and that device, back online, verifies the new one, each told by omemo <LinkVerified>} \
-        -constraints {withServer notMongoose} \
+        -constraints {withServer notMongoose notOpenfire} \
         -setup {
             set ::test::omemo_link_int::A [file tempdir tacky-link-a]
             set ::test::omemo_link_int::B [file tempdir tacky-link-b]

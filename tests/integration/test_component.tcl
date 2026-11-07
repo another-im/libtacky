@@ -26,7 +26,7 @@ namespace eval ::test::component_int {
 
     variable ROMEO "romeo@example.local"
     # The component's JID the user talks to, and the command it offers.
-    variable BOT "bot@component.example.local"
+    variable BOT "bot@$::test::server::COMPONENT_DOMAIN"
     variable NODE "urn:tacky:test:greet"
 
     # The suite's component: its handle ("" until the first test brings it
@@ -198,7 +198,7 @@ namespace eval ::test::component_int {
             variable C
             set st [tacky::xmpp::component status $C]
             list [dict get $st state] [dict get $st ready] [dict get $st domain] [dict get $st server]
-        } -result {connected 1 component.example.local example.local}
+        } -result [list connected 1 $::test::server::COMPONENT_DOMAIN example.local]
 
     test component-int-a-user-discovers-the-registered-identity \
         {a user's disco#info to component.example.local, routed by the server, is answered with the identity the component registered} \
@@ -206,7 +206,7 @@ namespace eval ::test::component_int {
         -body {
             variable ROMEO
             lassign [ask {
-                [tacky client $ROMEO] disco info -jid component.example.local -command %OK -onerror %ERR
+                [tacky client $ROMEO] disco info -jid $::test::server::COMPONENT_DOMAIN -command %OK -onerror %ERR
             }] how info
             if {$how ne "ok"} { error "disco#info was refused: $info" }
             set ids [lmap i [dict get $info identities] {
@@ -223,18 +223,18 @@ namespace eval ::test::component_int {
             variable ROMEO
             variable NODE
             lassign [ask {
-                [tacky client $ROMEO] adhoc list -jid component.example.local -command %OK -onerror %ERR
+                [tacky client $ROMEO] adhoc list -jid $::test::server::COMPONENT_DOMAIN -command %OK -onerror %ERR
             }] how list
             if {$how ne "ok"} { error "the command list was refused: $list" }
             set listed [lmap c $list { list [dict get $c node] [dict get $c name] }]
             lassign [ask {
-                [tacky client $ROMEO] adhoc execute -jid component.example.local -node $NODE \
+                [tacky client $ROMEO] adhoc execute -jid $::test::server::COMPONENT_DOMAIN -node $NODE \
                     -command %OK -onerror %ERR
             }] how first
             if {$how ne "ok"} { error "the first stage was refused: $first" }
             set fields [lmap f [dict get [dict get $first form] fields] { dict get $f var }]
             lassign [ask {
-                [tacky client $ROMEO] adhoc execute -jid component.example.local -node $NODE \
+                [tacky client $ROMEO] adhoc execute -jid $::test::server::COMPONENT_DOMAIN -node $NODE \
                     -sessionid [dict get $first sessionid] -action complete \
                     -values {name Romeo} -command %OK -onerror %ERR
             }] how last
@@ -256,7 +256,7 @@ namespace eval ::test::component_int {
                     -id m[clock microseconds] { j body -body $body }]
             }]
             list [dict get $ev -jid] [expr {[::test::helpers::msgText [dict get $ev -message]] eq "echo: $body"}]
-        } -result {bot@component.example.local 1}
+        } -result [list bot@$::test::server::COMPONENT_DOMAIN 1]
 
     test component-int-the-component-asks-the-server \
         {a request from the component to the server domain (disco#info) is answered with a result} \
@@ -275,9 +275,14 @@ namespace eval ::test::component_int {
                 [expr {[llength [xsearch [dict get $r node] query identity]] > 0}]
         } -result {1 example.local 1}
 
+    # Not on Openfire (`notOpenfire`): it looks at the domain before the
+    # secret, and with the suite's component still on it, it closes the
+    # second stream right after its header, with no stream error (the
+    # conflict it means to send is dropped, "connection already closed"),
+    # so the client sees a bare close and dials again as it should.
     test component-int-a-wrong-secret-is-fatal-and-not-redialled \
         {the server refuses a component with the wrong secret: error fatal 1 with not-authorized, then disconnected, and no second dial} \
-        -constraints withServer \
+        -constraints {withServer notOpenfire} \
         -body {
             variable Events
             set c [server_component]

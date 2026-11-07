@@ -1,0 +1,17 @@
+#!/bin/sh
+# The container's start (with_openfire.sh mounts /rig): the rig's
+# properties into the database, its certificate into the keystore, then
+# Openfire in the foreground.
+set -eu
+cd /opt/openfire
+if [ -f /rig/props ]; then
+  java -cp lib/hsqldb-2.7.4.jar:/opt/ofprops OfProps embedded-db/openfire < /rig/props
+  sed -n 's/^plugin\.restapi\.secret=//p' /rig/props > restapi.secret
+fi
+if [ -f /rig/server.p12 ]; then
+  rm -f resources/security/keystore
+  keytool -importkeystore -noprompt \
+    -srckeystore /rig/server.p12 -srcstoretype PKCS12 -srcstorepass changeit \
+    -destkeystore resources/security/keystore -deststoretype JKS -deststorepass changeit >/dev/null
+fi
+exec sh bin/openfire.sh

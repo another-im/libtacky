@@ -260,7 +260,7 @@ puts $f {
     # than failed (test_all.tcl in legacy-tacky drew the same lines).
     if {$::env(TACKY_SERVER) ne ""} {
         ::tcltest::testConstraint withServer 1
-        foreach {name server} {notProsody prosody notEjabberd ejabberd notMongoose mongoose} {
+        foreach {name server} {notProsody prosody notEjabberd ejabberd notMongoose mongoose notOpenfire openfire} {
             ::tcltest::testConstraint $name [expr {$::env(TACKY_SERVER) ne $server}]
         }
     }

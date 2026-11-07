@@ -14,7 +14,8 @@
 # signed in with the password (password-reset-required, the XEP's answer),
 # ejabberd's module revokes it all the same (its FAST tokens deleted, its
 # sessions ended, the client forgotten), and the revoke cases expect each
-# server's. MongooseIM has none.
+# server's. MongooseIM has none. Openfire has none either
+# (`notOpenfire`).
 #
 # The device asking is a `tacky` signed in with the password. The others
 # are bare `conn` sessions beside it, as another phone would be: one linked
@@ -175,7 +176,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-list-shows-both-devices \
         {clients list shows the asking device and a linked phone under their user-agent ids, connected, with their device names, by password and by fast} \
-        -constraints {withServer clientAccess notMongoose} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -216,7 +217,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-the-linked-phone-kills-its-token \
         {clients revoke of a linked phone that signed out: Prosody answers the password-reset-required error, since link_device's session signed in with the password under the phone's user-agent id and the server records the phone as password-authenticated; ejabberd's module answers success and forgets it; either way the phone's FAST token is revoked and its next sign-in is refused} \
-        -constraints {withServer clientAccess notMongoose} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -234,7 +235,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-a-password-session \
         {clients revoke of a device that signed in with the password and signed out: Prosody fails it with the password-reset-required answer; ejabberd's module answers success and forgets it, and the password still signs it in} \
-        -constraints {withServer clientAccess notMongoose} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -254,7 +255,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-an-unknown-client-fails \
         {clients revoke of an id the server never saw answers an error} \
-        -constraints {withServer clientAccess notMongoose} \
+        -constraints {withServer clientAccess notMongoose notOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {

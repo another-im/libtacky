@@ -363,7 +363,8 @@ namespace eval ::test::mtg_int {
             set hers [dict get [::tacky::xmpp::mtproto::describe [dict get $Chats($id) engine]] key_hash]
             $acc message send -chat $chat -body "wherefore art thou"
             set back [until { bodies $acc $chat } [list "wherefore art thou" "echo: wherefore art thou"]]
-            list [regexp {^alice@component\.example\.local/e2e-[0-9]+$} $chat] $st \
+            set gw [string map {. \\.} $::test::server::COMPONENT_DOMAIN]
+            list [regexp "^alice@$gw/e2e-\[0-9\]+\$" $chat] $st \
                 [expr {$mine eq $hers && $mine ne ""}] [dict get $Chats($id) texts] $back \
                 [dict get [lindex [$acc message messagestore rows $chat] 0] encryption]
         } -result [list 1 ready 1 {{wherefore art thou}} \
@@ -409,7 +410,7 @@ namespace eval ::test::mtg_int {
             set got [until { set ::test::mtg_int::nudged } [alice]/e2e-4999]
             tacky unlisten $tag
             list $got [llength [$acc message messagestore rows [alice]]]
-        } -result [list alice@component.example.local/e2e-4999 0]
+        } -result [list alice@$::test::server::COMPONENT_DOMAIN/e2e-4999 0]
 
     componentDown
 }

@@ -4,7 +4,8 @@
 # ejabberd 26.09's mod_invites and Prosody 13's mod_invites_adhoc both run
 # the urn:xmpp:invite#* commands; the rigs let every user invite, and
 # ejabberd's lets every user set an account aside (Prosody keeps that to its
-# admins).
+# admins). Openfire has no XEP-0401 (`notOpenfire`): the commands answer
+# item-not-found.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -31,7 +32,7 @@ namespace eval ::test::register_invite_int {
     proc cleanup {} { catch {tacky destroy} }
 
     set common {
-        -constraints withServer
+        -constraints {withServer notOpenfire}
         -setup { ::test::register_invite_int::setup }
         -cleanup { ::test::register_invite_int::cleanup }
     }
@@ -48,7 +49,7 @@ namespace eval ::test::register_invite_int {
 
     test register-invite-int-an-account-set-aside \
         {register create_account fills ejabberd's form (username, roster-subscription) and answers a register link for that user} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notOpenfire} -body {
             variable ROMEO
             set name "inv[clock microseconds]"
             set uri [wait_call tacky register create_account -acc $ROMEO -username $name -roster 1]

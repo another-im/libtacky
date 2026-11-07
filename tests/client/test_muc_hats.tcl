@@ -267,6 +267,23 @@ test hats-a-refusal-reaches-the-onerror \
         list $::got [string match *Only*admins* $::err]
     } -result {{} 1}
 
+test hats-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, the room's refusal (a room without XEP-0317 answers item-not-found) is an error <MethodError> naming the method, never silence} \
+    {*}$hats_env -body {
+        set ::me {}
+        set tag [tacky listen error <MethodError> [list apply {{a} { lappend ::me $a }}]]
+        set ::got NONE
+        c muc create_hat -jid $ROOM -uri u:1 -title Host -command [list apply {{r} { set ::got $r }}]
+        set iq [last_command]
+        c.conn feed [j iq -type error -from $ROOM -id [xsearch $iq -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        tacky unlisten $tag
+        set e [lindex $::me 0]
+        list $::got [llength $::me] [dict get $e -module] [dict get $e -method] \
+            [expr {[dict get $e -acc] ne ""}]
+    } -result {NONE 1 muc create_hat 1}
+
 test hats-an-error-note-is-a-refusal \
     {a completed stage whose note is an error reaches -onerror with its text} \
     {*}$hats_env -body {

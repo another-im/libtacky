@@ -1269,7 +1269,7 @@ test-libressl: $(LIBRESSL_LIB)
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/tests/emnotify
 
 .PHONY: test-tclemnotify test-tclemnotify-native test-tacky test-tacky-prosody \
-        test-tacky-ejabberd test-tacky-mongooseim test-integration test-tackyd-json test-lib
+        test-tacky-ejabberd test-tacky-mongooseim test-tacky-openfire test-integration test-tackyd-json test-lib
 
 ## test-build: the makefiles' own suite (tests/build/test_build.sh): a
 ##   tarball that fails its checksum is never kept, an offline build names
@@ -1419,7 +1419,7 @@ coverage-tcl: another-tacky
 	rm -rf $(COV_DIR)/tcl && mkdir -p $(COV_DIR)/tcl
 	cd $(TACKY_DIR) && TACKY_COVER=$(COV_DIR)/tcl $(TACKY_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 
-## test-tacky-prosody / test-tacky-ejabberd (/ test-tacky-mongooseim, below): Tacky's integration suites against
+## test-tacky-prosody / test-tacky-ejabberd (/ test-tacky-mongooseim, -openfire, below): Tacky's integration suites against
 ##   a real server (tests/integration, backported from legacy-tacky
 ##   2026-09-18). Opt-in and never part of `test`: each starts the server in a
 ##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
@@ -1464,6 +1464,19 @@ MONGOOSEIM_PORTS = XMPP_PORT=$${XMPP_PORT:-17222} XMPP_HTTP_PORT=$${XMPP_HTTP_PO
 	XMPP_COMPONENT_PORT=$${XMPP_COMPONENT_PORT:-17347}
 test-tacky-mongooseim: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && $(MONGOOSEIM_PORTS) tests/servers/with_mongooseim.sh \
+		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
+
+## test-tacky-openfire: the same suites against Openfire 5.1.2
+##   (tests/servers/with_openfire.sh: the server from its release tarball
+##   with the monitoring, httpfileupload, pushnotification and restAPI
+##   plugins, set up once at image build, in a network namespace of its own
+##   whose ports alone reach the host). Its own ports by default,
+##   18222/18280/18347 (and 18443 for the uploads), so it runs beside the
+##   other rigs; XMPP_PORT and friends move it.
+OPENFIRE_PORTS = XMPP_PORT=$${XMPP_PORT:-18222} XMPP_HTTP_PORT=$${XMPP_HTTP_PORT:-18280} \
+	XMPP_COMPONENT_PORT=$${XMPP_COMPONENT_PORT:-18347}
+test-tacky-openfire: $(INTEGRATION_TREE)
+	cd $(TACKY_DIR) && $(OPENFIRE_PORTS) tests/servers/with_openfire.sh \
 		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
 ## test-tacky-rigs: the integration suites on Prosody and ejabberd at once,

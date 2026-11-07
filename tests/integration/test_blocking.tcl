@@ -162,9 +162,12 @@ namespace eval ::test::blocking_int {
                 [[tacky client $ROMEO] blocking list]
         } -result {1 {}}
 
+    # Not on Openfire (`notOpenfire`): 5.1.2 takes the block (the result,
+    # the push, the blocklist after it name juliet) and still delivers her
+    # next message to the session that blocked her.
     test blocking-int-block-then-message-is-not-delivered \
         {once romeo blocks juliet, her message to him never arrives; a control message before proves the path} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             variable ROMEO
             variable JULIET

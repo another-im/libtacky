@@ -240,9 +240,12 @@ namespace eval ::test::eph_int {
                 [timer $ju $ROMEO] [timer $B $JULIET]
         } -result {1 0 1 0 omemo 600 600 600}
 
+    # Not on Openfire: its archive answers <prefs xmlns='urn:xmpp:mam:2'/>,
+    # get and set, with <feature-not-implemented/>: it keeps no XEP-0313
+    # archiving preferences.
     test mamprefs-int-the-archive-takes-default-never-and-back \
         {romeo's archive answers its preferences, takes default never with a list, answers that when asked again, and goes back to always} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable ROMEO
             variable JULIET
             set a [tacky client $ROMEO]

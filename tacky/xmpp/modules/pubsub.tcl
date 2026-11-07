@@ -475,9 +475,10 @@ snit::type tacky_pubsub {
     #      configuration; MongooseIM's mod_pubsub_old answers it on every
     #      node that exists, matching or not): the node's form is fetched
     #      and submitted with $fields put in. A fetch the server refuses
-    #      (MongooseIM answers undefined-condition at times) or a form
-    #      without one of our fields gets a form of our fields alone, which
-    #      a service merges with the node's configuration (§8.2.4);
+    #      (MongooseIM answers undefined-condition at times), a form
+    #      without one of our fields, or a form the server refuses back
+    #      (Openfire) gets a form of our fields alone, which a service
+    #      merges with the node's configuration (§8.2.4);
     #   3. configured: the publish again with the options the node now has,
     #      and when that is refused once more, without them, since the
     #      server has just taken the configuration they ask for;
@@ -668,6 +669,15 @@ snit::type tacky_pubsub {
                     && [dict get $values pubsub#max_items] eq "max"} {
                 dict set values pubsub#max_items $MaxItemsFallback
                 $self Configure $node $item $fields $private $command $refusal $form $values 0
+                return
+            }
+            # The node's own form refused back: our fields alone, which the
+            # service merges (§8.2.4). Openfire 5.1 offers pubsub#collection
+            # empty and refuses that very value (not-acceptable).
+            if {$form ne ""} {
+                jlog inform "pubsub: $node refused its own form back\
+                    ([ErrorWords $stanza]); submitting our fields alone"
+                $self Configure $node $item $fields $private $command $refusal "" $values 0
                 return
             }
             if {!$private && [AsksOpen $fields]} {

@@ -9,7 +9,9 @@
 # the proof of work when its field has a value. libtacky answers the proof
 # of work unless asked for the CAPTCHA. Prosody's rig has no XEP-0158 on
 # registration, hence `notProsody`; nor has MongooseIM's mod_register
-# (`notMongoose`), whose form is the bare username and password.
+# (`notMongoose`), whose form is the bare username and password, nor
+# Openfire's (`notOpenfire`, the same bare form). The WebSocket case is
+# ejabberd's endpoint and its channel-binding answer.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -81,7 +83,7 @@ namespace eval ::test::register_int {
 
     test register-int-pow-is-answered-by-default \
         {ejabberd's form offers the proof of work and the CAPTCHA; libtacky answers the proof of work: <Form> names both and pow, the form shows no ocr field, and the submit registers an account that signs in} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -99,7 +101,7 @@ namespace eval ::test::register_int {
 
     test register-int-captcha-when-asked \
         {register connect -challenge captcha answers ejabberd's CAPTCHA: the image arrives, the key typed in registers the account, with no proof of work} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -118,7 +120,7 @@ namespace eval ::test::register_int {
 
     test register-int-wrong-captcha-is-refused \
         {a wrong CAPTCHA answer is refused by the server: <Error>, and no account} \
-        -constraints {withServer notProsody notMongoose} \
+        -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -160,7 +162,7 @@ namespace eval ::test::register_int {
 
     test register-int-unregister-answers-and-never-redials \
         {XEP-0077 3.2 on ejabberd: account unregister of a signed-in account answers success (ejabberd's result comes from the session's full JID, then <conflict/> "User removed"), the account is disabled and dials no more, and the server no longer takes its password} \
-        -constraints {withServer notMongoose} \
+        -constraints {withServer notMongoose notOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -193,7 +195,7 @@ namespace eval ::test::register_int {
     # and the session binds tls-exporter as it does on a stream.
     test register-int-scram-over-websocket \
         {RFC 7395: an account with a wss:// endpoint signs in with SCRAM over the websocket, gs2 n on ejabberd (no -PLUS there), tls-exporter on Prosody} \
-        -constraints {withServer notMongoose} \
+        -constraints {withServer notMongoose notOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {

@@ -3443,6 +3443,73 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
              [dict get $m2 content body] [dict get $m2 server_id]
     } -result {2 {first msg} bob@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
 
+# An archive stamping milliseconds (Openfire's) gives a burst one stamp; a
+# page paged back into that ends inside it holds the burst's older rows,
+# whose stamp the newer rows stored first already have. They read under
+# those, in the page's order (message.tcl MarkOlderThanStored), not bumped
+# above them.
+test message-history-older-page-at-a-stored-stamp-reads-under-it \
+    {rows of a page paged back into that share a stored row's stamp read below it, in the page's order} \
+    {*}$msg_common \
+    -body {
+        # 2024-01-01T10:00:00.500Z
+        set t 1704103200500000
+        msg_store [list [msg_msg timestamp $t server_id n1 body "newer one"] \
+                       [msg_msg timestamp [expr {$t + 1}] server_id n2 body "newer two"]]
+        tacky message history -acc $acc -chat alice@example.com -before $t -limit 5 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond [lmap {sid body} {o1 "older one" o2 "older two" o3 "older three"} {
+            dict create id $sid from alice@example.com/phone body $body \
+                stamp 2024-01-01T10:00:00.500Z
+        }]
+        set rows [msg_store_latest alice@example.com 10]
+        list [lmap m $rows { dict get $m content body }] \
+            [expr {[dict get [lindex $rows 2] timestamp] < $t}]
+    } -result {{{older one} {older two} {older three} {newer one} {newer two}} 1}
+
+# The other end of the same gap: a row of the walk's, stored below the
+# page's cursor, is older than the page, and the page's rows at its stamp
+# read above it.
+test message-history-older-page-at-an-older-stored-stamp-reads-above-it \
+    {rows of a page paged back into that share the stamp of a stored row below the page's cursor read after it} \
+    {*}$msg_common \
+    -body {
+        # 2024-01-01T10:00:00.500Z, and the cursor's row 5 ms later
+        set t 1704103200500000
+        set c [expr {$t + 5000}]
+        msg_store [list [msg_msg timestamp $t server_id w1 body "walk one"] \
+                       [msg_msg timestamp $c server_id c1 body "cursor"]]
+        # The gap between them, as a cut walk leaves it.
+        $::_client message messagestore hole add alice@example.com older $c
+        tacky message history -acc $acc -chat alice@example.com -before $c -limit 5 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond [lmap {sid body} {p1 "page one" p2 "page two"} {
+            dict create id $sid from alice@example.com/phone body $body \
+                stamp 2024-01-01T10:00:00.500Z
+        }]
+        lmap m [msg_store_latest alice@example.com 10] { dict get $m content body }
+    } -result {{walk one} {page one} {page two} cursor}
+
+# A newer row the page brings again (stored before by the peek, below the
+# cursor's row): the page's own order says the new row is older.
+test message-history-older-page-row-under-a-later-row-of-the-page \
+    {a row of a page paged back into that shares the stamp of a stored row coming later in the same page reads below it} \
+    {*}$msg_common \
+    -body {
+        set t 1704103200500000
+        set c [expr {$t + 5000}]
+        msg_store [list [msg_msg timestamp $t server_id n1 body "peek one"] \
+                       [msg_msg timestamp $c server_id c1 body "cursor"]]
+        $::_client message messagestore hole add alice@example.com older $c
+        tacky message history -acc $acc -chat alice@example.com -before $c -limit 5 \
+            -command [list apply {{r} {}}]
+        msg_mam_respond [lmap {sid body} {o1 "page one" n1 "peek one"} {
+            dict create id $sid from alice@example.com/phone body $body \
+                stamp 2024-01-01T10:00:00.500Z
+        }]
+        lmap m [msg_store_latest alice@example.com 10] { dict get $m content body }
+    } -result {{page one} {peek one} cursor}
+
 # A chat's first open fills from the archive; the page it stores holds the
 # chat's newest row, so a host tracking the tail from <Tail> learns it here
 # (the reference Tk client's scroll-to-newest waits on it).
@@ -12215,11 +12282,13 @@ test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
             {s2 alice@example.com 2024-01-01T11:05:00Z newer}}] true
         set rows [msg_store_latest alice@example.com 10]
         set t [ParseTimestamp 2024-01-01T11:05:00Z]
-        # The older row takes the first free microsecond under the peek's
-        # row: the peek's `older` hole stood at the one right below it,
-        # so it is two under (the walk's page then sweeps the hole).
+        # The older row goes under the peek's row, a millisecond under it
+        # with nothing stored nearer below (messagestore BelowRunUs: room
+        # for others of the stamp, oldest first); the peek's `older` hole
+        # right below the peek's row is no row (the walk's page then
+        # sweeps it).
         list [lmap m $rows {dict get $m content body}] \
             [lmap m $rows {expr {[dict get $m timestamp] - $t}}] \
             [lmap m $rows {dict get $m server_id}] [$::_client message CatchupRun ""] \
             [$::_client message messagestore hole list alice@example.com]
-    } -result {{anchor older newer} {-7500000000 -2 0} {s0 s1 s2} {} {}}
+    } -result {{anchor older newer} {-7500000000 -1000 0} {s0 s1 s2} {} {}}
