@@ -61,6 +61,18 @@ test notify-incoming-alerts {an inbound 1:1 message alerts} \
         notify_jids
     } -result {alice@example.com}
 
+test notify-service-notice-is-no-alert {a service message from the chat (service-0 §4: never unread, never notified) raises no <Notify>; the message before it does} \
+    {*}$notify_common -body {
+        notify_incoming "see you at 8" s0
+        $::_client conn feed [j message -type chat -id s1 -from alice@example.com {
+            j body -body {Alice pinned "see you at 8"}
+            j service -ns urn:tacky:service:0 -kind pin -actor alice@example.com
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:service:0
+        }]
+        list [lmap a $::alerts {lindex $a 4}] \
+             [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] content type]
+    } -result {{{see you at 8}} service}
+
 test notify-carries-the-message-ids {<Notify> names the message's origin-id and its archive id, which a push's summary names too} \
     {*}$notify_common -body {
         set ::ids {}
