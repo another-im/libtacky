@@ -6052,6 +6052,9 @@ snit::type tacky_message {
             j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
                 j url-data -ns http://jabber.org/protocol/url-data -target $url
             }
+            # XEP-0447 3.3: the url body is the share's fallback, as
+            # send_file marks it (interop C14).
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             j no-push -ns urn:tacky:push-hint:0 -kind sources
             j store -ns urn:xmpp:hints
         }]
