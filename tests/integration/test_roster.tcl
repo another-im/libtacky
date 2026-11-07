@@ -5,7 +5,10 @@
 # features after the bind (Prosody's right behind the <success/>,
 # ejabberd's after the bind, often after the roster get) are read as they
 # come. Every roster get carries ver: "" on the first fetch of a fresh
-# store, the last push's version on the next session's.
+# store, the last push's version on the next session's. MongooseIM 6.10.0
+# offers no pre-approval (no urn:xmpp:features:pre-approval among its
+# stream features, so the client rightly refuses preapprove): that case is
+# notMongoose.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -97,7 +100,7 @@ test rosterver-bind2-get-carries-ver \
 
 test rosterver-bind2-features-name-rosterver-and-pre-approval \
     {the conn's features on a Bind 2 session name roster versioning and pre-approval once the server's own have come, and preapprove sends without an error} \
-    -constraints withServer \
+    -constraints {withServer notMongoose} \
     -setup ::test::rosterver::setup -cleanup ::test::rosterver::cleanup -body {
         namespace upvar ::test::rosterver A A HOST HOST
         set c [tacky client $A]

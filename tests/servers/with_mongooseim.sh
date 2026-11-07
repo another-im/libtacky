@@ -37,7 +37,10 @@
 #     CSI, carbons, blocking, vCard, roster versioning,
 #     XEP-0357 push (mod_event_pusher), XEP-0114 components;
 #   - none of XEP-0065 (no proxy65), XEP-0158 on registration, OAuth
-#     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494.
+#     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494; nor
+#     XEP-0401 invitations (test_register_invite.tcl), XEP-0317 hats
+#     (test_muc_hats.tcl), XEP-0452 mention notifications
+#     (test_muc_mention.tcl) or subscription pre-approval (test_roster.tcl).
 #
 # MongooseIM's own faults the suites ran into (2026-10-21, 6.10.0), each
 # where it bites: FAST without a responder proof (below, off); a MAM
@@ -49,7 +52,20 @@
 # the access model, a whitelist node's too (test_mood_geoloc.tcl); a node
 # default max_payload_size above the 60000 its configure form takes; a
 # resumed stream's room presence lost (test_groupcall.tcl); and a
-# function_clause in mod_privacy on an iq before authentication.
+# function_clause in mod_privacy on an iq before authentication. And
+# (2026-11-07, at 1.2.0): mod_pubsub_old's node disco#info carries no
+# pubsub#meta-data form and its items no publisher, whatever
+# pubsub#itemreply says (test_spaces.tcl, test_microblog.tcl);
+# publish-options refused even on a node configured to exactly those
+# options (test_mds.tcl's foreign client); no occupant id in a room, so a
+# message of ours under another nick or from the room's archive is not
+# known as ours (test_muc_own_nick.tcl, test_album.tcl); Bind 2 giving
+# every sign-in a fresh resource rather than one from the SASL2
+# user-agent id, so a device addressed by its full JID is gone after a
+# reconnect (test_mtproto_direct.tcl); a member's invite refused by
+# forbidden with no text (taken, test_muc_invite.tcl); a message to an
+# offline account bounced though archived, and a join past ten rooms
+# refused (both set right below).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -277,10 +293,14 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 [modules.mod_last]
 [modules.mod_time]
 [modules.mod_version]
-# PEP and pubsub.<domain> (see the header); push nodes for mod_event_pusher.
+# PEP and pubsub.<domain> (see the header).
 [modules.mod_pubsub_old]
   host = "pubsub.@HOST@"
-  plugins = ["flat", "pep", "push"]
+  # Not "push": a <subscriptions/> asks every plugin and node_push has no
+  # retrieve-subscriptions, so every such ask was answered
+  # feature-not-implemented (test_pubsub_generic.tcl); no suite pushes
+  # (test_push.tcl is notMongoose).
+  plugins = ["flat", "pep"]
   max_items_node = 1000
   last_item_cache = "mnesia"
 # XEP-0357, enabled though no suite gets to use it: the feature is in the
@@ -302,6 +322,10 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   # ignored and answers the whole archive. Without the field the client
   # says the archive cannot search (test_message.tcl), as on Prosody.
   full_text_search = false
+  # Where XEP-0313 preferences are kept: without a store a set of them is
+  # answered feature-not-implemented, though a get works (test_ephemeral's
+  # mamprefs case).
+  user_prefs_store = "rdbms"
   [modules.mod_mam.pm]
   [modules.mod_mam.muc]
     host = "conference.@HOST@"

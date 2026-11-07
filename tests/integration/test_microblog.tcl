@@ -7,7 +7,11 @@
 # pubsub.<domain>: romeo makes it, juliet finds it among the service's
 # feeds, follows it and hears romeo's post there, its author confirmed by
 # the service's publisher stamp. No Movim here: the wire format is the
-# XEPs', and Movim's own reading of it is not tried.
+# XEPs', and Movim's own reading of it is not tried. The community case is
+# notMongoose: MongooseIM 6.10.0's mod_pubsub_old answers a node's
+# disco#info without its pubsub#meta-data form (XEP-0060 5.4), so the feed
+# is not found among the service's feeds, and it stamps no publisher on an
+# item whatever pubsub#itemreply says, so no author is confirmed.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -119,7 +123,7 @@ namespace eval ::test::microblog_int {
 
     test microblog-int-a-communitys-feed-made-found-followed-and-posted-to \
         {romeo makes a feed on pubsub.<domain>, juliet finds it among the service's feeds with its metadata, follows it and hears romeo's post there with its author confirmed} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             set made [call microblog create_feed -acc $ROMEO -node montague-news \
                 -title {Montague news} -description {What the family does}]
             set feeds [call microblog feeds -acc $JULIET]

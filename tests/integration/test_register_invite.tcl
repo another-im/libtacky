@@ -4,7 +4,9 @@
 # ejabberd 26.09's mod_invites and Prosody 13's mod_invites_adhoc both run
 # the urn:xmpp:invite#* commands; the rigs let every user invite, and
 # ejabberd's lets every user set an account aside (Prosody keeps that to its
-# admins).
+# admins). MongooseIM 6.10.0 has no XEP-0401 module: both commands answer
+# item-not-found (`notMongoose`); its create-account case below passes only
+# because any error does.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -38,7 +40,7 @@ namespace eval ::test::register_invite_int {
 
     test register-invite-int-a-contact-invitation \
         {register invite answers a roster invitation to romeo carrying a preauth token, which account parse_uri reads} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROMEO
             set uri [wait_call tacky register invite -acc $ROMEO]
             set p [tacky account parse_uri -uri $uri]
@@ -48,7 +50,7 @@ namespace eval ::test::register_invite_int {
 
     test register-invite-int-an-account-set-aside \
         {register create_account fills ejabberd's form (username, roster-subscription) and answers a register link for that user} \
-        {*}$common -constraints {withServer notProsody} -body {
+        {*}$common -constraints {withServer notProsody notMongoose} -body {
             variable ROMEO
             set name "inv[clock microseconds]"
             set uri [wait_call tacky register create_account -acc $ROMEO -username $name -roster 1]

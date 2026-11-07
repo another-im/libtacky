@@ -17,7 +17,11 @@
 #
 # The room cases need a room that stamps stanza-ids (its archive): the
 # ejabberd rig's rooms have mam on; the Prosody rig's conference component
-# has no muc_mam, so they are not run there.
+# has no muc_mam, so they are not run there. MongooseIM 6.10.0's
+# mod_pubsub_old answers precondition-not-met to every publish-options on
+# an existing node, even one just configured to exactly those options, so
+# the foreign client's publish never lands there (notMongoose; libtacky
+# itself publishes bare after configuring the node, pubsub.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -289,7 +293,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-chat-read-on-a-foreign-client-moves-a-and-b \
         {a Conversations-like client flagging a 1:1 chat (its options, the node reconfigured on precondition-not-met) moves A's and B's read points, and A's own next publish is still taken} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable B

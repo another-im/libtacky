@@ -3,7 +3,9 @@
 # it off and destroys it. ejabberd 26.09's mod_muc has the commands
 # (enable_hats, on by default); Prosody 13 puts hats in presence but runs no
 # XEP-0317 commands (its community modules set hats by the host admin's own
-# commands), so the suite is ejabberd's.
+# commands), so the suite is ejabberd's. MongooseIM 6.10.0's mod_muc runs
+# no XEP-0317 commands either: the first case is notMongoose, the refusal
+# case passes there only because any error does.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -79,7 +81,7 @@ namespace eval ::test::muc_hats_int {
 
     test muc-hats-int-a-hat-is-made-worn-and-taken-off \
         {romeo makes a hat, lists it, puts it on juliet, sees it on her presence, then takes it off and destroys it} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notProsody notMongoose} -body {
             variable ROMEO
             variable JULIET
             set c [tacky client $ROMEO]
