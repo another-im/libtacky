@@ -170,4 +170,31 @@ namespace eval ::test::bookmarks_int {
             list [expr {$conf eq "" ? "not on the server" : [xsearch $conf -get @name]}] \
                 [lmap row [tacky bookmarks get -acc $ROMEO] { dict get $row jid }]
         } -result [list "Cut short" $::test::bookmarks_int::ROOM]
+
+    # A remove right behind the bookmark's publish: on a server that
+    # refuses publish-options (MongooseIM: four round trips) the retract
+    # reached the server before the chain's last publish, which put the
+    # item back. The remove now waits for the room's publish to be answered.
+    test bookmarks-int-remove-during-the-publish-stays-removed \
+        {a bookmark removed while its publish is still under way is gone from the server and locally once the remove is answered, and stays gone} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable ROOM
+            variable TIMEOUT
+            set done [namespace current]::_removed
+            set $done ""
+            tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Gone again"
+            tacky bookmarks remove -acc $ROMEO -jid $ROOM -leave 0 \
+                -command [list apply {{var args} { set $var ok }} $done] \
+                -onerror [list apply {{var msg} { set $var $msg }} $done]
+            wait_var $done $TIMEOUT
+            # Long enough for a publish still on its way to land.
+            set tick [namespace current]::_tick
+            set $tick 0
+            after 3000 [list set $tick 1]
+            vwait $tick
+            list [set $done] [expr {[serverItem $ROMEO] eq "" ? "gone" : "on the server"}] \
+                [llength [tacky bookmarks get -acc $ROMEO]]
+        } -result {ok gone 0}
 }

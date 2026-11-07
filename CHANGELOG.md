@@ -280,6 +280,10 @@ Bookmarks
   with its fetch's write-back. A refusal settles a write, as before; one
   of type wait (the request's own timeout) and an undefined-condition (our
   own answer for a request given up at `account disable`) are tried again.
+- A remove of a room whose publish is still under way (MongooseIM's
+  four round trips) waits for that publish's answer: sent at once, the
+  retract reached the server before the chain's last publish, which put
+  the item back, and the next fetch brought the room back too.
 
 Avatars
 - An avatar image is fetched once per contact and hash: the same XEP-0084

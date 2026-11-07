@@ -613,3 +613,40 @@ test bookmarks-write-given-up-on-by-the-client-stays-pending \
         c iq failAll "account closed"
         dict keys [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {room@muc.example.com}
+
+# -- A remove while the room's publish is still on its way -------------------
+
+test bookmarks-remove-waits-for-the-publish-chain-of-the-room \
+    {a remove of a room whose publish chain (MongooseIM's refused options, form, configure, publish again) is still under way goes out only once the chain has its answer, so the chain's last publish cannot put the item back after the retract} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        c.conn clear
+        c bookmarks item -jid room@muc.example.com -name Room -onerror {apply {{m} {}}}
+        bma_answer error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }
+        bma_answer error {
+            j error -type cancel {
+                j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        # The node's configuration is on the wire when the user removes it.
+        c bookmarks remove -jid room@muc.example.com -leave 0
+        set early [bma_pubsub_iq retract]
+        bma_answer result {}
+        bma_answer result {}
+        set order [lmap iq [bma_written iq] {
+            if {[xsearch $iq pubsub publish -get @node] eq "urn:xmpp:bookmarks:1"} {
+                list publish
+            } elseif {[xsearch $iq pubsub retract -get @node] eq "urn:xmpp:bookmarks:1"} {
+                list retract
+            } else continue
+        }]
+        bma_answer result {}
+        list $early $order [llength [c bookmarks Rows]] \
+            [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
+    } -result {{} {publish publish retract} 0 {}}
