@@ -314,6 +314,10 @@ Lows of the Tcl review (2026-11-07)
   B, then the 409 for A) no longer fails the join as B and drops the
   room's tracking, which left us in the room as B with its messages
   dropped (C-L4).
+- Status codes in an occupant's bodyless groupchat message are no longer
+  taken as the room's configuration change (<ConfigChanged>, a disco#info
+  asked again, the host told that logging or anonymity changed): only the
+  room's own message, from its bare JID, says so (C-L5).
 
 ## 1.2.0-rc5 — 2026-11-07
 

@@ -2499,6 +2499,22 @@ test muc-refusal-of-a-superseded-nick-leaves-the-later-join \
         list $::got [c muc is_joined -jid room@muc.example.com]
     } -result {ok 1}
 
+test muc-occupant-status-codes-are-no-config-change \
+    {status codes in an occupant's bodyless groupchat are not the room's configuration change; the room's own are} \
+    {*}$muc_common \
+    -body {
+        set ::got 0
+        tacky listen muc <ConfigChanged> {apply {{ev} { incr ::got }}}
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        set occupant $::got
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+        list $occupant $::got
+    } -result {0 1}
 
 # The old session's join, as the session held it back (sm.tcl FreshReplay)
 # and conn hands it over (TakeRejoins): the raw presence an older join

@@ -3304,8 +3304,10 @@ snit::type tacky_muc {
             if {$mucX ne "" && $nick eq "" && [$self RoomAffiliationNotice $roomJid $mucX]} {
                 return 1
             }
-            # Config change notifications come as groupchat with muc#user status codes
-            if {$mucX ne ""} {
+            # Config change notifications come as groupchat with muc#user
+            # status codes, from the room itself: an occupant's are not the
+            # room's word.
+            if {$mucX ne "" && $nick eq ""} {
                 $self ConfigChanged $roomJid [$self ParseStatusCodes $mucX]
             }
             return 1
