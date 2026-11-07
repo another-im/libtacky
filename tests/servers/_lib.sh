@@ -219,7 +219,16 @@ lib_pull_image() {
       fi ;;
   esac
   echo ">>> Pulling image: ${image}"
-  "$CTR" pull --quiet "$image"
+  # A tag that cannot be pulled now (a rate limit, no network) runs on the
+  # local copy, said so, when there is one.
+  if ! "$CTR" pull --quiet "$image"; then
+    if "$CTR" image exists "$image" 2>/dev/null \
+        || "$CTR" image inspect "$image" >/dev/null 2>&1; then
+      echo ">>> WARNING: could not pull ${image}; running the local copy" >&2
+      return 0
+    fi
+    return 1
+  fi
 }
 
 # Wait for the server to become ready.
