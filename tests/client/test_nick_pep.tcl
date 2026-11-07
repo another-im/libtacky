@@ -191,6 +191,21 @@ test nick-publish-error-answers-onerror-and-caches-nothing {a refused publish an
         list $::err [c nick get -jid user@test.example.com] $::nick_changed
     } -result {{No PEP for you} {} {}}
 
+test nick-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused publish is an error <MethodError> naming the method and the account, never silence} \
+    {*}$nick_common \
+    -body {
+        set ::got NONE
+        set me [method_errors {
+            c nick publish -nick Ishmael -command {apply {{st} { set ::got ok }}}
+            nickp_answer error {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {NONE 1 nick publish user@test.example.com}
+
 test nick-set-publishes-pep-vcard-and-bookmarks {set publishes the PEP nick and asks for the vCard to change NICKNAME, and makes it the bookmarks' default} \
     {*}$nick_common \
     -body {
