@@ -487,3 +487,62 @@ test message-delete-late-poll-vote-is-dropped \
         }]
         list $kind [del_reaction_rows]
     } -result {poll 0}
+
+# --- A large delete in a large chat (the review of 2026-11-07, M2) -----------
+# 1,500 of a 30,000-row chat's rows, one in twenty with a file, deleted in
+# one call: measured 0.5 s with preserve_history on and 0.6 s off in the
+# build container on the review's desktop, where it took 6 s and 12 s
+# before (each row's caption lookup read the whole chat, and each file's
+# "still shown?" the whole account). The bound is 2 s, for a loaded run.
+
+# $n rows in alice's chat, written straight to the table (the store's own
+# path takes seconds for so many); every $every-th carries a file.
+proc del_bulk_rows {n every} {
+    set db [[$::_client store] db]
+    set account [$::_client message messagestore cget -account]
+    $db transaction {
+        for {set i 1} {$i <= $n} {incr i} {
+            set ts [expr {$i * 1000}]
+            set atts ""
+            if {$i % $every == 0} { set atts [list [del_att https://x/f$i.jpg]] }
+            set id [::tacky::core::storage::new_message_id $db]
+            $db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, from_jid,
+                    from_resource, body, server_id, kind, attachments, id)
+                VALUES ($account, 'alice@example.com', $ts, 'alice@example.com', 'phone',
+                    'row', 's' || $i, 'message', $atts, $id)}
+        }
+    }
+}
+
+foreach {preserve label} {1 on 0 off} {
+    test message-delete-many-of-a-large-chat-is-quick-$label \
+        "with preserve_history $label 1,500 rows of a 30,000-row chat, each with a file, go in one call in under 2 s" \
+        {*}$del_common -body {
+            tacky setting set -key preserve_history -value $preserve
+            del_bulk_rows 30000 20
+            set ids [[[$::_client store] db] eval {SELECT id FROM chat_message
+                WHERE attachments != '' ORDER BY timestamp}]
+            set t0 [clock milliseconds]
+            set n [tacky message delete -acc $acc -chat alice@example.com -ids $ids]
+            set ms [expr {[clock milliseconds] - $t0}]
+            if {$ms >= 2000} { puts "message-delete-many: $ms ms" }
+            list [llength $ids] $n [$::_client message messagestore count alice@example.com] \
+                [expr {$ms < 2000}]
+        } -result {1500 1500 28500 1}
+}
+
+test message-delete-many-files-keeps-those-still-shown \
+    {with preserve_history off, of many deleted files the one another message still shows stays and the rest go} \
+    {*}$del_common -body {
+        tacky setting set -key preserve_history -value 0
+        set batch {}
+        for {set i 1} {$i <= 12} {incr i} {
+            lappend batch [del_msg [expr {$i * 1000000}] attachments [list [del_att https://x/m$i.jpg]]]
+        }
+        lappend batch [del_msg 20000000 attachments [list [del_att https://x/m5.jpg]]]
+        del_store $batch
+        for {set i 1} {$i <= 12} {incr i} { del_fake_download https://x/m$i.jpg }
+        set ids [lmap i [lsearch -all [lrepeat 12 x] x] { del_id s[expr {($i + 1) * 1000000}] }]
+        tacky message delete -acc $acc -chat alice@example.com -ids $ids
+        list [del_has_file https://x/m5.jpg] [del_has_file https://x/m4.jpg] [del_has_file https://x/m12.jpg]
+    } -result {{1 2} {0 0} {0 0}}

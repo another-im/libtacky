@@ -173,6 +173,15 @@ snit::type tacky_messagestore {
     # binds the caller's variables, as every helper here does.
     proc Rows {db sql} {
         set vals [uplevel 1 [list $db eval [Sql $sql]]]
+        RowDicts $vals
+    }
+
+    # Rows of a statement that names its index (Hinted).
+    proc HintedRows {db sql} {
+        RowDicts [uplevel 1 [list Hinted eval $db [Sql $sql]]]
+    }
+
+    proc RowDicts {vals} {
         set cols [Cols]
         set n [llength $cols]
         set rows {}
@@ -656,7 +665,7 @@ snit::type tacky_messagestore {
     # device alone, with them on every other (2026-10-29).
     proc MoveCaptions {db account jid ts newTs} {
         $db eval {UPDATE chat_message SET attached_ts=$newTs WHERE account_id=$account
-            AND chat_jid=$jid AND attached_ts=$ts}
+            AND chat_jid=$jid AND attached_ts=$ts AND attached_ts != 0}
     }
 
     # Move the row at $ts to $newTs -- the server's stamp for a row stored
@@ -1401,13 +1410,39 @@ snit::type tacky_messagestore {
         return $urls
     }
 
-    # Of $urls, those no live row of the account shows, once each.
+    # Of $urls, those no live row of the account shows, once each. A few
+    # are asked one by one (showsUrl); many -- a large delete's -- in one
+    # pass over the account's rows with files, each attachment's values
+    # looked up among them, where a query per url read the whole account
+    # each time (the review of 2026-11-07, M2: seconds for 1,500 files).
     method UnshownUrls {urls} {
-        set out {}
-        foreach u [lsort -unique $urls] {
-            if {$u ne "" && ![$self showsUrl $u]} { lappend out $u }
+        set cand {}
+        foreach u $urls { if {$u ne ""} { dict set cand $u 1 } }
+        if {[dict size $cand] <= 8} {
+            set out {}
+            foreach u [lsort [dict keys $cand]] {
+                if {![$self showsUrl $u]} { lappend out $u }
+            }
+            return $out
         }
-        return $out
+        $db eval {SELECT attachments AS atts FROM chat_message WHERE account_id=$account
+                AND retracted=0 AND attachments != ''} {
+            if {[catch {
+                foreach a $atts {
+                    foreach v [dict values $a] {
+                        if {[dict exists $cand $v]} { dict unset cand $v }
+                    }
+                }
+            }]} {
+                # A column that is no list of dicts: what it names, as
+                # showsUrl's instr would find it.
+                foreach u [dict keys $cand] {
+                    if {[string first $u $atts] >= 0} { dict unset cand $u }
+                }
+            }
+            if {![dict size $cand]} break
+        }
+        lsort [dict keys $cand]
     }
 
     # Newest unread past $floorTs, newest first, as {timestamp mention from_jid body attachments silent}.
@@ -2873,11 +2908,16 @@ snit::type tacky_messagestore {
         return ""
     }
 
+    # The caption of the row at $ts. By the partial index of folded rows
+    # (chat_message_attached), named: for a bound stamp the planner took
+    # the chat's whole key range instead, a read of every row of the chat
+    # per call (the review of 2026-11-07, M2; a page asks it per row).
     method captionOf {chatJid ts} {
         set ts [Int $ts]
         if {$ts == 0} { return "" }
-        lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND retracted=0
+        lindex [HintedRows $db {SELECT COLS FROM chat_message INDEXED BY chat_message_attached
+            WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND attached_ts != 0 AND retracted=0
             ORDER BY timestamp DESC LIMIT 1}] 0
     }
 
@@ -2885,8 +2925,9 @@ snit::type tacky_messagestore {
     method captionsOf {chatJid ts} {
         set ts [Int $ts]
         if {$ts == 0} { return {} }
-        Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts ORDER BY timestamp}
+        HintedRows $db {SELECT COLS FROM chat_message INDEXED BY chat_message_attached
+            WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND attached_ts=$ts AND attached_ts != 0 ORDER BY timestamp}
     }
 
     # Fold the caption row at $captionTs into the row at $targetTs ($targetTs
