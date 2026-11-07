@@ -410,8 +410,8 @@ fn the_json_host_meta_names_the_websocket_when_the_xml_one_is_not_there() {
     assert!(logs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("/.well-known/host-meta: "))), "{logs:?}");
 }
 
-/// A time-limited exception for the domain accepts any certificate the
-/// XMPP server shows, an attacker's included, and the link says so. It
+/// A time-limited exception for the domain accepts the leaf the user was
+/// shown, unverified (possibly an attacker's), and the link says so. It
 /// must not reach the host-meta fetch: there it would let whoever answers
 /// on 443 name a `wss://` host with a real certificate of its own, and the
 /// stream would open there saying `exception=0`. The host-meta server's

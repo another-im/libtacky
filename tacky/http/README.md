@@ -73,9 +73,10 @@ driven by the library, so a refusal is reported with its reason and its
 certificate; another library's channel does its handshake inside the first
 reads and writes. A plug that raises ends the transfer with `https: MESSAGE`.
 
-**The exception rule.** An exception accepts any certificate for its host,
-an attacker's included, so over a `tacky::core::net::tls` channel whose
-certificate passed only by one (`-ignore-until`; a pin does not count), a
+**The exception rule.** An exception accepts the one leaf the user was shown
+for its host (`-ignore-sha256`, until `-ignore-until`), a certificate nothing
+verified and possibly an attacker's, so over a `tacky::core::net::tls`
+channel whose certificate passed only by one (a pin does not count), a
 request that would send a credential ends, after the handshake and before
 any of it goes out, with `the server's certificate is accepted only by an
 exception; no credential is sent over it`. A credential is an

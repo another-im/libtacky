@@ -1031,6 +1031,108 @@ static int a_flood_open(int from)
     return r && r->i1 == TACKY_MEDIA_DATA_OPEN;
 }
 
+/* The answer with its video line rejected (port 0, its mid out of the
+ * BUNDLE group), as a peer that renegotiates the video away sends it. */
+static char *reject_video(const char *sdp)
+{
+    size_t n = strlen(sdp);
+    char *out = malloc(n + 64), *copy = strdup(sdp), mid[32] = "";
+    CHECK(out && copy);
+    /* The video section's mid first. */
+    const char *v = strstr(sdp, "m=video ");
+    CHECK(v);
+    const char *m = v ? strstr(v, "a=mid:") : NULL;
+    if (m) sscanf(m + 6, "%31[^\r\n]", mid);
+    CHECK(*mid);
+    *out = 0;
+    int in_video = 0;
+    for (char *save = NULL, *line = strtok_r(copy, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
+        char buf[1024];
+        if (strncmp(line, "m=", 2) == 0) in_video = strncmp(line, "m=video ", 8) == 0;
+        if (in_video && strncmp(line, "m=video ", 8) == 0) {
+            const char *rest = strchr(line + 8, ' ');
+            snprintf(buf, sizeof(buf), "m=video 0%s", rest ? rest : "");
+        } else if (strncmp(line, "a=group:BUNDLE", 14) == 0) {
+            snprintf(buf, sizeof(buf), "a=group:BUNDLE");
+            char *gsave = NULL;
+            for (char *t = strtok_r(line + 14, " ", &gsave); t; t = strtok_r(NULL, " ", &gsave))
+                if (strcmp(t, mid) != 0) { strncat(buf, " ", sizeof(buf) - strlen(buf) - 1); strncat(buf, t, sizeof(buf) - strlen(buf) - 1); }
+        } else {
+            snprintf(buf, sizeof(buf), "%s", line);
+        }
+        strcat(out, buf);
+        strcat(out, "\r\n");
+    }
+    free(copy);
+    return out;
+}
+static int reap_offered(int from) { return find(&A, "reap", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
+static int reap_answered(int from) { return find(&B, "reap", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
+static int errors_on(const char *pc, const char *op, int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, pc) == 0 &&
+            strcmp(g_rec[i].a, op) == 0 && g_rec[i].i1 == 0)
+            n++;
+    return n;
+}
+
+/* A video sender a renegotiation took away (the answer rejects its line):
+ * the camera goes with it, and attaching again or moving to the screen is
+ * an error that holds nothing open -- before, attach held the camera with
+ * nothing sending and the screen then went through a NULL sender. */
+static void t_reap(void)
+{
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    int from = g_nrec;
+    A.route = B.route = 0;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a, *b;
+    EQ(tacky_media_create_peer(A.b, "reap", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, reap_offered, from));
+    rec *offer = find(&A, "reap", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(offer && strcmp(offer->a, "offer") == 0);
+    tacky_media_peer_config callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    EQ(tacky_media_create_peer(B.b, "reap", &callee, &b), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_remote_description(b, offer->text, "offer"), TACKY_MEDIA_OK);
+    if (!g_auto_answer) EQ(tacky_media_set_local_description(b, NULL, "answer"), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, reap_answered, from));
+    rec *answer = find(&B, "reap", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(answer && strcmp(answer->a, "answer") == 0);
+    tacky_media_test_camera_state cam;
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+    char *rejected = reject_video(answer->text);
+    EQ(tacky_media_set_remote_description(a, rejected, "answer"), TACKY_MEDIA_OK);
+    free(rejected);
+    settle(0.5);
+    tacky_media_test_camera(&cam);
+    printf("  reap: camera open %d users %d after the answer took the video\n", cam.open, cam.users);
+    CHECK(cam.open == 0 && cam.users == 0);
+
+    int e0 = g_nrec;
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    settle(0.5);
+    int open = -1, users = -1;
+    tacky_media_test_camera(&cam);
+    tacky_media_test_screen(&open, &users);
+    printf("  reap: attach again: %d errors, camera users %d, screen open %d users %d\n",
+           errors_on("reap", "attachVideoSender", e0), cam.users, open, users);
+    EQ(errors_on("reap", "attachVideoSender", e0), 2);
+    CHECK(cam.open == 0 && cam.users == 0 && open == 0 && users == 0);
+    EQ(fatal_errors("reap", from), 0);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+}
+
 /* pump with A alone polled: B's events stay queued, as a host that does not
  * read leaves them. */
 static int a_only(double secs, int (*done)(int), int from)
@@ -1389,7 +1491,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks },
+    { "hooks", t_hooks }, { "reap", t_reap },
 #endif
     { "exit", t_exit }, { "flood", t_flood },
 };

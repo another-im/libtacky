@@ -162,9 +162,10 @@ impl TlsTrust {
     /// no exception, and a rejection slot of its own.
     ///
     /// No exception, because what the fetch answers is where the stream
-    /// goes next, verified for *that* host: an exception accepts any
-    /// certificate for the domain, an attacker's included, so under one
-    /// whoever answers on 443 could name a `wss://` host with a real
+    /// goes next, verified for *that* host: an exception accepts a leaf
+    /// for the domain that nothing verified (the one the user was shown,
+    /// possibly an attacker's), so under one whoever holds its key and
+    /// answers on 443 could name a `wss://` host with a real
     /// certificate of its own, and the stream would open there with
     /// nothing saying an exception was ever involved. A pin names one key
     /// and stays. A slot of its own, because a domain whose web front
@@ -1671,8 +1672,9 @@ impl Transport {
     }
 
     /// Whether this connection's certificate was accepted only by a
-    /// time-limited exception, which accepts any certificate for its host
-    /// (see [`super::certtrust::ExceptionFlag`]). Known once the handshake
+    /// time-limited exception, which accepts the one leaf the user was
+    /// shown for its host, unverified (see
+    /// [`super::certtrust::ExceptionFlag`]). Known once the handshake
     /// is done; false before it, on a plain connection, for a certificate
     /// that verified and for a pinned one.
     pub fn accepted_by_exception(&self) -> bool {

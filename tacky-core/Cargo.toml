@@ -66,7 +66,12 @@ serde = "1.0"
 minidom = "0.19"
 rxml = "0.14.0"
 # The I/O thread's transports (src/stream/transport.rs) and the sans-io TLS
-# client of src/ffi/tls.rs: one rustls configuration for both.
+# client of src/ffi/tls.rs: one rustls configuration for both. Its default
+# provider is aws-lc-rs. `ring` is in Cargo.lock only as rustls-webpki's
+# optional dependency, which nothing here enables: it is never compiled
+# (`cargo tree --all-features --target all -e features -i ring` prints
+# nothing), so the audit's unmaintained warning for it (RUSTSEC-2025-0007)
+# concerns no code that ships. Checked 2026-11-07.
 rustls = { version = "0.23.45", optional = true }
 rustls-native-certs = { version = "0.8.4", optional = true }
 webpki-roots = { version = "1.0", optional = true }

@@ -211,9 +211,10 @@ typedef struct {
  * ("TLSv1_3", ...), `cipher`, `alpn` ("http/1.1" or ""), `server_name`,
  * `error` (the failure that ended the connection). `exception` and `pinned`
  * are the verdicts of tacky_stream_link_t under the same names: an
- * exception accepts any certificate for its host, an attacker's included,
- * so a host sends no credential over a connection that has `exception` and
- * not `pinned`, as the XMPP session keeps to channel-bound mechanisms on
+ * exception accepts the one leaf the user was shown for its host
+ * (ignore_sha256_hex), a certificate nothing verified and possibly an
+ * attacker's, so a host sends no credential over a connection that has
+ * `exception` and not `pinned`, as the XMPP session keeps to channel-bound mechanisms on
  * such a stream. `certificate` is NULL, or the report of the certificate the
  * verifier refused. Everything it points at is the TLS handle's, valid
  * until the next call on that handle. (`exception` and `pinned` since

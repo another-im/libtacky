@@ -66,6 +66,29 @@ int main() {
     other[2] = 0x40004;
     CHECK(!spa::ParseVideoFormat(other.data(), other.size() * 4, &format, &width, &height));
 
+    // A frame's place in the buffer: packed, padded rows, an offset that
+    // wraps; refused when a row is shorter than its pixels, the chunk or the
+    // buffer short by a byte, a side out of range.
+    size_t start = 1;
+    int step = 0;
+    CHECK(spa::FrameInBuffer(640 * 480 * 4, 0, 0, 0, 640, 480, &start, &step));
+    CHECK(start == 0 && step == 640 * 4);
+    CHECK(spa::FrameInBuffer(704 * 480 * 4 + 64, 64, 704 * 480 * 4, 704 * 4, 640, 480, &start,
+                             &step));
+    CHECK(start == 64 && step == 704 * 4);
+    CHECK(spa::FrameInBuffer(640 * 480 * 4, 640 * 480 * 4, 0, 0, 640, 480, &start, &step));
+    CHECK(start == 0);
+    CHECK(!spa::FrameInBuffer(640 * 480 * 4, 0, 0, 640 * 4 - 4, 640, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(640 * 480 * 4, 0, 0, 1, 640, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(640 * 480 * 4 - 1, 0, 0, 0, 640, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(640 * 480 * 4, 0, 640 * 480 * 4 - 1, 0, 640, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(640 * 480 * 4, 4, 0, 0, 640, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(0, 0, 0, 0, 640, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(1u << 31, 0, 0, 0, 0, 480, &start, &step));
+    CHECK(!spa::FrameInBuffer(1u << 31, 0, 0, 0, 640, -1, &start, &step));
+    CHECK(!spa::FrameInBuffer(0xffffffffu, 0, 0, 0, 8193, 16, &start, &step));
+    CHECK(!spa::FrameInBuffer(0xffffffffu, 0, 0, 0x7fffffff, 8192, 8192, &start, &step));
+
     CHECK(PortalRequestPath(":1.42", "tacky7") ==
           "/org/freedesktop/portal/desktop/request/1_42/tacky7");
 

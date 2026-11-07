@@ -708,12 +708,13 @@ class PortalScreen : public ScreenProducer {
         if (b->buffer == nullptr || b->buffer->n_datas < 1) return;
         spa_data& d = b->buffer->datas[0];
         // A buffer PipeWire did not map (DmaBuf, which is not asked for).
-        if (d.data == nullptr || d.chunk == nullptr || width_ <= 0 || height_ <= 0) return;
-        int stride = d.chunk->stride > 0 ? d.chunk->stride : width_ * 4;
-        size_t need = static_cast<size_t>(stride) * height_;
-        if (d.maxsize == 0 || (d.chunk->size != 0 && d.chunk->size < need)) return;
-        size_t off = d.chunk->offset % d.maxsize;
-        if (off + need > d.maxsize) return;
+        if (d.data == nullptr || d.chunk == nullptr) return;
+        size_t off = 0;
+        int stride = 0;
+        if (!spa::FrameInBuffer(d.maxsize, d.chunk->offset, d.chunk->size, d.chunk->stride,
+                                width_, height_, &off, &stride)) {
+            return;
+        }
         const uint8_t* src = static_cast<const uint8_t*>(d.data) + off;
         scoped_refptr<I420Buffer> i420 = I420Buffer::Create(width_, height_);
         int rc;

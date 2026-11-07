@@ -61,6 +61,40 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Native
+- webrtc: attaching a video sender, or switching to or from the screen, on
+  a pc whose video sender failed to be made or was taken away by a
+  renegotiation no longer crashes the process through a NULL sender, nor
+  holds the camera open with nothing sent; it is `error op
+  attachVideoSender fatal 0` (C review M1, L4).
+- webrtc: a PipeWire screen buffer whose rows are shorter than the frame's
+  width, or whose rows run past the chunk or the buffer, is dropped instead
+  of read past its end (C review L1).
+- tacky::crypto: the OTR and IGE handle tables free through closers of
+  their own type, not typed free functions called through a cast (undefined
+  behaviour, refused by -fsanitize=function and CFI; C review L3).
+- keyring: the "already open by" message reads the holder's stamp the way
+  the lock is opened, not following a link (or reparse point) and only from
+  a regular file, so it cannot echo a file planted at the lock's name (C
+  review L6, AUDIT-2026-10-13).
+- tacky::crypto::mtproto: dh_check, dh_keypair, seal and open read their
+  integer argument before taking the bytes of the one before it, so one
+  value passed as both no longer has its byte array freed under the
+  pointer (as omemo.c since d82a60fa; Rust review L2).
+- tacky::crypto: a panic tacky-crypto caught, or a NULL it was handed, in
+  the OTR and MTProto commands raises `{TACKY tacky::crypto 4 INTERNAL}`
+  instead of CRYPTO, so a bug on this side no longer reads as the peer's
+  failed proof or a message key mismatch; no randomness says so (Rust
+  review L1).
+- Docs: the certificate exception is described as what it is since
+  1.2.0-rc3, bound to the one leaf the user was shown (tacky_core.h,
+  view.rs, transport.rs, tacky/http/README.md, HANDBOOK), not as accepting
+  any certificate for its host (Rust review A-L2, B-L5).
+- `ring` (RUSTSEC-2025-0007, unmaintained) stays in tacky-core's
+  Cargo.lock as rustls-webpki's optional dependency, which nothing enables:
+  it is not compiled on any target or feature set; tacky-core/Cargo.toml
+  says why (Rust review L3).
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

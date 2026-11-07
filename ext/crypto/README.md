@@ -147,7 +147,9 @@ independent implementation's (tests/client/fixtures/mtproto/gen.py:
 hashlib, tgcrypto and Python's integers).
 
 Errors raise with `-errorcode {TACKY tacky::crypto <code> <NAME>}`, NAME one of
-`ARG` (1), `CRYPTO` (2), `NOTFOUND` (3). Every `CRYPTO` error leaves no bytes
+`ARG` (1), `CRYPTO` (2), `NOTFOUND` (3), `INTERNAL` (4: from the OTR and
+MTProto commands, a panic tacky-crypto caught or a NULL it was handed, a bug
+on this side and never the peer's forgery). Every `CRYPTO` error leaves no bytes
 behind: nothing half-made is returned.
 
 ## Build and test

@@ -561,6 +561,12 @@ bool SwapTrack(Peer* peer, scoped_refptr<VideoTrackInterface> track) {
 // the camera let go. Errors go to `op`.
 void UseScreen(Peer* peer, const std::string& dir, const char* op) {
     PeerVideo* v = peer->video;
+    // No sender (its VideoAddTrack failed, or a renegotiation reaped it):
+    // nothing to put the screen on, so nothing is captured.
+    if (v->sender == nullptr) {
+        EmitError(peer->tag(), op, "no video sender on this pc", false);
+        return;
+    }
     if (v->on_screen && v->holds_screen && !Scr().source->ended) return;
     std::string why;
     if (v->holds_screen && Scr().source->ended) {
@@ -595,6 +601,10 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
 // Back from the screen to the camera `device`.
 void UseCamera(Peer* peer, const std::string& device, const std::string& dir, const char* op) {
     PeerVideo* v = peer->video;
+    if (v->sender == nullptr || v->camera_track == nullptr) {
+        EmitError(peer->tag(), op, "no video sender on this pc", false);
+        return;
+    }
     std::string why;
     if (!v->holds_camera) {
         if (!AcquireCamera(peer->tag(), device, dir, &why)) {
@@ -623,7 +633,10 @@ void UseCamera(Peer* peer, const std::string& device, const std::string& dir, co
 void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
                        const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
-    if (v->camera == nullptr) {
+    // The sender, not the camera: VideoAddTrack takes the camera before it
+    // can fail, and a reaped sender leaves it; neither sends, so neither
+    // holds the camera (or the screen) open.
+    if (v->sender == nullptr) {
         EmitError(peer->tag(), "attachVideoSender", "no such track: " + track, false);
         return;
     }
