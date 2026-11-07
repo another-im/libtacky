@@ -1,0 +1,163 @@
+# The stranger rule against a real server (anotherim-js issue 85): with
+# `messages_from_strangers` at 0, someone the account wrote to is no
+# stranger, so their answer is kept, live and by the catch-up.
+#
+# "Alice writes to Bob, who is not in her contacts. Bob gets it. Bob
+# answers 'tset', corrects it to 'test'. Alice sees nothing": both stanzas
+# were dropped as a stranger's, and the catch-up dropped them the same way.
+#
+# Alice and Bob are strangera and strangerb, accounts no other suite signs
+# in to: no roster item between them, archives holding this suite's
+# messages alone. Bob's words go on the wire as written (writeImmediate),
+# as the issue's Gajim sent them; this process's own Bob is under the same
+# installation-wide rule and is not what is tested.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::strangers_int {
+
+    variable HOST example.local
+    variable TIMEOUT 30000
+    variable ALICE strangera@example.local
+    variable BOB strangerb@example.local
+
+    variable _n 0
+
+    # Run $script and wait for the event the listener names; its args.
+    proc await {args} {
+        variable TIMEOUT
+        set script [lindex $args end]
+        set var [namespace current]::_ev[incr [namespace current]::_n]
+        set $var ""
+        set tag [tacky listen {*}[lrange $args 0 end-1] \
+            [list apply {{var ev} { set $var $ev }} $var]]
+        try {
+            uplevel 1 $script
+            wait_var $var $TIMEOUT
+        } finally {
+            tacky unlisten $tag
+        }
+        set $var
+    }
+
+    # Bob's stream answers a ping once what he wrote before it is through:
+    # the server handles one stream's stanzas in order, so by then each is
+    # archived.
+    proc flushBob {} {
+        variable BOB
+        variable HOST
+        variable TIMEOUT
+        set ::test::strangers_int::pinged 0
+        [tacky client $BOB] iq request -type get -to $HOST \
+            -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{args} { set ::test::strangers_int::pinged 1 }}}
+        wait_var ::test::strangers_int::pinged $TIMEOUT
+    }
+
+    proc bobWrites {id body {replaces ""}} {
+        variable ALICE
+        [tacky client $::test::strangers_int::BOB] conn writeImmediate \
+            [j message -type chat -to $ALICE -id $id {
+                j body -body $body
+                if {$replaces ne ""} {
+                    j replace -ns urn:xmpp:message-correct:0 -id $replaces
+                }
+            }]
+    }
+
+    # Alice's 1:1 chat with Bob as text, oldest first: the rows of this
+    # case's $tag, with the tag cut (the server keeps the archive across
+    # the cases, and each case's store is fresh).
+    proc aliceSees {tag} {
+        variable ALICE
+        variable BOB
+        set out {}
+        foreach m [dict get [[tacky client $ALICE] message messagestore get latest $BOB] messages] {
+            set text [::test::helpers::msgText $m]
+            if {[string match "* $tag" $text]} { lappend out [string range $text 0 end-[string length " $tag"]] }
+        }
+        return $out
+    }
+
+    # Alice writes to Bob in the clear, and the server takes it.
+    proc aliceWrites {body} {
+        variable ALICE
+        variable BOB
+        set alice [tacky client $ALICE]
+        $alice omemo set_enabled -jid $BOB -value 0
+        await message <Confirmed> -acc $ALICE -jid $BOB {
+            $alice message send -chat $BOB -body $body
+        }
+    }
+
+    proc setup {} {
+        variable ALICE
+        variable BOB
+        variable HOST
+        variable TIMEOUT
+        server_tacky
+        # server_tacky opens the door for the rig's accounts; this suite is
+        # about it shut, as it is unless a host sets it.
+        tacky setting set -key messages_from_strangers -value 0
+        tacky account add -acc $ALICE -password strangerapass -domain $HOST -username strangera
+        tacky account add -acc $BOB -password strangerbpass -domain $HOST -username strangerb
+        tacky account enable -acc $ALICE
+        tacky account enable -acc $BOB
+        wait_events [list \
+            [list message <CatchupDone> -acc $ALICE -jid ""] \
+            [list message <CatchupDone> -acc $BOB -jid ""]] $TIMEOUT
+    }
+
+    proc cleanup {} {
+        catch {server_tacky_destroy}
+        catch {tacky destroy}
+    }
+
+    set common {
+        -setup { ::test::strangers_int::setup }
+        -cleanup { ::test::strangers_int::cleanup }
+    }
+
+    test strangers-int-reply-to-what-we-wrote-is-kept \
+        {Bob, not in Alice's roster, is dropped until she writes to him; then his answer and its correction are stored and shown} \
+        {*}$common -constraints withServer -body {
+            variable ALICE
+            variable BOB
+            set tag [clock milliseconds]
+            set blocked [await message <Blocked> -acc $ALICE {
+                bobWrites before-$tag "unasked $tag"
+            }]
+            aliceWrites "hi bob $tag"
+            set new [await message <New> -acc $ALICE -jid $BOB {
+                bobWrites tset-$tag "tset $tag"
+            }]
+            set edited [await message <Edited> -acc $ALICE -jid $BOB {
+                bobWrites test-$tag "test $tag" tset-$tag
+            }]
+            list [dict get $blocked -from] [dict get $blocked -reason] \
+                [expr {[::test::helpers::msgText [dict get $new -message]] eq "tset $tag"}] \
+                [expr {[::test::helpers::msgText [dict get $edited -message]] eq "test $tag"}] \
+                [aliceSees $tag]
+        } -result {strangerb@example.local stranger 1 1 {{hi bob} test}}
+
+    test strangers-int-reply-while-away-comes-by-the-catchup \
+        {Bob answers while Alice is signed out; her catch-up stores his answer, corrected, rather than dropping it as a stranger's} \
+        {*}$common -constraints withServer -body {
+            variable ALICE
+            variable BOB
+            variable TIMEOUT
+            set tag [clock milliseconds]
+            aliceWrites "hi bob $tag"
+            tacky account disable -acc $ALICE
+            bobWrites tset-$tag "tset $tag"
+            bobWrites test-$tag "test $tag" tset-$tag
+            flushBob
+            await message <CatchupDone> -acc $ALICE -jid "" {
+                tacky account enable -acc $ALICE
+            }
+            aliceSees $tag
+        } -result {{hi bob} test}
+}

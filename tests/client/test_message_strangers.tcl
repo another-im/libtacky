@@ -3,8 +3,8 @@
 # JID we have no subscription with is not stored and not shown, only told
 # as message <Blocked>; what mod_block_strangers would admit -- a roster
 # contact, a user of a transport we are subscribed to, a server or
-# component, a joined room's occupants, our own copies
-# -- passes. "1" is the open door every client had before the rule.
+# component, a joined room's occupants, our own copies -- passes, and so
+# does someone this account wrote to in a 1:1 chat or asked to subscribe to. "1" is the open door every client had before the rule.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -171,6 +171,63 @@ test strangers-own-copies-pass \
         list [st_rows stranger@example.org] [st_blocked]
     } -result {1 {}}
 
+# Someone this account has written to (anotherim-js issue 85: "Alice
+# writes to Bob, who is not in her contacts ... Bob answers 'tset',
+# corrects it to 'test' ... Alice sees nothing"): a row of ours in the 1:1
+# chat with that bare JID admits their answer, live and at the catch-up,
+# whether we sent it here or another device of ours did.
+test strangers-written-to-passes \
+    {a reply and its correction from someone we wrote to here, not in the roster, are stored; a stranger we never wrote to is still blocked} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message send -chat bob@example.org -body "hi bob"
+        st_feed bob@example.org/gajim -id r1 {j body -body tset}
+        st_feed bob@example.org/gajim -id r2 {
+            j body -body test
+            j replace -ns urn:xmpp:message-correct:0 -id r1
+        }
+        st_feed eve@example.org/pc {j body -body "buy now"}
+        set msgs [dict get [$::_client message messagestore get latest bob@example.org] messages]
+        list [lsort [lmap m $msgs { dict get $m content body }]] [st_blocked]
+    } -result {{{hi bob} test} eve@example.org}
+
+test strangers-written-to-by-another-device-passes \
+    {our own carbon to someone not in the roster admits their reply, and the bare JID is matched however the sender cases it} \
+    {*}$st_common -body {
+        st_closed
+        $::_client conn feed [j message -type chat -id own2 -from $::acc/phone \
+            -to bob@example.org {j body -body "hello from my phone"}]
+        st_feed Bob@Example.org/gajim {j body -body "hi back"}
+        list [st_rows bob@example.org] [st_blocked]
+    } -result {2 {}}
+
+test strangers-written-to-is-per-chat \
+    {a row of ours in a room's chat or in another 1:1 chat admits nobody else, and a stranger's own rows (stored while the door was open) do not count as ours} \
+    {*}$st_common -body {
+        st_open
+        st_feed eve@example.org/pc {j body -body "first"}
+        st_closed
+        $::_client message send -chat carol@example.org -body "hi carol"
+        st_feed eve@example.org/pc {j body -body "second"}
+        list [st_rows eve@example.org] [st_blocked] \
+            [$::_client message IsStranger eve@example.org [j message -type chat -from eve@example.org]] \
+            [$::_client message IsStranger carol@example.org [j message -type chat -from carol@example.org]]
+    } -result {1 eve@example.org 1 0}
+
+# Asked to subscribe to (the host's "Add contact" on a stranger's notice):
+# the item sits at none with ask="subscribe" until they answer, and what
+# they write meanwhile must not be dropped.
+test strangers-asked-for-passes \
+    {a roster item at none with ask subscribe is admitted, one at none without ask is not} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid asked@example.org -subscription none -ask subscribe]
+        $::_client roster StoreItem [j item -jid plain@example.org -subscription none]
+        st_feed asked@example.org/pc {j body -body "got your request"}
+        st_feed plain@example.org/pc {j body -body "hi"}
+        list [st_rows asked@example.org] [st_rows plain@example.org] [st_blocked]
+    } -result {1 0 plain@example.org}
+
 test strangers-chatstate-receipt-marker-ignored \
     {a stranger's chat state, receipt and marker are dropped the same way: no event but <Blocked>} \
     {*}$st_common -body {
@@ -316,6 +373,16 @@ test strangers-call-door-closed-admits-transport-users \
         list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
     } -result {1 1 222@half.example.org}
 
+test strangers-written-to-call-propose-rings \
+    {a call propose from someone we wrote to rings with both doors closed, as the call rule asks the message rule who is a stranger} \
+    {*}$st_common -body {
+        st_closed
+        st_calls 0
+        $::_client message send -chat bob@example.org -body "call me"
+        st_propose bob@example.org/gajim st-w1
+        list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
+    } -result {1 1 {}}
+
 # What the MUC module claims outside a joined room (review 2026-09-29 L22).
 proc st_muc_events {name} {
     llength [lsearch -all -index 1 [lsearch -all -inline -index 0 $::_emitted muc] $name]
@@ -456,6 +523,18 @@ test strangers-archive-admits-transport-users \
             [st_rows 5@off.example.org] [st_rows stranger@example.org] \
             [lsort -unique $::_opened]
     } -result {1 1 1 0 0 0 {1@gw.example.org/bridge 2@gw.example.org 3@gw.example.org}}
+
+test strangers-archive-admits-written-to \
+    {catch-up stores the archived reply of someone we wrote to, not in the roster, and still drops a stranger's in the same page} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message send -chat bob@example.org -body "hi bob"
+        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            [dict create complete 1 messages [list \
+                [st_mam c1 bob@example.org/gajim "tset"] \
+                [st_mam c2 eve@example.org/pc "buy now"]]]
+        list [st_rows bob@example.org] [st_rows eve@example.org]
+    } -result {2 0}
 
 # A room's occupant is not a caller (audit S9): a bodyless JMI propose from
 # room/nick, which the room's bare JID would carry past the stranger rule,

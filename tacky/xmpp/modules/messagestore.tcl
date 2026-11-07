@@ -1900,6 +1900,16 @@ snit::type tacky_messagestore {
             AND chat_jid=$chatJid LIMIT 1}
     }
 
+    # Whether $chatJid holds a row of ours: one with an own id, which our
+    # sends carry and so does our own copy from another device, by carbons
+    # or from the archive (message.tcl ExtractEnvelopeIds). The stranger
+    # rule's "written to" (message.tcl IsStranger), asked of every stanza
+    # from someone not in the roster, so one probe of the own-id index.
+    method hasOwn {chatJid} {
+        expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message INDEXED BY chat_message_own_id
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' LIMIT 1}]] > 0}
+    }
+
     # The message a stanza-id names (XEP-0359), by the server_id it was
     # stored with alone: never an origin-id or an id of ours, which a
     # sender chooses (in a room any occupant), nor a correction's alias.
