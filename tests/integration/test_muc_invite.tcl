@@ -206,10 +206,12 @@ namespace eval ::test::muc_invite_int {
 
     # ejabberd lets only owners and admins invite unless the room says
     # otherwise (allow_user_invites, off by default) and answers anyone else
-    # with an error message; Prosody lets anyone invite into an open room.
+    # with an error message; Prosody lets anyone invite into an open room,
+    # and so does Openfire 5.1.2 (romeo's invite reaches juliet), hence
+    # `notOpenfire`.
     test muc-invite-int-refused-is-told \
         {an invite the room refuses comes back as muc <InviteFailed> naming the invitee} \
-        -constraints {withServer notProsody} \
+        -constraints {withServer notProsody notOpenfire} \
         -setup { ::test::muc_invite_int::setup } \
         -cleanup { ::test::muc_invite_int::cleanup } \
         -body {
