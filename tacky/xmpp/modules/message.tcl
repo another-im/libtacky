@@ -13884,14 +13884,17 @@ proc jinglepub_node {share} {
 }
 
 # {sid from} of a XEP-0447 share's or a message's own <jinglepub/> for a
-# XEP-0234 session, or {}: one with no id, or for another application.
+# XEP-0234 session, or {}: one with no id, for another application, or
+# whose from is no JID.
 proc jinglepub_of {node} {
     if {$node eq ""} { return {} }
     foreach pub [xsearch $node jinglepub -ns urn:xmpp:jinglepub:1] {
         if {[llength [xsearch $pub description -ns urn:xmpp:jingle:apps:file-transfer:5]] == 0} continue
         set sid [xsearch $pub -get @id]
         if {$sid eq ""} continue
-        return [list $sid [xsearch $pub -get @from]]
+        set from [xsearch $pub -get @from]
+        if {$from ne "" && ![jid valid $from]} continue
+        return [list $sid $from]
     }
     return {}
 }

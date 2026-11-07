@@ -10447,6 +10447,19 @@ test message-p2p-share-of-another-account-is-no-attachment {a share whose <jingl
              [dict get [lindex [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone bob@example.com/tablet] ""] 0] p2p_sid]
     } -result {0 ft-9}
 
+test message-p2p-share-whose-jinglepub-from-is-no-jid-keeps-the-message {a share or a bare <jinglepub/> whose from is no JID is no direct file, and the message is read, not thrown away} \
+    {*}$msg_common -body {
+        set bad {@@@/evil.invalid@@}
+        set bare [j message -type chat -from bob@example.com/phone {
+            j body -body hi
+            j jinglepub -ns urn:xmpp:jinglepub:1 -from $bad -id ft-9 {
+                j description -ns urn:xmpp:jingle:apps:file-transfer:5
+            }
+        }]
+        list [llength [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone $bad] ""]] \
+             [ParsedJinglepub $bare]
+    } -result {0 {}}
+
 test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
     {*}$msg_common -body {
         set share [dict create url $legacy_note_url path "" type file name note.ogg \
