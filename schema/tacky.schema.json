@@ -2972,7 +2972,7 @@
         },
         "list": {
           "kind": "request",
-          "doc": "The ad-hoc commands an entity offers.",
+          "doc": "The ad-hoc commands an entity offers, each with the jid to run it at. A command the entity reports under another entity's JID is left out (XEP-0050 §5, since 1.2.1).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

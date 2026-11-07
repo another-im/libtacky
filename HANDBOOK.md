@@ -2538,7 +2538,7 @@ XEP-0050 ad-hoc commands on any entity: list them and run one, stage by stage.
     AdhocStageMedia = {data?: string, type?: string, ...}
 
 - `execute`: Run one stage of an ad-hoc command and answer the next stage (form, notes, actions, and default: the action execute stands for, next when the service names none). With form, the filled form is checked first: a required field left empty, a bad boolean or several values for a single-valued field is an error and nothing is sent.
-- `list`: The ad-hoc commands an entity offers.
+- `list`: The ad-hoc commands an entity offers, each with the jid to run it at. A command the entity reports under another entity's JID is left out (XEP-0050 §5, since 1.2.1).
 
 `AdhocStage`: One stage of an ad-hoc command.
 
