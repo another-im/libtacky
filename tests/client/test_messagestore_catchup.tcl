@@ -278,7 +278,7 @@ test messagestore-catchup-sealed-classify \
 cleanupTests
 
 test messagestore-catchup-older-row-goes-under-the-row-at-its-stamp \
-    {a row stored with before_stored (older than the row at its stamp, the caller's archive order) takes the first free microsecond below it; without the word it is bumped above, as a newer one} \
+    {a row stored with before_stored (older than the row at its stamp, the caller's archive order) goes under it, a millisecond's room below it kept for others of that stamp; without the word it is bumped above, as a newer one} \
     {*}$mc_common -body {
         store store [list [dict create chat_jid alice@example.com timestamp 500000 \
             from_jid alice@example.com/phone body newer server_id n1 own_id "" raw_xml ""]]
@@ -289,4 +289,59 @@ test messagestore-catchup-older-row-goes-under-the-row-at-its-stamp \
         lmap m [dict get [store get latest alice@example.com 10] messages] {
             list [dict get $m content body] [dict get $m timestamp]
         }
-    } -result {{older 499999} {newer 500000} {newest 500001}}
+    } -result {{older 499000} {newer 500000} {newest 500001}}
+
+# Openfire stamps milliseconds: a burst the catch-up's newest page ends
+# with shares one stamp with the rows the walk brings after it, oldest
+# first, one store call each (message.tcl CatchupPage).
+test messagestore-catchup-older-rows-at-one-stamp-keep-their-order \
+    {rows stored one by one with before_stored and the same stamp read in the order they came, above the row before them and under the row at their stamp} \
+    {*}$mc_common -body {
+        store store [list [dict create chat_jid alice@example.com timestamp 499500 \
+            from_jid alice@example.com/phone body before server_id b0 own_id "" raw_xml ""]]
+        store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+            from_jid alice@example.com/phone body peek server_id p1 own_id "" raw_xml ""]]
+        foreach i {1 2 3} {
+            store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+                from_jid alice@example.com/phone body walk$i server_id w$i own_id "" raw_xml "" \
+                before_stored 1]]
+        }
+        lmap m [dict get [store get latest alice@example.com 10] messages] {
+            list [dict get $m content body] [dict get $m timestamp]
+        }
+    } -result {{before 499500} {walk1 499501} {walk2 499502} {walk3 499503} {peek 500000}}
+
+test messagestore-catchup-older-rows-at-one-stamp-over-a-hole \
+    {the hole the catch-up's newest page leaves a microsecond under its oldest row is no row: such rows still go above the row before them, in their order} \
+    {*}$mc_common -body {
+        store store [list [dict create chat_jid alice@example.com timestamp 499500 \
+            from_jid alice@example.com/phone body before server_id b0 own_id "" raw_xml ""]]
+        store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+            from_jid alice@example.com/phone body peek server_id p1 own_id "" raw_xml ""]]
+        store hole add alice@example.com older 500000
+        foreach i {1 2} {
+            store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+                from_jid alice@example.com/phone body walk$i server_id w$i own_id "" raw_xml "" \
+                before_stored 1]]
+        }
+        lmap r [store rows alice@example.com] {
+            list [dict get $r kind] [dict get $r body] [dict get $r timestamp]
+        }
+    } -result {{message before 499500} {message walk1 499501} {message walk2 499502} {hole {} 499999} {message peek 500000}}
+
+test messagestore-catchup-older-rows-at-one-stamp-from-afar \
+    {with nothing stored within the millisecond under the stamp, such rows start a millisecond under it and still read in their order} \
+    {*}$mc_common -body {
+        store store [list [dict create chat_jid alice@example.com timestamp 100000 \
+            from_jid alice@example.com/phone body long-ago server_id b0 own_id "" raw_xml ""]]
+        store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+            from_jid alice@example.com/phone body peek server_id p1 own_id "" raw_xml ""]]
+        foreach i {1 2} {
+            store store [list [dict create chat_jid alice@example.com timestamp 500000 \
+                from_jid alice@example.com/phone body walk$i server_id w$i own_id "" raw_xml "" \
+                before_stored 1]]
+        }
+        lmap m [dict get [store get latest alice@example.com 10] messages] {
+            list [dict get $m content body] [dict get $m timestamp]
+        }
+    } -result {{long-ago 100000} {walk1 499000} {walk2 499001} {peek 500000}}

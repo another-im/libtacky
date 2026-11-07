@@ -11,6 +11,15 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Catch-up
+- Messages that share one archive stamp keep their order when they are
+  older than a row already stored at it: an archive stamping milliseconds
+  (Openfire's), where a burst the peek page cut shares a stamp, stored
+  them upside down below that row; each now goes just above the row before
+  it, within a millisecond. And a page paged back into whose rows tie a
+  stored row's stamp goes under that row when it is the newer one, not
+  above it.
+
 Registration
 - A refusal of `register invite` or `register create_account` (a server
   without XEP-0401's commands answers item-not-found, as Openfire does)
