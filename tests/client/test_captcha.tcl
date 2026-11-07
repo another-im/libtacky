@@ -93,6 +93,26 @@ test captcha-answer-is-sent-and-accepted {answer sends the filled form to the ch
         list $sent $::ok
     } -result {{set example.com submit urn:xmpp:captcha ch2 s1 7h3x} {done {}}}
 
+test captcha-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, the challenger's refusal is an error <MethodError> naming the method and the account, never silence} \
+    {*}$captcha_common \
+    -body {
+        $::_client.conn feed [captcha_msg example.com ch9]
+        set ::me {}
+        set tag [tacky listen error <MethodError> [list apply {{a} { lappend ::me $a }}]]
+        set ::got NONE
+        tacky captcha answer -acc user@example.com -id ch9 -values {ocr nope} \
+            -command {apply {{r} { set ::got $r }}}
+        set iq [lindex [$::_client.conn get_written] end]
+        $::_client.conn feed [j iq -type error -from example.com -id [xsearch $iq -get @id] {
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        tacky unlisten $tag
+        set e [lindex $::me 0]
+        list $::got [llength $::me] [dict get $e -module] [dict get $e -method] [dict get $e -acc] \
+            [dict get $e -message]
+    } -result {NONE 1 captcha answer user@example.com {The answer was not accepted}}
+
 test captcha-wrong-answer-reaches-onerror {a not-acceptable answer reaches -onerror, and the challenge is spent} \
     {*}$captcha_common \
     -body {

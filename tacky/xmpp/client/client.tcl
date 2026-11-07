@@ -296,6 +296,23 @@ proc tacky_call {backend module method args} {
     return -options $opts $result
 }
 
+# The -onerror an asynchronous refusal of $module $method goes to, for a
+# module of $client: the caller's own; else, when the caller gave a
+# -command, one that raises error <MethodError> naming the method and the
+# account, as tacky_call does for a synchronous error, so a caller waiting
+# on -command hears of the refusal; else "" (nobody asked, and the module
+# logs or drops it as before). A module takes it at the method's entry and
+# hands it on where it handed on the caller's -onerror.
+proc tacky_onerror {client module method command onerror} {
+    if {$onerror ne "" || $command eq ""} { return $onerror }
+    list ::tacky_refused $module $method [jid norm [jid bare [$client cget -jid]]]
+}
+
+proc tacky_refused {module method acc text} {
+    tacky emit error <MethodError> -module $module -method $method \
+        -message $text -errorinfo $text -acc $acc
+}
+
 # The XMPP session (tacky/xmpp/session/: the seam tacky::xmpp::session, over the
 # stream core's tacky::core::stream) before the modules, whose conn talks to it.
 # Its own package now (session_pkg.tcl), so a host with no backend can load it

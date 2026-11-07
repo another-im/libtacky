@@ -216,6 +216,14 @@ Registration
   logged, and the caller never heard back. The same for a room's refusal
   of a XEP-0317 hats command (`muc create_hat` and the rest).
 
+Requests
+- A refusal that comes after the call returned (a server's error answer,
+  or a failure found once the call's work had started) of a call made with
+  a `-command` and no `-onerror` is now an `error <MethodError>` naming
+  the module, the method and the account, as a synchronous error is and as
+  the register and hats refusals above are; it was dropped or only logged,
+  and the caller never heard back. Modules: captcha.
+
 Rooms
 - `muc affiliation` takes our own change into the room's member list on
   the room's result, not only when the room tells its occupants about it:

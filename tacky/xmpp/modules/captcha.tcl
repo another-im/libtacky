@@ -488,6 +488,9 @@ snit::type tacky_captcha {
     method answer {args} {
         array set opts {-command "" -onerror "" -values {}}
         array set opts $args
+        # A refusal, here or the challenger's, with a -command and no
+        # -onerror is an error <MethodError> (tacky_onerror).
+        set opts(-onerror) [tacky_onerror $client captcha answer $opts(-command) $opts(-onerror)]
         set id [dict get $args -id]
         $self Prune
         if {![info exists Pending($id)]} {
