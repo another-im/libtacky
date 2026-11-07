@@ -4,7 +4,7 @@
 # suites' image, each rig on its own ports and with its own containers), the
 # suites split between them by their earlier times, the results merged.
 #
-#   tests/servers/sharded.sh [-n SHARDS] [-base PORT_BASE] [server...|all] [-- pattern...]
+#   tests/servers/sharded.sh [-n SHARDS] [-base PORT_BASE] [-step PORTS] [server...|all] [-- pattern...]
 #
 #   server     any launcher tests/servers/with_<server>.sh has (prosody,
 #              ejabberd, mongooseim, ...); `all`, or none named, runs every
@@ -16,6 +16,9 @@
 #              at +280 and the component listener at +347 (and so, by the
 #              launchers' own offsets, ejabberd's Erlang distribution port at
 #              +210, its uploads at +443 and its XEP-0065 proxy at +777)
+#   -step      the ports between two rigs' blocks (default $PORT_STEP, else
+#              1000): 200 fits six rigs in two thousand ports, since no two
+#              of the offsets above differ by a multiple of 200
 #   pattern    the suites, as tests/run.tcl takes them (default: all)
 #
 # Why it is the same check as one rig: the suites run one at a time on each
@@ -71,6 +74,7 @@ launchers() {
 
 shards=${SHARDS:-3}
 base=${PORT_BASE:-20000}
+step=${PORT_STEP:-1000}
 out=${SHARD_OUT:-$root/_build/shards}
 servers=()
 patterns=()
@@ -78,9 +82,10 @@ while [ "$#" -gt 0 ]; do
   case $1 in
     -n)    shards=$2; shift 2 ;;
     -base) base=$2; shift 2 ;;
+    -step) step=$2; shift 2 ;;
     --)    shift; patterns=("$@"); break ;;
     all)   servers+=($(launchers)); shift ;;
-    -*)    echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] [server...|all] [-- pattern...]" >&2; exit 2 ;;
+    -*)    echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] [-step PORTS] [server...|all] [-- pattern...]" >&2; exit 2 ;;
     *)
       [ -f "tests/servers/with_$1.sh" ] || { echo "sharded.sh: no launcher tests/servers/with_$1.sh (servers: $(launchers))" >&2; exit 2; }
       servers+=("$1"); shift ;;
@@ -88,6 +93,9 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#servers[@]}" -gt 0 ] || servers=($(launchers))
 case $shards in ''|*[!0-9]*|0) echo "sharded.sh: -n wants a positive count" >&2; exit 2 ;; esac
+case $step in ''|*[!0-9]*) echo "sharded.sh: -step wants a port count" >&2; exit 2 ;; esac
+[ "$step" -ge 778 ] || [ $((step % 200)) = 0 ] && [ "$step" -ge 200 ] \
+  || { echo "sharded.sh: -step $step lets two rigs' ports meet (778 or more, or a multiple of 200)" >&2; exit 2; }
 export PROSODY_MODULES_CACHE="${PROSODY_MODULES_CACHE:-$root/_build/prosody-cache}"
 read -r -a run_args <<< "${RUN_TCL_ARGS-}"
 
@@ -111,7 +119,7 @@ for s in "${servers[@]}"; do
   k=0
   while IFS= read -r suites || [ -n "$suites" ]; do
     k=$((k + 1))
-    block=$((base + 1000 * i))
+    block=$((base + step * i))
     i=$((i + 1))
     [ -n "$suites" ] || continue
     log="$out/$s-$k.log"
