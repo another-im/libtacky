@@ -11,6 +11,12 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+Messages
+- A retraction (XEP-0424) from someone who did not write the message it
+  names is refused as before, and its fallback body ("This person
+  attempted to retract a previous message...") is no longer stored as a
+  message of theirs, live or from the archive.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

@@ -6986,6 +6986,26 @@ test message-retract-incoming-1to1 {a peer self-retraction tombstones the messag
         list [dict get $m retracted] [llength [msg_store_latest alice@example.com]]
     } -result {1 1}
 
+# A retraction from someone who did not write the message it names is
+# refused, and its body -- the XEP-0428 fallback for clients without
+# XEP-0424 -- is no message of the sender's either: nothing is stored
+# (2026-11-07, test_retraction.tcl on a real server showed the fallback
+# text as a row of the peer's).
+test message-retract-refused-stores-no-fallback \
+    {a peer's retraction of our message leaves it and stores no row with the fallback text} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "ours"
+        set own [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id $own
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            j body -body "This person attempted to retract a previous message, but it's unsupported by your client."
+        }]
+        set rows [msg_store_latest alice@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content body] [dict get [lindex $rows 0] retracted]
+    } -result {1 ours 0}
+
 test message-retract-wipes-what-raw_xml-returns \
     {once a peer retracts its message, neither the row nor message raw_xml hands back its text} \
     {*}$msg_common -body {
