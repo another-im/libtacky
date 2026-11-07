@@ -7129,13 +7129,13 @@
           }
         },
         "CatchupDone": {
-          "doc": "A chat's catch-up finished. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed, and the unlock tells each chat its sealed archive pages filed into with one of these.",
+          "doc": "A chat's catch-up finished. `reason` is `no-archive` (since 1.2.0) when the account, or the room, keeps no archive: its disco#info lists none, or the archive was refused as a service the server does not have (service-unavailable or feature-not-implemented, not of type wait); nothing was asked or bracketed, and the account's holes are taken back. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed, and the unlock tells each chat its sealed archive pages filed into with one of these.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "count": {"type": "int"},
             "jid": {"type": "jid"},
-            "reason": {"type": "string", "doc": "Why the walk ended short of the server's `complete` (`repeating-last`, `page-cap`; a call-tier walk's own words, such as `page cap`, `full` or `archive refused: <condition>`); absent on a normal end."}
+            "reason": {"type": "string", "doc": "Why the walk ended short of the server's `complete` (`repeating-last`, `page-cap`; `no-archive` when the account, or the room, has no archive to walk -- the archive was refused as a service the server does not have, or its disco#info lists none -- and nothing was asked or bracketed, since 1.2.0; a call-tier walk's own words, such as `page cap`, `full` or `archive refused: <condition>`); absent on a normal end."}
           }
         },
         "CatchupStarted": {

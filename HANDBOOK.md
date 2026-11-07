@@ -1259,7 +1259,7 @@ Events:
                             timestamp?: int}
 
 - `<Blocked>`: A message from a blocked sender was dropped.
-- `<CatchupDone>`: A chat's catch-up finished. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed, and the unlock tells each chat its sealed archive pages filed into with one of these.
+- `<CatchupDone>`: A chat's catch-up finished. `reason` is `no-archive` (since 1.2.0) when the account, or the room, keeps no archive: its disco#info lists none, or the archive was refused as a service the server does not have (service-unavailable or feature-not-implemented, not of type wait); nothing was asked or bracketed, and the account's holes are taken back. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed, and the unlock tells each chat its sealed archive pages filed into with one of these.
 - `<CatchupStarted>`: A chat's catch-up started. With `jid` empty, the account's archive walk, a call-tier client's too since 1.1.9 (see `CatchupDone`).
 - `<ChatState>`: A contact's, a private message partner's or a room occupant's chat state (XEP-0085).
 - `<Cleared>`: A chat's history was cleared.

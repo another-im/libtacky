@@ -3711,6 +3711,28 @@ test message-history-archive-error-still-answers-a-partial-page \
         list [llength $::result] $::failure
     } -result {1 none}
 
+test message-history-no-archive-takes-the-bounding-hole-away \
+    {paging back to a hole on a server that keeps no archive: the hole goes, and the rows stored beyond it are the page rather than the end of the chat} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 server_id s1 body a] \
+            [msg_msg timestamp 500 server_id s5 body e]]
+        $::_client message messagestore hole add alice@example.com newer 100
+        set ::result none
+        set ::failure none
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{m} { set ::failure $m }}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        $::_client iq feed [j iq -type error -id $iqId {
+            j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [lmap m $::result {dict get $m content body}] $::failure \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {a none 0}
+
 test message-goto-remote-error-with-nothing-local-is-reported \
     {a jump that reached neither the archive nor the store failed} \
     {*}$msg_common \
@@ -4292,12 +4314,55 @@ test message-catchup-mam-error {a MAM error is retried once, then CatchupDone ca
         set ::_done {}
         tacky listen message <CatchupDone> {apply {{ev} { set ::_done $ev }}}
         msg_ready
-        msg_mam_fail [mam_catchup_iq] feature-not-implemented
+        msg_mam_fail [mam_catchup_iq] internal-server-error
         set retried [msg_mam_query_count]
         set doneAfterOne [expr {$::_done ne ""}]
-        msg_mam_fail [msg_last_mam_iq] feature-not-implemented
+        msg_mam_fail [msg_last_mam_iq] internal-server-error
         list $retried $doneAfterOne [dict get $_done -count] [msg_mam_query_count]
     } -result {2 0 0 2}
+
+# RVL-TCL M2/M11: a server with no archive answered every catch-up with
+# an error, and each connect left a `newer` hole above every chat; after
+# the next live row the chat's view stopped at the hole, and paging back
+# failed with the archive's error. A query refused as a service the
+# server does not have ends the run with no hole, takes back the holes
+# earlier runs left, and the next connect asks nothing.
+test message-catchup-no-archive-places-no-hole {a catch-up refused service-unavailable is not retried, places no hole, takes the old ones back and tells no-archive; the next connect asks the archive nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s_old body anchor]]
+        $::_client message messagestore hole add alice@example.com newer \
+            [ParseTimestamp 2024-01-01T09:00:00Z]
+        set ::_done {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            if {[dict get $ev -jid] eq ""} { set ::_done $ev }
+        }}}
+        msg_ready
+        msg_mam_fail [msg_last_mam_iq] service-unavailable
+        set asked [msg_mam_query_count]
+        set holes [llength [$::_client message messagestore hole list alice@example.com]]
+        set reason [dict getdef $::_done -reason ""]
+        msg_ready
+        list $asked $holes $reason [msg_mam_query_count]
+    } -result {1 0 no-archive 1}
+
+test message-catchup-transient-error-still-places-holes {a catch-up error of type wait (or any other condition) is retried and then leaves the reconnect hole, as before} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
+            chat_jid alice@example.com server_id s_old body anchor]]
+        msg_ready
+        msg_peek_empty
+        foreach k {1 2} {
+            set iq [msg_last_mam_iq]
+            $::_client iq feed [j iq -type error -id [dict get $iq attrs id] {
+                j error -type wait { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        list [msg_mam_query_count] \
+            [llength [$::_client message messagestore hole list alice@example.com]]
+    } -result {3 1}
 
 test message-catchup-skips-empty-body {catchup skips messages without body} \
     {*}$msg_common \
@@ -5266,11 +5331,27 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         msg_ready
         msg_catchup_finish {}
         msg_muc_join room@muc.example.com me
-        msg_mam_fail [mam_iq_to room@muc.example.com] service-unavailable
+        msg_mam_fail [mam_iq_to room@muc.example.com] internal-server-error
         msg_mam_fail [msg_room_walk_iq room@muc.example.com] item-not-found
         set next [msg_last_mam_iq]
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
+
+test message-muc-catchup-room-without-archive-places-no-hole {a room whose archive is refused as a service it does not have walks no further and places no hole} \
+    {*}$msg_common \
+    -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id old1 body old]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@muc.example.com me
+        set asked [msg_mam_query_count]
+        msg_mam_fail [mam_iq_to room@muc.example.com] feature-not-implemented
+        list [expr {[msg_mam_query_count] - $asked}] \
+            [expr {[$::_client message CatchupRun room@muc.example.com?join] ne ""}] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {0 0 0}
 
 test message-muc-catchup-unknown-id-after-a-peek-starts-from-the-archive-start {a room id the archive does not know, after the room's peek, is walked from the archive's start rather than the newest page asked again} \
     {*}$msg_common \

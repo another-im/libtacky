@@ -375,10 +375,20 @@ snit::type tacky_message {
     # -> features, absent until known.
     variable OwnFeatures {}
     variable OwnFeaturesKnown 0
+    # Whether our account has an archive (XEP-0313): "" not known yet, 1
+    # it answered a catch-up page or our account's disco#info (or the
+    # server's) lists urn:xmpp:mam:2, 0 when the disco#info lists it
+    # nowhere or a query was refused as a service it does not have
+    # (NoArchiveError). Kept across streams; each says again. Under 0 the
+    # catch-up asks nothing and places no hole (DoCatchup): a hole the
+    # archive can never fill cut the chat's view at it, and paging back
+    # past it failed with the archive's error (RVL-TCL M2).
+    variable AccountArchive ""
     # Our server's clock less ours (XEP-0202, ServerOffset), "" until
     # learnt or read from the store; whether this session asked.
     variable ServerOffsetUs ""
     variable ServerOffsetAsked 0
+    variable ArchiveHolesDropped 0
     variable OwnFeaturesAsked 0
     variable RoomFeatures {}
     # An album source message's id -> {chat ts} of its row, while the
@@ -911,6 +921,14 @@ snit::type tacky_message {
     method DoCatchup {} {
         if {![$self CatchupStart ""]} return
         set CatchupRetried 0
+        # Whether the account has an archive at all, asked beside the walk
+        # (OnOwnFeatures): one known to have none is not asked.
+        $self NeedOwnFeatures
+        if {$AccountArchive eq "0"} {
+            $self SettleNoArchive [dict create counts {} mins {} floor "" mode forward \
+                run [dict get $CatchupInFlight ""]]
+            return
+        }
         lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
         if {$anchorTs eq ""} {
             $self FirstWalk
@@ -999,10 +1017,15 @@ snit::type tacky_message {
             return
         }
         if {[dict exists $mamResult error]} {
+            if {[NoArchiveError $mamResult]} {
+                $self SettleNoArchive $acc
+                return
+            }
             jlog debug "catch-up: the peek's page $page errored; walking from the anchor"
             $self StartWalk $acc
             return
         }
+        set AccountArchive 1
         set ids [dict create]
         foreach resultNode [dict get $mamResult messages] {
             dict set ids [xsearch $resultNode -get @id] 1
@@ -1499,6 +1522,12 @@ snit::type tacky_message {
                 $self CatchupQuery $acc $page
                 return
             }
+            # A service the server does not have: no archive to walk, now
+            # or at a retry.
+            if {[NoArchiveError $mamResult]} {
+                $self SettleNoArchive $acc
+                return
+            }
             # One more try at the same page: a timeout on a link that is
             # in fact up is the usual error here. A link that died has
             # settled this run already (<Interrupted>), and the next
@@ -1515,6 +1544,7 @@ snit::type tacky_message {
             return
         }
 
+        set AccountArchive 1
         # A forward walk decides on the next page from the <fin/> alone and
         # asks for it now, ahead of processing this one (AheadAcc).
         set ahead 0
@@ -1629,7 +1659,11 @@ snit::type tacky_message {
             set complete 1
             set reason ""
         }
-        if {!$complete} {
+        if {[dict getdef $acc noArchive 0]} {
+            # No archive: nothing a hole marks can ever be fetched, so none
+            # is placed, and those earlier runs left go (DropArchiveHoles).
+            $self DropArchiveHoles
+        } elseif {!$complete} {
             if {$forward} {
                 # Stopped short of now: what follows the run's top is
                 # unknown until the next connect walks again. Not for a
@@ -1732,6 +1766,16 @@ snit::type tacky_message {
         if {[dict exists $RoomWalkQueue $roomChatJid]} return
         if {![$self CatchupStart $roomChatJid]} return
         set run [dict get $CatchupInFlight $roomChatJid]
+        # A room whose disco#info of this connection lists no archive is
+        # not asked for one: its join asked for the history instead (muc
+        # ReadRoomHistory), and nothing is bracketed that no walk could
+        # fill (RVL-TCL M3).
+        regsub {\?join$} $roomChatJid {} roomJid
+        if {![catch {$client muc RoomInfoOf $roomJid} info] && [dict get $info fetched]
+                && ![dict get $info archived]} {
+            $self CatchupSettled $roomChatJid 0 no-archive
+            return
+        }
         set start [$self MucWalkStart $roomChatJid]
         if {$start eq ""} {
             # The first join's page is read in its turn, not as a peek
@@ -1872,6 +1916,12 @@ snit::type tacky_message {
         set start [dict get $RoomWalkStart $roomChatJid]
         dict unset RoomWalkStart $roomChatJid
         if {[dict exists $mamResult error]} {
+            # No archive at all: no walk, and no hole it could never fill.
+            if {[NoArchiveError $mamResult]} {
+                $self RoomFrontier $roomChatJid clear
+                $self CatchupSettled $roomChatJid 0 no-archive
+                return
+            }
             # No peek: the walk is all the room gets, as before peeks.
             dict set start peeked 0
             dict set RoomWalkQueue $roomChatJid $start
@@ -2007,7 +2057,7 @@ snit::type tacky_message {
     method OnMucCatchup {roomChatJid run mamResult} {
         if {![$self CatchupCurrent $roomChatJid $run]} return
         if {[dict exists $mamResult error]} {
-            $self CatchupSettled $roomChatJid 0
+            $self CatchupSettled $roomChatJid 0 [expr {[NoArchiveError $mamResult] ? "no-archive" : ""}]
             return
         }
         lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount _ mins
@@ -2070,6 +2120,10 @@ snit::type tacky_message {
                     return
                 }
                 $self CatchupSettled $roomChatJid $count
+                return
+            }
+            if {[NoArchiveError $mamResult]} {
+                $self CatchupSettled $roomChatJid $count no-archive
                 return
             }
             if {!$peeked} { $self MucStoppedShortHole $roomChatJid }
@@ -7560,7 +7614,59 @@ snit::type tacky_message {
         if {$feats eq "unknown"} return
         set OwnFeatures $feats
         set OwnFeaturesKnown 1
+        set serverFeats {}
+        catch {set serverFeats [$client caps server_features]}
+        set was $AccountArchive
+        if {"urn:xmpp:mam:2" in $feats || "urn:xmpp:mam:2" in $serverFeats} {
+            set AccountArchive 1
+            # Known to have none until now, so this stream's catch-up
+            # asked nothing: it walks now.
+            if {$was eq "0" && $Live && ![dict exists $CatchupInFlight ""]} {
+                $self DoCatchup
+            }
+        } elseif {[llength $serverFeats] && $AccountArchive ne "1"} {
+            # Listed by neither our account nor our server (both answered),
+            # and no page answered yet: none (a page that answers later
+            # says otherwise).
+            set AccountArchive 0
+        }
         $self SettleProvisionalSids ""
+    }
+
+    # Whether a MAM error says the archive is not there at all: a service
+    # the server does not have (RFC 6120 §8.3.3.19 service-unavailable, as
+    # a server answers a namespace it does not serve, or
+    # feature-not-implemented), rather than one that failed this once: an
+    # error of type `wait` says to try again later, and is not this.
+    proc NoArchiveError {mamResult} {
+        expr {[dict getdef $mamResult error_condition ""]
+                in {service-unavailable feature-not-implemented}
+            && [dict getdef $mamResult error_type ""] ne "wait"}
+    }
+
+    # Settle the account run on a server with no archive (AccountArchive
+    # 0): what came in live is all there is, so the run places no hole
+    # (SettleCatchup) and says so (<CatchupDone> -reason no-archive).
+    method SettleNoArchive {acc} {
+        if {$AccountArchive ne "0"} {
+            jlog warn "catch-up: the account has no archive (XEP-0313); no catch-up"
+        }
+        set AccountArchive 0
+        dict set acc noArchive 1
+        $self SettleCatchup $acc 0 no-archive
+    }
+
+    # The holes of the 1:1 chats, gone: on an account with no archive
+    # they mark nothing that can be fetched, and the chat's view stopped
+    # at each (messagestore get latest). Once per client, at the first
+    # run that finds the archive missing.
+    method DropArchiveHoles {} {
+        if {$ArchiveHolesDropped} return
+        set ArchiveHolesDropped 1
+        foreach {jid _} [$messagestore newestArchived] {
+            if {[string match {*\?join} $jid]} continue
+            $messagestore hole removeBetween $jid 0 9223372036854775807
+        }
     }
 
     # A joined room's disco#info: whether its stanza-ids are its own.
@@ -8916,6 +9022,14 @@ snit::type tacky_message {
                 $self QueryServer $chatJid $before $after $limit $callback \
                     $onerror $tag $wasBounded [expr {$attempt + 1}] $scope
                 return
+            }
+            # No archive at all (NoArchiveError): the store is all there
+            # is, so the hole that sent the read here marks nothing to
+            # fetch. It goes, and the rows stored beyond it are the page:
+            # left, the chat's view stopped at it for good (RVL-TCL M2).
+            # With nothing beyond, the error says there is no archive.
+            if {[NoArchiveError $mamResult]} {
+                $self ClearBoundingHole $chatJid $direction $before $after $wasBounded
             }
             set local [$self GetLocal $chatJid $before $after $limit $scope]
             # A short page is an ordinary answer; an empty one reads as "the
