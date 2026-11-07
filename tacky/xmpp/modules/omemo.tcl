@@ -1250,7 +1250,7 @@ snit::type tacky_omemo {
         }
         # Known before the stream binds, so an offline account answers the
         # introspection methods; only a test client has no jid.
-        catch {set accountJid [jid bare [$client cget -jid]]}
+        catch {set accountJid [jid norm [jid bare [$client cget -jid]]]}
 
         # Without the ratchet nothing is registered: the +notify feature would
         # tell every contact this client reads OMEMO. The module stays, since
@@ -1495,12 +1495,31 @@ snit::type tacky_omemo {
 
     method LoadDevices {} {
         set Devs {}
+        # Rows an older build keyed by a wire spelling (SenderOf kept the
+        # case until 1.2.0) are merged under the prepared JID once: the row
+        # there, or the older of the two when both exist, keeps the pin,
+        # and the other's key is recorded as the device's new_key when it
+        # differs, so the user sees the change rather than a second
+        # identity. The session rows under the old spelling go with them.
+        set moved {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE device/] {
             if {![regexp {^device/(.+)/([0-9]+)$} $key -> jid dev]} continue
             set row [encoding convertfrom utf-8 $value]
             if {[catch {dict get $row trust}]} continue
-            dict set Devs $jid $dev $row
+            if {[catch {jid norm $jid} norm] || $norm eq $jid} {
+                if {[dict exists $Devs $jid $dev]} {
+                    set row [$self MergedRow [dict get $Devs $jid $dev] $row]
+                }
+                dict set Devs $jid $dev $row
+                continue
+            }
+            lappend moved [list $jid $norm $dev]
+            if {[dict exists $Devs $norm $dev]} {
+                set row [$self MergedRow [dict get $Devs $norm $dev] $row]
+            }
+            dict set Devs $norm $dev $row
         }
+        if {[llength $moved]} { $self MigrateSpellings $moved }
         set RefusedKept {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE refused/] {
             if {![regexp {^refused/(v2|legacy)/(.+)/([0-9]+)$} $key -> p jid dev]} continue
@@ -1515,6 +1534,63 @@ snit::type tacky_omemo {
             if {$state ne "untrusted" || [dict exists $Devs $jid $dev]} continue
             dict set PendingTrust [list $jid $dev] $state
         }
+    }
+
+    # Of two rows for one device under two spellings of its JID, the one to
+    # keep: the older pin (first_seen, the one that was there first), the
+    # other's key as new_key when it is another; a decided trust (anything
+    # but undecided) wins over an undecided one of the same age.
+    method MergedRow {a b} {
+        set fa [dict getdef $a first_seen 0]
+        set fb [dict getdef $b first_seen 0]
+        if {$fb != 0 && ($fa == 0 || $fb < $fa)} { lassign [list $b $a] a b }
+        if {[dict getdef $a trust ""] eq "undecided" && [dict getdef $b trust ""] ni {"" undecided}
+                && [dict getdef $a key ""] eq [dict getdef $b key ""]} {
+            dict set a trust [dict get $b trust]
+        }
+        if {[dict getdef $b key ""] ne "" && [dict getdef $b key ""] ne [dict getdef $a key ""]
+                && [dict getdef $a new_key ""] eq ""} {
+            dict set a new_key [dict get $b key]
+        }
+        return $a
+    }
+
+    # The device/, session/ and pending/ rows of the devices in $moved
+    # ({old norm dev} each) written under the prepared JID and the old
+    # spelling's deleted, in one commit; a session already under the
+    # prepared key stays and the old one goes.
+    method MigrateSpellings {moved} {
+        set m $::xmpp::client::omemo::MODULE
+        set ops {}
+        set sessions [$store module_prefix $accountId $m session/]
+        set pendings [$store module_prefix $accountId $m pending/]
+        foreach entry $moved {
+            lassign $entry old norm dev
+            lappend ops [::tacky::core::storage::op_module_delete $accountId $m device/$old/$dev]
+            lappend ops [::tacky::core::storage::op_module_put_text $accountId $m device/$norm/$dev \
+                [dict get $Devs $norm $dev]]
+            foreach p $::xmpp::client::omemo::PROFILES {
+                set from session/$p/$old/$dev
+                set to session/$p/$norm/$dev
+                if {![dict exists $sessions $from]} continue
+                lappend ops [::tacky::core::storage::op_module_delete $accountId $m $from]
+                if {![dict exists $sessions $to]} {
+                    lappend ops [::tacky::core::storage::op_module_put $accountId $m $to [dict get $sessions $from]]
+                }
+            }
+            if {[dict exists $pendings pending/$old/$dev]} {
+                lappend ops [::tacky::core::storage::op_module_delete $accountId $m pending/$old/$dev]
+                if {![dict exists $pendings pending/$norm/$dev]} {
+                    lappend ops [::tacky::core::storage::op_module_put_text $accountId $m pending/$norm/$dev \
+                        [encoding convertfrom utf-8 [dict get $pendings pending/$old/$dev]]]
+                }
+            }
+        }
+        if {[catch {$store commit $ops} err]} {
+            jlog warn "OMEMO: rows under an unprepared JID spelling could not be re-keyed: $err"
+            return
+        }
+        jlog inform "OMEMO: [llength $moved] device row(s) re-keyed under the prepared JID"
     }
 
     # A new identity for an account that has none. The device/ and pending/
@@ -1591,7 +1667,7 @@ snit::type tacky_omemo {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
         set Retired 0
-        set accountJid [jid bare [$client cget -jid]]
+        set accountJid [jid norm [jid bare [$client cget -jid]]]
         $self NoteWatching
         $self HandOverRoomMemory
         if {![$self LoadAccount]} {
@@ -1925,8 +2001,16 @@ snit::type tacky_omemo {
         dict unset DownDomains $domain
     }
 
-    # The bare JID a stanza is from: our account's when it has no `from`.
-    method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid bare $from]} }
+    # The bare JID a stanza is from, prepared (jid norm): our account's when
+    # it has no `from`. Devs, Lists, Provisional, Sessions and the device/
+    # rows are keyed by that form, so a sender spelled otherwise on the wire
+    # (JULIET@example.org from a server that keeps the case written) finds
+    # the rows pinned for juliet: until 1.2.0 the wire spelling was the key,
+    # and a key exchange under a fresh identity from a case-changed JID was
+    # a new TOFU row beside the verified contact's, read and shown in the
+    # contact's chat with no KeyChanged and no untrusted_sender (the review
+    # of 2026-11-07, H2).
+    method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid norm [jid bare $from]]} }
 
     # A query to $jid's PEP service, ours when $jid is our account.
     method PepGet {jid payload command} {

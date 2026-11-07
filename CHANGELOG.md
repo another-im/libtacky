@@ -9,6 +9,10 @@ Security
   pushes (an `<unblock/>` emptied the list), had its proof of work solved
   as our server's and its PEP events filed as the gateway's. A wire from
   or to carrying Tacky's own `?query` is refused at the door.
+- OMEMO keys a 1:1 sender by the prepared bare JID: a key exchange from a
+  contact's JID in another case met a fresh TOFU row beside the verified
+  one and was shown clean; rows an older build keyed by a wire spelling
+  are merged under the prepared JID at load.
 - Backup import judges a user's JID prepared: a fullwidth slash in a user
   name, one file name as written, became a path out of the data directory
   once prepared; `jid valid` and `valid-account` judge the prepared form too.

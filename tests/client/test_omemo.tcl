@@ -2480,6 +2480,66 @@ test omemo-key-exchange-under-a-new-key-keeps-a-trusted-device-trusted {a key ex
             [c events <TrustChanged>] [dict get $d status] [dict get $d plaintext]
     } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} trusted 1 1 1 {} ok {still you}}
 
+# Until 1.2.0 SenderOf keyed the rows by the wire spelling: a key exchange
+# from `Romeo@Montague.lit` was a fresh TOFU row beside romeo's verified one,
+# read, filed in romeo's chat and shown clean, since senderUntrusted looked
+# under the prepared JID (the review of 2026-11-07, H2).
+test omemo-key-exchange-from-a-case-changed-jid-meets-the-same-pin {a key exchange under another key from the peer's JID spelled in another case is the peer's device's: the trusted device stays trusted under its pin, the new key is recorded on that one row and told, the message is the placeholder, and no row is made under the spelling} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::romeoOffers legacy
+        c feed [::test::omemo::romeoSends first]
+        ::test::omemo::settle
+        c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state trusted
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        c clear
+        set msg [::test::omemo::romeoSends impostor legacy $::R2]
+        dict set msg attrs from Romeo@Montague.lit/garden
+        c feed $msg
+        ::test::omemo::settle
+        set row [::test::omemo::romeoRow]
+        list [::test::omemo::bodies] [dict get $row trust] \
+            [expr {[dict get $row fingerprint] eq [$::R fingerprint]}] \
+            [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}] \
+            [lmap e [c events <FingerprintChanged>] { list [dict get $e -jid] [expr {[dict get $e -fingerprint] eq [$::R2 fingerprint]}] }] \
+            [c events <TrustChanged>] [c omemo Row Romeo@Montague.lit 4242] \
+            [llength [c omemo trust_list -jid $::test::omemo::ROMEO]]
+    } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} trusted 1 1 {{romeo@montague.lit 1}} {} {} 1}
+
+test omemo-rows-under-a-wire-spelling-are-merged-under-the-prepared-jid {device, session and pending rows an older build keyed by a wire spelling are re-keyed under the prepared JID at load: the older pin kept, the other key recorded as new_key, the trust decided wins, the old rows gone} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state trusted
+        set m $::xmpp::client::omemo::MODULE
+        set acc [c account_id]
+        set row [c omemo Row $::test::omemo::ROMEO 4242]
+        # The same device under another spelling, seen later, under another key.
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        set odd [dict replace $row key [$::R2 fingerprint] trust undecided first_seen [expr {[dict get $row first_seen] + 10}]]
+        # A device known under the odd spelling alone, its session with it.
+        set ::R3 [omemo_peer $::test::omemo::ROMEO 5151]
+        set alone [dict replace $row key [$::R3 fingerprint] trust untrusted]
+        set sess [[c store] module_get $acc $m session/legacy/$::test::omemo::ROMEO/4242]
+        [c store] commit [list \
+            [::tacky::core::storage::op_module_put_text $acc $m device/Romeo@Montague.lit/4242 $odd] \
+            [::tacky::core::storage::op_module_put_text $acc $m device/Romeo@Montague.lit/5151 $alone] \
+            [::tacky::core::storage::op_module_put $acc $m session/legacy/Romeo@Montague.lit/5151 $sess] \
+            [::tacky::core::storage::op_module_put $acc $m session/legacy/Romeo@Montague.lit/4242 $sess]]
+        c omemo LoadDevices
+        set r4 [c omemo Row $::test::omemo::ROMEO 4242]
+        set r5 [c omemo Row $::test::omemo::ROMEO 5151]
+        set keys [lsort [lmap {k v} [[c store] module_prefix $acc $m device/] { set k }]]
+        list [dict get $r4 trust] [expr {[dict get $r4 key] eq [dict get $row key]}] \
+            [expr {[dict get $r4 new_key] eq [$::R2 fingerprint]}] \
+            [dict get $r5 trust] [expr {[dict get $r5 key] eq [$::R3 fingerprint]}] \
+            $keys [c omemo Row Romeo@Montague.lit 4242] \
+            [expr {[[c store] module_get $acc $m session/legacy/$::test::omemo::ROMEO/5151] eq $sess}] \
+            [[c store] module_get $acc $m session/legacy/Romeo@Montague.lit/4242]
+    } -result [list trusted 1 1 untrusted 1 [list device/romeo@montague.lit/4242 device/romeo@montague.lit/5151] {} 1 {}]
+
 test omemo-new-key-in-a-bundle-keeps-an-untrusted-device-untrusted {a bundle with another key (fetched by reset_sessions' heal) does not turn a device the user refused into a compromised one, which accepting would make undecided: it stays untrusted with the key recorded, and accepting the key keeps it untrusted} \
     {*}$common -body {
         ::test::omemo::up
