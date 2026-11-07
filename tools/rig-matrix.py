@@ -10,6 +10,11 @@ for `make stats`.
         --check writes nothing and fails when the file would change.
     python3 tools/rig-matrix.py --print [--logs DIR] [ROOT]
         print both sections instead.
+    python3 tools/rig-matrix.py --flakes DIR... [--root ROOT]
+        the cases that failed in some of several sharded.sh runs (each DIR
+        one run's logs) and not in the others: per server, each case with
+        the runs it failed in. A case that failed in every run is listed
+        apart, as a failure rather than a flake.
 
 `rigs` is read from the sources, so it is the same on every clone of one
 commit: each `test` of tests/integration/test_*.tcl with its -constraints,
@@ -415,7 +420,9 @@ def read_logs(logdir, servers):
                         continue
                     m = FAIL_LINE.match(line)
                     if m:
-                        fails.append(m.group(1))
+                        # tcltest opens and closes a failure's report with it.
+                        if m.group(1) not in fails:
+                            fails.append(m.group(1))
                         continue
                     m = SUITE_LINE.match(line)
                     if m:
@@ -528,10 +535,47 @@ def update(root, logdir, check, path=None):
     return 0
 
 
+def flakes(root, dirs):
+    marks = marks_of(root)
+    servers = servers_of(root, marks)
+    runs = [read_logs(d, servers) for d in dirs]
+    out = []
+    for s, _ in servers:
+        seen = [r[s]['suites'] for r in runs if s in r]
+        if not seen:
+            continue
+        failed = {}
+        for k, suites in enumerate(seen):
+            for suite, row in suites.items():
+                for name in row[5]:
+                    failed.setdefault((suite, name), []).append(k + 1)
+        ran = len(seen)
+        out.append('%s: %d run%s' % (TITLES.get(s, s), ran, '' if ran == 1 else 's'))
+        for (suite, name), ks in sorted(failed.items()):
+            # A run whose suite never reported (it would not load) says nothing.
+            n = sum(1 for suites in seen if suite in suites)
+            kind = 'FAILED every run' if len(ks) == n else 'flaky'
+            out.append('  %s %s: failed in run %s of %d (%s)' % (
+                suite, name, ', '.join(map(str, ks)), n, kind))
+        if not failed:
+            out.append('  no case failed')
+    return '\n'.join(out) + '\n'
+
+
 def main(argv):
     args = argv[1:]
     if args and args[0] in ('-h', '--help'):
         print(__doc__)
+        return 0
+    if args and args[0] == '--flakes':
+        dirs, root = [], os.path.join(HERE, '..')
+        it = iter(args[1:])
+        for a in it:
+            if a == '--root':
+                root = next(it, root)
+            else:
+                dirs.append(a)
+        sys.stdout.write(flakes(os.path.abspath(root), dirs))
         return 0
     logdir = None
     check = printing = False
