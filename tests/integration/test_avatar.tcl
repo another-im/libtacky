@@ -186,7 +186,14 @@ namespace eval ::test::avatar_int {
         }
 
         # Passthrough advertises the caller-supplied type/width/height in <info>.
+        # The same image's metadata from an earlier test (no dimensions) may
+        # be the <Update> that came first (a loaded MongooseIM rig, once):
+        # this item's is waited for, a few seconds at most.
         set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        for {set i 0} {$i < 50 && [dict get $meta width] != 128} {incr i} {
+            after 100; update
+            set meta [tacky avatar metadata -acc $JULIET -jid $ROMEO]
+        }
         list [expr {[dict get $meta hash] eq $SAMPLE_PNG_HASH}] \
             [dict get $meta type] \
             [expr {[dict get $meta bytes] > 0}] \
