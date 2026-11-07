@@ -150,6 +150,30 @@ USERS=(
   "pepa:pepapass"
   "pepb:pepbpass"
   "pepc:pepcpass"
+  # The messaging suites of 2026-11-07 (test_receipts, test_corrections,
+  # test_reactions, test_retraction, test_replies, test_chatstates,
+  # test_carbons, test_delay): a set each, on no other suite's roster or
+  # archive. rcptc and the state pair statea/stateb stay strangers to
+  # their peers; statec/stated are made contacts.
+  "rcpta:rcptapass"
+  "rcptb:rcptbpass"
+  "rcptc:rcptcpass"
+  "corra:corrapass"
+  "corrb:corrbpass"
+  "reacta:reactapass"
+  "reactb:reactbpass"
+  "retra:retrapass"
+  "retrb:retrbpass"
+  "replya:replyapass"
+  "replyb:replybpass"
+  "statea:stateapass"
+  "stateb:statebpass"
+  "statec:statecpass"
+  "stated:statedpass"
+  "carba:carbapass"
+  "carbb:carbbpass"
+  "delaya:delayapass"
+  "delayb:delaybpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────
