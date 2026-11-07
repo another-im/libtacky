@@ -133,18 +133,32 @@ namespace eval ::test::blocking_int {
     # A positive expectation gets the suite's budget: the first message to a
     # contact waits for OMEMO device lists and bundles before it goes out. A
     # negative one is a bounded silence.
+    #
+    # Only a <New> carrying $body counts: on a loaded rig a row of the
+    # control message before can surface again in the silence after the
+    # block (2026-11-05 and 2026-11-07, Prosody), and that is not her new
+    # message arriving. Any other <New> goes to stderr.
     proc romeoHears {body {ms 10000}} {
         variable ROMEO
         variable JULIET
         set flag [testwait::Flag]
         set tag [namespace tail $flag]
         tacky listen -tag $tag message <New> -acc $ROMEO -jid $JULIET \
-            [list ::testwait::Seen $flag]
+            [list ::test::blocking_int::Heard $flag $body]
         julietSays $body
         set got [expr {![catch {testwait::Block $flag $ms "message <New>"}]}]
         tacky unlisten $tag
         unset -nocomplain $flag
         return $got
+    }
+
+    proc Heard {flag body ev} {
+        set text [expr {[dict exists $ev -message] ? [::test::helpers::msgText [dict get $ev -message]] : ""}]
+        if {$text eq $body} {
+            ::testwait::Seen $flag $ev
+        } else {
+            puts stderr "blocking: a <New> waiting for \"$body\": \"$text\" ($ev)"
+        }
     }
 
     set common {
