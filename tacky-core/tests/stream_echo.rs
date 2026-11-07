@@ -242,6 +242,21 @@ fn an_impolite_close_is_closed_at_once_and_drops_what_was_not_polled() {
 }
 
 #[test]
+fn a_polite_close_shows_nothing_more_of_what_the_server_had_sent() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&cmd("burst").attr("n", "50"));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(c.close(true), OK);
+    // The burst was queued before the close: no ELEMENT or FOOTER follows
+    // it (tacky_core.h), CLOSED alone.
+    let (closed, before) = c.until(|e| matches!(e, Ev::Closed(..)));
+    assert!(matches!(closed, Ev::Closed(CLOSED_EOF, _)), "{closed:?}");
+    assert!(!before.iter().any(|e| matches!(e, Ev::Element(_) | Ev::Footer(_))), "{before:?}");
+    assert!(c.poll().is_none());
+}
+
+#[test]
 fn the_servers_footer_is_a_footer_event_then_its_eof_closed() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
     c.open_and_read();

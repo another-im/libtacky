@@ -192,6 +192,10 @@ Native
   unwritten bytes past 8 MiB and so ends the connection, and
   TACKY_STREAM_E_CLOSED lists every call that still answers (release,
   set_max_bytes and finish were missing; Rust review A-L3, A-N4).
+- stream: after the host's polite close no ELEMENT or FOOTER follows, as
+  tacky_core.h says: what the I/O thread had queued before it took the
+  close is dropped, as an impolite close drops it, instead of being parsed
+  and delivered in the grace (Rust review A-L4).
 
 OMEMO
 - A new-device question already answered on another device of ours is no

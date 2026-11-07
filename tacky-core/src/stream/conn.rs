@@ -455,6 +455,13 @@ impl Stream {
             return None;
         }
         loop {
+            // After the host's polite close nothing more of the server's
+            // stream is shown (tacky_core.h, close): what the I/O thread
+            // had queued before it took the close, and what the reader
+            // still holds of it, is dropped as an impolite close drops it.
+            if self.state == State::Closing {
+                self.dirty = false;
+            }
             if self.dirty {
                 if let Some(ev) = self.parse() {
                     return Some(ev);
@@ -482,6 +489,7 @@ impl Stream {
                 }
             };
             match item {
+                Item::Bytes(_) if self.state == State::Closing => {}
                 Item::Bytes(b) => {
                     if let Some(r) = self.reader.as_mut() {
                         r.feed(&b);
