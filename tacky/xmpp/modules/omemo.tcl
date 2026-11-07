@@ -3682,6 +3682,21 @@ snit::type tacky_omemo {
         dict create status ok enc [$self EmptyMessage $jid $dev $p]
     }
 
+    # What a read moved goes back (Unwrap): a key exchange's store and
+    # session from $kept, a plain message's chain from $sessBefore, which is
+    # all a plain message has ($kept is a key exchange's alone).
+    method UndoMove {jid dev p kept sessBefore} {
+        if {$kept ne ""} {
+            lassign $kept storeBytes sessBytes
+            tacky::omemo::ratchet store free $Keys
+            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? ""
+                : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+        } else {
+            $self SetSession $jid $dev [tacky::omemo::ratchet session from_bytes $sessBefore] $p
+        }
+    }
+
     # One <encrypted/> (encFromNode's dict) from $jid through the ratchet.
     # $when is when it was sent as we can vouch for it, 0 for now. Raises for
     # an element that is not one. Returns
@@ -3779,6 +3794,7 @@ snit::type tacky_omemo {
         # A key exchange may start the session over and spends a pre-key, and
         # its key is checked against the pin only once the ratchet read it:
         # what it moves is kept aside until then.
+        set kept ""
         if {$kex} {
             set kept [list [tacky::omemo::ratchet store to_bytes $Keys] \
                 [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]]
@@ -3895,10 +3911,7 @@ snit::type tacky_omemo {
         }
         if {$relayed && $row ne "" && [dict get $row key] ne $key} {
             # The same on a room's word, which moves no trust (ClaimedKey).
-            lassign $kept storeBytes sessBytes
-            tacky::omemo::ratchet store free $Keys
-            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            $self UndoMove $jid $dev $p $kept $sessBefore
             set changed [$self ClaimedKey $jid $dev $key]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed sender_fingerprint $key]
@@ -3906,10 +3919,7 @@ snit::type tacky_omemo {
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
             # the key is recorded, never pinned (KeyChanged).
-            lassign $kept storeBytes sessBytes
-            tacky::omemo::ratchet store free $Keys
-            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
+            $self UndoMove $jid $dev $p $kept $sessBefore
             set changed [$self KeyChanged $jid $dev $key 1]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed key_changed $changed sender_fingerprint $key]

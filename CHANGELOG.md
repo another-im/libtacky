@@ -327,6 +327,10 @@ Lows of the Tcl review (2026-11-07)
   retract, or at the setup watch when the caller says nothing, instead of
   a missed call, or a failed one with a session-terminate for a sid the
   caller holds with the other device (C-L7).
+- OMEMO: a plain message (no key exchange) whose session's identity is not
+  the device row's pin, which a store whose rows disagree can hold, is
+  told untrusted with its chain put back, instead of raising on the key
+  exchange's saved state and reading as malformed (D-L1).
 
 ## 1.2.0-rc5 — 2026-11-07
 
