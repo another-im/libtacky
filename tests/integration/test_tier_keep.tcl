@@ -302,7 +302,7 @@ namespace eval ::test::tierkeep {
 
 test tierkeep-a-read-on-another-device-reaches-the-locked-phone \
     {locked (the call tier, on the handed-over stream and again bound afresh): the twin's read of the room is told as notify <SealedRead> -chat <room> within seconds, and its read of the 1:1 chat as <SealedRead> -chat <peer>} \
-    -constraints {withServer notProsody notMongoose} \
+    -constraints {withServer notMongoose} \
     -setup ::test::tierkeep::setupMds -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A B B ROOM ROOM sealedRead sealedRead
         ::test::tierkeep::backend storage close_main
@@ -419,7 +419,7 @@ namespace eval ::test::tierkeep {
 
 test tierkeep-a-room-read-elsewhere-while-locked-leaves-its-rest \
     {locked while B writes 32 messages into the room and the twin reads 30 of them: after the unlock A's room counts 2 unread, and no notify <Notify> for it says more} \
-    -constraints {withServer notProsody notMongoose} \
+    -constraints {withServer notMongoose} \
     -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A K2 K2 ROOM ROOM notifies notifies \
             sealedRoom sealedRoom sealedRead sealedRead
@@ -439,7 +439,7 @@ test tierkeep-a-room-read-elsewhere-while-locked-leaves-its-rest \
 
 test tierkeep-a-room-read-elsewhere-while-offline-leaves-its-rest \
     {offline (the account disabled, a fresh session after) while B writes 32 messages into the room and the twin reads 30: the catch-up leaves A's room at 2 unread, and no notify <Notify> for it says more} \
-    -constraints {withServer notProsody notMongoose} \
+    -constraints {withServer notMongoose} \
     -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A ROOM ROOM notifies notifies
         tacky account disable -acc $A
@@ -457,7 +457,7 @@ test tierkeep-a-room-read-elsewhere-while-offline-leaves-its-rest \
 
 test tierkeep-a-room-read-elsewhere-while-online-leaves-its-rest \
     {online in the room while B writes 32 messages and the twin reads 30: A's room counts 2 unread, message <OwnRead> names the room as its row does (room?join, which a host's notice key drops), and every notify <Notify> after the read says no more} \
-    -constraints {withServer notProsody notMongoose} \
+    -constraints {withServer notMongoose} \
     -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A ROOM ROOM notifies notifies ownReads ownReads
         set tag [clock milliseconds]
@@ -481,7 +481,7 @@ test tierkeep-a-room-read-elsewhere-while-online-leaves-its-rest \
 # growing with what comes after.
 test tierkeep-a-room-read-while-the-phone-heard-nothing-is-told-at-the-lock \
     {the full client heard the twin read the room up to the 10th message and nothing after (the event of its read up to the 30th lost, as with a stream that went down); at the lock the call tier's first fetch of the node finds the room read further and tells notify <SealedRead> -chat <room>} \
-    -constraints {withServer notProsody notMongoose} \
+    -constraints {withServer notMongoose} \
     -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A ROOM ROOM sealedRead sealedRead
         set tag [clock milliseconds]

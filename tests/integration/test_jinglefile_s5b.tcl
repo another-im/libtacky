@@ -1,10 +1,11 @@
 # The Jingle SOCKS5 transport (XEP-0260 over XEP-0065) between two accounts
 # on the real server: the sender's transport order is SOCKS5 alone, so the
-# file crosses it or not at all. The server's proxy is ejabberd's
-# mod_proxy65 (with_ejabberd.sh, proxy.example.local, its streamhost on the
-# loopback): discovered, then nominated and activated when nothing direct is
-# offered; with direct candidates the two clients (one process, the route
-# to the server on the loopback) connect to each other's listener.
+# file crosses it or not at all. The server's proxy is mod_proxy65
+# (with_ejabberd.sh and with_prosody.sh, proxy.example.local, its
+# streamhost on the loopback, XMPP_PROXY65_PORT): discovered, then
+# nominated and activated when nothing direct is offered; with direct
+# candidates the two clients (one process, the route to the server on the
+# loopback) connect to each other's listener.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -20,7 +21,7 @@ namespace eval ::test::s5b_int {
     variable PROXY65_PORT [expr {[info exists ::env(XMPP_PROXY65_PORT)] && $::env(XMPP_PROXY65_PORT) ne ""
         ? $::env(XMPP_PROXY65_PORT) : 5777}]
 
-    ::tcltest::testConstraint proxy65 [expr {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "ejabberd"}]
+    ::tcltest::testConstraint proxy65 [info exists ::env(XMPP_PROXY65_PORT)]
 
     proc waitUntil {body {timeout 0}} {
         variable TIMEOUT
@@ -190,9 +191,15 @@ namespace eval ::test::s5b_int {
             list same=$same activations=$::test::s5b_int::activations [ends]
         } -result {same=1 activations=0 {socks5/done socks5/done}}
 
+    # Not on Prosody: its mod_proxy65 relays through server.link with a
+    # 4096-byte buffer, and the file's last partial block (992 bytes of
+    # 300000 here) stays in the relay until the sender closes, which ours
+    # does only after DONE_GRACE_MS without the receiver's word: the
+    # receiver ends done 30 s late, the sender failed `unconfirmed`, in
+    # most runs (Prosody 13.0, 2026-11-07).
     test s5b-int-through-mod-proxy65 \
         {with nothing direct offered the file crosses ejabberd's mod_proxy65: both sides use the other's proxy candidate, the responder activates the initiator's choice} \
-        {*}$common -body {
+        {*}$common -constraints {withServer proxy65 notProsody} -body {
             # The installation's switch, both accounts': no listener, no
             # direct candidate; the send is made by hand, as the policy
             # would upload with the switch off.

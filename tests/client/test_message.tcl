@@ -4774,7 +4774,7 @@ proc msg_join_presence {room} {
     return $found
 }
 
-test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id, that said it keeps an archive, is joined with <history maxstanzas='0'/>; a room with none is joined with the room's default; a -history the host gives stands} \
+test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id, or known to archive (urn:xmpp:mam:2 kept from its disco#info), is joined with <history maxstanzas='0'/>; a room with neither is joined with the room's default; a -history the host gives stands} \
     {*}$msg_common -body {
         set room r1@muc.example.com
         msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c1 body old \
@@ -4792,8 +4792,17 @@ test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a s
             timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
         $::_client muc join -jid r4@muc.example.com -nick me
         set plain [llength [xsearch [msg_join_presence r4@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
-        list $read $unread $given $plain
-    } -result {0 0 7 0}
+        # Nothing stored, but the room said it archives (its disco#info,
+        # kept from a past connection): no history either; a room kept
+        # with other features only keeps the default.
+        $::_client muc KeepFeatures r5@muc.example.com {urn:xmpp:mam:2 muc_open}
+        $::_client muc join -jid r5@muc.example.com -nick me
+        set archived [xsearch [msg_join_presence r5@muc.example.com] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
+        $::_client muc KeepFeatures r6@muc.example.com {muc_membersonly}
+        $::_client muc join -jid r6@muc.example.com -nick me
+        set other [llength [xsearch [msg_join_presence r6@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
+        list $read $unread $given $plain $archived $other
+    } -result {0 0 7 0 0 0}
 
 # RVL-TCL M3: a room read from its archive was joined with no history for
 # ever, whether or not it still kept the archive: an owner turning

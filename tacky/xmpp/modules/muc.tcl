@@ -1212,7 +1212,8 @@ snit::type tacky_muc {
         array set opts {-password "" -history {} -command "" -onerror ""}
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
-        if {$opts(-history) eq "" && [$self ArchiveRead $opts(-jid)]} {
+        if {$opts(-history) eq "" && ([$self ArchiveRead $opts(-jid)]
+                || [$self ArchivesNow $opts(-jid)])} {
             set opts(-history) [$self ReadRoomHistory $opts(-jid)]
         }
         set historyAttrs [$self HistoryAttrs $opts(-history)]
@@ -1337,6 +1338,12 @@ snit::type tacky_muc {
     # answered (KeptFeatures). 0 for a room that never said: its rows
     # kept from before urn:xmpp:mam:2 was among the remembered features
     # cannot tell.
+    # A room that says so is joined with no history even before its
+    # archive was read here: Prosody stamps a join's history to the
+    # second and its archive to the microsecond, so the two together
+    # filed the same rows twice at two precisions and a read point put at
+    # one left the older rows unread (integration/test_tier_keep.tcl on
+    # Prosody, 2026-11-07).
     method ArchivesNow {roomJid} {
         set info [$self InfoOf $roomJid]
         if {[dict get $info fetched]} { return [expr {"urn:xmpp:mam:2" in [dict get $info features]}] }

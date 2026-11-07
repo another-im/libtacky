@@ -2,8 +2,13 @@
 # romeo makes a space on pubsub.example.local, puts a room in it, juliet
 # joins it and sees the room, then leaves; romeo takes the room out and
 # deletes the space. ejabberd 26.09's mod_pubsub (the flat plugin) takes the
-# space's node configuration; the Prosody rig has no pubsub service, so the
-# suite is ejabberd's.
+# space's node configuration, and so does Prosody 13's mod_pubsub on the
+# Prosody rig's pubsub.example.local. There the first case is not run:
+# Prosody's util/pubsub service:delete leaves the deleted node in its
+# subscriptions index, and the next <subscriptions/> of a subscriber
+# raises in flatten_subscriptions ("attempt to index a nil value") and is
+# never answered, so the case's spaces list after the delete waits out
+# its timeout (13.0, and trunk as of 2026-11-07, unchanged).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -43,14 +48,14 @@ namespace eval ::test::spaces_int {
     }
 
     set common {
-        -constraints {withServer notProsody}
+        -constraints {withServer}
         -setup { ::test::spaces_int::setup }
         -cleanup { ::test::spaces_int::cleanup }
     }
 
     test spaces-int-a-space-is-made-joined-and-deleted \
         {romeo creates a space and adds a room; juliet joins, sees its name and room, leaves; romeo removes the room and deletes the space} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notProsody} -body {
             variable ROMEO
             variable JULIET
             set name "Space [clock microseconds]"
