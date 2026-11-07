@@ -9025,6 +9025,16 @@ test message-forward-text-plaintext-wire \
              [llength [xsearch $stanza markable -ns urn:xmpp:chat-markers:0]]
     } -result {bob@example.com chat 1 1970-01-01T00:00:01Z alice@example.com {hello there} urn:xmpp:forward:0 0 26 1 1}
 
+test message-forward-answers-the-new-rows-stamp \
+    {forward answers the forwarded row's timestamp in the target chat, as send does} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 1000000 body "hello there"]]
+        set ts [tacky message forward -acc $acc -chat alice@example.com -timestamp 1000000 -to bob@example.com]
+        set row [lindex [dict get [$::_client message messagestore get latest bob@example.com] messages] end]
+        expr {[string is entier -strict $ts] && $ts == [dict get $row timestamp]}
+    } -result 1
+
 # XEP-0297 §3.2: the forwarded stanza keeps its namespace, said on it; the
 # wrapper's would otherwise be its namespace, and a reader that goes by
 # namespace (slixmpp, Conversations) finds no message there.

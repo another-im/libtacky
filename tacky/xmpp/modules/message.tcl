@@ -8374,7 +8374,7 @@ snit::type tacky_message {
                 $client file upload -id $ts -path $path -encrypt 0 \
                     -personal [$self IsSelfChat $target] -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
-                return
+                return $ts
             }
             set url [dict get $share url]
             set downloaded [expr {![catch {$client file describe -url $url} d]
@@ -8386,7 +8386,7 @@ snit::type tacky_message {
                     -command [mymethod OnForwardFetched $target $oid $ts $att $header $origBody $url] \
                     -onerror [mymethod OnForwardCopyFailed $target $oid $ts]
             }
-            return
+            return $ts
         }
 
         lassign [$self ForwardWire $header $origBody $share $encMode] wireBody extra
@@ -8437,6 +8437,9 @@ snit::type tacky_message {
             $self MarkWired $oid
             $self WriteOrFail $target $oid $stanza
         }
+        # The forwarded row's stamp, as send answers its own (since 1.2.1;
+        # before, whatever the write answered).
+        return [lindex $inserted 0]
     }
 
     # The share of a forward into the clear is on disk (it was, or its

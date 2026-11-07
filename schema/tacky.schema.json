@@ -6621,7 +6621,7 @@
         },
         "forward": {
           "kind": "request",
-          "doc": "Forward a message to another chat.",
+          "doc": "Forward a message to another chat. Answers the forwarded row's timestamp in the target chat (the key its <New> carries), as send does; since 1.2.1, before which the answer meant nothing.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6630,7 +6630,7 @@
             "timestamp": {"type": "timestamp_us", "required": false, "doc": "The message's stamp in microseconds, its key within the chat. Deprecated since 1.2.0, removed in 1.3: use `id`; given with it, the two must name the same message."},
             "to": {"type": "jid", "required": true, "doc": "The JID the call is addressed to."}
           },
-          "reply": "string"
+          "reply": "timestamp_us"
         },
         "goto": {
           "kind": "request",

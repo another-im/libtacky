@@ -1102,7 +1102,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message clear_reactions {acc: jid, chat: jid, id?: string, timestamp?: timestamp_us} -> string
     message delete {acc: jid, chat: jid, ids: [string]}         -> string
     message edit {acc: jid, body: string, chat: jid, id?: string, timestamp?: timestamp_us} -> string
-    message forward {acc: jid, chat: jid, to: jid, id?: string, timestamp?: timestamp_us} -> string
+    message forward {acc: jid, chat: jid, to: jid, id?: string, timestamp?: timestamp_us} -> timestamp_us
     message goto {acc: jid, chat: jid, date: timestamp_us, limit?: int, source?: string,
                   tag?: string, thread?: string}   -> GotoResult
     message goto_reply {acc: jid, chat: jid, reply_id: string, limit?: int, reply_to?: jid,
@@ -1179,7 +1179,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `clear_reactions`: Drop all our reactions to a message.
 - `delete`: Delete messages from this device's history: one or any number of rows of a chat, each with the caption folded into it. They leave every read, search, media list and preview, and the chat's preview and unread count are the rows left's (chatlist \<Item\>). The read watermark stays where it is, even when a deleted row was the one it stood at: it is a point in time, so the rows below it stay read and none above it turns unread. A send of ours still on its way (uploading, pending, held, going direct) is stopped: its upload or transfer is cancelled and nothing of it is sent. With the installation setting `preserve_history` on (the default) nothing is lost: the rows move to the store's archive as `clear_history` moves them, their revisions, reactions and downloaded files kept. Off, they are deleted with their revisions, reactions and downloaded files. Unlike `clear_history`'s rows they do not come back: the ids they went by are kept, and the copy a catch-up, a page of history, a carbon or a room's reflection brings again is dropped (in a one-to-one chat the sender's copy from another resource too, when its text is the deleted one's: a fresh session replays a send from a new resource), as is a late correction, reaction or poll vote naming one (a message with neither a stanza-id nor an origin-id, a bridge's, can return). The kept ids travel in the portable backup. Local only: nothing is retracted and the server's archive keeps them; the never-delete rule is the wire's, and this is the user's own store. Answers the count of rows that went; message \<Deleted\>.
 - `edit`: Correct our own message (XEP-0308).
-- `forward`: Forward a message to another chat.
+- `forward`: Forward a message to another chat. Answers the forwarded row's timestamp in the target chat (the key its \<New\> carries), as send does; since 1.2.1, before which the answer meant nothing.
 - `goto`: A window of history around a date, local or from the archive.
 - `goto_reply`: A window of history around the message a reply points at.
 - `history`: A page of a chat's history, before or after a stamp. A page drawn while a catch-up covers the chat (between message \<CatchupStarted\> and \<CatchupDone\> for it, or for the account with an empty `jid`) may span stretches the walk has yet to fill: read the open chat again at that \<CatchupDone\>, as after a gateway's fill.
