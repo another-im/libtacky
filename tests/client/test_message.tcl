@@ -4709,11 +4709,12 @@ proc msg_join_presence {room} {
     return $found
 }
 
-test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id is joined with <history maxstanzas='0'/>; a room with none is joined with the room's default; a -history the host gives stands} \
+test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a stored row under the room's id, that said it keeps an archive, is joined with <history maxstanzas='0'/>; a room with none is joined with the room's default; a -history the host gives stands} \
     {*}$msg_common -body {
         set room r1@muc.example.com
         msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c1 body old \
             timestamp [ParseTimestamp 2024-01-01T10:00:00Z]]]
+        $::_client muc KeepFeatures $room {urn:xmpp:mam:2}
         $::_client muc join -jid $room -nick me
         set read [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get @maxstanzas]
         $::_client muc join -jid r2@muc.example.com -nick me
@@ -4728,6 +4729,33 @@ test message-muc-join-asks-no-history-once-the-archive-was-read {a room with a s
         set plain [llength [xsearch [msg_join_presence r4@muc.example.com] x -ns http://jabber.org/protocol/muc history]]
         list $read $unread $given $plain
     } -result {0 0 7 0}
+
+# RVL-TCL M3: a room read from its archive was joined with no history for
+# ever, whether or not it still kept the archive: an owner turning
+# archiving off, or a room that never said, lost every absence. Only a
+# room that says it keeps one (now, or when it last answered) is joined
+# with none; the others ask for the span since their newest stored row.
+test message-muc-join-without-the-room-archive-asks-the-absence {a room read from its archive that says it keeps none, or never said, is joined with <history seconds/> covering the time since its newest stored row; one that says it keeps one with maxstanzas 0} \
+    {*}$msg_common -body {
+        set newest [expr {[clock microseconds] - 3600 * 1000000}]
+        foreach room {r5@muc.example.com r6@muc.example.com r7@muc.example.com} {
+            msg_store [list [msg_msg chat_jid $room?join from_jid $room/alice server_id c-$room \
+                body old timestamp $newest]]
+        }
+        # r5 said it keeps none (archiving turned off); r6 never said; r7
+        # said it keeps one.
+        $::_client muc KeepFeatures r5@muc.example.com {muc_membersonly}
+        $::_client muc KeepFeatures r7@muc.example.com {urn:xmpp:mam:2}
+        set out {}
+        foreach room {r5@muc.example.com r6@muc.example.com r7@muc.example.com} {
+            $::_client muc join -jid $room -nick me
+            set h [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get node]
+            set secs [xsearch $h -get @seconds]
+            lappend out [expr {$secs ne "" && $secs >= 3600 && $secs <= 3600 + 300 + 5}] \
+                [xsearch $h -get @maxstanzas]
+        }
+        set out
+    } -result {1 {} 1 {} 0 0}
 
 test message-catchup-overlap-clears-reconnect-hole {the next forward walk sweeps the reconnect hole} \
     {*}$msg_common \

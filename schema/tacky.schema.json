@@ -8385,11 +8385,11 @@
         },
         "join": {
           "kind": "request",
-          "doc": "Join a room. Answers once the room has taken us in (its presence for us, status 110), or fails with the room's refusal as text, or when the room does not answer within 60 seconds (then an unavailable presence goes out and <Error> reports remote-server-timeout).",
+          "doc": "Join a room. Answers once the room has taken us in (its presence for us, status 110), or fails with the room's refusal as text, or when the room does not answer within 60 seconds (then an unavailable presence goes out and <Error> reports remote-server-timeout). Without `history`, a room whose archive was read here is asked for no history while it says it keeps an archive (urn:xmpp:mam:2 in its disco#info, this connection's or the last kept), the catch-up reading the absence from the archive; one that says it keeps none, or never said, is asked for the time since its newest stored message and five minutes more (since 1.2.0; before, every room read from its archive was joined with no history, and one that stopped archiving lost each absence).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "history": {"type": "MucHistory", "required": false, "doc": "How much room history to ask for; the room's default when absent."},
+            "history": {"type": "MucHistory", "required": false, "doc": "How much room history to ask for; the room's default when absent, except for a room whose archive was read here (the store holds a row under the room's own id): while the room says it keeps an archive (urn:xmpp:mam:2 in its disco#info of this connection, or the last one kept) it is asked for none (maxstanzas 0), the catch-up reading the absence from the archive; else for the span since its newest stored row, five minutes more (seconds), since 1.2.0."},
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
             "nick": {"type": "string", "required": true, "doc": "The nick to join with."},
             "password": {"type": "string", "required": false, "doc": "The room's password, for a password-protected room."}

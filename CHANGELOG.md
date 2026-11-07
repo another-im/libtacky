@@ -9,6 +9,9 @@ Catch-up
   the messages it stamped below were never fetched, and nothing marked
   them. With none stored, the time is put on the server's clock
   (XEP-0202, asked once a session and kept) or taken 2 hours earlier.
+- A room read from its archive is joined with no history only while it
+  says it keeps one (urn:xmpp:mam:2, now remembered with its features);
+  otherwise the join asks for the time since its newest stored message.
 
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
