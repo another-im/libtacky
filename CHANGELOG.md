@@ -345,6 +345,10 @@ Lows of the Tcl review (2026-11-07)
 - Polls: in a room whose poll row has no occupant id the creator is asked
   by nick, which someone else may hold by now; that answer is kept and
   shown but no longer closes the poll for good with its tallies (B-L2).
+- An automatic download of an mxc:// url is made only for a Matrix chat's
+  sender: an mxc:// share in any other chat had the account's Matrix
+  gateway fetch from a homeserver the sender chose; one the user asks for
+  still goes (B-L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 

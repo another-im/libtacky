@@ -900,6 +900,15 @@ snit::type tacky_file {
                 $self Terminal $id idle autofetch-blocked
                 return
             }
+            # Only a Matrix chat's sender has its files fetched through the
+            # account's Matrix gateway by themselves: an mxc:// in any other
+            # chat would have the gateway fetch from a homeserver the sender
+            # chose (the review's B-L3). A download the user asks for goes.
+            if {$opts(-auto) && !([$client has matrix]
+                    && ![catch {$client matrix IsMatrix $opts(-from)} m] && $m)} {
+                $self Terminal $id idle autofetch-blocked
+                return
+            }
             set DownloadByUrl($srcKey) $id
             dict set Transfers($id) tmpfile $full.part
             $self EmitUpdate $id

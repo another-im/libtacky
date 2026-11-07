@@ -843,6 +843,25 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         lappend out [::mxg::fetch e [dict get $att2 url]]
     } -result {matrix image pic.png 950 image/png 640 480 1 1 1 1 2 {failed: decrypt: the file's SHA-256 does not match}}
 
+test matrix-an-mxc-from-outside-a-matrix-chat-is-not-fetched-by-itself \
+    {an automatic download of an mxc:// url whose sender is no Matrix chat's (a plain XMPP contact's share) is held back without asking the gateway; the same url from the Matrix chat's sender is fetched (the review's B-L3)} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        ::mxg::peer::sendFile BOBPHONEAA $room held.png [string repeat "\x89PNG held " 20] image/png 1 64 64
+        ::mxg::pump
+        set url [dict get [lindex [dict get [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments] 0] url]
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        set ::mxg::got NONE
+        e file download -url $url -auto 1 -from romeo@montague.lit/phone \
+            -command {set ::mxg::got} -onerror {set ::mxg::why}
+        ::mxg::pump
+        set held [list $::mxg::got [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]]
+        set bytes [::mxg::fetchBytes e $url 1]
+        list $held [expr {$bytes eq [string repeat "\x89PNG held " 20]}] \
+            [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+    } -result {{{} 0} 1 1}
+
 test matrix-a-file-at-rest-follows-the-mode \
     {an encrypted Matrix file fetched is AES-256-GCM ciphertext at rest under a key row of its own by default, read opens it; with its key row gone it is not sealed a second time (the bytes do not encrypt to the url's hash) and opens again with its row; keep_attachments_decrypted 1 makes it plaintext, 0 seals it again; a plain mxc is kept as it came} \
     {*}$::mxg::common -body {
