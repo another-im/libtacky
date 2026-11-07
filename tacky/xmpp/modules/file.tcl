@@ -107,7 +107,7 @@ catch {package require tacky::crypto}
 # -auto 1 -from SENDER and is subject to the autofetch policy and size cap
 # (AutofetchRefusal: a sender the policy admits, wherever the url is -- a
 # stranger's file never comes by itself under the default `contacts`, not
-# even from our own server --
+# even from our own server, and a room's occupant is no contact --
 # and a host that is our own server's or allowed by
 # attachment_autofetch_foreign); one the user asked for is never gated. Either gate ends the transfer `idle`.
 #
@@ -699,36 +699,40 @@ snit::type tacky_file {
         }
     }
 
-    # A sender with a subscription either way. In a room the sender is
-    # room/nick, never a roster item: it counts as the occupant's real JID
-    # when the room told us that (a non-anonymous room, or one we moderate)
-    # and the nick is present now. An anonymous room's occupant is nobody
-    # we know -- a bookmarked room vouches for no one in it -- so it is a
-    # stranger. Our own account counts as one (a file another device of ours
-    # sent, a carbon; ourselves in a room).
+    # A sender with a subscription either way, or our own account (a file
+    # another device of ours sent, a carbon). A room's occupant is no
+    # contact, whoever is behind the nick (the user, 2026-11-08: auto-download
+    # is from contacts, and a room's pictures and stickers are not fetched by
+    # themselves): room/nick of a room we know -- joined, joining or
+    # bookmarked -- counts only when the room told us the nick is ourselves,
+    # and a room's private message is the same room/nick. Until 1.2.2 an
+    # occupant whose real JID the room showed counted as that contact.
     method SenderIsContact {from} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         set subscribed {to from both}
-        set bare [jid bare $from]
+        set bare [jid norm [jid bare $from]]
         set self [jid norm [jid bare [$client cget -jid]]]
-        if {[jid norm $bare] eq $self} { return 1 }
-        if {[$client roster subscription -jid $bare] in $subscribed} { return 1 }
-        set nick [jid resource $from]
-        if {$nick eq ""
-                || [catch {$client muc occupant -jid $bare -nick $nick} occ]
-                || $occ eq "" || [dict getdef $occ jid ""] eq ""
-                || ![jid valid [dict get $occ jid]]} {
-            return 0
+        if {$bare eq $self} { return 1 }
+        set room 0
+        catch {set room [$client muc IsKnown $bare]}
+        if {!$room} { catch {set room [$client message IsKnownRoom $bare]} }
+        if {$room} {
+            set nick [jid resource $from]
+            if {$nick eq ""
+                    || [catch {$client muc occupant -jid $bare -nick $nick} occ]
+                    || $occ eq "" || [dict getdef $occ jid ""] eq ""
+                    || ![jid valid [dict get $occ jid]]} {
+                return 0
+            }
+            return [expr {[jid norm [jid bare [dict get $occ jid]]] eq $self}]
         }
-        set real [jid bare [dict get $occ jid]]
-        if {[jid norm $real] eq $self} { return 1 }
-        return [expr {[$client roster subscription -jid $real] in $subscribed}]
+        return [expr {[$client roster subscription -jid $bare] in $subscribed}]
     }
 
     # Why an automatic fetch of $url sent by $from is not made, "" when it
     # is. "never" refuses all. Otherwise the sender must be one the policy
-    # admits -- under `contacts` a contact, or ourselves; under `anyone`
-    # any sender -- wherever the url
+    # admits -- under `contacts` a contact, or ourselves, never a room's
+    # occupant; under `anyone` any sender -- wherever the url
     # is (the user, 2026-10-27: "strangers never auto-download"; until then
     # a url on our own server came from anyone), and the url's host our own
     # server's (the account's domain or a subdomain: the upload service, a

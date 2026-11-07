@@ -50,8 +50,8 @@
 #   and headers belong to the host that issued the slot); a download or a
 #   request follows any, ten deep. `-auto 1` marks an automatic fetch: the
 #   sender (-from) must be one `attachment_autofetch` admits (under
-#   contacts, the default, a contact or ourselves, wherever the URL is;
-#   anyone admits any sender), and the URL and
+#   contacts, the default, a contact or ourselves, wherever the URL is; a
+#   room's occupant is no contact; anyone admits any sender), and the URL and
 #   every redirect must be the account's domain or below it unless
 #   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
 #   file.tcl applies to its own downloads), and a refused hop is never

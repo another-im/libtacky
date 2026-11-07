@@ -1136,8 +1136,11 @@ test file-autofetch-policy-values {anyone admits a stranger; everyone, an unknow
         set out
     } -result {{anyone anyone stranger=1 friend=1 {}} {everyone contacts stranger=0 friend=1 autofetch-blocked} {EVERYONE contacts stranger=0 friend=1 autofetch-blocked} {always contacts stranger=0 friend=1 autofetch-blocked} {{} contacts stranger=0 friend=1 autofetch-blocked} {contacts contacts stranger=0 friend=1 autofetch-blocked} {never never stranger=0 friend=0 autofetch-blocked}}
 
-# A room's sender is room/nick, never a roster item; it counts as the real
-# JID the room gave for that nick, and an anonymous occupant as a stranger.
+# A room's sender is room/nick, never a roster item; and since 1.2.2 a
+# room's occupant is no contact whoever the room says is behind the nick
+# (the user, 2026-11-08: a room's pictures and stickers are not fetched by
+# themselves), ourselves excepted. A room's private message comes from the
+# same room/nick.
 proc af_occupant {room nick {real ""} {self 0}} {
     set item [list -role participant -affiliation member]
     if {$real ne ""} { lappend item -jid $real }
@@ -1149,7 +1152,7 @@ proc af_occupant {room nick {real ""} {self 0}} {
     }]
 }
 
-test file-autofetch-room-contact-by-real-jid {contacts policy admits a roster contact in a room by the real JID the room gave} \
+test file-autofetch-room-occupant-no-contact {contacts policy admits no room occupant, a roster contact by the real JID the room gave neither; our own nick is ourselves} \
     {*}$file_env -body {
         af_policy contacts
         af_contact friend@test.example.com both
@@ -1160,11 +1163,13 @@ test file-autofetch-room-contact-by-real-jid {contacts policy admits a roster co
         af_occupant $room masked
         af_occupant $room stranger stranger@elsewhere.example/x
         list friend=[$::_client file AutofetchAllowed $room/fr] \
+             self=[$::_client file AutofetchAllowed $room/me] \
              anonymous=[$::_client file AutofetchAllowed $room/masked] \
              stranger=[$::_client file AutofetchAllowed $room/stranger] \
              gone=[$::_client file AutofetchAllowed $room/nobody] \
-             room=[$::_client file AutofetchAllowed $room]
-    } -result {friend=1 anonymous=0 stranger=0 gone=0 room=0}
+             room=[$::_client file AutofetchAllowed $room] \
+             direct=[$::_client file AutofetchAllowed friend@test.example.com/phone]
+    } -result {friend=0 self=1 anonymous=0 stranger=0 gone=0 room=0 direct=1}
 
 # Strangers never auto-download, wherever the file is (the user, 2026-10-27;
 # until then our own server's files came from anyone): the sender is judged
