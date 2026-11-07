@@ -4655,7 +4655,17 @@ snit::type tacky_message {
         # the session id the initiate already showed the server), so the
         # device the session went to puts the message's ids on that row
         # rather than showing the text beside it (MergeP2pAnnouncement).
-        set legacyOutside [expr {$encWire && [dict size $share] > 0 && $pointersOutside}]
+        #
+        # The installation setting `legacy_file_metadata` (since 1.2.1;
+        # unset or anything but "0" is on) chooses: at "0" nothing of an
+        # uploaded share stands beside a legacy ciphertext, its aesgcm://
+        # body alone, so a 0.3 reader shows a file with no name and a voice
+        # note as a plain file (interop#1 S3). On, the name, the size, the
+        # media type and a note's length go in the clear, to the peer's
+        # server and into both archives; our own server saw the name, the
+        # size and the type in the upload slot request anyway.
+        set legacyOutside [expr {$encWire && [dict size $share] > 0 && $pointersOutside
+                                 && [$self LegacyFileMetadata]}]
         return [j message -to $toJid -type $msgType -id $oid {
             # XEP-0359: the id a room or an archive keeps for us is its own
             # stanza-id; the origin-id is ours, the same on every copy (the
@@ -4825,6 +4835,15 @@ snit::type tacky_message {
     # goes only with a note: a clip or a song sent with its running time
     # (the hosts measure every video's) would otherwise come back to our
     # own readers as a video note or a voice note.
+    # The installation setting legacy_file_metadata (BuildMessageStanza's
+    # `legacyOutside`): "0" keeps an uploaded share's metadata from beside
+    # a legacy ciphertext; unset or anything else is on.
+    method LegacyFileMetadata {} {
+        set v ""
+        catch {set v [tacky_setting_get $client legacy_file_metadata 1]}
+        expr {$v ne "0"}
+    }
+
     method LegacySimsNode {share} {
         set share [dict merge {url "" name "" mime "" size "" duration 0 kind ""} $share]
         set name [dict get $share name]

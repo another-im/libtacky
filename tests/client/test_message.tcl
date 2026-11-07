@@ -10309,6 +10309,48 @@ test message-legacy-omemo-share-rides-outside {under the legacy profile a voice 
     } -result [list 1 0 1 audio/ogg note.ogg 3200 1234 0 0 0 0 0 0 -1 -1 -1 \
         1 $legacy_note_url voice 3200 note.ogg 1234]
 
+# interop#1 S3: the installation setting legacy_file_metadata. At "0" an
+# uploaded share under the legacy profile goes with its aesgcm:// body
+# alone, nothing of the file in the clear; at "1", as unset, its SIMS.
+proc legacy_note_wire {value} {
+    [$::_client cget -owner] setting set -key legacy_file_metadata -value $value
+    try {
+        set path [makeFile "not really ogg" note.ogg]
+        set share [dict create url $::legacy_note_url path $path type file name note.ogg \
+            size 1234 mime audio/ogg kind voice duration 3200 thumb $::legacy_thumb \
+            thumb_width 16 thumb_height 16]
+        msg_with_legacy_encrypt legacy {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                $::legacy_note_url o1 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+    } finally {
+        [$::_client cget -owner] setting set -key legacy_file_metadata -value ""
+    }
+    return $stanza
+}
+
+test message-legacy-omemo-share-metadata-off-leaves-nothing-of-the-file-outside {with legacy_file_metadata 0 a voice note under the legacy profile has no SIMS, no reference and no file-sharing beside the ciphertext: the name, the size, the type and the length are nowhere in the clear, and the reader still takes the aesgcm body as a file} \
+    {*}$msg_common -body {
+        set stanza [legacy_note_wire 0]
+        set xml [::tacky::core::xml::write $stanza]
+        set seen [$::_client omemo SynthesisePlain $stanza $legacy_note_url fp legacy]
+        set atts [ExtractAttachments $seen $legacy_note_url]
+        list [llength [xsearch $stanza encrypted]] \
+             [llength [xsearch $stanza reference -ns urn:xmpp:reference:0]] \
+             [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+             [string first note.ogg $xml] [string first 1234 $xml] [string first audio/ogg $xml] \
+             [string first 3200 $xml] \
+             [llength $atts] [dict get [lindex $atts 0] url]
+    } -result [list 1 0 0 -1 -1 -1 -1 1 $legacy_note_url]
+
+test message-legacy-omemo-share-metadata-on-rides-outside {with legacy_file_metadata 1, as unset, a voice note under the legacy profile carries its SIMS beside the ciphertext: name, size, type and length} \
+    {*}$msg_common -body {
+        set stanza [legacy_note_wire 1]
+        set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
+        list [xsearch $ms file name -get body] [xsearch $ms file size -get body] \
+             [xsearch $ms file media-type -get body] [xsearch $ms file length -get body]
+    } -result {note.ogg 1234 audio/ogg 3200}
+
 set legacy_pic_url "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
 
 test message-legacy-omemo-picture-has-no-file-sharing {under the legacy profile a picture's wire carries no <file-sharing/> at all (Dino takes any as the share and then finds no source): SIMS with name, size and type, no length, and the reader gets a picture, not a note} \
