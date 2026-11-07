@@ -1147,6 +1147,7 @@ test groupcall-invite-own-carbon-no-ring {our own invite, from another device of
 
 test groupcall-own-invite-not-in-the-call-is-not-joined {M19: our own invite reads joined only while this device is in the call: one sent by groupcall invite to a call we are not in waits (pending), another device's reads elsewhere} \
     {*}$groupcall_env -body {
+        gc_clear_chats
         c.groupcall invite -jid call@muc.example.com -to bob@example.com
         set mine [gc_call_state bob@example.com]
         c.conn feed [gc_call_invite user@test.example.com/other chat -id inv2]
