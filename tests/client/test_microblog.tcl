@@ -455,6 +455,33 @@ test microblog-attachments-lists-each-jids-and-drops-a-forged-one \
         lindex $r 1
     } -result {{jid bob@test.example.com noticed 1 noticed_at 1793491200 reactions 👍 verified 1} {jid carol@test.example.com noticed 0 noticed_at 0 reactions 🎉 verified 0}}
 
+test microblog-attachments-in-another-namespace-are-not-read \
+    {M4: an <attachments/> in a namespace other than XEP-0470's carries nothing: no noticed, no reactions, and react does not keep its children (XEP-0470 4.5)} \
+    {*}$common -body {
+        mb_call attachments -acc $acc -jid alice@test.example.com -id p1
+        set r [mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id bob@test.example.com {
+                j attachments -ns urn:example:not-attachments {
+                    j noticed -timestamp 2026-11-01T00:00:00Z
+                    j reactions { j reaction -body 👍 }
+                }
+            }
+        }]]]
+        mb_call react -acc $acc -jid alice@test.example.com -id p1 -reactions {🎉}
+        mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+            j item -id user@test.example.com {
+                j attachments -ns urn:example:not-attachments {
+                    j reactions { j reaction -body 😢 }
+                    j bookmark -ns urn:example:bookmark
+                }
+            }
+        }]]
+        set pub [mb_last]
+        set a [lindex [xsearch $pub pubsub publish item attachments] 0]
+        list [lindex $r 1] [lmap c [dict get $a children] { dict get $c tag }] \
+            [xsearch $a reactions reaction -gather body]
+    } -result {{{jid bob@test.example.com noticed 0 noticed_at 0 reactions {} verified 0}} reactions 🎉}
+
 test microblog-attachments-on-our-posts-are-told \
     {a followed attachments node's items are <Attachments> for the post, a retract an empty set for that JID} \
     {*}$common -body {

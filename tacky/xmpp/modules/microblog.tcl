@@ -929,7 +929,8 @@ snit::type tacky_microblog {
         foreach i [dict get $page items] {
             if {[dict get $i id] ne $me || [dict get $i payload] eq ""} continue
             set p [::tacky::core::xml::parse [dict get $i payload]]
-            if {[dict get $p tag] eq "attachments"} { set old [dict get $p children] }
+            if {[dict get $p tag] eq "attachments"
+                    && [dict getdef $p ns ""] eq $NS_ATTACH} { set old [dict get $p children] }
         }
         set now [Now]
         set children {}
@@ -1014,7 +1015,8 @@ snit::type tacky_microblog {
         set noticedAt 0
         set reactions {}
         if {$payload ne "" && ![catch {::tacky::core::xml::parse $payload} p]
-                && [dict get $p tag] eq "attachments"} {
+                && [dict get $p tag] eq "attachments"
+                && [dict getdef $p ns ""] eq $::tacky_microblog::NS_ATTACH} {
             foreach c [dict get $p children] {
                 switch -- [dict get $c tag] {
                     noticed {
