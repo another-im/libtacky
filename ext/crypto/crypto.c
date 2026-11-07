@@ -702,14 +702,22 @@ EqualCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * SMP's secrets stay behind the handle. The header comment lists them.
  */
 
+/* The tables' closers take void *, as atcl_closer is called: a typed
+ * *_free called through a cast pointer is undefined (and what
+ * -fsanitize=function and CFI refuse). */
+static void otr_dsa_close(void *p)  { tacky_otr_dsa_free((tacky_otr_dsa_t *) p); }
+static void otr_dh_close(void *p)   { tacky_otr_dh_free((tacky_otr_dh_t *) p); }
+static void otr_keys_close(void *p) { tacky_otr_keys_free((tacky_otr_keys_t *) p); }
+static void otr_smp_close(void *p)  { tacky_otr_smp_free((tacky_otr_smp_t *) p); }
+
 static atcl_handles *
 otr_table(Tcl_Interp *interp, int kind)
 {
     switch (kind) {
-    case 0: return atcl_handles_get(interp, PKG "_otrdsa", "otrdsa", (atcl_closer *) tacky_otr_dsa_free);
-    case 1: return atcl_handles_get(interp, PKG "_otrdh", "otrdh", (atcl_closer *) tacky_otr_dh_free);
-    case 2: return atcl_handles_get(interp, PKG "_otrkeys", "otrkeys", (atcl_closer *) tacky_otr_keys_free);
-    default: return atcl_handles_get(interp, PKG "_otrsmp", "otrsmp", (atcl_closer *) tacky_otr_smp_free);
+    case 0: return atcl_handles_get(interp, PKG "_otrdsa", "otrdsa", otr_dsa_close);
+    case 1: return atcl_handles_get(interp, PKG "_otrdh", "otrdh", otr_dh_close);
+    case 2: return atcl_handles_get(interp, PKG "_otrkeys", "otrkeys", otr_keys_close);
+    default: return atcl_handles_get(interp, PKG "_otrsmp", "otrsmp", otr_smp_close);
     }
 }
 
@@ -1267,10 +1275,12 @@ otr_init(Tcl_Interp *interp)
  * through. The header comment lists the commands.
  */
 
+static void ige_close(void *p) { tacky_mtproto_ige_free((tacky_mtproto_ige_t *) p); }
+
 static atcl_handles *
 ige_table(Tcl_Interp *interp)
 {
-    return atcl_handles_get(interp, PKG "_mtproto_ige", "ige", (atcl_closer *) tacky_mtproto_ige_free);
+    return atcl_handles_get(interp, PKG "_mtproto_ige", "ige", ige_close);
 }
 
 /* g's condition on p as the message says it, or NULL when g is one of 2 to

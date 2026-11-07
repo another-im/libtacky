@@ -20,6 +20,9 @@ Native
 - webrtc: a PipeWire screen buffer whose rows are shorter than the frame's
   width, or whose rows run past the chunk or the buffer, is dropped instead
   of read past its end (C review L1).
+- tacky::crypto: the OTR and IGE handle tables free through closers of
+  their own type, not typed free functions called through a cast (undefined
+  behaviour, refused by -fsanitize=function and CFI; C review L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 
