@@ -183,6 +183,10 @@ snit::type tacky_message {
     # page is a round trip, which on a phone is the walk's cost as much as
     # the processing: 2,000 missed messages are 8 pages rather than 40.
     typevariable ForwardPageMax 250
+    # How far back a walk from a stamp of ours with no stored row to
+    # continue after starts when our server's clock offset was never
+    # learnt (ServerBound): the skew it forgives.
+    typevariable ServerSkewWidenUs [expr {2 * 3600 * 1000000}]
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk's first page waits at most this long for the bookmarks
     # fetch to answer (with rooms, with none or with an error:
@@ -371,6 +375,10 @@ snit::type tacky_message {
     # -> features, absent until known.
     variable OwnFeatures {}
     variable OwnFeaturesKnown 0
+    # Our server's clock less ours (XEP-0202, ServerOffset), "" until
+    # learnt or read from the store; whether this session asked.
+    variable ServerOffsetUs ""
+    variable ServerOffsetAsked 0
     variable OwnFeaturesAsked 0
     variable RoomFeatures {}
     # An album source message's id -> {chat ts} of its row, while the
@@ -539,6 +547,7 @@ snit::type tacky_message {
         set OwnFeatures {}
         set OwnFeaturesKnown 0
         set OwnFeaturesAsked 0
+        set ServerOffsetAsked 0
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
         set MdsKnown 0
@@ -1017,8 +1026,10 @@ snit::type tacky_message {
             # `complete` alone no longer does: under the page's start
             # bound (PeekStart) it says only that nothing between the
             # bound and now was left out, and the bound is our clock's.
-            set closed [expr {[dict exists $acc after] && $anchorSid ne ""
-                && [dict exists $ids $anchorSid]}]
+            # From a stored row below the anchor (CatchupFromStart) that
+            # row's id on the page closes it the same way.
+            set closed [expr {[dict exists $acc after] && [dict get $acc after] ne ""
+                && [dict exists $ids [dict get $acc after]]}]
             if {!$closed} {
                 set holes [dict getdef $acc peekHoles {}]
                 dict for {jid aboveMin} $holes {
@@ -1172,11 +1183,22 @@ snit::type tacky_message {
         return $out
     }
 
-    # The forward walk without an id to continue after: from a little
-    # before the newest 1:1 timestamp, or before the oldest pending send
-    # (pendingTs) when that is earlier, oldest first. The archive's own
-    # order from a start bound is oldest-first, so `-after` paging carries
-    # on from the page's last id as it does from the anchor.
+    # The forward walk from before the anchor: a little before the newest
+    # 1:1 timestamp, before the oldest pending send (pendingTs) or before
+    # a wake's rows (suspectTs) when that is earlier. That stamp is our
+    # clock's, and the archive filters a `start` on its own: a server
+    # further behind than the margin left the rows it stamped below the
+    # bound off every page, the walk ended complete, its settle swept the
+    # holes above the bound and nothing fetched them again (RVL-TCL M1).
+    # So the walk continues after a stored row instead, the newest 1:1 row
+    # with an archive id at or below the stamp (StoredCursorBelow): the
+    # archive answers what it archived after that row, whatever either
+    # clock says. Its probes (ProbeIds) answer an item-not-found as the
+    # anchor's do. Only a store with no such row -- nothing it holds with
+    # an archive id is that old -- starts from the stamp, moved to the
+    # server's clock (ServerBound), the archive's order from a start
+    # bound being oldest-first, so `-after` paging carries on from the
+    # page's last id as it does from a row.
     method CatchupFromStart {acc} {
         set from [expr {[dict get $acc anchorTs] - $AnchorMarginUs}]
         if {[dict exists $acc pendingTs]} {
@@ -1186,10 +1208,83 @@ snit::type tacky_message {
             set from [expr {min($from, [dict get $acc suspectTs] - $AnchorMarginUs)}]
         }
         set from [expr {max($from, 0)}]
-        dict set acc start [FormatTimestampISO $from]
+        lassign [$self StoredCursorBelow [dict keys [dict getdef $acc newest {}]] $from] \
+            chat sid ts
+        if {$sid ne ""} {
+            dict unset acc start
+            dict set acc after $sid
+            dict set acc sweepFloor $ts
+            dict set acc probes [$self ProbeIds $chat $ts]
+            return $acc
+        }
+        dict set acc start [FormatTimestampISO [$self ServerBound $from]]
         dict set acc sweepFloor $from
         dict unset acc after
         return $acc
+    }
+
+    # A `start` bound for the archive from $us, a stamp of ours: the
+    # server's clock is the one the archive filters on, so a server behind
+    # ours by its offset (XEP-0202, LearnServerOffset) has the bound moved
+    # back by that much; one ahead leaves it (the bound only widens), and
+    # with no offset ever learnt it moves back ServerSkewWidenUs. Asks the
+    # offset for the next time when this session has not.
+    method ServerBound {us} {
+        $self LearnServerOffset
+        set off [$self ServerOffset]
+        if {$off eq ""} {
+            set us [expr {$us - $ServerSkewWidenUs}]
+        } elseif {$off < 0} {
+            set us [expr {$us + $off}]
+        }
+        expr {max($us, 0)}
+    }
+
+    # Our server's clock less ours in microseconds (XEP-0202), as last
+    # learnt (this session, or kept from an earlier one in module_state
+    # message/server_offset); "" when never.
+    method ServerOffset {} {
+        if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
+        if {[catch {[$client store] module_get_text [$client account_id] message server_offset} v]
+                || ![string is wide -strict $v]} { return "" }
+        set ServerOffsetUs $v
+        return $v
+    }
+
+    # Ask our server its time once a session (caps time), kept for the
+    # walks that must bound by a stamp (ServerBound).
+    method LearnServerOffset {} {
+        if {$ServerOffsetAsked || !$Live} return
+        set ServerOffsetAsked 1
+        if {[catch {$client caps time -command [mymethod OnServerTime] \
+                -onerror [list apply {{e} {}}]}]} return
+    }
+
+    method OnServerTime {answer} {
+        set off [expr {[dict get $answer offset_ms] * 1000}]
+        set ServerOffsetUs $off
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] message server_offset $off]]}
+    }
+
+    # Of the chats $chats, the stored row with an archive id at or below
+    # $ts whose stamp is the newest, as {chatJid serverId timestamp}, {}
+    # for none: where a walk from a stamp of ours continues instead
+    # (CatchupFromStart, MucWalkStart). A row held as retracted is left
+    # out, as ProbeIds leaves it (a moderated row's id is the one the
+    # archive dropped).
+    method StoredCursorBelow {chats ts} {
+        set best {}
+        set bestTs ""
+        foreach jid $chats {
+            lassign [$messagestore archivedIdsBelow $jid [expr {$ts + 1}] 1] sid sts
+            if {$sid eq ""} continue
+            if {$bestTs eq "" || $sts > $bestTs} {
+                set best [list $jid $sid $sts]
+                set bestTs $sts
+            }
+        }
+        return $best
     }
 
     # A new account's first walk (§5, CHATLIST.md §3): the last 30 days
@@ -1315,7 +1410,9 @@ snit::type tacky_message {
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             return [dict get $acc start]
         }
-        set anchorTs [dict getdef $acc anchorTs ""]
+        # The stored row the walk continues after: the anchor's, or one
+        # below it (CatchupFromStart), whose id on the page closes it.
+        set anchorTs [dict getdef $acc sweepFloor [dict getdef $acc anchorTs ""]]
         if {$anchorTs eq ""} { return "" }
         return [FormatTimestampISO [expr {max($anchorTs - $AnchorMarginUs, 0)}]]
     }
@@ -1683,8 +1780,10 @@ snit::type tacky_message {
     # Where a room's forward walk would start, read from the store before
     # the room's peek stores anything (after it, the room's newest is the
     # peek's): {mode after value <id> sweepFloor <its stamp>} past the
-    # room's newest stored id, {mode start value <stamp> sweepFloor
-    # <stamp>} from a stamp, "" when the room has nothing stored.
+    # room's newest stored id (or, from a pending send's or a wake's
+    # stamp, past the stored row at or below it), {mode start value
+    # <stamp> sweepFloor <stamp>} from a stamp the store holds nothing
+    # of the room below, "" when the room has nothing stored.
     method MucWalkStart {roomChatJid} {
         set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
         set sid ""
@@ -1734,7 +1833,19 @@ snit::type tacky_message {
         }
         if {$from ne ""} {
             set from [expr {max($from, 0)}]
-            return [dict create mode start value $from sweepFloor $from]
+            # After the room's stored row at or below the stamp rather
+            # than from the stamp, which is our clock's: a room whose
+            # clock is further behind left the rows it stamped below the
+            # bound off the walk, and its peek, complete from the bound,
+            # saw no gap (RVL-TCL M1, CatchupFromStart). From the stamp
+            # only when the store holds nothing of the room that old.
+            lassign [$self StoredCursorBelow [list $roomChatJid] $from] _ csid cts
+            if {$csid ne ""} {
+                return [dict create mode after value $csid sweepFloor $cts]
+            }
+            # The bound on the server's clock (ServerBound); the sweep
+            # floor stays the store's.
+            return [dict create mode start value [$self ServerBound $from] sweepFloor $from]
         }
         if {$frontier ne ""} { return $frontier }
         if {$sid eq ""} { return "" }

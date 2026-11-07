@@ -818,12 +818,13 @@ test message-live-rows-read-at-a-wake-move-to-the-archive-stamp \
         }}}
         msg_ready
         msg_peek_empty
-        # The walk starts from before the link's last moment, by time, not
-        # after the newest row's id (which is the row read at the wake).
+        # The walk starts from before the link's last moment: after the
+        # stored row below it (yesterday's), not after the newest row's id
+        # (which is the row read at the wake), nor from a stamp of our
+        # clock's, which a server behind ours filters short (RVL-TCL M1).
         set iq [msg_last_mam_iq]
-        set start [msg_mam_start $iq]
-        set startsBefore [expr {$start ne "" && [ParseTimestamp $start] < $heardMs * 1000}]
-        set noAfter [expr {[msg_mam_after $iq] eq ""}]
+        set startsBefore [expr {[msg_mam_after $iq] eq "arch1"}]
+        set noAfter [expr {[msg_mam_start $iq] eq ""}]
         set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
         set stamp [msg_recent_stamp 5400]
         msg_mam_finish $iq [list \
@@ -2332,7 +2333,30 @@ test message-catchup-walks-from-before-a-send-pending-at-close \
             status [dict get $r server_status] sid [dict get $r server_id] \
             resent [expr {[msg_written_messages] - $before}] \
             rows [$::_client message messagestore count alice@example.com message]
-    } -result {start 2024-06-01T11:30:00Z after 0 status {} sid s-question resent 0 rows 2}
+    } -result {start 2024-06-01T09:30:00Z after 0 status {} sid s-question resent 0 rows 2}
+
+# With no stored row below the pending send to continue after, the walk
+# starts from a stamp: on the server's clock, as last learnt (XEP-0202):
+# an hour behind moves the bound back an hour, ahead leaves it; never
+# learnt, it widens by ServerSkewWidenUs (2 h) -- as above (RVL-TCL M1).
+test message-catchup-start-bound-is-on-the-server-clock \
+    {a walk from a pending send's stamp with nothing stored below it is bounded on the server's clock as learnt, an hour behind moving it back, an hour ahead leaving it} \
+    {*}$msg_common \
+    -body {
+        msg_pending_then_answer oid-clock
+        set out {}
+        foreach offMs {-3600000 3600000} {
+            $::_client message OnServerTime [dict create offset_ms $offMs]
+            lappend out [FormatTimestampISO [$::_client message ServerBound \
+                [expr {$::pending_sent - 1800000000}]]]
+        }
+        msg_ready
+        msg_peek_empty
+        lappend out [mam_iq_field [msg_last_mam_iq] start]
+        set times [llength [lmap st [$::_client conn get_written] {
+            if {[xsearch $st time -ns urn:xmpp:time] eq ""} continue; set st }]]
+        lappend out $times
+    } -result {2024-06-01T10:30:00Z 2024-06-01T11:30:00Z 2024-06-01T11:30:00Z 1}
 
 test message-catchup-resends-a-send-pending-at-close-the-archive-lacks-once \
     {a send pending at close that never reached the archive is sent once more, under the same id} \
@@ -2508,7 +2532,7 @@ test message-room-walk-confirms-a-send-pending-at-close \
         list start [mam_iq_field $iq start] after [mam_iq_has_rsm $iq after] \
             early $early sent [msg_sent_to room@conf.example.com "to room"] \
             status [dict get [msg_row {own_id oid-room}] server_status]
-    } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
+    } -result {start 2024-06-01T09:30:00Z after 0 early 0 sent 0 status {}}
 
 test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
     {a room's peek whose rows the server stamped an hour behind our clock, below a pending send's walk start, still leaves the walk to read from that start: the two clocks say nothing of order} \
@@ -2524,7 +2548,64 @@ test message-room-walk-from-a-pending-send-with-the-server-clock-behind \
         set iq [msg_room_walk_iq room@conf.example.com]
         list [expr {$iq ne ""}] [mam_iq_field $iq start] \
             [llength [$::_client message messagestore hole list room@conf.example.com?join]]
-    } -result {1 2024-06-01T11:30:00Z 1}
+    } -result {1 2024-06-01T09:30:00Z 1}
+
+# RVL-TCL M1: a walk from a pending send's stamp (our clock) bounded by
+# `start` lost what a server further behind than the margin had stamped
+# below the bound: the walk came back complete and its settle swept the
+# holes. With a stored row at or below the stamp the walk continues after
+# that row's id instead, so the archive's order decides, not its clock.
+test message-catchup-walks-after-a-stored-row-below-a-pending-send \
+    {a send pending at close with a stored row an hour or more below it: the walk continues after that row's id, and a message the server stamped an hour behind, under the old start bound, is stored} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid bob@example.com body "older" \
+            from_jid bob@example.com/phone server_id s-older \
+            timestamp [expr {$::pending_sent - 7200000000}]]]
+        msg_pending_then_answer oid-behind
+        msg_ready
+        msg_peek_empty
+        set iq [msg_last_mam_iq]
+        # The server's clock an hour behind ours: our send at 12:00 is
+        # stamped 11:00, bob's message after it 11:10 -- below the 11:30
+        # a start bound would have asked from.
+        msg_archive_answer $iq [list \
+            [mam_result id s-older from bob@example.com/phone to $acc \
+                body "older" stamp 2024-06-01T09:00:00Z] \
+            [mam_result id s-question from $acc/res to alice@example.com \
+                origin_id oid-behind body "question" stamp 2024-06-01T11:00:02Z] \
+            [mam_result id s-gap from bob@example.com/phone to $acc \
+                body "in the gap" stamp 2024-06-01T11:10:00Z] \
+            [mam_result id s-answer from alice@example.com/phone to $acc \
+                body "answer" stamp 2024-06-01T12:01:00Z]]
+        list after [mam_iq_rsm $iq after] start [mam_iq_field $iq start] \
+            gap [expr {[msg_row {server_id s-gap}] ne ""}] \
+            status [dict get [msg_row {own_id oid-behind}] server_status]
+    } -result {after s-older start {} gap 1 status {}}
+
+test message-room-walk-after-a-stored-row-below-a-pending-send \
+    {a room send pending at close with a stored room row below it: the room's peek bounded from that row finds no id of it and the walk continues after it, not from our clock's stamp} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@conf.example.com?join body "older" \
+            from_jid room@conf.example.com/bob server_id r-older \
+            timestamp [expr {$::pending_sent - 7200000000}]]]
+        msg_room_pending_then_newer oid-room-row
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        set peek ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [mam_iq_has_rsm $st before]
+                    && [xsearch $st -get @to] eq "room@conf.example.com"} { set peek $st }
+        }
+        msg_room_peek room@conf.example.com [list \
+            [mam_result id r-peek from room@conf.example.com/bob type groupchat \
+                body "newest" stamp 2024-06-01T11:05:00Z]]
+        set iq [msg_room_walk_iq room@conf.example.com]
+        list peekStart [mam_iq_field $peek start] \
+            after [mam_iq_rsm $iq after] start [mam_iq_field $iq start]
+    } -result {peekStart 2024-06-01T09:55:00Z after r-older start {}}
 
 test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
     {a room's walk with no send of ours pending in the room reads no row by its results' ids, and one with a send pending does} \
