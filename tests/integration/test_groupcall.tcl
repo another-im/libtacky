@@ -233,6 +233,15 @@ namespace eval ::test::groupcall_int {
         foreach k [lsort [array names Events]] {
             append out "\n  $k: [lmap e $Events($k) {lindex $e 0}]"
         }
+        # Why each leg went: a <PeerLeft>'s nick and reason (a leg that
+        # failed is not dialled again, so the mesh waits on in vain).
+        foreach k [lsort [array names Events]] {
+            foreach e $Events($k) {
+                if {[lindex $e 0] ne "<PeerLeft>"} continue
+                set ev [lindex $e 1]
+                append out "\n  $k <PeerLeft> [dict getdef $ev -nick ?]: [dict getdef $ev -reason ?]"
+            }
+        }
         return $out
     }
 
