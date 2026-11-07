@@ -2725,6 +2725,12 @@ snit::type tacky_matrix {
         }]
         dict set Outstanding $oid [list $chat [dict get $job kind] [dict getdef $job sas ""] \
             [dict getdef $job react ""]]
+        # A row's event on the wire is the session's from here, as any
+        # send's (message.tcl MarkWired): a catch-up whose walk ends before
+        # the gateway's <sent/> or SM's ack (RetryPending) leaves it alone.
+        # Until 1.2.1 it found the row pending and not wired and sent the
+        # event again: the peer read it twice.
+        if {[dict get $job kind] in {message file}} { $client message MarkWired $oid }
         if {[catch {$client write $stanza} err]} {
             $self Done $chat $job "not written: $err"
             return

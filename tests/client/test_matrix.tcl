@@ -1387,3 +1387,34 @@ test matrix-state-keys-by-pattern {the module's rows by a glob pattern come sort
         list [c matrix Keys device/@b:m.org/*] [c matrix Keys room/!r:m.org] [c matrix Keys olm/K\\\[1\\\]/*] \
             [c matrix Keys olm/K?/*] [c matrix Keys nothing/*] [llength [c matrix Keys *]]
     } -result {{device/@b:m.org/D1 device/@b:m.org/D2} room/!r:m.org {{olm/K[1]/s1}} olm/K1/s2 {} 6}
+
+# The rig's matrix-int-an-encrypted-dm-both-ways (2026-11-07, Prosody after
+# a whole run): the catch-up's walk ended after the send was written and
+# before the gateway's <sent/> (or SM's ack) confirmed it, and its
+# RetryPending found the row still pending and not wired: the event went
+# twice and bob answered twice.
+test matrix-a-written-send-is-not-sent-again-by-the-catch-up \
+    {a send written to the gateway and not yet confirmed is wired: a RetryPending before its <sent/> leaves it to the session, the event goes once and its row is confirmed once} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "first"
+        ::mxg::pump
+        set ts [c message send -chat $::mxg::BOBJID -body "wherefore art thou"]
+        set written {}
+        for {set i 0} {$i < 50 && ![llength $written]} {incr i} {
+            update
+            foreach s [c conn get_written] {
+                if {[dict get $s tag] eq "message" && [xsearch $s event -ns $::mxg::NS -get node] ne ""
+                        && [xsearch $s -get @id] eq $ts} { lappend written $s }
+            }
+        }
+        c message RetryPending
+        ::mxg::pump
+        set sends [lmap e $::mxg::Events {
+            if {[lindex $e 0] ne "message" || [lindex $e end] ne $ts} continue
+            set e
+        }]
+        list [llength $written] [llength $sends] \
+            [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }] \
+            [::mxg::bodies c $::mxg::BOBJID] [::mxg::field c $::mxg::BOBJID server_status]
+    } -result {1 1 {first {wherefore art thou}} {first {wherefore art thou}} {{} {}}}
