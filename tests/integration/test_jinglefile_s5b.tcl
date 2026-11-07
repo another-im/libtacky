@@ -16,8 +16,8 @@ namespace eval ::test::s5b_int {
 
     variable HOST "example.local"
     variable TIMEOUT 30000
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "sfivea@example.local"
+    variable JULIET "sfiveb@example.local"
     variable PROXY65_PORT [expr {[info exists ::env(XMPP_PROXY65_PORT)] && $::env(XMPP_PROXY65_PORT) ne ""
         ? $::env(XMPP_PROXY65_PORT) : 5777}]
 
@@ -40,17 +40,17 @@ namespace eval ::test::s5b_int {
         variable JULIET
         variable HOST
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password sfiveapass -domain $HOST -username sfivea
+        tacky account add -acc $JULIET -password sfivebpass -domain $HOST -username sfiveb
         set seen [expect_events {
-            {presence <Changed> -acc romeo@example.local -jid juliet@example.local}
-            {presence <Changed> -acc juliet@example.local -jid romeo@example.local}
+            {presence <Changed> -acc sfivea@example.local -jid sfiveb@example.local}
+            {presence <Changed> -acc sfiveb@example.local -jid sfivea@example.local}
         }]
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
         wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {conn <State> -acc juliet@example.local -state connected}
+            {conn <State> -acc sfivea@example.local -state connected}
+            {conn <State> -acc sfiveb@example.local -state connected}
         }
         # Each approves once the other's request has arrived (helpers.tcl
         # server_befriend): MongooseIM drops an approval sent before it.

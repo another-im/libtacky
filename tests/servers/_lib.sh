@@ -177,6 +177,21 @@ USERS=(
   "carbb:carbbpass"
   "delaya:delayapass"
   "delayb:delaybpass"
+  # Suites that met an earlier suite's romeo or juliet on a rig running
+  # the whole tree (a dropped link's session kept for resumption, an OMEMO
+  # device left in a list), each on a pair of its own (2026-11-07):
+  # test_caps2.tcl, test_jinglefile_{s5b,p2p,jet2}.tcl and
+  # test_mtproto_direct.tcl (await_sole_device: one live session each).
+  "capsa:capsapass"
+  "capsb:capsbpass"
+  "sfivea:sfiveapass"
+  "sfiveb:sfivebpass"
+  "ftpa:ftpapass"
+  "ftpb:ftpbpass"
+  "jeta:jetapass"
+  "jetb:jetbpass"
+  "mtpa:mtpapass"
+  "mtpb:mtpbpass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────

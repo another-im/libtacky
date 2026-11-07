@@ -18,8 +18,8 @@ package require tacky::testwait
 namespace eval ::test::jet2_int {
     variable HOST "example.local"
     variable TIMEOUT 30000
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "jeta@example.local"
+    variable JULIET "jetb@example.local"
     variable NS_JET2 urn:tacky:jingle:jet-omemo:2
     variable NS_SEAL urn:tacky:jingle:dtls-omemo:0
     variable AES256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
@@ -48,8 +48,8 @@ namespace eval ::test::jet2_int {
         variable Done {}
         variable Seen {}
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password jetapass -domain $HOST -username jeta
+        tacky account add -acc $JULIET -password jetbpass -domain $HOST -username jetb
         set seen [expect_events [list \
             [list presence <Changed> -acc $JULIET -jid $ROMEO] \
             [list presence <Changed> -acc $ROMEO -jid $JULIET]]]

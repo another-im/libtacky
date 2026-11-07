@@ -295,6 +295,13 @@ Rooms
   more under the reserved nick the room named, and is answered with it.
   `muc reserved_nick` still asks on request.
 
+Tests
+- The rig suites that want one live session of each peer (test_caps2,
+  test_jinglefile_s5b, _p2p, _jet2, test_mtproto_direct) sign in accounts
+  of their own: on a rig running the whole tree they met a session of
+  romeo or juliet an earlier suite left for resumption and failed their
+  setups.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.

@@ -16,8 +16,8 @@ package require tacky::xmpp::client
 namespace eval ::test::mtd_int {
     variable HOST "example.local"
     variable TIMEOUT 15000
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "mtpa@example.local"
+    variable JULIET "mtpb@example.local"
     variable NS urn:tacky:mtproto-direct:0
     variable N 0
     variable START ""
@@ -68,7 +68,7 @@ namespace eval ::test::mtd_int {
         server_tacky
         # The ejabberd rig's upload service has https slots on the loopback.
         tacky setting set -key tls_ca_file -value [server_tls_ca]
-        foreach {user pass} {romeo romeopass juliet julietpass} {
+        foreach {user pass} {mtpa mtpapass mtpb mtpbpass} {
             tacky account add -acc $user@$HOST -password $pass -domain $HOST -username $user
         }
         set seen [expect_events [list \
@@ -189,7 +189,7 @@ namespace eval ::test::mtd_int {
                 tacky message send -acc $JULIET -chat $jchat -body "under the new key"
             }]
             tacky mtproto verify -acc $JULIET -chat $jchat -verified 1
-            list [expr {[dict get $req -device] eq [full $JULIET]}] [regexp {^romeo@example.local/mtproto-[0-9]+$} $jchat] \
+            list [expr {[dict get $req -device] eq [full $JULIET]}] [regexp {^mtpa@example.local/mtproto-[0-9]+$} $jchat] \
                 [expr {[dict get $jk emoji] eq [dict get $rk emoji]}] \
                 [::test::helpers::msgText [dict get $got -message]] [dict get $got -message encryption] \
                 [::test::helpers::msgText [dict get $back -message]] \

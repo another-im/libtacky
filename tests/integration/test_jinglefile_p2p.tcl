@@ -16,8 +16,8 @@ namespace eval ::test::p2p_int {
 
     variable HOST "example.local"
     variable TIMEOUT 30000
-    variable ROMEO "romeo@example.local"
-    variable JULIET "juliet@example.local"
+    variable ROMEO "ftpa@example.local"
+    variable JULIET "ftpb@example.local"
 
     proc waitUntil {body {timeout 0}} {
         variable TIMEOUT
@@ -36,17 +36,17 @@ namespace eval ::test::p2p_int {
         variable JULIET
         variable HOST
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password ftpapass -domain $HOST -username ftpa
+        tacky account add -acc $JULIET -password ftpbpass -domain $HOST -username ftpb
         set seen [expect_events {
-            {presence <Changed> -acc romeo@example.local -jid juliet@example.local}
-            {presence <Changed> -acc juliet@example.local -jid romeo@example.local}
+            {presence <Changed> -acc ftpa@example.local -jid ftpb@example.local}
+            {presence <Changed> -acc ftpb@example.local -jid ftpa@example.local}
         }]
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
         wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {conn <State> -acc juliet@example.local -state connected}
+            {conn <State> -acc ftpa@example.local -state connected}
+            {conn <State> -acc ftpb@example.local -state connected}
         }
         # Each approves once the other's request has arrived (helpers.tcl
         # server_befriend): MongooseIM drops an approval sent before it.
