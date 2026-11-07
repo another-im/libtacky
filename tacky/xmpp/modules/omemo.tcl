@@ -617,11 +617,12 @@ namespace eval ::xmpp::client::omemo {
                 lappend ids $id
                 # XEP-0384 0.9: a label counts only with its labelsig, checked
                 # against the device's key once that is known (DeviceLabel).
-                # Kept as it came, so a rewrite of the list carries it
-                # unchanged.
+                # Kept as it came, with its labelsig or without one (a
+                # client before 0.9 writes none), so a rewrite of the list
+                # carries it unchanged (interop issue 1, M23).
                 set label [xsearch $d -get @label]
                 set sig [xsearch $d -get @labelsig]
-                if {$label ne "" && $sig ne ""} {
+                if {$label ne ""} {
                     dict set labels $id [dict create label $label labelsig $sig]
                 }
             } else {
@@ -656,9 +657,12 @@ namespace eval ::xmpp::client::omemo {
         set withLabels [prof $p labels]
         j [prof $p list] -ns [ns $p] {
             foreach dev $devices {
-                if {$withLabels && [dict exists $labels $dev]} {
+                if {$withLabels && [dict exists $labels $dev]
+                        && [dict get $labels $dev labelsig] ne ""} {
                     j device -id $dev -label [dict get $labels $dev label] \
                         -labelsig [dict get $labels $dev labelsig]
+                } elseif {$withLabels && [dict exists $labels $dev]} {
+                    j device -id $dev -label [dict get $labels $dev label]
                 } else {
                     j device -id $dev
                 }
@@ -2429,7 +2433,7 @@ snit::type tacky_omemo {
         if {$Keys eq ""} { return "" }
         set entry [dict getdef [dict getdef $Labels $jid {}] $dev {}]
         set ik [dict getdef [$self Row $jid $dev] key_v2 ""]
-        if {$entry eq "" || $ik eq ""} { return "" }
+        if {$entry eq "" || $ik eq "" || [dict get $entry labelsig] eq ""} { return "" }
         set label [dict get $entry label]
         if {[catch {
             set sig [binary decode base64 -strict [dict get $entry labelsig]]
