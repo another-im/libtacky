@@ -663,15 +663,24 @@ snit::type tacky_messagestore {
         # any other, and only against a row with the same attachments: two
         # direct-file offers from one sender in one second (JINGLE-FT.md
         # §3.3) have no ids and no body, and are two files, told apart by
-        # their attachment (its session id) alone.
+        # their attachment (its session id) alone. Nor against a row whose
+        # ids differ from this one's: two stanzas that each name an id
+        # (origin-id or @id, the row's origin_id and wire_id) and share none
+        # are two messages, however alike -- two direct MUC invitations
+        # with one body in one second were one row (interop C19). Either
+        # without an id is still matched by content.
         set base [expr {[dict get $m timestamp] / 1000000 * 1000000}]
         set end [expr {$base + 999999}]
         set body [dict get $m body]
         set attachments [dict get $m attachments]
+        set wire_id [dict get $m wire_id]
         $db eval {SELECT timestamp, server_status FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND call=''
               AND timestamp BETWEEN $base AND $end AND from_jid=$from_jid AND body=$body
               AND attachments=$attachments
+              AND (origin_id='' OR $origin_id=''
+                   OR origin_id=$origin_id OR wire_id=$origin_id
+                   OR ($wire_id != '' AND origin_id=$wire_id))
             LIMIT 1}
     }
 
