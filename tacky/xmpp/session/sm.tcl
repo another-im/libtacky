@@ -299,6 +299,40 @@ proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
     }
 }
 
+# Whether $node is the request (an iq get or set) with $id addressed to $to
+# ("" for none: the server), as session::withdraw names one.
+proc ::tacky::xmpp::session::sm::IsRequest {node id to} {
+    if {[dict get $node tag] ne "iq"} { return 0 }
+    set attrs [dict get $node attrs]
+    return [expr {[dict getdef $attrs type ""] in {get set}
+        && [dict getdef $attrs id ""] eq $id && [dict getdef $attrs to ""] eq $to}]
+}
+
+# The request $id to $to the host withdrew (session::withdraw), off the
+# unacknowledged queue with its bytes, so neither a resume nor a fresh
+# session writes it again. The rest keep their seq: Pop goes by them, and
+# the server's h counts what it received, withdrawn or not. How many came
+# off.
+proc ::tacky::xmpp::session::sm::Withdraw {S id to} {
+    set unacked [G $S unacked]
+    set keep {}
+    set n 0
+    set freed 0
+    foreach e $unacked {
+        if {[IsRequest [lindex $e 1] $id $to]} {
+            incr n
+            incr freed [lindex $e 3]
+            continue
+        }
+        lappend keep $e
+    }
+    if {$n} {
+        P $S unacked $keep
+        P $S unacked_bytes [expr {max(0, [G $S unacked_bytes] - $freed)}]
+    }
+    return $n
+}
+
 # Whether a node is a stanza of the client namespace (RFC 6120 §8): a
 # message, presence or iq, its namespace jabber:client or left to the
 # stream's default.

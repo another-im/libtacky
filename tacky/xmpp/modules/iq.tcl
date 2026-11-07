@@ -1,5 +1,9 @@
 if 0 {
     To set up this module you need to give it a `-send-command` option and to call its `feed` method with incoming stanzas.
+    A `-withdraw-command` (called with the id and the `to` of a request this
+    module gave up on: its timeout, failAll) lets the owner take the request
+    off its stream's queues, so one that waited for a link is not written
+    when the link returns (the review of 2026-11-07, A-M1).
 
     To use this module:
     $client iq handler get|set $ns $command
@@ -28,7 +32,13 @@ snit::type iq {
     # {*}$cmdPref $stanza
     variable ResponseHandlers
 
-    # Counter for generating unique IQ IDs
+    # Counter for generating unique IQ IDs. One id space per stream: a
+    # module that takes over a stream another module was using (the
+    # client's tier switch keeps the stream, client.tcl HandOver) is seeded
+    # with that module's count (`seed`), so an answer to a request the
+    # earlier module made, still on its way, meets no request of this one
+    # with the same id and is dropped as unrequested rather than handed to
+    # the wrong handler (the review of 2026-11-07, A-H1).
     variable idCounter 0
 
     # Command prefix to be invoke for sending stanzas (be that
@@ -38,6 +48,15 @@ snit::type iq {
     # Command prefix returning our bound JID ("" before bind); used to
     # decide which senders may answer server-directed requests
     option -own-jid-command -default ""
+
+    # Command prefix called as {*}$cmd $id $to when a request is given up
+    # on before any answer came (AnswerError: its timeout, failAll, a
+    # refusal): the owner takes it off its stream's queues, where a request
+    # made offline waits for the link and one unacknowledged waits for a
+    # replay, so the server never gets what the caller was told had failed
+    # (a password change, an account removal) and a room's self-pings do
+    # not pile up offline. "" asks nothing of anyone.
+    option -withdraw-command -default ""
 
     # Milliseconds to wait for a response before answering the handler
     # ourselves. 0 waits forever.
@@ -229,6 +248,14 @@ snit::type iq {
         return $jid,$id
     }
 
+    # The count the ids are made from, and how to carry it on to the
+    # module that takes this one's stream: `seed N` starts this module's
+    # ids above N (nothing when N is below what it has given already).
+    method counter {} { return $idCounter }
+    method seed {n} {
+        if {[string is entier -strict $n] && $n > $idCounter} { set idCounter $n }
+    }
+
     # Registers handler for incoming iq requests of $type (= get|set) and containing a payload of $ns
     method handler {type_ ns command} {
         set RequestHandlers($type_,$ns) $command
@@ -339,13 +366,18 @@ snit::type iq {
         $self AnswerError $key cancel undefined-condition $text
     }
 
-    # Forget the request under $key and answer its handler with the error
-    # stanza its peer would have sent.
+    # Forget the request under $key -- the stream's copy with it, so it is
+    # not written later (-withdraw-command) -- and answer its handler with
+    # the error stanza its peer would have sent.
     method AnswerError {key errType condition text} {
         if {![info exists ResponseHandlers($key)]} return
         set handler $ResponseHandlers($key)
         lassign $Pending($key) _timeout to id
         $self Forget $key
+        if {$options(-withdraw-command) ne ""
+                && [catch {{*}$options(-withdraw-command) $id $to} err]} {
+            jlog warn "iq: the request given up on was not withdrawn: $err" -id $id
+        }
         set optionalFrom {}
         if {$to ne ""} {
             set optionalFrom [list -from $to]
@@ -383,6 +415,9 @@ snit::type iq {
     # Use: iq request get|set -payload $payload -command $command -to $jid
     # Sends request of $type (=get|set) to $jid with $payload. If $command is specified, it will be called when we get a response
     # -timeout overrides -default-timeout for this request; 0 waits forever.
+    # Returns the request's id (the one given, or the one made here), so the
+    # caller can know the request again on the wire (client.tcl unregister
+    # watches the server's ack for it).
     method request {args} {
         array set opts {-type get -command control::no-op -to ""}
         array set opts $args
@@ -413,7 +448,7 @@ snit::type iq {
         set Pending($key) [list $opts(-timeout) $opts(-to) $opts(-id) $deadline]
         if {$options(-refuse) ne ""} {
             lappend Refusals [after idle [mymethod Refuse $key $options(-refuse)]]
-            return
+            return $opts(-id)
         }
         $self ArmTimer $key
         set _iq [j iq \
@@ -425,9 +460,10 @@ snit::type iq {
         if {$DeferExcept ne ""
                 && [dict getdef $opts(-payload) ns ""] ni [lrange $DeferExcept 1 end]} {
             lappend Deferred [list $key $_iq $opts(-command)]
-            return
+            return $opts(-id)
         }
         $self Write $key $_iq $opts(-command)
+        return $opts(-id)
     }
 
     # Write a request made under $key, or answer it as refused.

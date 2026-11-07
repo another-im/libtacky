@@ -25,6 +25,33 @@ OMEMO
   compaction, so an own device offline across it cannot bring the older
   `trusted` back onto the node.
 
+Session
+- The iq id count goes with a stream kept across a tier switch: the next
+  client's requests are numbered above the last one's, so an answer to
+  the old client's request still on its way (a catch-up page, a roster
+  get) is dropped as unrequested instead of reaching a request of the new
+  client made under the same id (the review of 2026-11-07, A-H1).
+- The hold on the acks after a burst whose commit failed goes with the
+  kept stream too: the next client acks nothing on it either, so the
+  rolled-back stanzas are sent again on the stream after it instead of
+  being acked by the call tier's (or the unlocked client's) first Durable
+  and lost (A-H2).
+- A request answered by its timeout is withdrawn from the stream's
+  queues (`conn withdraw`, session `withdraw`): an account removal or
+  password change made with the link down and told as failed is no
+  longer carried out when the link returns, nor replayed on the next
+  session, and a room's self-pings are not made while the link is down,
+  so none pile up ahead of the user's sends (A-M1).
+- A fresh session no longer joins again a room the user left while the
+  link was down: the old session's held join of a room marked leaving is
+  dropped (A-M2, a narrow regression of 8e5d3b8b).
+- `account unregister` no longer takes a bare stream footer (or a
+  WebSocket close) as "account removed" before the server has
+  acknowledged the <remove/>: a proxy's or a restart's close in the round
+  trip leaves the request waiting, and the dial after it refused with
+  SASL not-authorized answers it; the handbook says which ends count
+  (A-M3).
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by

@@ -318,7 +318,10 @@ snit::type tacky_muc {
     # the <Ready>, the initial presence out:
     #   a join still pending here under the same nick: our own, its answer
     #       still awaited; written again as it was (its <history/> chose
-    #       by the same rule)
+    #       by the same rule) -- unless the user left the room meanwhile
+    #       (`leave` while the link was down: its presence went to the
+    #       pending queue, where FreshReplay does not see it take the
+    #       join back), then dropped
     #   a room we are in or joining under another nick here, a room joined
     #       hidden in this process (a group call's), an autojoin bookmark
     #       (bookmarks joins it this session): dropped
@@ -358,6 +361,10 @@ snit::type tacky_muc {
         set nick [jid resource $to]
         if {$room eq "" || $nick eq ""} { return "" }
         if {[info exists Rooms($room)]} {
+            if {[dict get $Rooms($room) leaving]} {
+                jlog debug "$room: the old session's join dropped (the room was left)"
+                return ""
+            }
             if {![dict get $Rooms($room) joined] && [dict get $Rooms($room) nick] eq $nick} {
                 jlog debug "$room: the old session's join is still awaited; sent again"
                 return [list resend $room [dict get $Rooms($room) serial] $node]
@@ -386,6 +393,7 @@ snit::type tacky_muc {
                 resend {
                     lassign $action - room joinSerial node
                     if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
+                            && ![dict get $Rooms($room) leaving]
                             && [dict get $Rooms($room) serial] == $joinSerial} {
                         $client write $node
                     }
@@ -465,15 +473,23 @@ snit::type tacky_muc {
     }
 
     # Ping each joined room that is due and not already being pinged; keep
-    # ticking while any room is joined.
+    # ticking while any room is joined. No ping while there is no stream
+    # to answer it (the iq module not live: the link is down and the
+    # session is bringing it back, which under -autoreconnect no
+    # <Disconnect> says): one made now would wait in the session's queue
+    # and go out when the link returned, one per room per retry, ahead of
+    # the user's sends, and say nothing of the room -- a fresh session
+    # settles the rooms itself (OnFreshStream) and a resumed one pings
+    # them (OnResumed). The review of 2026-11-07, A-M1.
     method PingTick {} {
         set PingTimer ""
         set now [clock milliseconds]
         set any 0
+        set live [$client iq IsLive]
         foreach roomJid [array names Rooms] {
             if {![dict get $Rooms($roomJid) joined]} continue
             set any 1
-            if {[dict get $Rooms($roomJid) pinging]} continue
+            if {!$live || [dict get $Rooms($roomJid) pinging]} continue
             if {$now >= [dict get $Rooms($roomJid) nextPing]} {
                 $self SelfPing $roomJid
             }

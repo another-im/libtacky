@@ -330,7 +330,7 @@ package require tacky::core
 # -- the session ---------------------------------------------------------------
 #
 # The `tacky::xmpp::session` commands these types call (open, configure, connect,
-# send, handled, durable, close, suspend, network_changed, active, online,
+# send, withdraw, handled, durable, close, suspend, network_changed, active, online,
 # console, console_ring, console_backlog, status, fast_token_stored,
 # destroy) and the event dicts they read ({type state state S}, {type
 # stanza h N node NODE}, ...) are tacky/xmpp/session/'s, sourced by tacky/xmpp/client/client.tcl
@@ -768,6 +768,15 @@ snit::type conn {
     method connected_since {} {
         if {$connState ne "connected"} { return 0 }
         return $ReadyAt
+    }
+
+    # A request (an iq get or set, by its id and its `to`, "" for the
+    # server) the host gave up on: off the session's queues, so it is not
+    # written when the link returns nor replayed (session withdraw). How
+    # many came off; 0 before the first connect.
+    method withdraw {id {to ""}} {
+        if {$Handle eq ""} { return 0 }
+        return [tacky::xmpp::session::withdraw $Handle $id $to]
     }
 
     # The ack contract (the header, LOCALSTORE.md §4): everything the
