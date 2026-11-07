@@ -5849,7 +5849,7 @@ MTProto 2.0 end-to-end encryption (Telegram's secret chats; tacky_crypto.h's MTP
       bytes 0..4 XOR 4..8 little-endian
 ```
 
-Apart from OTR's handles, no state and no JSON: the Tcl byte array is the whole marshalling layer. Errors raise with -errorcode {TACKY tacky::crypto \<code\> \<NAME\>}, NAME one of ARG, CRYPTO, NOTFOUND. An AEAD failure never says which check failed.
+Apart from OTR's handles, no state and no JSON: the Tcl byte array is the whole marshalling layer. Errors raise with -errorcode {TACKY tacky::crypto \<code\> \<NAME\>}, NAME one of ARG, CRYPTO, NOTFOUND, INTERNAL. An AEAD failure never says which check failed. INTERNAL (code 4, from the OTR and MTProto commands) is no verdict on the input: tacky-crypto caught a panic of its own or was handed a NULL, a bug on this side and never the peer's forgery.
 
 Its errorcode is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links it statically compiles it without the define and registers Tackycrypto_Init.
 

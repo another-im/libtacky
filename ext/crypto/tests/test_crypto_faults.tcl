@@ -53,12 +53,23 @@ check "hashcash_solve fails closed, never as a miss" {[faulted tacky_crypto_dige
 check "hmac fails closed" {[faulted tacky_crypto_hmac {tacky::crypto::hmac sha-256 k d}] eq [list $CRYPTO "hmac failed"]}
 check "pbkdf2 fails closed" {[faulted tacky_crypto_pbkdf2 {tacky::crypto::pbkdf2 sha-256 p s 1 32}] eq [list $CRYPTO "pbkdf2 failed"]}
 
+puts "-- a panic below the boundary is no forgery"
+set INTERNAL {TACKY tacky::crypto 4 INTERNAL}
+check "otr dh_new: a caught panic is INTERNAL" {[faulted tacky_otr_dh_new {tacky::crypto::otr::dh_new}] eq [list $INTERNAL "key generation failed: internal error (tacky-crypto code -6)"]}
+check "otr dsa_generate: no randomness says so" {[faulted tacky_otr_dsa_generate {tacky::crypto::otr::dsa_generate}] eq [list $CRYPTO "key generation failed: the operating system gave no random bytes"]}
+set mkey [string repeat k 256]
+set msealed [tacky::crypto::mtproto::seal $mkey 0 "a TL object"]
+check "mtproto open: a caught panic is INTERNAL, not a key mismatch" {[faulted tacky_mtproto_open {tacky::crypto::mtproto::open $mkey 0 [string range $msealed 0 15] [string range $msealed 16 end]}] eq [list $INTERNAL "opening failed: internal error (tacky-crypto code -6)"]}
+check "mtproto dh_check: a caught panic is INTERNAL, not a bad group" {[lindex [faulted tacky_mtproto_dh_check {tacky::crypto::mtproto::dh_check $mkey 3}] 0] eq $INTERNAL}
+
 puts "-- and all of it works again"
 check "a box seals and opens" {[tacky::crypto::box_open lbl $priv [tacky::crypto::box_seal lbl $pub hello]] eq "hello"}
 check "aead opens what it sealed" {[tacky::crypto::aead_open $key $iv "" $sealed] eq "hello"}
 check "aes_ctr answers" {[tacky::crypto::aes_ctr $key [string repeat i 16] [tacky::crypto::aes_ctr $key [string repeat i 16] hello]] eq "hello"}
 check "random and digest answer" {[string length [tacky::crypto::random 16]] == 16 && [binary encode hex [tacky::crypto::digest sha-256 abc]] eq "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
 check "digest_file answers" {[tacky::crypto::digest_file sha-256 [info script]] eq [tacky::crypto::digest sha-256 [readFile [info script] binary]]}
+check "otr and mtproto answer" {[string match otrdh* [set h [tacky::crypto::otr::dh_new]]] && [tacky::crypto::mtproto::open $mkey 0 [string range $msealed 0 15] [string range $msealed 16 end]] eq "a TL object"}
+tacky::crypto::otr::dh_free $h
 check "hmac and pbkdf2 answer" {[string length [tacky::crypto::hmac sha-256 k d]] == 32 && [string length [tacky::crypto::pbkdf2 sha-256 p s 1 32]] == 32}
 
 puts ""

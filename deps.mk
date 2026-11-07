@@ -906,11 +906,13 @@ test-olm: olm $(FAULT_SHIM)
 ##   fail closed with the right -errorcode; the hashcash against tcllib's
 ##   SHA-256; HMAC and PBKDF2 against RFC 4231, 2202 and 6070; `equal`. Then
 ##   tacky-crypto failing (no entropy, a key derivation, GCM, a digest in one
-##   call or streamed, HMAC, PBKDF2) under the fault link: the same object with tests/crypto_faults.c
+##   call or streamed, HMAC, PBKDF2; OTR and MTProto calls answering a
+##   caught panic, INTERNAL, or no randomness) under the fault link: the same object with tests/crypto_faults.c
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
 ##   reaches (its index provides tacky::crypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/crypto
-TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
+TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open aes_encrypt digest digest_new digest_finish hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f)) \
+    $(foreach f,otr_dh_new otr_dsa_generate mtproto_dh_check mtproto_open,-Wl,--wrap=tacky_$(f))
 test-crypto: crypto
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto.tcl $(abspath $(EXT_DIR)/crypto)
 	mkdir -p $(TACKYCRYPTO_FAULTS)

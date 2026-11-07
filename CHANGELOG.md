@@ -31,6 +31,11 @@ Native
   integer argument before taking the bytes of the one before it, so one
   value passed as both no longer has its byte array freed under the
   pointer (as omemo.c since d82a60fa; Rust review L2).
+- tacky::crypto: a panic tacky-crypto caught, or a NULL it was handed, in
+  the OTR and MTProto commands raises `{TACKY tacky::crypto 4 INTERNAL}`
+  instead of CRYPTO, so a bug on this side no longer reads as the peer's
+  failed proof or a message key mismatch; no randomness says so (Rust
+  review L1).
 
 ## 1.2.0-rc5 — 2026-11-07
 
