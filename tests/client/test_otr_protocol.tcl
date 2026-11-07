@@ -101,6 +101,22 @@ test otr-protocol-query-ake-goes-encrypted-on-both-sides \
     set out
 } -result {?OTRv3? encrypted encrypted 1 1 1 second first 5}
 
+test otr-protocol-describe-gives-numeric-looking-hex-and-question-as-they-are \
+    {an ssid, a fingerprint or an SMP question that reads as a number (digits and one e, leading zeros, 0x) is told as it is, never as Inf or a number Tcl made of it} -body {
+    lassign [::t::encrypted] a b
+    dict set ::tacky::xmpp::otr::S($a) ssid [binary decode hex 02802368162e5437]
+    dict set ::tacky::xmpp::otr::S($a) their_fp [binary decode hex 0012345678901234567890123456789012345e67]
+    dict set ::tacky::xmpp::otr::S($a) smp_asked 1
+    dict set ::tacky::xmpp::otr::S($a) smp_question 0x10
+    set da [::tacky::xmpp::otr::describe $a]
+    dict set ::tacky::xmpp::otr::S($a) ssid [binary decode hex 0000000000000123]
+    dict set ::tacky::xmpp::otr::S($a) smp_question 1e5
+    set db [::tacky::xmpp::otr::describe $a]
+    ::t::close $a $b
+    list [dict get $da ssid] [dict get $da fingerprint] [dict get $da smp_question] \
+        [dict get $db ssid] [dict get $db smp_question]
+} -result {02802368162e5437 0012345678901234567890123456789012345E67 0x10 0000000000000123 1e5}
+
 test otr-protocol-messages-both-ways-with-keys-rotating \
     {thirty messages, in runs from either side, all arrive in order, and both sides' key ids move on} -body {
     lassign [::t::encrypted] a b

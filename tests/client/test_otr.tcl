@@ -379,6 +379,21 @@ test otr-smp-with-a-question-makes-trust-smp \
             [dict get [::otrt::last $::otrt::JBARE otr <State>] -trust]
     } -result {asked {whose house?} succeeded succeeded smp smp smp smp}
 
+test otr-a-numeric-looking-question-and-fingerprint-stay-as-they-are \
+    {an SMP question and a peer's fingerprint that read as numbers (1e5, digits and an E) reach the peer and the row as written, never as a number Tcl made of them} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::_emitted {}
+        c otr smp_start -jid $::otrt::RFULL -secret capulet -question 1e5
+        ::otrt::pump
+        set asked [lindex [::otrt::events $::otrt::RBARE otr <Smp>] end]
+        set s [c otr Session $::otrt::RFULL]
+        dict set ::tacky::xmpp::otr::S($s) their_fp [binary decode hex 0012345678901234567890123456789012345e67]
+        c message send -chat $::otrt::RFULL -body "the number"
+        set row [lindex [c message messagestore rows $::otrt::RFULL] end]
+        list [dict get $asked -question] [dict get $row sender_fp]
+    } -result {1e5 0012345678901234567890123456789012345E67}
+
 test otr-smp-with-different-secrets-fails \
     {different secrets: failed on both sides, trust stays untrusted} \
     {*}$::otrt::common -body {

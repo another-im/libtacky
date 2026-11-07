@@ -661,6 +661,25 @@ tacky_test link-parse-uri-refusals {a query type not in XEP-0147's registry, an 
              [wait_call_error tacky account parse_uri -uri "https://example.com/i/abc"]
     } -result {{not a link libtacky reads (query type is "frobnicate": login, register, roster or one of XEP-0147's registry)} {the link names no address} {the link's subject is malformed} {the link's invitee is no address} {not an xmpp: URI}}
 
+tacky_test link-parse-uri-a-port-or-a-decoded-query-is-no-address {an address with a port after its domain (RFC 5122 5.2) or a %3F decoded after its domain (2.8.1: the address must conform as decoded) is refused for every query type, an invitee's too; a %3F in a localpart and an IPv6 literal stay addresses} \
+    -body {
+        set out {}
+        foreach u {
+            xmpp:romeo@example.com:5222?message
+            xmpp:romeo@example.com:5222?subscribe
+            xmpp:room@muc.example.com:5222?join
+            xmpp:example.com:5222?disco
+            xmpp:example.com%3Fx?message
+            xmpp:romeo@example.com%3Fx@evil.example?subscribe
+        } {
+            lappend out [wait_call_error tacky account parse_uri -uri $u]
+        }
+        lappend out [wait_call_error tacky account parse_uri \
+            -uri "xmpp:room@muc.example.com?invite;jid=romeo@example.com:5222"]
+        lappend out [dict get [wait_call tacky account parse_uri -uri "xmpp:x%3Fy@example.com?subscribe"] jid] \
+            [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@\[2001:db8::1\]?message"] domain]
+    } -result {{the link names no address} {the link names no address} {the link names no address} {the link names no address} {the link names no address} {the link names no address} {the link's invitee is no address} x?y@example.com {[2001:db8::1]}}
+
 tacky_test link-add-from-uri-register-link-makes-no-account {add_from_uri of an XEP-0445 link answers what it names, makes no account, and holds the token for the domain} \
     -modes direct \
     -body {

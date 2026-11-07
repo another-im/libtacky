@@ -377,6 +377,67 @@ test geoloc-a-reader-taken-off-before-a-publish-deletes-the-node-first {a publis
             [dict get [geo_options $pub] pubsub#access_model]
     } -result {http://jabber.org/protocol/geoloc http://jabber.org/protocol/geoloc whitelist}
 
+# Answer every geoloc iq written from index $from on that is not in $skip
+# (ids already answered), until none is left: a publish, an affiliations
+# set or a delete with a result, an affiliations read with item-not-found.
+# Answers the publishes seen, each "loc" or "empty", in wire order.
+proc geo_drain {from {skip {}}} {
+    set done $skip
+    set pubs {}
+    for {set round 0} {$round < 20} {incr round} {
+        set more 0
+        foreach iq [lrange [c.conn get_written] $from end] {
+            set id [xsearch $iq -get @id]
+            if {[dict get $iq tag] ne "iq" || $id in $done} continue
+            lappend done $id
+            if {[xsearch $iq pubsub publish -get @node] eq $::NS_GEO} {
+                lappend pubs [expr {[xsearch $iq pubsub publish item geoloc lat -get body] ne "" ? "loc" : "empty"}]
+                geo_answer $iq result
+            } elseif {[xsearch $iq pubsub affiliations -get @node] eq $::NS_GEO && [xsearch $iq -get @type] eq "get"} {
+                geo_item_not_found $iq
+            } else {
+                geo_answer $iq result
+            }
+            set more 1
+            break
+        }
+        if {!$more} break
+    }
+    return $pubs
+}
+
+test geoloc-stop-after-a-reader-taken-off-is-the-last-word {set_allowed dropping a reader deletes the node and starts publishing the location afresh; a stop called before that publish went out is not overtaken by it: nothing but the empty <geoloc/> goes out, and our own location stays stopped (interop#1 S8)} \
+    {*}$geo_common -body {
+        geo_own_info 1 $::PEP_FEATURES
+        c.conn feed [geo_push user@test.example.com { j lat -body 10; j lon -body 20 }]
+        c setting set -key geoloc_allowed -value {alice@example.com}
+        c geoloc set_allowed -jids {}
+        geo_affiliations [geo_last] {user@test.example.com owner alice@example.com member}
+        set del [geo_last]
+        set mark [llength [c.conn get_written]]
+        geo_answer $del result
+        c geoloc stop
+        list [geo_drain $mark [list [xsearch $del -get @id]]] [dict get [c geoloc get -jid user@test.example.com] active]
+    } -result {empty 0}
+
+test geoloc-stop-after-list-changes-back-to-back-is-the-last-word {set_allowed [] (a reader taken off: the node deleted, the location about to go out afresh), set_allowed [the reader] and stop called back to back: neither list change publishes the location after the stop, so the empty <geoloc/> is the last item (interop#1 S8)} \
+    {*}$geo_common -body {
+        geo_own_info 1 $::PEP_FEATURES
+        c.conn feed [geo_push user@test.example.com { j lat -body 10; j lon -body 20 }]
+        c setting set -key geoloc_allowed -value {alice@example.com}
+        c geoloc set_allowed -jids {}
+        geo_affiliations [geo_last] {user@test.example.com owner alice@example.com member}
+        set del [geo_last]
+        set mark [llength [c.conn get_written]]
+        geo_answer $del result
+        c geoloc set_allowed -jids {alice@example.com}
+        set get [geo_last]
+        c geoloc stop
+        geo_affiliations $get {user@test.example.com owner}
+        list [geo_drain $mark [list [xsearch $del -get @id] [xsearch $get -get @id]]] \
+            [dict get [c geoloc get -jid user@test.example.com] active]
+    } -result {empty 0}
+
 test geoloc-set-allowed-refuses-a-full-jid {only bare JIDs may be allowed} \
     {*}$geo_common -body {
         list [catch {c geoloc set_allowed -jids {alice@example.com/phone}}] [c geoloc allowed]

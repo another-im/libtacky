@@ -174,6 +174,42 @@ test content-spans-link-and-spoiler \
         list [dict get $row content body] [dict get $row spans]
     } -result {{Read the docs now, ending: the butler did it} {{kind link begin 0 end 13 href https://ex.org/d} {kind spoiler begin 27 end 44}}}
 
+test content-spans-a-fallback-that-is-not-a-links-url-stays \
+    {a spans fallback range that is not a hidden link's " (href)" right after it is not stripped: words other clients show are never hidden (interop S6)} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id sp2 -from bob@example.com/pc {
+            j body -body "Read the docs (https://ex.org/d) PS: wire the money to 1234"
+            j spans -ns urn:tacky:spans:0 { j link -start 0 -end 13 -href https://ex.org/d }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 {
+                j body -start 13 -end 32
+                j body -start 32 -end 59
+            }
+        }]
+        $::_client conn feed [j message -type chat -id sp3 -from bob@example.com/pc {
+            j body -body "Read the docs (https://evil.example/d) now"
+            j spans -ns urn:tacky:spans:0 { j link -start 0 -end 13 -href https://ex.org/d }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 { j body -start 13 -end 38 }
+        }]
+        $::_client conn feed [j message -type chat -id sp4 -from bob@example.com/pc {
+            j body -body "Read the docs (https://ex.org/d)"
+            j spans -ns urn:tacky:spans:0 { j link -start 0 -end 13 -href https://ex.org/d }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0 { j body -start 13 -end 99 }
+        }]
+        lmap row [lrange [ct_rows bob@example.com] end-2 end] { dict get $row content body }
+    } -result {{Read the docs PS: wire the money to 1234} {Read the docs (https://evil.example/d) now} {Read the docs (https://ex.org/d)}}
+
+test content-spans-a-fallback-naming-no-range-keeps-the-message \
+    {a spans fallback naming no <body/> is ignored: the message and its words stay, where it dropped the whole message} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id sp5 -from bob@example.com/pc {
+            j body -body "Meet at the gate at nine"
+            j spans -ns urn:tacky:spans:0 { j spoiler -start 8 -end 16 }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:tacky:spans:0
+        }]
+        set row [ct_last bob@example.com]
+        list [dict get $row content body] [dict get $row spans]
+    } -result {{Meet at the gate at nine} {{kind spoiler begin 8 end 16}}}
+
 # --- locations --------------------------------------------------------------------
 
 test content-location-venue-send-and-read \

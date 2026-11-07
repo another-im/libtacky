@@ -393,6 +393,30 @@ test conn-acked-emits-sm-ack {an acked event becomes the sm <Ack> emit message.t
         lmap s [lindex $acks 0] {xsearch $s -get @id}
     } -result {a b}
 
+test conn-acked-and-refused-hide-the-secrets-they-carry {the sm <Ack> and <Refused> a host hears carry our stanzas as the XML console shows them: a password change's new password, a room's join password and an invitation token taken out, the names and ids the modules read kept (interop S13)} \
+    {*}$common \
+    -body {
+        c connect
+        drive_to_ready
+        set pw [j iq -type set -id pw1 -to example.com {
+            j query -ns jabber:iq:register { j username -body me; j password -body NewSecret1 }
+        }]
+        set join [j presence -id j1 -to room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc { j password -body RoomSecret2 }
+        }]
+        set inv [j message -id m1 -to friend@example.com {
+            j body -body "join me: xmpp:me@example.com?roster;preauth=TokSecret3;ibr=y"
+        }]
+        mocksession::event [h] [list type acked stanzas [list $pw $join $inv]]
+        mocksession::event [h] [list type refused node $pw op 1 too_large 1 text "over the 4096"]
+        set acks [lindex [emitted <Ack> -stanzas] 0]
+        set refused [lindex [emitted <Refused> -stanzas] 0]
+        list [lmap s $acks {xsearch $s -get @id}] [lmap s $refused {xsearch $s -get @id}] \
+            [xsearch [lindex $acks 0] query username -get body] \
+            [string match *Secret* [concat $acks $refused]] \
+            [string match *ibr=y* [xsearch [lindex $acks 2] body -get body]]
+    } -result {{pw1 j1 m1} pw1 me 0 1}
+
 test conn-refused-emits-sm-refused {a stanza the session refused at its flush is emitted as sm <Refused> with its stanza, too_large and text} \
     {*}$common \
     -body {

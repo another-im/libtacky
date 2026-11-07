@@ -31,11 +31,15 @@ proc captcha_answer {id} {
 }
 
 set ::png [binary encode base64 "\x89PNG-not-really"]
+# Its XEP-0231 cid: the challenge's <data/> counts only when its bytes hash
+# to it.
+set ::pngcid [::tacky::bob::cid [binary decode base64 $::png]]
 
 # A 4.1 challenge from $from, message id $id; $challenge is what the form's
 # challenge field says (the id itself unless a test lies).
-proc captcha_msg {from id {challenge ""} {body "Solve this to join"}} {
+proc captcha_msg {from id {challenge ""} {body "Solve this to join"} {dataType image/png} {data ""}} {
     if {$challenge eq ""} { set challenge $id }
+    if {$data eq ""} { set data $::png }
     j message -from $from -to user@example.com/res1 -id $id {
         j body -body $body
         j captcha -ns urn:xmpp:captcha {
@@ -48,12 +52,12 @@ proc captcha_msg {from id {challenge ""} {body "Solve this to join"}} {
                     j required
                     j media -ns urn:xmpp:media-element -width 290 -height 80 {
                         j uri -type image/png -body https://captcha.example.com/c.png
-                        j uri -type image/png -body cid:sha1+c@bob.xmpp.org
+                        j uri -type image/png -body cid:$::pngcid
                     }
                 }
             }
         }
-        j data -ns urn:xmpp:bob -cid sha1+c@bob.xmpp.org -type image/png -body $::png
+        j data -ns urn:xmpp:bob -cid $::pngcid -type $dataType -body $data
     }
 }
 
@@ -77,6 +81,35 @@ test captcha-challenge-reaches-the-host {a challenge from our server is <Challen
             [expr {[dict get $::ch -media ocr data] eq $::png}] \
             $::new
     } -result {ch1 example.com room@conference.example.com 1 {Solve this to join} ocr https://captcha.example.com/c.png 1 0}
+
+test captcha-an-image-that-does-not-hash-to-its-cid-is-dropped {a <data/> whose bytes do not hash to the cid the field names never reaches the host; the challenge does, without the image (XEP-0231 2)} \
+    {*}$captcha_common \
+    -body {
+        $::_client.conn feed [captcha_msg example.com ch-bob1 "" "Solve this" image/png \
+            [binary encode base64 "\x89PNG-something-else"]]
+        list [dict get $::ch -id] [dict get $::ch -media]
+    } -result {ch-bob1 {}}
+
+test captcha-an-image-that-is-not-a-raster-picture-is-dropped {an inline image of type image/svg+xml, even one hashing to its cid, never reaches the host: only png, jpeg, gif and webp do} \
+    {*}$captcha_common \
+    -body {
+        $::_client.conn feed [captcha_msg example.com ch-bob2 "" "Solve this" image/svg+xml]
+        set svg [dict get $::ch -media]
+        $::_client.conn feed [captcha_msg example.com ch-bob3 "" "Solve this" " Image/PNG "]
+        list $svg [dict get $::ch -media ocr type]
+    } -result {{} image/png}
+
+test captcha-an-image-past-the-cap-is-dropped {an inline image of more than 1 MiB never reaches the host, though it hashes to its cid} \
+    {*}$captcha_common \
+    -body {
+        set big [string repeat x [expr {[form_media_max] + 1}]]
+        set png $::pngcid
+        set ::pngcid [::tacky::bob::cid $big]
+        set msg [captcha_msg example.com ch-bob4 "" "Solve this" image/png [binary encode base64 $big]]
+        set ::pngcid $png
+        $::_client.conn feed $msg
+        list [dict get $::ch -id] [dict get $::ch -media]
+    } -result {ch-bob4 {}}
 
 test captcha-answer-is-sent-and-accepted {answer sends the filled form to the challenger in <captcha/>, hidden fields and all, and a result answers -command} \
     {*}$captcha_common \
@@ -345,14 +378,14 @@ proc captcha_pow_msg {from id label {ocr 1} {about room@conference.example.com/m
                     j field -var ocr -label "Enter the text you see" {
                         j required
                         j media -ns urn:xmpp:media-element {
-                            j uri -type image/png -body cid:sha1+c@bob.xmpp.org
+                            j uri -type image/png -body cid:$::pngcid
                         }
                     }
                 }
                 j field -type text-single -var SHA-256 -label $label { j required }
             }
         }
-        if {$ocr} { j data -ns urn:xmpp:bob -cid sha1+c@bob.xmpp.org -type image/png -body $::png }
+        if {$ocr} { j data -ns urn:xmpp:bob -cid $::pngcid -type image/png -body $::png }
     }
 }
 

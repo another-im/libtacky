@@ -215,4 +215,22 @@ namespace eval ::test::moodgeo_int {
         wait_expected $seen
         dict get [tacky geoloc get -acc $JULIET -jid $ROMEO] active
     } -result 0
+
+    # interop#1 S8: set_allowed {}, set_allowed [juliet] and stop called back
+    # to back, none awaited but the stop: the list changes' republish of the
+    # location must not land after the stop. Not on MongooseIM or Openfire,
+    # as the reader tests above.
+    test geoloc-int-stop-after-list-changes-is-the-last-word {a stop called right after two list changes is what juliet reads a while later, never the location it stopped} {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        variable ROMEO
+        variable JULIET
+        call geoloc set_allowed -acc $ROMEO -jids [list $JULIET]
+        call geoloc publish -acc $ROMEO -lat 12.3456 -lon 7.5
+        set before [dict get [call geoloc fetch -acc $JULIET -jid $ROMEO] active]
+        tacky geoloc set_allowed -acc $ROMEO -jids {} -command {} -onerror {}
+        tacky geoloc set_allowed -acc $ROMEO -jids [list $JULIET] -command {} -onerror {}
+        call geoloc stop -acc $ROMEO
+        after 4000 {set ::moodgeo_tick 1}; vwait ::moodgeo_tick
+        list $before [fetch_location $JULIET] \
+            [dict get [call geoloc fetch -acc $JULIET -jid $ROMEO] active]
+    } -result {1 {ok 0} 0}
 }

@@ -388,6 +388,60 @@ test omemo-muc-remembers-an-open-room {a room seen open is still known as one af
         dict get [c omemo room_status -jid $::t::ROOM] reasons
     } -result {not_members_only anonymous}
 
+# A "room" joined at $jid, a contact's bare JID: its server answers the
+# disco#info for an account, the contact's own presence (nick juliet, 110)
+# completes the join, and the leave.
+proc ::t::joinContact {jid} {
+    c muc join -jid $jid -nick juliet
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $jid
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    c conn feed [j iq -type result -from $jid -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category account -type registered
+            j feature -var http://jabber.org/protocol/disco#info
+        }
+    }]
+    foreach type {"" unavailable} role {moderator none} {
+        if {$type eq "unavailable"} { c muc leave -jid $jid }
+        set attrs [list -from $jid/juliet]
+        if {$type ne ""} { lappend attrs -type $type }
+        c conn feed [j presence {*}$attrs {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role $role -affiliation owner
+                j status -code 110
+            }
+        }]
+        settle
+    }
+}
+
+test omemo-muc-contact-joined-as-a-room-keeps-its-chat-choice {a contact's bare JID joined as a room, its server answering for an account, is no room once left: its 1:1 chat keeps the user's OMEMO choice, and nothing of it is kept as a room's} \
+    {*}$::t::common -body {
+        ::t::up
+        c omemo set_enabled -jid $::t::ROMEO -value 0
+        ::t::joinContact $::t::ROMEO
+        set st [c omemo chat_state -jid $::t::ROMEO]
+        list [dict get $st enabled] [dict get $st explicit] [dict get $st reason] \
+            [[c store] module_prefix [c account_id] muc_features $::t::ROMEO]
+    } -result {0 1 off_by_user {}}
+
+test omemo-muc-contact-kept-as-a-room-before-is-forgotten-when-it-answers-as-none {what an older build kept of a contact's JID joined as a room (its chat then refusing OMEMO) goes once the JID answers as no room, and the chat can be switched on again} \
+    {*}$::t::common -body {
+        [c store] commit [list [::tacky::core::storage::op_module_put_text \
+            [c account_id] muc_features $::t::ROMEO -]]
+        ::t::up
+        set before [dict get [c omemo chat_state -jid $::t::ROMEO] reason]
+        set refused [catch {c omemo set_enabled -jid $::t::ROMEO -value 1}]
+        ::t::joinContact $::t::ROMEO
+        set again [catch {c omemo set_enabled -jid $::t::ROMEO -value 1}]
+        list $before $refused $again [dict get [c omemo chat_state -jid $::t::ROMEO] reason] \
+            [[c store] module_prefix [c account_id] muc_features $::t::ROMEO]
+    } -result {room_not_eligible 1 0 explicit {}}
+
 test omemo-muc-room-turning-public-is-told {a room that stops being private, or becomes so, says <Enabled> once, against what it said the time before} \
     {*}$::t::common -body {
         ::t::up

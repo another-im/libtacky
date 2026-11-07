@@ -44,9 +44,14 @@ every other client; a reader of this extension draws them right.
 ## 4. Processing
 
 - The fallback ranges for this namespace are removed from the body kept, and
-  every span's offsets are moved onto that body (as mentions are). A span
-  that falls outside it, or inside a removed range, is dropped; a link with
-  an `href` of another scheme is dropped.
+  every span's offsets are moved onto that body (as mentions are). A range
+  is removed only when it is exactly ` (href)` right after a `<link/>` that
+  ends where it starts and whose `href` is kept; any other range, one past
+  the body's end, and a `<fallback/>` naming no `<body/>` are ignored, the
+  text staying in the body (a sender could otherwise hide words every other
+  client shows). A span that falls outside the body kept, or inside a
+  removed range, is dropped; a link with an `href` of another scheme is
+  dropped.
 - The row's `spans` lists `{kind link|spoiler begin end href?}`.
 - `styled` (XEP-0393) is computed on the same body, so a host overlays both.
 

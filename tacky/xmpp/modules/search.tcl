@@ -683,9 +683,19 @@ snit::type tacky_search {
     # XEP-0100 4.1 steps 10 and 11, once registered with a gateway (here or
     # by its ad-hoc register command, adhoc.tcl): the gateway in the roster
     # with its presence asked for, and its own subscribe approved ahead.
-    # Nothing for a service that is no gateway.
+    # Nothing for a service that is no gateway, nor for a JID with a node
+    # or a resource, whatever its disco#info says: a gateway's address is a
+    # hostname (XEP-0100 6.1), as GatewayTarget has it, and an ad-hoc
+    # `register` (adhoc.tcl) may come from anyone. A user's JID claiming a
+    # gateway identity would otherwise enter the roster with a subscribe,
+    # and a server keying the roster by bare JID (ejabberd) lays it over
+    # that user's own item.
     method Linked {gw} {
         if {[$client kind] ne "client"} return
+        if {[jid username $gw] ne "" || [jid resource $gw] ne ""} {
+            jlog inform "gateway $gw: registered, but a gateway's address is a hostname; roster left alone"
+            return
+        }
         $self IfGateway $gw [mymethod LinkedGateway $gw]
     }
 

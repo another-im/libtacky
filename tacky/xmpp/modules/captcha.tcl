@@ -21,7 +21,9 @@
 #       -form F         the form (form.tcl), hidden fields included; a
 #                       field's media has cid and/or uri (form.tcl)
 #       -media M        {var {type T data <base64>} ...}: the inline images
-#                       the fields point at by cid, base64 checked
+#                       the fields point at by cid, each one whose bytes
+#                       hash to its cid, at most 1 MiB (form_media_max) and
+#                       of a raster type (png, jpeg, gif, webp)
 #   tacky captcha answer -acc $acc -id ID -values {var value ...} -command $cb ?-onerror $ecb?
 #       Submits the form with the values (the hidden fields ride along);
 #       -command hears "" when the challenger accepts, -onerror its refusal
@@ -220,19 +222,27 @@ snit::type tacky_captcha {
         if {$known} { catch {$client muc HoldJoin [jid norm [jid bare $from]] $EXPIRE_MS} }
 
         # Inline renderings the fields point at, from the message's <data/>
-        # (beside <captcha/>, 4.1) or inside it; only base64 that decodes.
+        # (beside <captcha/>, 4.1) or inside it: only bytes that hash to
+        # their cid, strictly base64 and capped (XEP-0231 2), and raster
+        # pictures only, as adhoc.tcl and search.tcl take a form's images:
+        # an image/svg+xml (script) or any other type a host might hand a
+        # webview is dropped (AUDIT 2026-10-25 #21).
         set mediaFields [::tacky::forms::mediaMap $form]
         set media {}
         foreach d [concat [xsearch $stanza data -ns $NS_BOB] [xsearch $captcha data -ns $NS_BOB]] {
             set cid [xsearch $d -get @cid]
             if {![dict exists $mediaFields $cid]} continue
-            set b64 [string map {\n "" \r "" " " "" \t ""} [dict get $d body]]
-            if {[catch {binary decode base64 -strict $b64}]} {
-                jlog warn "captcha from $from: <data cid='$cid'> is not base64; dropped"
+            if {[catch {::tacky::bob::check $cid [dict get $d body] [form_media_max]} bytes]} {
+                jlog warn "captcha from $from: <data cid='$cid'> dropped: $bytes"
+                continue
+            }
+            set type [string tolower [string trim [xsearch $d -get @type]]]
+            if {$type ni {image/png image/jpeg image/gif image/webp}} {
+                jlog warn "captcha from $from: <data cid='$cid'> of type '$type' dropped"
                 continue
             }
             dict set media [dict get $mediaFields $cid] \
-                [dict create type [xsearch $d -get @type] data $b64]
+                [dict create type $type data [binary encode base64 $bytes]]
         }
 
         set text [string trim [xsearch $stanza body -get body]]

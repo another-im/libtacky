@@ -1806,6 +1806,18 @@ snit::type tacky_account {
         vcard         {}
     }
 
+    # Whether a link's address, decoded and prepared, is one (RFC 5122
+    # 2.8.1: it must conform once decoded). Beyond `jid valid`: a %3F
+    # decoded after the domain would be read as Tacky's own ?query
+    # (jid.tcl) and the domain named alone, and `jid valid` lets a `:`
+    # into a domain, so host:5222 passed with the port in it (5.2: no
+    # ports; RFC 7622 3.2: a `:` only inside an IPv6 literal).
+    proc LinkAddress {address} {
+        if {![jid valid $address] || [jid query $address] ne ""} { return 0 }
+        set domain [jid domain $address]
+        expr {[string first : $domain] < 0 || [regexp {^\[[0-9A-Fa-f:.]+\]$} $domain]}
+    }
+
     proc LinkUri {uri} {
         set u [::tacky::XmppUri $uri]
         set action [dict get $u action]
@@ -1850,7 +1862,7 @@ snit::type tacky_account {
                     error "not a link libtacky reads (query type is \"$action\": login, register, roster or one of XEP-0147's registry)"
                 }
                 set raw [dict get $u jid]
-                if {$raw eq "" || [catch {jid norm $raw} address] || ![jid valid $address]} {
+                if {$raw eq "" || [catch {jid norm $raw} address] || ![LinkAddress $address]} {
                     error "the link names no address"
                 }
                 if {$action in {join invite subscribe unsubscribe remove vcard trust-message}} {
@@ -1872,7 +1884,7 @@ snit::type tacky_account {
                     dict set kept $k $v
                 }
                 if {$action eq "invite" && [dict exists $kept jid]} {
-                    if {[catch {jid norm [dict get $kept jid]} who] || ![jid valid $who]} {
+                    if {[catch {jid norm [dict get $kept jid]} who] || ![LinkAddress $who]} {
                         error "the link's invitee is no address"
                     }
                     dict set kept jid [jid bare $who]

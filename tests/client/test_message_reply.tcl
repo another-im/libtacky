@@ -216,7 +216,7 @@ test reply-under-omemo-2-quotes-inside-the-envelope \
             [lsort [lmap n $extra {dict get $n tag}]] \
             [xsearch $fb body -get @end] \
             [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]]
-    } -result {1 {fallback reply} 11 0}
+    } -result {1 {active fallback markable reply request} 11 0}
 
 test reply-under-legacy-omemo-quotes-with-the-fallback-beside \
     {under the legacy profile the quote is in the encrypted body and its fallback beside the ciphertext, where legacy readers look} \

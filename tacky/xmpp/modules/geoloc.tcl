@@ -49,6 +49,9 @@
 # affiliations fails the publish: the item never goes out to a list it
 # cannot control. A change of the list made with no stream is applied at
 # the next sign-in (geoloc_allowed_dirty) and before any publish.
+# What the user said last wins: a publish or a list change still waiting on
+# the server when a later publish or stop is called sends no location after
+# it (Epoch), so `stop` is never overtaken by the location it stopped.
 #
 # Receiving: +notify is in our caps, so the server sends the locations we
 # are allowed to read, and our own from our other devices. An event is
@@ -86,6 +89,11 @@ snit::type tacky_geoloc {
     # off) waits for its answer: the <delete/> event the server pushes us
     # for it (Prosody 13 does) is ours, not "no location now".
     variable Deleting 0
+    # Bumped by every publish and stop: what the user said last. A chain
+    # still in flight from before (a publish waiting on the list, a list
+    # change about to send the location out again) finds it moved on and
+    # sends nothing, so a stop is never overtaken by a stale location.
+    variable Epoch 0
     option -client -readonly yes
 
     constructor args {
@@ -135,26 +143,40 @@ snit::type tacky_geoloc {
         dict set loc timestamp [expr {[dict get $loc timestamp] / 1000000 * 1000000}]
         set why [$self Refusal]
         if {$why ne ""} { error "geoloc publish: $why" }
-        $self Share $loc [dict getdef $args -command ""] [tacky_onerror $client geoloc publish \
+        incr Epoch
+        $self Share $loc $Epoch [dict getdef $args -command ""] [tacky_onerror $client geoloc publish \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
     }
 
     method stop {args} {
         set why [$self Refusal]
         if {$why ne ""} { error "geoloc stop: $why" }
+        incr Epoch
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client geoloc stop \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         $client pubsub publishPrivate $NS [ItemFor ""] $FIELDS \
-            [mymethod OnPublished "" 0 $command $onerror]
+            [mymethod OnPublished "" 0 $command $onerror $Epoch]
     }
 
-    # The list first, then the item (the header).
-    method Share {loc command onerror} {
-        $self SyncAllowed [mymethod OnSynced $loc $command $onerror]
+    # The list first, then the item (the header). $epoch is the publish's
+    # (or the list change's) Epoch: a later publish or stop overtakes it.
+    method Share {loc epoch command onerror} {
+        $self SyncAllowed [mymethod OnSynced $loc $epoch $command $onerror]
     }
 
-    method OnSynced {loc command onerror outcome} {
+    # Whether a chain started at $epoch was overtaken by a later publish or
+    # stop; its caller hears so and nothing more is sent for it.
+    method Overtaken {epoch onerror} {
+        if {$epoch == $Epoch} { return 0 }
+        if {$onerror ne ""} {
+            {*}$onerror "A later publish or stop came first; this location was not published"
+        }
+        return 1
+    }
+
+    method OnSynced {loc epoch command onerror outcome} {
+        if {[$self Overtaken $epoch $onerror]} return
         lassign $outcome status why
         switch -- $status {
             error {
@@ -164,16 +186,16 @@ snit::type tacky_geoloc {
             }
             absent - deleted {
                 $client pubsub publishPrivate $NS [ItemFor $loc] $FIELDS \
-                    [mymethod OnPublished $loc 1 $command $onerror]
+                    [mymethod OnPublished $loc 1 $command $onerror $epoch]
             }
             default {
                 $client pubsub publishPrivate $NS [ItemFor $loc] $FIELDS \
-                    [mymethod OnPublished $loc 0 $command $onerror]
+                    [mymethod OnPublished $loc 0 $command $onerror $epoch]
             }
         }
     }
 
-    method OnPublished {loc resync command onerror stanza} {
+    method OnPublished {loc resync command onerror epoch stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$onerror ne ""} {
                 {*}$onerror "Could not publish the location: [ErrorText $stanza]"
@@ -183,14 +205,15 @@ snit::type tacky_geoloc {
         if {$resync} {
             # The publish made the node, a whitelist with no members: the
             # list goes on it now, and the item again so they hear of it.
-            $self SyncAllowed [mymethod OnResynced $loc $command $onerror]
+            $self SyncAllowed [mymethod OnResynced $loc $epoch $command $onerror]
             return
         }
         $self Remember [$self Me] $loc
         if {$command ne ""} { {*}$command "" }
     }
 
-    method OnResynced {loc command onerror outcome} {
+    method OnResynced {loc epoch command onerror outcome} {
+        if {[$self Overtaken $epoch $onerror]} return
         lassign $outcome status why
         if {$status ne "ok"} {
             # Kept to us alone: the node is a whitelist with no member (or,
@@ -201,7 +224,7 @@ snit::type tacky_geoloc {
             return
         }
         $client pubsub publishPrivate $NS [ItemFor $loc] $FIELDS \
-            [mymethod OnPublished $loc 0 $command $onerror]
+            [mymethod OnPublished $loc 0 $command $onerror $epoch]
     }
 
     # -- the allowed list -----------------------------------------------------
@@ -241,10 +264,10 @@ snit::type tacky_geoloc {
             return
         }
         set added [lmap j $jids { if {$j in $before} continue; set j }]
-        $self SyncAllowed [mymethod OnAllowedSynced $added $command $onerror]
+        $self SyncAllowed [mymethod OnAllowedSynced $added $Epoch $command $onerror]
     }
 
-    method OnAllowedSynced {added command onerror outcome} {
+    method OnAllowedSynced {added epoch command onerror outcome} {
         lassign $outcome status why
         if {$status eq "error"} {
             if {$onerror ne ""} {
@@ -252,7 +275,7 @@ snit::type tacky_geoloc {
             }
             return
         }
-        $self AfterListChange $status $added
+        $self AfterListChange $status $added $epoch
         if {$command ne ""} { {*}$command "" }
     }
 
@@ -260,13 +283,17 @@ snit::type tacky_geoloc {
     # JIDs added, so they see where we are now and not at our next move; and
     # after a node deleted to take readers off (SyncAllowed), the location
     # is published afresh, to the list alone. Nothing is published for a
-    # location stopped or never shared.
-    method AfterListChange {status added} {
+    # location stopped or never shared, nor when a publish or stop came
+    # after the list change ($epoch, Epoch's then): that one has the last
+    # word, and a stop overtaken by the location it stopped would publish
+    # it again (interop#1 S8).
+    method AfterListChange {status added epoch} {
+        if {$epoch != $Epoch} return
         set own [$self Stored [$self Me]]
         if {$own eq "" || [$self Refusal] ne ""} return
         set loc [dict get $own loc]
         if {$status eq "deleted"} {
-            $self Share $loc "" [list apply {{m} { jlog warn "geoloc: $m" }}]
+            $self Share $loc $epoch "" [list apply {{m} { jlog warn "geoloc: $m" }}]
         } elseif {$status eq "ok" && [llength $added]} {
             $client pubsub publishPrivate $NS [ItemFor $loc] $FIELDS {}
         }
@@ -278,16 +305,16 @@ snit::type tacky_geoloc {
         catch {set dirty [$client setting get -key geoloc_allowed_dirty]}
         if {![string is true -strict $dirty]} return
         if {[dict getdef $args -pep unknown] eq "unsupported"} return
-        $self SyncAllowed [mymethod OnDirtySynced]
+        $self SyncAllowed [mymethod OnDirtySynced $Epoch]
     }
 
-    method OnDirtySynced {outcome} {
+    method OnDirtySynced {epoch outcome} {
         lassign $outcome status why
         if {$status eq "error"} {
             jlog warn "geoloc: the allowed list was not applied: $why"
             return
         }
-        $self AfterListChange $status {}
+        $self AfterListChange $status {} $epoch
     }
 
     # Make the node's readers the allowed list. $command hears {ok} (the

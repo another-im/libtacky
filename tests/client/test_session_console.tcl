@@ -89,6 +89,20 @@ test console-fields-named-for-a-secret {a field named for a secret hides its val
     list [string match *room-pw* $x] [string match *old-pw* $x] [string match *<value>1</value>* $x] [string match *Balcony* $x]
 } -result {0 0 1 1}
 
+test console-an-invitation-uri-hides-its-token {an xmpp: URI's invitation token (XEP-0401's preauth, an ibr-token, a room's join password) is hidden in a form value, a body or an attribute, the rest of the URI kept, and the element is looked at at all (interop S13)} -body {
+    set xml "<iq xmlns='jabber:client' type='result' id='i1'><command xmlns='http://jabber.org/protocol/commands' node='urn:xmpp:invite#create-account' status='completed'><x xmlns='jabber:x:data' type='result'><field var='uri'><value>xmpp:me@example.test?roster;preauth=Tok3nAbc;ibr=y</value></field></x></command></iq>"
+    set x [shown $xml]
+    set y [shown "<message xmlns='jabber:client' to='you@example.test' id='m2'><body>xmpp:room@muc.example.test?join;password=RoomPw9</body><reference xmlns='urn:xmpp:reference:0' type='data' uri='xmpp:me@example.test?register;ibr-token=IbrTok7'/></message>"]
+    set may [namespace eval ::tacky::xmpp::session::console [list MayNeedRedaction "<message><body>xmpp:a@b?roster;PREAUTH=t</body></message>"]]
+    list [string match *Tok3nAbc* $x] [string match {*;ibr=y*} $x] [string match *RoomPw9* $y] \
+        [string match *IbrTok7* $y] [string match {*xmpp:room@muc.example.test?join;password=*} $y] $may
+} -result {0 1 0 0 1 1}
+
+test console-a-direct-invitations-password-is-hidden {XEP-0249's password attribute is hidden and the room kept} -body {
+    set x [shown "<message xmlns='jabber:client' to='you@example.test' id='d1'><x xmlns='jabber:x:conference' jid='room@muc.example.test' password='RoomPw8'/></message>"]
+    list [string match *RoomPw8* $x] [string match *room@muc.example.test* $x]
+} -result {0 1}
+
 test console-upload-slot {an upload slot's Authorization header is hidden, Expires kept} -body {
     set x [shown "<iq xmlns='jabber:client' type='result' id='s1'><slot xmlns='urn:xmpp:http:upload:0'><put url='https://up.example.test/a'><header name='Authorization'>Basic Zm9vOmJhcg==</header><header name='Expires'>Tue</header></put><get url='https://up.example.test/a'/></slot></iq>"]
     list [string match *Zm9vOmJhcg* $x] [string match *Tue* $x]

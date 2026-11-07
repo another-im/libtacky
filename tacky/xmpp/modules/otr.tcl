@@ -1036,6 +1036,10 @@ snit::type tacky_otr {
         }
         set ok [expr {$err eq ""}]
         set me [$client cget -jid]
+        # A fingerprint (hex) is a string, never an expr result (one of
+        # digits and an E would come out as a number).
+        set senderFp ""
+        if {$ok} { set senderFp [$self PeerFp $jid] }
         set msg [dict create \
             timestamp $ts \
             chat_jid $jid \
@@ -1047,7 +1051,7 @@ snit::type tacky_otr {
             raw_xml "" \
             server_status [expr {$ok ? "pending" : "failed"}] \
             encryption otr \
-            sender_fp [expr {$ok ? [$self PeerFp $jid] : ""}] \
+            sender_fp $senderFp \
             fail_reason [expr {$ok ? "" : $reason}] \
             silent $silent]
         set result [$client message messagestore store [list $msg]]
@@ -1346,7 +1350,7 @@ snit::type tacky_otr {
     tackymethod smp_start {args} {
         set jid [dict get $args -jid]
         set s [$self RequireEncrypted $jid]
-        set q [expr {[dict exists $args -question] ? [dict get $args -question] : ""}]
+        set q [dict getdef $args -question ""]
         $self WireAll $jid [::tacky::xmpp::otr::smp_start $s [dict get $args -secret] $q]
         $client emit otr <Smp> -jid $jid -phase progress -question ""
         $self EmitState $jid

@@ -43,17 +43,24 @@ proc reply::parse {msgNode} {
 # sender's: its spans count only when they are a reply's quote -- they
 # begin the body and every line in them is a `>` line -- so it can hide the
 # quote the reply banner shows and never the sender's own words.
+#
+# A urn:tacky:spans:0 span counts only when it is a hidden link's own
+# ` (href)` (content::spans_fallback), and one naming no <body/> never: the
+# namespace marks nothing else, and any other span would hide words every
+# other client shows.
 proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     set len [string length $body]
     set ranges {}
     foreach fb [xsearch $msgNode fallback -ns urn:xmpp:fallback:0] {
         if {[xsearch $fb -get @for] ni $fors} continue
         set outside [dict exists $fb outside]
+        set spans [expr {[xsearch $fb -get @for] eq "urn:tacky:spans:0"}]
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {
             # Only a childless <fallback/> covers the whole body: one that
-            # names a <subject/> alone leaves the body as it is.
-            if {!$outside && ![llength [dict get $fb children]]} { lappend ranges [list 0 $len] }
+            # names a <subject/> alone leaves the body as it is, and a spans
+            # fallback naming no <body/> hides nothing.
+            if {!$outside && !$spans && ![llength [dict get $fb children]]} { lappend ranges [list 0 $len] }
             continue
         }
         foreach b $bodies {
@@ -63,6 +70,7 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             if {$end eq ""}   { set end $len }
             if {![string is entier -strict $start] || ![string is entier -strict $end]
                     || $start < 0 || $end < 0} continue
+            if {$spans && ![content::spans_fallback $msgNode $body $start $end]} continue
             if {$start == 0 && [xsearch $fb -get @for] eq "urn:xmpp:reply:0"} {
                 set end [reply::quote_end $body $end]
             }

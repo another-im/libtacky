@@ -428,6 +428,36 @@ test adhoc-register-elsewhere-touches-no-roster {the same command completed on a
         list [adhoc_complete vjud.test.example.com register] [adhoc_complete $gw unlock]
     } -result {{} {}}
 
+# A completed `register` on $jid, which answers disco#info as a gateway when
+# asked; the roster iqs and presences written, as adhoc_complete's.
+proc adhoc_complete_claiming_gateway {jid} {
+    set out [adhoc_complete $jid register]
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq -get @to] ne $jid || [xsearch $iq query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from $jid {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category gateway -type legacy
+            }
+        }]
+    }
+    update idletasks
+    foreach st [c.conn get_written] {
+        switch -- [dict get $st tag] {
+            iq { foreach it [xsearch $st query -ns jabber:iq:roster item] { lappend out [list roster [xsearch $it -get @jid]] } }
+            presence { lappend out [list [xsearch $st -get @type] [xsearch $st -get @to]] }
+        }
+    }
+    return $out
+}
+
+test adhoc-register-at-a-users-jid-claiming-a-gateway-touches-no-roster {a `register` completed at a user's JID, full or bare, or at a service's full JID, whose disco#info names a gateway adds nothing to the roster and asks no presence: a gateway's address is a hostname (XEP-0100 6.1)} \
+    {*}$adhoc_common \
+    -body {
+        list [adhoc_complete_claiming_gateway mallory@test.example.com/gw] \
+            [adhoc_complete_claiming_gateway mallory@evil.example] \
+            [adhoc_complete_claiming_gateway gw.evil.example/res]
+    } -result {{} {} {}}
+
 # -- XEP-0050 3.4 defaults, bad media, and the form checked first ---------------
 
 # Execute one stage and answer it with $body (a script building <command/>'s children).

@@ -953,6 +953,31 @@ test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OME
         {{urn:xmpp:sfs:0 1 {}} {urn:xmpp:stickers:0 1 {}}} 0 0 0 0 0 1 1 omemo 😺 \
         https://ebala.net/sticker.webp {{sticker.webp 1 1}} 😺]
 
+# The peer signals of $node (a stanza, or an envelope's <content/>): chat
+# state, receipt request and markable, by tag.
+proc ::test::omemoclient::signals {node} {
+    concat [lmap n [xsearch $node active -ns http://jabber.org/protocol/chatstates] { dict get $n tag }] \
+        [lmap n [xsearch $node request -ns urn:xmpp:receipts] { dict get $n tag }] \
+        [lmap n [xsearch $node markable -ns urn:xmpp:chat-markers:0] { dict get $n tag }]
+}
+
+test omemo-client-peer-signals-ride-inside-the-v2-envelope {a message to a peer on OMEMO 2 has its <active/>, receipt <request/> and <markable/> inside the envelope and none beside the ciphertext, where XEP-0420 section 9 allows only the server's elements (interop#1 S2)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::sendRomeo "wherefore"]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::signals $s] \
+            [::test::omemoclient::signals [::test::omemoclient::v2Content $s]]
+    } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] {} {active request markable}]
+
+test omemo-client-peer-signals-stay-beside-a-legacy-ciphertext {to a peer on OMEMO 0.3 alone, which has no envelope, the <active/>, receipt <request/> and <markable/> stay beside the ciphertext, the one place its readers look (interop#1 S2)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::sendRomeo "wherefore"]
+        list [lindex [::test::omemoclient::shape $s] 0 0] [::test::omemoclient::signals $s]
+    } -result {legacy {active request markable}}
+
 test omemo-client-sticker-to-a-legacy-device-is-a-picture {a sticker to a device on OMEMO 0.3 alone reaches it as the aesgcm:// url, what Conversations draws as a picture, with nothing beside the ciphertext} \
     {*}$::test::omemoclient::common -body {
         set s [::test::omemoclient::sendSticker legacy]

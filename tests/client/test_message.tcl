@@ -9522,7 +9522,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
             rename ::tacky_omemo::Snit_methodencrypt_message {}
             rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
-    } -result {-1 -1 0 1 1 {forwarded fallback} {secret original} omemo}
+    } -result {-1 -1 0 1 1 {forwarded fallback active request markable} {secret original} omemo}
 
 # A share that was uploaded in the clear, forwarded into an OMEMO chat: the
 # url is reused, and the share is described inside the envelope with the url
@@ -9560,7 +9560,7 @@ test message-forward-omemo-media-describes-the-share-inside \
             rename ::tacky_omemo::Snit_methodencrypt_message {}
             rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
-    } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
+    } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback active request markable} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
 
 # Encrypted media into a chat that is not encrypted: the aesgcm:// url holds
 # the media key, so it is never reused there. With a local copy the bytes go
@@ -10375,6 +10375,48 @@ test message-legacy-omemo-share-rides-outside {under the legacy profile a voice 
     } -result [list 1 0 1 audio/ogg note.ogg 3200 1234 0 0 0 0 0 0 -1 -1 -1 \
         1 $legacy_note_url voice 3200 note.ogg 1234]
 
+# interop#1 S3: the installation setting legacy_file_metadata. At "0" an
+# uploaded share under the legacy profile goes with its aesgcm:// body
+# alone, nothing of the file in the clear; at "1", as unset, its SIMS.
+proc legacy_note_wire {value} {
+    [$::_client cget -owner] setting set -key legacy_file_metadata -value $value
+    try {
+        set path [makeFile "not really ogg" note.ogg]
+        set share [dict create url $::legacy_note_url path $path type file name note.ogg \
+            size 1234 mime audio/ogg kind voice duration 3200 thumb $::legacy_thumb \
+            thumb_width 16 thumb_height 16]
+        msg_with_legacy_encrypt legacy {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                $::legacy_note_url o1 chat bob@example.com omemo "" "" 0 "" "" $share]
+        }
+    } finally {
+        [$::_client cget -owner] setting set -key legacy_file_metadata -value ""
+    }
+    return $stanza
+}
+
+test message-legacy-omemo-share-metadata-off-leaves-nothing-of-the-file-outside {with legacy_file_metadata 0 a voice note under the legacy profile has no SIMS, no reference and no file-sharing beside the ciphertext: the name, the size, the type and the length are nowhere in the clear, and the reader still takes the aesgcm body as a file} \
+    {*}$msg_common -body {
+        set stanza [legacy_note_wire 0]
+        set xml [::tacky::core::xml::write $stanza]
+        set seen [$::_client omemo SynthesisePlain $stanza $legacy_note_url fp legacy]
+        set atts [ExtractAttachments $seen $legacy_note_url]
+        list [llength [xsearch $stanza encrypted]] \
+             [llength [xsearch $stanza reference -ns urn:xmpp:reference:0]] \
+             [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
+             [string first note.ogg $xml] [string first 1234 $xml] [string first audio/ogg $xml] \
+             [string first 3200 $xml] \
+             [llength $atts] [dict get [lindex $atts 0] url]
+    } -result [list 1 0 0 -1 -1 -1 -1 1 $legacy_note_url]
+
+test message-legacy-omemo-share-metadata-on-rides-outside {with legacy_file_metadata 1, as unset, a voice note under the legacy profile carries its SIMS beside the ciphertext: name, size, type and length} \
+    {*}$msg_common -body {
+        set stanza [legacy_note_wire 1]
+        set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
+        list [xsearch $ms file name -get body] [xsearch $ms file size -get body] \
+             [xsearch $ms file media-type -get body] [xsearch $ms file length -get body]
+    } -result {note.ogg 1234 audio/ogg 3200}
+
 set legacy_pic_url "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
 
 test message-legacy-omemo-picture-has-no-file-sharing {under the legacy profile a picture's wire carries no <file-sharing/> at all (Dino takes any as the share and then finds no source): SIMS with name, size and type, no length, and the reader gets a picture, not a note} \
@@ -10474,7 +10516,7 @@ test message-v2-omemo-p2p-announcement-stays-inside {under OMEMO 2 a direct file
              [llength [xsearch $stanza data]] [xsearch $fs file name -get body] \
              [xsearch $pub -get @id] [xsearch $pub -get @from] \
              [string match cid:* [xsearch $fs file thumbnail -get @uri]]
-    } -result {{file-sharing data} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
+    } -result {{file-sharing data active request markable} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
 
 test message-plain-p2p-announcement-shape {in a plain chat a direct file's announcement is XEP-0447 with the <jinglepub/> source, the thumbnail's bytes, the fallback body: no OOB, no SIMS, no url} \
     {*}$msg_common -body {
@@ -10549,7 +10591,7 @@ test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelo
         list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] \
              [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
              [lmap n $extra {dict get $n tag}]
-    } -result {0 0 file-sharing}
+    } -result {0 0 {file-sharing active request markable}}
 
 # ---- the forward walk's end against a server that never says complete (M2) --
 
@@ -11998,7 +12040,7 @@ test message-omemo-double-envelope-on-the-wire \
             [xsearch $s replace -get @id] [xsearch $s reply -get @id] \
             [lmap n [lindex $::_enc_seen 1] {dict get $n tag}] \
             [expr {[xsearch $s body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}]
-    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply} 1}
+    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply active request markable} 1}
 
 # An OMEMO wire never carries a cleartext XEP-0066 <x/>: the url is the
 # encrypted body's (BuildMessageStanza's own contract for oobUrl), and a
