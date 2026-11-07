@@ -39,7 +39,8 @@ DISPLAY_NAME="Openfire"
 # Tagged by what goes into it (see the header), so rigs of different
 # checkouts side by side never retag each other's image mid-run.
 IMAGE="tacky-openfire:$(cat "$SCRIPT_DIR"/openfire/Dockerfile "$SCRIPT_DIR"/openfire/OfProps.java \
-  "$SCRIPT_DIR"/openfire/of-entrypoint "$SCRIPT_DIR"/openfire/of-register | sha256sum | cut -c1-12)"
+  "$SCRIPT_DIR"/openfire/of-entrypoint "$SCRIPT_DIR"/openfire/of-register \
+  "$SCRIPT_DIR"/openfire/patches/*.patch | sha256sum | cut -c1-12)"
 MAX_WAIT=120
 INTERVAL=2
 CONTAINER_NAME="openfire-rig-${PORT_HOST}-$$"

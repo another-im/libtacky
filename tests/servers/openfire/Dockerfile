@@ -4,7 +4,8 @@
 # server image of their own), on Temurin 21, with the plugins the suites
 # need: monitoring (XEP-0313 MAM, one-to-one and rooms), httpfileupload
 # (XEP-0363), pushnotification (XEP-0357) and restAPI (accounts, headless).
-# Every download is pinned by its SHA-256.
+# Every download is pinned by its SHA-256. One upstream fix is backported
+# (patches/OF-3416-max-items.patch, see its header).
 #
 # The first start's setup runs here, once, by Openfire's own autosetup
 # (openfire.xml's <autosetup>: domain, embedded database, admin): the image
@@ -22,6 +23,23 @@ RUN curl -fsSL -o of.tar.gz \
       "https://github.com/igniterealtime/Openfire/releases/download/v${OF_VERSION}/openfire_$(echo ${OF_VERSION} | tr . _).tar.gz" \
  && echo "${OF_SHA256}  of.tar.gz" | sha256sum -c - \
  && tar xzf of.tar.gz && rm of.tar.gz
+
+# One fix from Openfire's main branch, in no release yet (patches/): the
+# five pubsub classes it touches, rebuilt from the release's own source
+# against its jars and put into its xmppserver jar.
+ARG OF_SRC_SHA256=a4b61de6279d84313f5d08d254124e65e9ea6cc0083507e00655b90f290a5019
+COPY patches /opt/patches
+RUN set -e; \
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends patch >/dev/null; \
+    curl -fsSL -o src.tar.gz "https://github.com/igniterealtime/Openfire/archive/refs/tags/v${OF_VERSION}.tar.gz"; \
+    echo "${OF_SRC_SHA256}  src.tar.gz" | sha256sum -c -; \
+    tar xzf src.tar.gz; cd "Openfire-${OF_VERSION}"; \
+    for p in /opt/patches/*.patch; do patch -p1 < "$p"; done; \
+    mkdir /tmp/classes; \
+    javac -nowarn -proc:none -cp "/opt/openfire/lib/*" -d /tmp/classes \
+      $(grep -h '^+++ b/' /opt/patches/*.patch | sed 's|^+++ b/||' | sort -u); \
+    cd /tmp/classes && jar uf "/opt/openfire/lib/xmppserver-${OF_VERSION}.jar" $(find . -name '*.class'); \
+    cd /opt && rm -rf src.tar.gz "Openfire-${OF_VERSION}" /tmp/classes
 
 WORKDIR /opt/openfire/plugins
 RUN set -e; \
