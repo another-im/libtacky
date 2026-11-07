@@ -156,6 +156,20 @@ test tune-rate-limit-refusal-reaches-every-caller {a refused publish reaches the
         set ::errs
     } -result {Two Three}
 
+test tune-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a refused publish is an error <MethodError> naming the method and the account, never silence} \
+    {*}$tune_common -body {
+        set ::got NONE
+        set me [method_errors {
+            c tune set -title One -command {apply {{r} { set ::got $r }}}
+            tune_answer [lindex [tune_publishes] end] error {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+        }]
+        set e [lindex $me 0]
+        list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {NONE 1 tune set user@test.example.com}
+
 test tune-contact-is-stored-and-announced-once {a contact's tune is kept and announced once; the same again is no event} \
     {*}$tune_common -body {
         c.conn feed [tune_push alice@example.com [tune_node {artist Yes title Roundabout length 510 rating 9}]]
