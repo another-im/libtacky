@@ -396,7 +396,10 @@ snit::type tacky_groupcall {
                 || [dict get $at state] ne ""} return
         $client message messagestore setInviteState $opts(-chat) $opts(-timestamp) declined
         $client message EmitMessagePatch $opts(-chat) $opts(-timestamp)
+        # Dino's <invite id/> where it gave one; else the message's id as
+        # XEP-0482 0.1.0 §3.1 has it (message CallInviteRef).
         set id [dict getdef [dict get $at invite] id ""]
+        if {$id eq ""} { set id [$client message CallInviteRef $opts(-chat) $opts(-timestamp)] }
         if {$id ne ""} {
             $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id]
         }

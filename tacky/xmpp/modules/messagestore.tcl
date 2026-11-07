@@ -2735,6 +2735,15 @@ snit::type tacky_messagestore {
             AND chat_jid=$chatJid AND timestamp=$ts}] 0
     }
 
+    # The id attribute the row at $ts came with where it is none of its
+    # other ids (wire_id), or "".
+    method wireIdAt {chatJid ts} {
+        if {![string is entier -strict $ts]} { return "" }
+        set ts [Int $ts]
+        One $db {SELECT wire_id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts}
+    }
+
     # The id of the row at $ts (chat_message.id), or "" when there is none.
     method idAt {chatJid ts} {
         if {![string is entier -strict $ts]} { return "" }

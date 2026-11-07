@@ -4037,7 +4037,9 @@ snit::type tacky_message {
     method ApplyCallVerdict {chatJid r} {
         set tag [dict get $r tag]
         set own [dict get $r is_own]
-        foreach row [$messagestore invitesById $chatJid [dict get $r id]] {
+        set rows [$messagestore invitesById $chatJid [dict get $r id]]
+        if {![llength $rows]} { set rows [$self CallInvitesByRef $chatJid [dict get $r id]] }
+        foreach row $rows {
             lassign $row ts state room
             set to ""
             switch -- $tag {
@@ -4055,6 +4057,34 @@ snit::type tacky_message {
             }
             if {$moved} { $self EmitMessagePatch $chatJid $ts }
         }
+    }
+
+    # The id XEP-0482 0.1.0 §3.1 has an answer to the call invite at $ts
+    # name, for an invite that carries no id of its own: in a room the
+    # room's stanza-id (never the stanza's id), elsewhere its origin-id,
+    # else the id attribute it came with. "" when the row has none.
+    method CallInviteRef {chatJid ts} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq ""} { return "" }
+        if {[IsRoomChatJid $chatJid]} { return [dict get $row server_id] }
+        foreach k {origin_id own_id} {
+            if {[dict get $row $k] ne ""} { return [dict get $row $k] }
+        }
+        $messagestore wireIdAt $chatJid $ts
+    }
+
+    # The call invites an answer naming $id by CallInviteRef's rule points
+    # at, as invitesById's {ts state room}.
+    method CallInvitesByRef {chatJid id} {
+        set out {}
+        foreach row [$messagestore rowsByTarget $chatJid $id] {
+            set inv [dict get $row invite]
+            if {$inv eq "" || [dict getdef $inv kind ""] ne "call"} continue
+            set ts [dict get $row timestamp]
+            if {[$self CallInviteRef $chatJid $ts] ne $id} continue
+            lappend out [list $ts [dict get $row invite_state] [dict getdef $inv room ""]]
+        }
+        return $out
     }
 
     # Whether an answer ($r: its sender as resolveSender reads it, and its
