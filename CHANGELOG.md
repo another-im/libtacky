@@ -196,6 +196,11 @@ Native
   tacky_core.h says: what the I/O thread had queued before it took the
   close is dropped, as an impolite close drops it, instead of being parsed
   and delivered in the grace (Rust review A-L4).
+- TLS: a platform root store that loaded empty is no longer kept for the
+  process: the next connection (the stream, `tacky_net_tls_*`, host-meta)
+  reads it again, so a sandbox or a machine given its certificates after
+  the first dial, a pinned self-hosted server among them, connects without
+  a restart (AUDIT-2026-10-13, Rust review B-L1).
 
 OMEMO
 - A new-device question already answered on another device of ours is no
