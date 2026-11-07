@@ -183,6 +183,9 @@ snit::type tacky_message {
     # page is a round trip, which on a phone is the walk's cost as much as
     # the processing: 2,000 missed messages are 8 pages rather than 40.
     typevariable ForwardPageMax 250
+    # How many stranger-dropped results one account run keeps for a later
+    # page that may show we wrote to their sender (HoldStranger).
+    typevariable StrangerHeldMax 500
     # How far back a walk from a stamp of ours with no stored row to
     # continue after starts when our server's clock offset was never
     # learnt (ServerBound): the skew it forgives.
@@ -389,6 +392,10 @@ snit::type tacky_message {
     variable ServerOffsetUs ""
     variable ServerOffsetAsked 0
     variable ArchiveHolesDropped 0
+    # The account run's results the stranger rule dropped, kept for a
+    # later page of the run that shows we wrote to their sender
+    # (HoldStranger): {run R n N held {bareJid {resultNode ...} ...}}.
+    variable StrangerHeld {}
     variable OwnFeaturesAsked 0
     variable RoomFeatures {}
     # An album source message's id -> {chat ts} of its row, while the
@@ -2253,8 +2260,19 @@ snit::type tacky_message {
     # connect); not our own, not one kept sealed. What the peek goes on
     # for. Bounding the older edge is the caller's job, once its whole run
     # has stopped.
-    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""}} {
+    #
+    # $replay is 1 for the results the stranger rule held earlier in the
+    # run (HoldStranger), filed again once a page showed we wrote to their
+    # sender: they bound and sweep nothing (their own page did), and are
+    # not held again.
+    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
         set myBareJid [jid bare [$client cget -jid]]
+        # Who the page shows we wrote to, judged before any of its results
+        # is filed (OwnRecipients): the written-to rule (IsStranger) asks
+        # the store at each row, and a newest-first page put a reply ahead
+        # of our own older message to its sender (RVL-TCL M4).
+        set pageWrote [expr {$fixedChatJid eq ""
+            ? [$self OwnRecipients [dict get $mamResult messages] $myBareJid] : {}}]
         set perChatCount [dict create]
         set peerRows 0
         # The archive ids this page has brought so far, in its order.
@@ -2359,8 +2377,12 @@ snit::type tacky_message {
                 # already judged (RoomKnownOrAdmitted) and a PM from a room we
                 # know pass, as they do live. It still bounds the page.
                 if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                        && ![dict exists $pageWrote $fromBare]
                         && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
                     jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                    # A page further down this run may hold our message to
+                    # them (a walk newest-first): kept until the run ends.
+                    if {!$replay} { $self HoldStranger $fromBare $resultNode }
                     set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
                     if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                         set archiveFloor $rts
@@ -2477,7 +2499,7 @@ snit::type tacky_message {
             # followed came in live, not archived yet) the page's own span is
             # empty.
             set now [clock microseconds]
-            dict for {jid maxTs} $perChatMax {
+            dict for {jid maxTs} [expr {$replay ? {} : $perChatMax}] {
                 set minTs [dict get $perChatMin $jid]
                 set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
                 if {$sweepFloor ne "" && $sweepFloor < $sweepFrom} {
@@ -2503,6 +2525,19 @@ snit::type tacky_message {
         }
         } finally {
             $self PageMemo 0
+        }
+
+        # What the rule held earlier in the run from someone this page
+        # shows we wrote to is no stranger's: filed now, as its page would
+        # have filed it with our row stored first.
+        if {!$replay && [dict size $pageWrote]} {
+            set again [$self TakeStrangerHeld [dict keys $pageWrote]]
+            if {[llength $again]} {
+                lassign [$self CatchupPage [dict create messages $again complete 0] \
+                    "" "" 0 "" 1] againCounts _ _ _ againPeers
+                dict for {jid n} $againCounts { dict incr perChatCount $jid $n }
+                incr peerRows $againPeers
+            }
         }
 
         foreach {cFrom cNick cTs} $carriedNicks {
@@ -2727,6 +2762,60 @@ snit::type tacky_message {
 
     # The page memos on ($on 1, emptied) or off: IsKnownRoom's here and
     # omemo's IsRoom (RoomMemo).
+    # The bare JIDs (normalised) a page of the account archive shows we
+    # wrote to: the `to` of each 1:1 message of ours on it with a body or
+    # an encrypted payload, the rows messagestore hasOwn finds once
+    # stored. The stranger rule admits them for the whole page
+    # (CatchupPage), as it does once our row is in the store.
+    method OwnRecipients {results myBareJid} {
+        set out [dict create]
+        foreach resultNode $results {
+            set msgNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0 message] 0]
+            if {$msgNode eq ""} continue
+            if {[xsearch $msgNode -get @type] in {groupchat error}} continue
+            set from [xsearch $msgNode -get @from]
+            set to [xsearch $msgNode -get @to]
+            if {![jid valid $from] || ![jid valid $to]} continue
+            if {![string equal -nocase [jid norm [jid bare $from]] $myBareJid]} continue
+            if {[xsearch $msgNode body] eq "" && [xsearch $msgNode encrypted] eq ""} continue
+            dict set out [jid norm [jid bare $to]] 1
+        }
+        return $out
+    }
+
+    # The account run's results the stranger rule dropped (CatchupPage),
+    # by sender: a later page of the same run that shows we wrote to the
+    # sender files them (TakeStrangerHeld). Kept for the run in flight
+    # only, StrangerHeldMax at most; a new run starts empty.
+    method HoldStranger {fromBare resultNode} {
+        set run [$self CatchupRun ""]
+        if {$run eq ""} return
+        if {[dict getdef $StrangerHeld run ""] ne $run} {
+            set StrangerHeld [dict create run $run n 0 held {}]
+        }
+        if {[dict get $StrangerHeld n] >= $StrangerHeldMax} return
+        dict set StrangerHeld n [expr {[dict get $StrangerHeld n] + 1}]
+        set held [dict get $StrangerHeld held]
+        dict lappend held $fromBare $resultNode
+        dict set StrangerHeld held $held
+    }
+
+    # The held results of the senders $jids, in the order they came, and
+    # forgotten; {} when the run in flight held none of theirs.
+    method TakeStrangerHeld {jids} {
+        set run [$self CatchupRun ""]
+        if {$run eq "" || [dict getdef $StrangerHeld run ""] ne $run} { return {} }
+        set held [dict get $StrangerHeld held]
+        set out {}
+        foreach jid $jids {
+            if {![dict exists $held $jid]} continue
+            lappend out {*}[dict get $held $jid]
+            dict unset held $jid
+        }
+        dict set StrangerHeld held $held
+        return $out
+    }
+
     method PageMemo {on} {
         set InPage $on
         set KnownRoomMemo [expr {$on ? [dict create {} 0] : ""}]

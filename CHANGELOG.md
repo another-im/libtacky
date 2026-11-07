@@ -19,6 +19,10 @@ Catch-up
   otherwise the join asks for the time since its newest stored message.
 
 Strangers
+- The archive catch-up judges the written-to rule over a page as a whole
+  and keeps what it dropped for the rest of the run: a reply above our
+  own older message to its sender (a first walk reads newest first) is
+  no longer dropped.
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by
   another device of ours) or asked to subscribe to (a roster item at none

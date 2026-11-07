@@ -536,6 +536,52 @@ test strangers-archive-admits-written-to \
         list [st_rows bob@example.org] [st_rows eve@example.org]
     } -result {2 0}
 
+# RVL-TCL M4: the written-to rule judged each archived result against the
+# store at that row, so on a walk newest-first a reply came before our own
+# older message to its sender and was dropped for good. A page's own rows
+# admit their recipients for the whole page, and what the rule dropped
+# earlier in the run is filed once a later page shows we wrote to them.
+proc st_mam_at {id from to body stamp} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type chat -from $from -to $to -id $id {
+                j body -body $body
+            }
+        }
+    }
+}
+
+test strangers-archive-admits-written-to-on-the-same-page-in-any-order \
+    {catch-up stores a reply filed ahead of our own message to its sender on the same page, nothing of ours stored before; a stranger's is still dropped} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+            [dict create complete 1 messages [list \
+                [st_mam_at c1 bob@example.org/gajim $::acc "tset" 2024-01-01T00:01:00Z] \
+                [st_mam_at c2 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:00:00Z] \
+                [st_mam_at c3 eve@example.org/pc $::acc "buy now" 2024-01-01T00:02:00Z]]]
+        list [st_rows bob@example.org] [st_rows eve@example.org]
+    } -result {2 0}
+
+test strangers-archive-admits-written-to-across-pages-newest-first \
+    {a first walk newest-first: the reply on the newest page, our message to its sender on the page below; the reply is stored once that page is, a stranger's still dropped} \
+    {*}$st_common -body {
+        st_closed
+        $::_client message CatchupStart ""
+        set acc0 [dict create counts {} mins {} floor "" mode backward]
+        $::_client message OnCatchup $acc0 1 \
+            [dict create complete 0 first c3 last c4 messages [list \
+                [st_mam_at c3 bob@example.org/gajim $::acc "tset" 2024-01-01T00:03:00Z] \
+                [st_mam_at c4 eve@example.org/pc $::acc "buy now" 2024-01-01T00:04:00Z]]]
+        set mid [list [st_rows bob@example.org] [st_rows eve@example.org]]
+        $::_client message OnCatchup [dict merge $acc0 {before c3}] 2 \
+            [dict create complete 1 first c1 last c2 messages [list \
+                [st_mam_at c1 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:01:00Z] \
+                [st_mam_at c2 eve@example.org/pc $::acc "more" 2024-01-01T00:02:00Z]]]
+        list $mid [st_rows bob@example.org] [st_rows eve@example.org]
+    } -result {{0 0} 2 0}
+
 # A room's occupant is not a caller (audit S9): a bodyless JMI propose from
 # room/nick, which the room's bare JID would carry past the stranger rule,
 # rings nobody, sends no <ringing/> and logs no call, with the rule closed
