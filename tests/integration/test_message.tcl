@@ -155,7 +155,13 @@ namespace eval ::test::message_int {
         variable ROMEO
         variable JULIET
 
-        set ev [awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+        # The <New> of this body: another row of the chat (an OMEMO session
+        # notice is one) can come first and would be taken for it
+        # (2026-11-07, Prosody: a forward of the notice's row, a search
+        # before the needle was stored).
+        variable Want $body
+        set ev [awaitEventWhere {[::test::helpers::msgText [dict get $ev -message]] eq $::test::message_int::Want} \
+                message <New> -acc $ROMEO -jid $JULIET {
             set client [tacky client $JULIET]
             $client conn writeImmediate [j message \
                 -type chat -to $ROMEO {
