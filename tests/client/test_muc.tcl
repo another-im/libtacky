@@ -5227,6 +5227,13 @@ test muc-room-presence-announces-the-avatar \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
+        # The join's own vCard get answered first: one still on its way
+        # would answer the hash too (M15).
+        foreach iq [muc_vcard_iqs room@muc.example.com] {
+            c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from room@muc.example.com {
+                j vCard -ns vcard-temp
+            }]
+        }
         c avatar visible -jid room@muc.example.com
         c.conn clear
         c.conn feed [j presence -from room@muc.example.com {
@@ -5267,6 +5274,13 @@ test muc-status-104-reads-the-new-avatar-hash \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
+        # The join's own vCard get answered first: one still on its way
+        # would answer the hash too (M15).
+        foreach iq [muc_vcard_iqs room@muc.example.com] {
+            c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from room@muc.example.com {
+                j vCard -ns vcard-temp
+            }]
+        }
         c avatar visible -jid room@muc.example.com
         c.conn clear
         c.conn feed [j message -type groupchat -from room@muc.example.com {

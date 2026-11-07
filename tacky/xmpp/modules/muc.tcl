@@ -820,7 +820,7 @@ snit::type tacky_muc {
                 }
             }]
         } elseif {$recheck} {
-            $client avatar FetchVCard $roomJid
+            $client avatar FetchVCard $roomJid 1
         }
     }
 
@@ -2392,7 +2392,7 @@ snit::type tacky_muc {
         if {$removed} {
             $client avatar Forget $roomJid
         } else {
-            $client avatar FetchVCard $roomJid
+            $client avatar FetchVCard $roomJid 1
         }
         if {$command ne ""} { {*}$command "" }
     }

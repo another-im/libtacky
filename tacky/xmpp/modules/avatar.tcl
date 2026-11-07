@@ -82,6 +82,13 @@ snit::type tacky_avatar {
     # the hash asked again (2026-10-30: a room occupant's empty vCard fetched
     # twice in 11 s). Bounded by MaxPendingVCard like the parked hashes.
     variable VCardAsked
+    # The JIDs whose vCard is on its way, each with the hash it was asked
+    # for ("" when none was named: a join's ensureVCard, a 104's recheck):
+    # one get at a time for one wish, however many paths ask meanwhile (a
+    # room's join, its x:update, a 104's disco#info), the answer serving
+    # them all (interop issue 1, M15). A hash announced while a get for
+    # another is out is asked once the answer shows another photo.
+    variable VCardInFlight {}
     # A vCard fetch that failed for a passing reason (a wait-type error, our
     # IQ layer's timeout, the peer's server unreachable) is asked again after
     # VCardRetryMs, doubling, VCardRetries times, while its hash is still the
@@ -179,6 +186,7 @@ snit::type tacky_avatar {
         set PendingPubSubHash [dict create]
         set RefetchedHash [dict create]
         set VCardAsked [dict create]
+        set VCardInFlight {}
         set DataAsked {}
         $self CancelVCardRetries
         set ServerConvertsVCard 0
@@ -741,7 +749,15 @@ snit::type tacky_avatar {
         $self FetchVCard $jid
     }
 
-    method FetchVCard {jid} {
+    # $force 1: asked whatever is on its way (what the entity holds changed
+    # since: our own set, a room's 104).
+    method FetchVCard {jid {force 0}} {
+        set want [dict getdef $VCardAsked $jid ""]
+        if {!$force && [dict exists $VCardInFlight $jid]} {
+            set sent [dict get $VCardInFlight $jid]
+            if {$sent eq "" || $sent eq $want} return
+        }
+        dict set VCardInFlight $jid $want
         $client iq request -to $jid -payload \
             [j vCard -ns vcard-temp] \
             -command [mymethod OnVCardResult $jid]
@@ -793,6 +809,9 @@ snit::type tacky_avatar {
     }
 
     method OnVCardResult {jid stanza} {
+        set sent [dict getdef $VCardInFlight $jid ""]
+        dict unset VCardInFlight $jid
+        set want [dict getdef $VCardAsked $jid ""]
         if {[xsearch $stanza -get @type] eq "error"} {
             # A refusal the room will repeat (no vCard, none served there)
             # is no avatar; a wait or a timeout says nothing.
@@ -813,8 +832,14 @@ snit::type tacky_avatar {
 
         if {[lindex [$self CachedRow $jid] 1] eq "pubsub"} return
 
+        # Asked before the hash now wanted was announced: when this is not
+        # that photo, it is asked for once more.
+        set stale [expr {$want ne "" && $sent ne $want}]
         set base64Data [xsearch $stanza vCard PHOTO BINVAL -get body]
-        if {$base64Data eq ""} return
+        if {$base64Data eq ""} {
+            if {$stale} { $self FetchVCard $jid }
+            return
+        }
 
         set type_ [xsearch $stanza vCard PHOTO TYPE -get body]
         if {$type_ eq ""} { set type_ "image/png" }
@@ -822,6 +847,7 @@ snit::type tacky_avatar {
         set rawData [$self Decode $jid $base64Data]
         if {$rawData eq ""} return
         set hash [::sha1::sha1 -hex $rawData]
+        if {$stale && $hash ne $want} { $self FetchVCard $jid }
 
         set bytes [string length $rawData]
         $self Cache $jid $hash $rawData $type_ $bytes 0 0 vcard
