@@ -28,6 +28,10 @@ namespace eval ::test::server {
     # and XMPP_COMPONENT_SECRET), 5347 and the rig's fixed secret when unset.
     variable COMPONENT_PORT [expr {[info exists ::env(XMPP_COMPONENT_PORT)] && $::env(XMPP_COMPONENT_PORT) ne "" ? $::env(XMPP_COMPONENT_PORT) : 5347}]
     variable COMPONENT_SECRET [expr {[info exists ::env(XMPP_COMPONENT_SECRET)] && $::env(XMPP_COMPONENT_SECRET) ne "" ? $::env(XMPP_COMPONENT_SECRET) : "tacky-component-secret"}]
+    # The domain the listener accepts a component for (XMPP_COMPONENT_DOMAIN),
+    # component.<domain> when unset: Openfire keeps that one for itself
+    # (with_openfire.sh), so its rig names another.
+    variable COMPONENT_DOMAIN [expr {[info exists ::env(XMPP_COMPONENT_DOMAIN)] && $::env(XMPP_COMPONENT_DOMAIN) ne "" ? $::env(XMPP_COMPONENT_DOMAIN) : "component.$DOMAIN"}]
 }
 
 # The binding (tacky::media::rtc) is built with libtackymedia linked in.
@@ -166,11 +170,11 @@ proc server_address {} {
 }
 
 # The rig's external component, as a dict {domain D port P secret S}: the
-# domain the server accepts a component for (component.<domain>), the
+# domain the server accepts a component for (COMPONENT_DOMAIN), the
 # listener's port and the handshake secret. The address to dial is
 # server_address.
 proc server_component {} {
-    return [dict create domain component.$::test::server::DOMAIN \
+    return [dict create domain $::test::server::COMPONENT_DOMAIN \
         port $::test::server::COMPONENT_PORT \
         secret $::test::server::COMPONENT_SECRET]
 }

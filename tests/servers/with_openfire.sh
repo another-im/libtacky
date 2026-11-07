@@ -31,6 +31,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Openfire's internal component manager answers as component.<domain>
+# itself (InternalComponentManager's serviceAddress, fixed in its code), and
+# refuses an external component for that domain as already taken, so the
+# rig's component is gateway.<domain> (_lib.sh, helpers.tcl).
+export XMPP_COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-gateway.example.local}"
 source "${SCRIPT_DIR}/_lib.sh"
 
 # ─── Server config ───────────────────────────────────────────────────────────
@@ -124,6 +129,8 @@ plugin.restapi.enabled=true
 plugin.restapi.httpAuth=secret
 plugin.restapi.secret=${RESTAPI_SECRET}
 register.inband=true
+# OPENFIRE_DEBUG=true: the server's debug log (logs/openfire.log in the container).
+log.debug.enabled=${OPENFIRE_DEBUG:-false}
 PROPS
 chmod 644 "${TEST_DIR}/conf/props"
 

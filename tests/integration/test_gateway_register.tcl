@@ -273,7 +273,7 @@ namespace eval ::test::gwreg_int {
             0 {Enter the code we sent.} {FORM_TYPE step code} \
             0 {Wrong code.} \
             {registered 1} both 1 Linked. \
-            {} {} {{component.example.local 1}}]
+            {} {} [list [list $::test::server::COMPONENT_DOMAIN 1]]]
 
     componentDown
 }

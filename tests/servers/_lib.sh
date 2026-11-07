@@ -57,7 +57,10 @@ export XMPP_CONNECT_HOST=127.0.0.1
 COMPONENT_PORT_HOST="${XMPP_COMPONENT_PORT:-5347}"
 export XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST"
 export XMPP_COMPONENT_SECRET="tacky-component-secret"
-COMPONENT_DOMAIN="component.${DOMAIN}"
+# The component's domain: XMPP_COMPONENT_DOMAIN, else component.<domain>
+# (Openfire keeps that one for itself; with_openfire.sh names another).
+COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-component.${DOMAIN}}"
+export XMPP_COMPONENT_DOMAIN="$COMPONENT_DOMAIN"
 
 USERS=(
   "test:testpass"

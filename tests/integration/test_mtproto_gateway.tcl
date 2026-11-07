@@ -409,7 +409,7 @@ namespace eval ::test::mtg_int {
             set got [until { set ::test::mtg_int::nudged } [alice]/e2e-4999]
             tacky unlisten $tag
             list $got [llength [$acc message messagestore rows [alice]]]
-        } -result [list alice@component.example.local/e2e-4999 0]
+        } -result [list alice@$::test::server::COMPONENT_DOMAIN/e2e-4999 0]
 
     componentDown
 }
