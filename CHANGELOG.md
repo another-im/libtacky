@@ -22,6 +22,12 @@ Session
 - A fresh session no longer joins again a room the user left while the
   link was down: the old session's held join of a room marked leaving is
   dropped (A-M2, a narrow regression of 8e5d3b8b).
+- `account unregister` no longer takes a bare stream footer (or a
+  WebSocket close) as "account removed" before the server has
+  acknowledged the <remove/>: a proxy's or a restart's close in the round
+  trip leaves the request waiting, and the dial after it refused with
+  SASL not-authorized answers it; the handbook says which ends count
+  (A-M3).
 
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to

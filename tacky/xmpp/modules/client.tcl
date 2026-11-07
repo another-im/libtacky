@@ -747,6 +747,8 @@ snit::type tacky_client {
         install bus using tacky_client_bus $self.bus -onerror [list apply {{event msg opts} {
             jlog error "a subscriber of $event failed: $msg\n[dict get $opts -errorinfo]"
         }}]
+        # The server's acks, for the removal's footer rule (unregister).
+        $bus subscribe $self sm:<Ack> [mymethod OnSmAck]
 
         # Create modules
         $self InitModules
@@ -1315,7 +1317,19 @@ snit::type tacky_client {
     # (it has nothing left to sign in to; the row and its data are the
     # caller's to remove) and then the callers hear success. A second call
     # while one is out waits for the same answer.
+    #
+    # The footer alone (RFC 6120's </stream:stream>, RFC 7395's <close/>)
+    # counts only once the server has acknowledged the <remove/> (the
+    # XEP-0198 <a/>, or the ping that stands in for it on a stream without
+    # stream management: UnregisterId, UnregisterAcked): a server or proxy
+    # closing politely for its own reasons in the round trip is otherwise
+    # read as the removal, and the host wipes the local data of an account
+    # the server still has (the review of 2026-11-07, A-M3). A footer the
+    # ack has not preceded is no answer: the request waits, and the next
+    # dial's SASL not-authorized (the account gone) answers it.
     variable Unregistering {}
+    variable UnregisterId ""
+    variable UnregisterAcked 0
     variable Removed 0
 
     method unregister {args} {
@@ -1324,9 +1338,22 @@ snit::type tacky_client {
         set first [expr {![llength $Unregistering]}]
         lappend Unregistering [list $opts(-command) $opts(-onerror)]
         if {!$first} return
-        $iq request -type set \
+        set UnregisterAcked 0
+        set UnregisterId [$iq request -type set \
             -payload [j query -ns jabber:iq:register { j remove }] \
-            -command [mymethod OnUnregistered]
+            -command [mymethod OnUnregistered]]
+    }
+
+    # The server acknowledged stanzas (sm <Ack>): the <remove/> among them
+    # makes the footer that may follow the removal's answer (ServerEnded).
+    method OnSmAck {args} {
+        if {$UnregisterId eq "" || $UnregisterAcked} return
+        foreach st [dict getdef $args -stanzas {}] {
+            if {[dict get $st tag] eq "iq" && [dict getdef $st attrs id ""] eq $UnregisterId} {
+                set UnregisterAcked 1
+                return
+            }
+        }
     }
 
     method OnUnregistered {stanza} {
@@ -1341,6 +1368,7 @@ snit::type tacky_client {
             }
             set callers $Unregistering
             set Unregistering {}
+            set UnregisterId ""
             foreach c $callers {
                 set onerror [lindex $c 1]
                 if {$onerror ne ""} { {*}$onerror $errText }
@@ -1356,6 +1384,7 @@ snit::type tacky_client {
     method Unregistered {} {
         set callers $Unregistering
         set Unregistering {}
+        set UnregisterId ""
         set Removed 1
         set acc [jid bare $options(-jid)]
         jlog inform "the server removed the account (XEP-0077); disabling it" -obj $self
@@ -1371,15 +1400,19 @@ snit::type tacky_client {
 
     # Whether a connection's end, by its reason (stream.tcl's words), is
     # how a server ends the stream of an account it has just removed: the
-    # footer alone, <conflict/> (ejabberd, "User removed") or
-    # <not-authorized/> (Prosody, "Account deleted"). While a removal is out
-    # that is its answer. Any other stream error (a restart's
-    # system-shutdown, a timeout, a reset, see-other-host) says nothing of
-    # the account, and taking it for one would disable and wipe an account
-    # the server still has: the request waits, as it does over a link that
-    # dropped.
+    # footer alone once the server has acknowledged the <remove/>
+    # (UnregisterAcked; a footer before that is a proxy's or a restart's,
+    # the server had nothing of ours yet), <conflict/> (ejabberd, "User
+    # removed") or <not-authorized/> (Prosody, "Account deleted"), and the
+    # SASL not-authorized of the dial after a footer, when the account is
+    # gone. While a removal is out that is its answer. Any other stream
+    # error (a restart's system-shutdown, a timeout, a reset,
+    # see-other-host) says nothing of the account, and taking it for one
+    # would disable and wipe an account the server still has: the request
+    # waits, as it does over a link that dropped.
     method ServerEnded {msg} {
-        if {$msg eq "stream closed by the server"} { return 1 }
+        if {$msg eq "stream closed by the server"} { return $UnregisterAcked }
+        if {$msg eq "authentication failed: not-authorized"} { return 1 }
         if {![regexp {^stream error: ([^:[:space:]]+)} $msg -> condition]} { return 0 }
         expr {$condition in {conflict not-authorized}}
     }

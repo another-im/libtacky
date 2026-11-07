@@ -433,6 +433,13 @@ snit::type mock_conn {
         }
     }
 
+    # The server acknowledged these stanzas (the real conn's sm <Ack>).
+    method fire_acked {stanzas} {
+        if {$options(-emit) ne ""} {
+            {*}$options(-emit) sm <Ack> -stanzas $stanzas
+        }
+    }
+
     method fire_disconnect {msg} {
         if {$options(-emit) ne ""} {
             {*}$options(-emit) conn <Disconnected> -message $msg

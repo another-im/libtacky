@@ -415,6 +415,9 @@ snit::type iq {
     # Use: iq request get|set -payload $payload -command $command -to $jid
     # Sends request of $type (=get|set) to $jid with $payload. If $command is specified, it will be called when we get a response
     # -timeout overrides -default-timeout for this request; 0 waits forever.
+    # Returns the request's id (the one given, or the one made here), so the
+    # caller can know the request again on the wire (client.tcl unregister
+    # watches the server's ack for it).
     method request {args} {
         array set opts {-type get -command control::no-op -to ""}
         array set opts $args
@@ -445,7 +448,7 @@ snit::type iq {
         set Pending($key) [list $opts(-timeout) $opts(-to) $opts(-id) $deadline]
         if {$options(-refuse) ne ""} {
             lappend Refusals [after idle [mymethod Refuse $key $options(-refuse)]]
-            return
+            return $opts(-id)
         }
         $self ArmTimer $key
         set _iq [j iq \
@@ -457,9 +460,10 @@ snit::type iq {
         if {$DeferExcept ne ""
                 && [dict getdef $opts(-payload) ns ""] ni [lrange $DeferExcept 1 end]} {
             lappend Deferred [list $key $_iq $opts(-command)]
-            return
+            return $opts(-id)
         }
         $self Write $key $_iq $opts(-command)
+        return $opts(-id)
     }
 
     # Write a request made under $key, or answer it as refused.
