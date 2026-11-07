@@ -1380,8 +1380,9 @@ snit::type tacky_messagestore {
     }
 
     # Delete the message row $row (a column dict, rowAt's) for good, in the
-    # caller's transaction: the row, its revisions, an archived copy of it
-    # and the reactions, votes, patches and aliases that name it. Answers
+    # caller's transaction: the row, its revisions, an archived copy of it,
+    # the reactions, votes, patches and aliases that name it and, for a
+    # WebXDC app, its state. Answers
     # the urls of the files it and its revisions named (UnshownUrls says
     # which no live row still shows). expireRow's and deleteRows'.
     method DropRow {chatJid row} {
@@ -1405,6 +1406,19 @@ snit::type tacky_messagestore {
                 AND chat_jid=$chatJid AND target_id=$id}
             $db eval {DELETE FROM message_alias WHERE account_id=$account
                 AND chat_jid=$chatJid AND (target_id=$id OR alias_id=$id)}
+        }
+        # A WebXDC app (XEP-0491, webxdc.tcl): its instance is the row's
+        # thread, its state the updates filed under it, which go with it
+        # unless another row of the chat is the same app.
+        set app [dict get $row thread]
+        if {$app ne "" && "webxdc" in [dict get $row media]
+                && ![$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND thread=$app AND kind='message'
+                    AND instr(media, 'webxdc') > 0}]} {
+            $db eval {DELETE FROM webxdc_update WHERE account_id=$account
+                AND chat_jid=$chatJid AND instance=$app}
+            $db eval {DELETE FROM webxdc_instance WHERE account_id=$account
+                AND chat_jid=$chatJid AND instance=$app}
         }
         foreach a [dict get $row attachments] { lappend urls [dict getdef $a url ""] }
         return $urls

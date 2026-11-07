@@ -633,3 +633,45 @@ test message-delete-room-row-not-back-from-the-room-archive \
         if {[llength $toStore]} { del_store $toStore }
         list [dict get $row content body] [llength [del_rows $RCHAT]]
     } -result {theirs 0}
+
+# --- A WebXDC app's state (the review of 2026-11-07, L3) ---------------------
+
+proc del_webxdc_rows {} {
+    set db [[$::_client store] db]
+    list [$db onecolumn {SELECT count(*) FROM webxdc_instance}] \
+        [$db onecolumn {SELECT count(*) FROM webxdc_update}]
+}
+
+# A widget row of instance $app in alice's chat at $ts, and one update of it.
+proc del_webxdc_app {ts {app app1}} {
+    set att [dict merge [del_att https://x/game.xdc] {name game.xdc mime application/webxdc+zip}]
+    del_store [list [del_msg $ts thread $app attachments [list $att]]]
+    set db [[$::_client store] db]
+    set account [$::_client message messagestore cget -account]
+    $db eval {INSERT INTO webxdc_instance (account_id, chat_jid, instance, max_serial)
+              VALUES ($account, 'alice@example.com', $app, 1)}
+    $db eval {INSERT INTO webxdc_update (account_id, chat_jid, instance, serial, payload)
+              VALUES ($account, 'alice@example.com', $app, 1, '{}')}
+}
+
+test message-delete-webxdc-app-state-goes-with-it \
+    {with preserve_history off a deleted WebXDC app's state goes with its row; on, it stays with the archived row} \
+    {*}$del_common -body {
+        del_webxdc_app 1000000
+        set media [dict get [$::_client message messagestore rowAt alice@example.com 1000000] media]
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s1000000]]
+        set kept [del_webxdc_rows]
+        tacky setting set -key preserve_history -value 0
+        del_webxdc_app 2000000 app2
+        tacky message delete -acc $acc -chat alice@example.com -ids [list [del_id s2000000]]
+        list [expr {"webxdc" in $media}] $kept [del_webxdc_rows]
+    } -result {1 {1 1} {1 1}}
+
+test message-delete-expired-webxdc-app-state-goes-with-it \
+    {with preserve_history off a WebXDC app whose XEP-0466 time is up goes with its state} \
+    {*}$del_common -body {
+        tacky setting set -key preserve_history -value 0
+        del_webxdc_app 1000000
+        $::_client message messagestore expireRow alice@example.com 1000000
+        del_webxdc_rows
+    } -result {0 0}
