@@ -3,8 +3,8 @@
 ## Unreleased
 
 History
-- `message delete {acc, chat, ids}` deletes chosen messages, one or up to
-  1000, from this device's history, beside `clear_history`: they leave
+- `message delete {acc, chat, ids}` deletes chosen messages, one or any
+  number, from this device's history, beside `clear_history`: they leave
   every read, search, media list and preview, the chat's row is
   re-emitted, and message `<Deleted> {acc, jid, ids}` says which rows went
   (a file's folded caption with it). With `preserve_history` on they move

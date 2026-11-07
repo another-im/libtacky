@@ -314,13 +314,27 @@ test message-delete-another-chats-id-is-an-error \
         list $r [llength [del_rows bob@example.com]]
     } -result {1 1}
 
-test message-delete-at-most-a-thousand \
-    {more than 1000 ids at once is refused, nothing deleted; none is refused too} \
+test message-delete-an-empty-list-is-an-error \
+    {naming no message is refused} \
     {*}$del_common -body {
         del_seed
-        set ids [list [del_id s1000000]]
-        for {set i 0} {$i < 1000} {incr i} { lappend ids x$i }
-        set r1 [catch {tacky message delete -acc $acc -chat alice@example.com -ids $ids} e1]
-        set r2 [catch {tacky message delete -acc $acc -chat alice@example.com -ids {}} e2]
-        list $r1 [string match "*at most 1000*1001*" $e1] $r2 [llength [del_rows]]
-    } -result {1 1 1 3}
+        list [catch {tacky message delete -acc $acc -chat alice@example.com -ids {}}] \
+            [llength [del_rows]] [del_emitted message <Deleted>]
+    } -result {1 3 {}}
+
+test message-delete-has-no-cap \
+    {1500 messages deleted in one call all go, told by one <Deleted> naming every one} \
+    {*}$del_common -body {
+        set batch {}
+        for {set i 1} {$i <= 1500} {incr i} {
+            lappend batch [del_msg [expr {$i * 1000}]]
+        }
+        del_store $batch
+        set ms [list $::_client message messagestore]
+        set ids [lmap r [{*}$ms rows alice@example.com] { dict get $r id }]
+        set n [tacky message delete -acc $acc -chat alice@example.com -ids $ids]
+        set ev [del_emitted message <Deleted>]
+        list [llength $ids] $n [{*}$ms count alice@example.com] [llength $ev] \
+            [expr {[lsort [dict get [lindex $ev 0] -ids]] eq [lsort $ids]}] \
+            [llength [{*}$ms archived alice@example.com]]
+    } -result {1500 1500 0 1 1 1500}

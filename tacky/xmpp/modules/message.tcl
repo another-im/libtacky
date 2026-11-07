@@ -7642,7 +7642,7 @@ snit::type tacky_message {
 
     # delete -chat $chatJid -ids $ids
     # Delete messages of one chat from this device's history: the rows
-    # whose ids (Message.id) are $ids, at most MaxDeleteIds of them, each
+    # whose ids (Message.id) are $ids, any number of them, each
     # with the captions folded into it (messagestore deleteRows). With
     # `preserve_history` on (the default) they move to the store's archive,
     # their revisions, reactions and downloaded files kept; off, they are
@@ -7653,7 +7653,6 @@ snit::type tacky_message {
     # chat, or nothing is deleted. Answers the count of rows that went;
     # emits message <Deleted> -jid $chat -ids {...} once, which the chat
     # list hears to re-emit the chat's row (its preview and tallies).
-    typevariable MaxDeleteIds 1000
     tackymethod delete {args} {
         array set opts {-chat "" -ids {}}
         array set opts $args
@@ -7661,13 +7660,13 @@ snit::type tacky_message {
         if {$chatJid eq ""} { error "delete: -chat is required" }
         set chatJid [jid norm $chatJid]
         set ids {}
+        set seen {}
         foreach id $opts(-ids) {
-            if {$id ni $ids} { lappend ids $id }
+            if {[dict exists $seen $id]} continue
+            dict set seen $id 1
+            lappend ids $id
         }
         if {![llength $ids]} { error "delete: -ids names no message" }
-        if {[llength $ids] > $MaxDeleteIds} {
-            error "delete: at most $MaxDeleteIds messages at once, [llength $ids] named"
-        }
         foreach id $ids {
             set ts [$messagestore stampOf $chatJid $id]
             if {$ts eq "" || [$self MessageRowAt $chatJid $ts] eq ""} {

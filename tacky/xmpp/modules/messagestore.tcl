@@ -3062,8 +3062,11 @@ snit::type tacky_messagestore {
     # (DropRow). Either way the ids it went by go into message_deleted, so
     # the copy the archive, a carbon or a room's reflection brings later is
     # known (isDeleted) and not stored again, which clearChat's rows are.
-    # An id no message row of the chat has is passed over (message.tcl
-    # checks them first). The read watermark is not touched: a point a row
+    # Any number of ids, in one transaction: every statement names one row
+    # (bound by its own few variables, never an IN list of the ids), so
+    # SQLite's limit on a statement's variables is never met. An id no
+    # message row of the chat has is passed over (message.tcl checks them
+    # first). The read watermark is not touched: a point a row
     # deleted there stood at still reads the rows below it as read. Answers
     # {ids I urls U}: the ids of the rows that went, those named first and
     # the captions after, and with the setting off the urls of their files
