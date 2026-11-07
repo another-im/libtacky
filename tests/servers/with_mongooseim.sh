@@ -270,6 +270,12 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   # many unacked stanzas": test_connection.tcl's stream-error case after
   # test_connection_interrupts.tcl on the same rig).
   buffer_max = 5000
+  # A session dropped without a close waits this long to be resumed (600 s
+  # by default). Bind 2 gives each sign-in a fresh resource here, so no new
+  # session takes an old one's place as on the other rigs, and dropped ones
+  # stayed online to their contacts for the next suites (test_mtproto_direct's
+  # "stale sessions").
+  resume_timeout = 60
 [modules.mod_csi]
 [modules.mod_register]
   ip_access = [
