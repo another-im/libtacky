@@ -383,6 +383,10 @@ Lows of the Tcl review (2026-11-07)
   JID the account blocks (XEP-0191, bare, full or domain): the server
   keeps such messages from us live, but its archive brought back those
   from before the block, stored and alerted on (B-L6).
+- A stanza held across a tier switch is reported handled only once the
+  adopting client has put it through its handler, so a Durable the adopter
+  makes meanwhile no longer acks held stanzas it has not stored yet
+  (A-L2).
 
 ## 1.2.0-rc5 — 2026-11-07
 

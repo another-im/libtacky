@@ -334,6 +334,24 @@ test conn-stanza-handled-even-if-handler-errors {a failing handler still reports
         list [mocksession::handled [h]] $::_bg
     } -result {4 boom}
 
+test conn-stanza-deferred-is-handled-on-release {a stanza the handler only holds ("defer": a stream handed over, tacky_client HoldStanza) is not reported handled until ReleaseDeferred, which reports the last such count; -drop 1 forgets it (the review's A-L2)} \
+    {*}$common \
+    -body {
+        c connect
+        drive_to_ready
+        c configure -onstanza {apply {{stanza} { return defer }}}
+        mocksession::event [h] [list type stanza h 5 node [j message -id a]]
+        mocksession::event [h] [list type stanza h 6 node [j message -id b]]
+        set before [mocksession::handled [h]]
+        c ReleaseDeferred
+        set after [mocksession::handled [h]]
+        mocksession::event [h] [list type stanza h 7 node [j message -id c]]
+        c ReleaseDeferred -drop 1
+        set held [::tacky_client::HoldStanza ::conn-test-held [j message]]
+        unset -nocomplain ::tacky_client::Held(::conn-test-held)
+        list $before $after [mocksession::handled [h]] $held
+    } -result {{} 6 6 defer}
+
 test conn-write-sends {write, writeStanza and writeImmediate all queue with the session} \
     {*}$common \
     -body {

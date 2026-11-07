@@ -467,8 +467,12 @@ snit::type tacky_client {
             wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld]
     }
 
+    # Held, and not yet handled: the conn's count for it waits until the
+    # adopter has put it through OnStanza (TakeOver), so a Durable the
+    # adopter makes meanwhile does not cover what it has not stored.
     proc HoldStanza {c stanza} {
         lappend ::tacky_client::Held($c) $stanza
+        return defer
     }
 
     # A ready in between: a fresh one is marked, as the next client must
@@ -483,6 +487,7 @@ snit::type tacky_client {
     method TakeOver {} {
         set held $AdoptHeld
         set AdoptHeld {}
+        set kept [expr {[$conn state] eq "connected" && !$AdoptFresh}]
         switch -- [$conn state] {
             connected {
                 if {$AdoptFresh} {
@@ -503,6 +508,14 @@ snit::type tacky_client {
             if {[catch {$self OnStanza $stanza} err]} {
                 jlog error "a stanza held across the tier switch failed: $err" -obj $self
             }
+        }
+        # Their count goes to the session they came on: on a stream that is
+        # still up, as handled now; a stream gone since starts its count
+        # afresh, and the server sends what was never acked again.
+        if {$kept} {
+            catch {$conn ReleaseDeferred}
+        } else {
+            catch {$conn ReleaseDeferred -drop 1}
         }
     }
 
