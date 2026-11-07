@@ -12152,6 +12152,26 @@
             "type": {"type": "string", "required": true, "doc": "The type, as the method lists them."}
           },
           "reply": "string"
+        },
+        "set_visibility": {
+          "kind": "request",
+          "doc": "Choose who sees our profile, modern XMPP's three-way choice over XEP-0222 access models: `contacts` (everything for contacts only), `basic` (the picture and the nickname public, the rest for contacts) or `public` (everything public). The avatar's nodes (urn:xmpp:avatar:data and :metadata) and the nick's (XEP-0172) are configured to access_model open (basic, public) or presence (contacts), each that exists (one not there yet is skipped; from now on every avatar and nick publish carries the model), then the vCard4 item is published again at public or contacts with its vcard-temp mirror (`set` with `access`). Kept per account.",
+          "since": "1.2.1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "level": {"type": "string", "required": true, "doc": "contacts, basic or public."}
+          },
+          "reply": "string",
+          "notes": "\"\" once every node and the vCard took it. A server with no PEP keeps only the choice and the vcard-temp (where contacts fails as `set` does). Before a level is chosen, avatar and nick publishes carry no access model (the server's default, presence on Prosody and ejabberd)."
+        },
+        "visibility": {
+          "kind": "request",
+          "doc": "Who sees our profile: contacts, basic or public (see `set_visibility`). Never chosen, it is the vCard4 item's access read off the node: public, else contacts.",
+          "since": "1.2.1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
         }
       },
       "events": {

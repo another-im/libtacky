@@ -251,7 +251,7 @@ namespace eval ::tacky::core::wire {
         }
         vcard {
             clear_name clear_photo fetch get nick set set_fields set_name
-            set_nick
+            set_nick set_visibility visibility
         }
         video {
             enumerate_cameras get_preferred_camera set_preferred_camera
@@ -789,6 +789,8 @@ namespace eval ::tacky::core::wire {
         vcard/set_fields {acc}
         vcard/set_name {acc}
         vcard/set_nick {acc nick}
+        vcard/set_visibility {acc level}
+        vcard/visibility {acc}
         video/set_preferred_camera {id}
         webxdc/send_app {acc jid path}
         webxdc/send_realtime {acc app_id data jid}
@@ -1460,6 +1462,8 @@ namespace eval ::tacky::core::wire {
         vcard/set_fields {acc jid}
         vcard/set_name {acc jid}
         vcard/set_nick {acc jid}
+        vcard/set_visibility {acc jid}
+        vcard/visibility {acc jid}
         webxdc/send_app {acc jid jid jid}
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}

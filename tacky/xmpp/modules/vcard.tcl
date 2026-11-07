@@ -19,6 +19,19 @@ if 0 {
             its mirror -- whole when public, FN, N and NICKNAME alone when
             contacts -- unless the server converts (XEP-0398). Every field
             not given, and every element not mapped, is kept.
+        tacky vcard visibility -acc $acc
+            -> contacts, basic or public (since 1.2.1): who sees our
+            profile. Never chosen, it is the vCard4 access read off the
+            node (public, else contacts).
+        tacky vcard set_visibility -acc $acc -level contacts|basic|public
+            The three-way choice of modern XMPP (XEP-0222 access models):
+            contacts only; the picture and the nickname public, the rest
+            for contacts; everything public. The avatar's two nodes and
+            the nick's go to access_model open (basic, public) or presence
+            (contacts), node by node (a node not there yet is skipped, and
+            later publishes carry the choice), and the vCard4 item is
+            published again at public or contacts with its vcard-temp
+            mirror. Kept per account.
         tacky listen vcard <Changed> -acc ... -jid $bare
             A profile we hold changed: a vCard4 event (urn:xmpp:vcard4+notify
             is in our caps), a `get` that found it different, our own
@@ -1516,6 +1529,85 @@ snit::type tacky_vcard {
         if {$moved && [$self Stored $jid temp] ne ""} {
             $self Refresh $jid temp "" ""
         }
+    }
+
+    # -- profile visibility (since 1.2.1) --------------------------------
+    #
+    # contacts, basic (picture and nickname public) or public, kept as
+    # module state vcard/visibility once chosen.
+
+    typevariable PICTURE_NODES {urn:xmpp:avatar:data urn:xmpp:avatar:metadata
+        http://jabber.org/protocol/nick}
+
+    method Chosen {} {
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] vcard visibility]}
+        expr {$v in {contacts basic public} ? $v : ""}
+    }
+
+    tackymethod visibility {args} {
+        set v [$self Chosen]
+        if {$v ne ""} { return $v }
+        expr {[$self Access] eq "public" ? "public" : "contacts"}
+    }
+
+    # The publish-options the avatar's and the nick's publishes carry: none
+    # until a level is chosen (the server's default model, presence on the
+    # usual servers), then its access model.
+    method PictureFields {} {
+        set v [$self Chosen]
+        if {$v eq ""} { return {} }
+        list pubsub#access_model [expr {$v eq "contacts" ? "presence" : "open"}]
+    }
+
+    method set_visibility {args} {
+        set level [dict getdef $args -level ""]
+        if {$level ni {contacts basic public}} {
+            error "level must be contacts, basic or public, not \"$level\""
+        }
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client vcard set_visibility $command \
+            [dict getdef $args -onerror ""]]
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] vcard visibility $level]]
+        set nodes [expr {[$client pubsub pep] eq "unsupported" ? {} : $PICTURE_NODES}]
+        $self VisibilityNodes $nodes [lindex [$self PictureFields] 1] \
+            [mymethod VisibilityCard $level $command $onerror] $onerror
+    }
+
+    # Each node that is there reconfigured in turn; one not there (or whose
+    # form the server will not give) is skipped: its first publish carries
+    # the model.
+    method VisibilityNodes {nodes model done onerror args} {
+        if {![llength $nodes]} { {*}$done; return }
+        set node [lindex $nodes 0]
+        set rest [lrange $nodes 1 end]
+        $client iq request -type get \
+            -payload [j pubsub -ns http://jabber.org/protocol/pubsub#owner { j configure -node $node }] \
+            -command [mymethod OnVisibilityForm $node $rest $model $done $onerror]
+    }
+
+    method OnVisibilityForm {node rest model done onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog inform "vcard: $node not reconfigured ([stanza_error_text $stanza])"
+            $self VisibilityNodes $rest $model $done $onerror
+            return
+        }
+        $client pubsub set_configuration -jid [$self Own] -node $node \
+            -values [list pubsub#access_model $model] \
+            -command [mymethod VisibilityNodes $rest $model $done $onerror] \
+            -onerror $onerror
+    }
+
+    method VisibilityCard {level command onerror args} {
+        set access [expr {$level eq "public" ? "public" : "contacts"}]
+        set done [list apply {{command args} { if {$command ne ""} { {*}$command "" } }} $command]
+        if {[$self Fields [$self Own]] eq "" && !$OwnV4Known} {
+            $self KeepAccess $access
+            {*}$done
+            return
+        }
+        $self set -access $access -command $done -onerror $onerror
     }
 
     # vcard set ?-FIELD VALUE ..? ?-access contacts|public?: the fields given

@@ -116,7 +116,7 @@ snit::type tacky_nick {
         set nick $opts(-nick)
         $client pubsub publishItem $NS [j item {
             j nick -ns $::tacky_nick::NS -body $nick
-        }] {} [mymethod OnPublishResult $nick $opts(-command) $opts(-onerror)]
+        }] [expr {[catch {$client vcard PictureFields} f] ? {} : $f}] [mymethod OnPublishResult $nick $opts(-command) $opts(-onerror)]
     }
 
     # Fetch nick from server (IQ get on the PEP node).

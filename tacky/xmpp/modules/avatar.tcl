@@ -310,6 +310,13 @@ snit::type tacky_avatar {
         $self PublishData $publishCtx 0 $opts(-tag) $opts(-command) $opts(-onerror)
     }
 
+    # The access model our profile visibility gives the avatar's nodes
+    # (vcard set_visibility), none until one is chosen.
+    method AccessFields {} {
+        if {[catch {$client vcard PictureFields} f]} { return {} }
+        return $f
+    }
+
     # {data type bytes hash width height} of one image.
     proc Rendition {data mime width height} {
         dict create data $data type $mime bytes [string length $data] \
@@ -333,7 +340,7 @@ snit::type tacky_avatar {
         set base64Data [binary encode base64 -maxlen 0 [dict get $r data]]
         $client pubsub publishItem urn:xmpp:avatar:data [j item -id [dict get $r hash] {
             j data -ns urn:xmpp:avatar:data -body $base64Data
-        }] {} [mymethod OnDataPublished $publishCtx $i $tag $command $onerror]
+        }] [$self AccessFields] [mymethod OnDataPublished $publishCtx $i $tag $command $onerror]
     }
 
     method OnDataPublished {publishCtx i tag command onerror stanza} {
@@ -356,7 +363,7 @@ snit::type tacky_avatar {
                 j metadata -ns urn:xmpp:avatar:metadata {
                     foreach r $renditions { j info {*}[InfoAttrs $r] }
                 }
-            }] {} [mymethod OnPublishComplete $publishCtx $tag $command $onerror]
+            }] [$self AccessFields] [mymethod OnPublishComplete $publishCtx $tag $command $onerror]
     }
 
     method OnPublishComplete {publishCtx tag command onerror stanza} {

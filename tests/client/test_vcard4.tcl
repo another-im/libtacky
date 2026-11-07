@@ -425,6 +425,98 @@ test vcard4-set-reads-our-item-before-writing {set before our item is known asks
         list $::err [v4_iq v4-pub]
     } -result {remote-server-timeout {}}
 
+# -- profile visibility (since 1.2.1) ----------------------------------------
+
+# Answer every iq still open until none is: a node configuration form asked
+# for a node in $missing is item-not-found, any other gets a form with
+# pubsub#access_model; every set (configure, publish, vcard-temp) a result.
+# Answers the configure sets as {node model ...} and the vCard4 publishes'
+# access models.
+proc vis_settle {missing} {
+    set done {}
+    set configured {}
+    set v4models {}
+    for {set round 0} {$round < 40} {incr round} {
+        set open {}
+        foreach iq [c.conn get_written] {
+            if {[dict get $iq tag] ne "iq"} continue
+            set id [xsearch $iq -get @id]
+            if {$id in $done || [xsearch $iq -get @type] ni {get set}} continue
+            lappend open $iq
+        }
+        if {![llength $open]} break
+        foreach iq $open {
+            lappend done [xsearch $iq -get @id]
+            set node [xsearch $iq pubsub configure -get @node]
+            if {$node ne "" && [xsearch $iq -get @type] eq "get"} {
+                if {$node in $missing} { v4_error $iq item-not-found; continue }
+                v4_answer $iq result [list j pubsub -ns http://jabber.org/protocol/pubsub#owner \
+                    [list j configure -node $node {
+                        j x -ns jabber:x:data -type form {
+                            j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#node_config }
+                            j field -var pubsub#access_model -type list-single { j value -body presence }
+                        }
+                    }]]
+                continue
+            }
+            if {$node ne ""} {
+                foreach f [xsearch $iq pubsub configure x field] {
+                    if {[xsearch $f -get @var] eq "pubsub#access_model"} {
+                        lappend configured $node [xsearch $f value -get body]
+                    }
+                }
+            }
+            if {[xsearch $iq pubsub publish -get @node] eq $::NODE4} {
+                foreach f [xsearch $iq pubsub publish-options x field] {
+                    if {[xsearch $f -get @var] eq "pubsub#access_model"} { lappend v4models [xsearch $f value -get body] }
+                }
+            }
+            v4_answer $iq result
+        }
+    }
+    list $configured $v4models
+}
+
+test vcard4-visibility-basic-opens-picture-and-nick {set_visibility basic configures the avatar's and the nick's nodes that exist to open, skips a missing one, publishes the vCard4 item at presence, answers, and is kept} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Ana}]
+        set before [c vcard visibility]
+        set ::vis_got -
+        c vcard set_visibility -level basic -command {apply {{r} { set ::vis_got $r }}}
+        lassign [vis_settle urn:xmpp:avatar:data] configured v4models
+        list $before $configured $v4models $::vis_got [c vcard visibility]
+    } -result {contacts {urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open} presence {} basic}
+
+test vcard4-visibility-publishes-carry-the-model {once chosen, an avatar and a nick publish carry the level's access model; contacts gives presence, public open on the vCard4 item too} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Ana}]
+        c vcard set_visibility -level contacts
+        lassign [vis_settle {}] configured v4models
+        c.conn clear
+        c nick publish -nick Ana
+        c avatar publish -acc user@test.example.com -data [string repeat x 100]
+        set models {}
+        foreach iq [c.conn get_written] {
+            foreach f [xsearch $iq pubsub publish-options x field] {
+                if {[xsearch $f -get @var] eq "pubsub#access_model"} {
+                    lappend models [xsearch $iq pubsub publish -get @node] [xsearch $f value -get body]
+                }
+            }
+        }
+        c vcard set_visibility -level public
+        lassign [vis_settle {}] configured2 v4models2
+        list $configured $v4models $models $configured2 $v4models2 [c vcard visibility]
+    } -result {{urn:xmpp:avatar:data presence urn:xmpp:avatar:metadata presence http://jabber.org/protocol/nick presence} presence {http://jabber.org/protocol/nick presence urn:xmpp:avatar:data presence} {urn:xmpp:avatar:data open urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open} open public}
+
+test vcard4-visibility-refuses-a-bad-level {a level other than contacts, basic or public is refused before anything is sent} \
+    {*}$v4_common \
+    -body {
+        c.conn clear
+        list [catch {c vcard set_visibility -level friends} m] $m [llength [c.conn get_written]]
+    } -result {1 {level must be contacts, basic or public, not "friends"} 0}
+
 test vcard4-set-refuses-a-bad-access {an access other than contacts or public is refused before anything is sent} \
     {*}$v4_common \
     -body {
