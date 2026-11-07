@@ -40,7 +40,8 @@
 #     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494; nor
 #     XEP-0401 invitations (test_register_invite.tcl), XEP-0317 hats
 #     (test_muc_hats.tcl), XEP-0452 mention notifications
-#     (test_muc_mention.tcl) or subscription pre-approval (test_roster.tcl).
+#     (test_muc_mention.tcl), XEP-0425 moderation in rooms
+#     (test_catchup_rooms.tcl) or subscription pre-approval (test_roster.tcl).
 #
 # MongooseIM's own faults the suites ran into (2026-10-21, 6.10.0), each
 # where it bites: FAST without a responder proof (below, off); a MAM
