@@ -63,6 +63,8 @@
 #   encrypt_content, decrypt_content    a XEP-0420 envelope's <content/> for a
 #                     1:1 peer under OMEMO 2 (JET-OMEMO 2's key transport, a
 #                     file session's sealed DTLS fingerprint)
+#   encrypt_envelope, envelope_check    a bodiless OMEMO 2 envelope for a
+#                     chat, its :2 devices alone (groupcall's call invites)
 #   encrypt_item, decrypt_item          XEP-0477 items (OMEMO 2)
 #   OnMessage, decryptForwarded, decryptRoomMessage, FindEncrypted,
 #   ForeignEncryption, SynthesisePlain, IsEnabled, DefaultPlaintext, usable,
@@ -4515,6 +4517,52 @@ snit::type tacky_omemo {
         set r [$self PlanWith $peer v2]
         set sealed [tacky::omemo::ratchet payload seal [$self SceSeal $content $peer] -profile v2]
         return [$self Element $r v2 $sealed]
+    }
+
+    # Since 1.2.1: the OMEMO 2 element of a message to a chat ($chatJid, a
+    # contact's bare JID or room@service?join) whose envelope holds $content
+    # alone, no <body/>: groupcall.tcl's XEP-0482 call invites and answers
+    # (interop#1 S1), which have nowhere to go under 0.3, whose element
+    # seals a body's text and nothing else. Keyed for the devices on :2
+    # lists alone, the chat's and ours; one on the 0.3 list alone is left
+    # out (a room's member with no :2 device is left out as PlanRoom leaves
+    # one out). Before a contact's plan every list the chat's mode allows
+    # is fetched, so that a caller can tell a contact with no OMEMO at all
+    # (DefaultPlaintext) from one whose devices speak 0.3 alone. Raises
+    # TACKY_OMEMO_NOT_READY (keys being fetched), {TACKY_OMEMO_TERMINAL
+    # MODE} for a chat set to 0.3 alone, or another TACKY_OMEMO_TERMINAL
+    # when no :2 device of the chat's can be reached.
+    method encrypt_envelope {chatJid content} {
+        lassign [$self EnvelopePlan $chatJid] to r
+        $self Element $r v2 [tacky::omemo::ratchet payload seal \
+            [$self SceSeal $content $to] {*}[popt v2]]
+    }
+
+    # Whether encrypt_envelope would seal for $chatJid now: "" when it
+    # would, else {errorcode message} of what it would raise. Plans, fetches
+    # what is missing, encrypts nothing.
+    method envelope_check {chatJid} {
+        if {[catch {$self EnvelopePlan $chatJid} err opts]} {
+            return [list [dict get $opts -errorcode] $err]
+        }
+        return ""
+    }
+
+    # {to plan} of encrypt_envelope.
+    method EnvelopePlan {chatJid} {
+        set room [string match {*\?join} $chatJid]
+        set to [expr {$room ? [roomOf $chatJid] : [jid bare $chatJid]}]
+        set ps [$self ModeProfiles $to]
+        if {"v2" ni $ps} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
+                "$to is set to OMEMO 0.3 alone, and this is sent under OMEMO 2"
+        }
+        if {$room} { return [list $to [$self PlanRoom $to v2]] }
+        if {$Keys eq ""} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
+        }
+        $self RequirePeerDevices $to $ps
+        return [list $to [$self PlanWith $to v2]]
     }
 
     # The inverse, on an OMEMO 2 element from $peerJid outside a message,
