@@ -251,6 +251,7 @@ snit::type tacky_avatar {
         array set opts {-type image/png -width "" -height "" -png "" \
                         -command "" -onerror "" -tag ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client avatar publish $opts(-command) $opts(-onerror)]
         if {$opts(-tag) ne ""} {
             set ActiveTags($opts(-tag)) 1
         }
@@ -365,6 +366,7 @@ snit::type tacky_avatar {
     method disable {args} {
         array set opts {-command "" -onerror "" -tag ""}
         array set opts $args
+        set opts(-onerror) [tacky_onerror $client avatar disable $opts(-command) $opts(-onerror)]
         if {$opts(-tag) ne ""} {
             set ActiveTags($opts(-tag)) 1
         }
@@ -830,7 +832,8 @@ snit::type tacky_avatar {
             [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:avatar:metadata
             }] -command [mymethod OnRefreshResult $jid [dict getdef $args -command ""] \
-                [dict getdef $args -onerror ""]]
+                [tacky_onerror $client avatar refresh \
+                        [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
 
     # A tokened `refresh` hears $command with "" once the metadata is read

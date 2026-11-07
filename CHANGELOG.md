@@ -223,7 +223,7 @@ Requests
   the module, the method and the account, as a synchronous error is and as
   the register and hats refusals above are; it was dropped or only logged,
   and the caller never heard back. Modules: captcha, microblog, mood,
-  status, activity, tune, geoloc, nick.
+  status, activity, tune, geoloc, nick, avatar.
 
 Rooms
 - `muc affiliation` takes our own change into the room's member list on
