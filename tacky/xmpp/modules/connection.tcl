@@ -1192,7 +1192,13 @@ snit::type conn {
             }
             acked {
                 if {$options(-emit) ne ""} {
-                    {*}$options(-emit) sm <Ack> -stanzas [dict get $ev stanzas]
+                    # The host hears them too, so they go as the debug
+                    # tap has them (jlog.tcl log_redact_node): a password
+                    # change's new password, a room's password, a form's
+                    # private field and an invitation token taken out (the
+                    # modules read only each stanza's name and id).
+                    {*}$options(-emit) sm <Ack> -stanzas \
+                        [lmap s [dict get $ev stanzas] { log_redact_node $s }]
                 }
             }
             refused {
@@ -1201,7 +1207,8 @@ snit::type conn {
                 # against), or one the server ended the stream over (the
                 # condition of its stream error): dropped, never to be acked.
                 if {$options(-emit) ne ""} {
-                    {*}$options(-emit) sm <Refused> -stanzas [list [dict get $ev node]] \
+                    {*}$options(-emit) sm <Refused> \
+                        -stanzas [list [log_redact_node [dict get $ev node]]] \
                         -too_large [dict get $ev too_large] -error [dict get $ev text] \
                         -condition [dict getdef $ev condition ""]
                 }

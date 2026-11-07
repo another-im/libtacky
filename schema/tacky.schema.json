@@ -11162,7 +11162,7 @@
           "doc": "The server acknowledged stanzas (for the modules).",
           "since": "0.18.0-alpha1",
           "args": {
-            "stanzas": {"type": "string"}
+            "stanzas": {"type": "string", "doc": "The stanzas acknowledged, as the debug tap shows them (since 1.2.1): a <password/> (a password change's new one, a room's), a form's private field, a password attribute and an xmpp: URI's invitation token taken out."}
           }
         },
         "Refused": {
@@ -11171,7 +11171,7 @@
           "args": {
             "condition": {"type": "string", "doc": "Since 1.2.0: the server's stream error condition when the stream was ended over the stanza, else ''."},
             "error": {"type": "string", "doc": "The refusal, as `send` would have answered it."},
-            "stanzas": {"type": "string"},
+            "stanzas": {"type": "string", "doc": "The stanza, its secrets taken out as in `<Ack>`."},
             "too_large": {"type": "string", "doc": "1 when the stanza is over the server's limit, else 0."}
           }
         }

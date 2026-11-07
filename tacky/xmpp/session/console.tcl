@@ -15,10 +15,13 @@
 # FAST token's `token`, the XEP-0198 resume id (<enabled id/>, <resume
 # previd/>, <resumed previd/>), a component's <handshake/>, and anywhere a
 # <password/> or <secret/>, a data form's private field or one named for a
-# secret, and an upload slot's Authorization and Cookie headers. Each is
-# replaced by REDACTED. The size given is the element's before any of
-# that: what went over the wire outbound (the stream core's count), the
-# element written out again inbound.
+# secret, a password attribute (XEP-0249's direct invitation), an upload
+# slot's Authorization and Cookie headers, and the invitation credentials an
+# xmpp: URI carries in any text or attribute (`preauth=`, `ibr-token=`,
+# `password=`: XEP-0401's invitation in an ad-hoc result, a room's join
+# link). Each is replaced by REDACTED. The size given is the element's
+# before any of that: what went over the wire outbound (the stream core's
+# count), the element written out again inbound.
 #
 # An element longer than MAX_XML bytes (an archive page, an avatar) is cut
 # there, at a character boundary, and says so; its size is still the whole.
@@ -272,7 +275,30 @@ proc ::tacky::xmpp::session::console::Rule {node} {
             }
         }
     if {$name in {password secret handshake}} { return text }
+    if {[dict exists $a password] && [dict get $a password] ne ""} { return {attrs password} }
+    if {[UriSecret $node]} { return uri }
     return keep
+}
+
+# An xmpp: URI's invitation credential (XEP-0147 query keys, XEP-0401's
+# preauth, an ibr-token, a room's join password), in the element's text or
+# an attribute: what tacky::redact::uriParams blanks in the logs, matched
+# here because this package loads without redact.tcl.
+namespace eval ::tacky::xmpp::session::console {
+    variable URI_SECRET {([?;](?:preauth|password|ibr-token)=)(?!\[redacted\])[^;#&\s'"<>{}\\]+}
+}
+proc ::tacky::xmpp::session::console::UriSecret {node} {
+    variable URI_SECRET
+    if {[regexp -nocase $URI_SECRET [Text $node]]} { return 1 }
+    foreach v [dict values [dict get $node attrs]] {
+        if {[regexp -nocase $URI_SECRET $v]} { return 1 }
+    }
+    return 0
+}
+proc ::tacky::xmpp::session::console::UriParams {text} {
+    variable URI_SECRET
+    variable REDACTED
+    regsub -all -nocase $URI_SECRET $text "\\1$REDACTED"
 }
 
 # Whether the element's text $xml (Write's) could hold anything Rule
@@ -292,7 +318,7 @@ proc ::tacky::xmpp::session::console::MayNeedRedaction {xml} {
             $NS_UPLOAD <password <secret <handshake] {
         if {[string first $needle $xml] >= 0} { return 1 }
     }
-    return 0
+    regexp -nocase {password=|preauth=|ibr-token=} $xml
 }
 
 proc ::tacky::xmpp::session::console::NeedsRedaction {node} {
@@ -328,6 +354,15 @@ proc ::tacky::xmpp::session::console::Redact {node} {
             foreach name [lrange $rule 1 end] {
                 if {[dict exists $node attrs $name]} { dict set node attrs $name $REDACTED }
             }
+        }
+        uri {
+            dict set node body [UriParams [dict get $node body]]
+            dict set node attrs [dict map {k v} [dict get $node attrs] { UriParams $v }]
+            set kids {}
+            foreach c [dict get $node children] {
+                lappend kids [dict set c tail [UriParams [dict get $c tail]]]
+            }
+            dict set node children $kids
         }
         values {
             set kids {}
