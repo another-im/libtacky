@@ -7453,6 +7453,52 @@ test message-patch-by-the-id-attribute-keeps-the-author-rule \
         list [dict get $m content body] [dict get $m retracted]
     } -result {theirs 0}
 
+# A XEP-0461 reply naming such a message by its id attribute finds it too,
+# live and when the reply is stored before its target (the quote is read
+# when the row is, messagestore resolveReply).
+proc msg_reply_quote {chat originId} {
+    foreach m [msg_store_latest $chat] {
+        if {[dict get $m origin_id] ne $originId} continue
+        set tts [dict getdef $m reply_to_ts ""]
+        set target ""
+        foreach t [msg_store_latest $chat] {
+            if {$tts ne "" && [dict get $t timestamp] == $tts} { set target [dict get $t origin_id] }
+        }
+        return [list $target [dict getdef $m reply_body ""]]
+    }
+}
+
+test message-reply-names-the-id-attribute \
+    {a 1:1 reply naming the id attribute of a message whose origin-id differs quotes that message} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-1 {
+            j origin-id -ns urn:xmpp:sid:0 -id in-o-1
+            j body -body "the question"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-2 {
+            j origin-id -ns urn:xmpp:sid:0 -id in-o-2
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id in-1
+            j body -body "the answer"
+        }]
+        msg_reply_quote alice@example.com in-o-2
+    } -result {in-o-1 {the question}}
+
+test message-reply-before-its-target-by-the-id-attribute \
+    {a 1:1 reply stored before the message it names by its id attribute quotes it once the message lands} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-2 {
+            j origin-id -ns urn:xmpp:sid:0 -id in-o-2
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id in-1
+            j body -body "the answer"
+        }]
+        set before [msg_reply_quote alice@example.com in-o-2]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-1 {
+            j origin-id -ns urn:xmpp:sid:0 -id in-o-1
+            j body -body "the question"
+        }]
+        list $before [msg_reply_quote alice@example.com in-o-2]
+    } -result {{{} {}} {in-o-1 {the question}}}
+
 # A retraction from someone who did not write the message it names is
 # refused, and its body -- the XEP-0428 fallback for clients without
 # XEP-0424 -- is no message of the sender's either: nothing is stored

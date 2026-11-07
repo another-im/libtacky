@@ -969,7 +969,7 @@ snit::type tacky_messagestore {
     }
 
     # Resolve an XEP-0461 reply target to its stored timestamp, or "". A
-    # stanza-id match wins; else the origin-id/own-id candidates: a lone 1:1
+    # stanza-id match wins; else the origin-id/own-id/wire_id candidates: a lone 1:1
     # candidate is trusted even if the peer names the wrong author, while in
     # a PM client ids are not unique across senders, so the author must
     # match. In a room only the room's stanza-id names a message
@@ -1002,8 +1002,11 @@ snit::type tacky_messagestore {
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND server_id != '' AND server_id=$replyId LIMIT 1}]
         if {$ts ne "" || $strict} { return $ts }
-        # The rows naming it by origin-id or own id, oldest first, each
-        # looked up by its own index (DirectTargetTs).
+        # The rows naming it by origin-id, own id or the id attribute a
+        # one-to-one or private message came with beside a different
+        # origin-id (wire_id, as DirectTargetTs: XEP-0461 has a 1:1 reply
+        # name the message's id, slixmpp's differs from its origin-id),
+        # oldest first, each looked up by its own index.
         set byTs [dict create]
         foreach {ts from} [concat \
                 [$db eval {SELECT timestamp, from_jid FROM chat_message
@@ -1011,7 +1014,10 @@ snit::type tacky_messagestore {
                       AND origin_id != '' AND origin_id=$replyId}] \
                 [$db eval {SELECT timestamp, from_jid FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                      AND own_id != '' AND own_id=$replyId}]] {
+                      AND own_id != '' AND own_id=$replyId}] \
+                [$db eval {SELECT timestamp, from_jid FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                      AND wire_id != '' AND wire_id=$replyId}]] {
             dict set byTs $ts $from
         }
         set candidates {}
