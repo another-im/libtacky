@@ -1058,7 +1058,10 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   releases are not on a public registry), with PostgreSQL and RustFS (S3,
   for XEP-0363) in one network namespace that only its ports leave; its
   header lists what MongooseIM lacks and the faults the suites hit
-  (`notMongoose` marks each skip with its reason). The
+  (`notMongoose` marks each skip with its reason). It is not in
+  `docker/gate.sh`'s rigs: on 2026-11-07 a whole run on two rigs took
+  430 s (ejabberd's 1152 s) with 277 passed, 2 intermittent failures and
+  83 skipped, not yet stable enough to gate a release. The
   ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
   messages, roster presence, pubsub iqs) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
   the grant arrives as a `<message>` on every connect. Server logs drop lines
