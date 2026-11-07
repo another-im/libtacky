@@ -108,6 +108,13 @@ set FIELDS {fn given family nickname email tel urls impp org orgunit title role 
 
 # -- the mapping -----------------------------------------------------------
 
+test vcard4-the-namespace-is-advertised {our disco#info names urn:ietf:params:xml:ns:vcard-4.0 beside urn:xmpp:vcard4+notify (XEP-0292 7, interop C16)} \
+    {*}$v4_common -body {
+        set vars [xsearch [c caps BuildQueryNode] feature -gather @var]
+        list [expr {"urn:ietf:params:xml:ns:vcard-4.0" in $vars}] \
+            [expr {"urn:xmpp:vcard4+notify" in $vars}]
+    } -result {1 1}
+
 test vcard4-parse-the-xep-0292-example {XEP-0292's example reads into every profile field, the first adr its address, tel: URIs as numbers} \
     -body {
         set p [::tacky::vcardmap::parse4 [v4_fixture xep-0292-example.xml]]
