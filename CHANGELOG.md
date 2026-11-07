@@ -198,6 +198,11 @@ Interop (the AI runs of 2026-11-07 on Prosody, ejabberd and anotherim-server)
 - Reactions: an error answering our reaction in a one-to-one chat puts our
   set on the message back as it was, with `message <Reactions>` (XEP-0444
   3.3); a newer reaction of ours since stays.
+- Corrections, retractions and reactions naming a one-to-one message by its
+  id attribute where its `<origin-id/>` differs (slixmpp's; XEP-0424 5.2
+  has a retraction name the id attribute) land on it, live and when they
+  come before it; the row keeps that id (`chat_message.wire_id`, added in
+  place). Only the origin-id was kept, and such a patch named nothing.
 
 Catch-up
 - Messages that share one archive stamp keep their order when they are

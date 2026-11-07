@@ -7324,6 +7324,84 @@ test message-react-refused-after-a-newer-one-keeps-it \
         }]
         dict keys [dict get [lindex [msg_store_latest alice@example.com] 0] reactions]
     } -result {👍 💯}
+# A one-to-one message whose id attribute differs from its <origin-id/>
+# (slixmpp's): XEP-0424 5.2 has a retraction name the id attribute, and a
+# correction or a reaction may as well; the row keeps it (wire_id) and is
+# found by it, live and when the patch comes before its message (interop
+# 2026-11-07, XEP-0424 on all three servers, failure 1).
+test message-patches-name-the-id-attribute \
+    {a retraction, a correction and a reaction naming a 1:1 message's id attribute, not its origin-id, land on it} \
+    {*}$msg_common -body {
+        foreach n {1 2 3} {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-$n {
+                j origin-id -ns urn:xmpp:sid:0 -id in-o-$n
+                j body -body "text $n"
+            }]
+        }
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id c1 {
+            j replace -ns urn:xmpp:message-correct:0 -id in-1
+            j body -body "text 1 fixed"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r2 {
+            j retract -ns urn:xmpp:message-retract:1 -id in-2
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+            j body -body "retracted"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id x3 {
+            j reactions -ns urn:xmpp:reactions:0 -id in-3 { j reaction -body 👍 }
+        }]
+        set rows [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m origin_id] [dict getdef [dict getdef $m content {}] body ""] [dict get $m edited] \
+                [dict get $m retracted] [dict keys [dict getdef $m reactions {}]]
+        }]
+        list [llength $rows] {*}[lsort $rows]
+    } -result {3 {in-o-1 {text 1 fixed} 1 0 {}} {in-o-2 {} 0 1 {}} {in-o-3 {text 3} 0 0 👍}}
+
+test message-patches-before-their-message-by-the-id-attribute \
+    {a correction, retraction and reaction naming the id attribute that arrive before the message are applied when it comes} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id c1 {
+            j replace -ns urn:xmpp:message-correct:0 -id in-1
+            j body -body "text 1 fixed"
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id r2 {
+            j retract -ns urn:xmpp:message-retract:1 -id in-2
+        }]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id x3 {
+            j reactions -ns urn:xmpp:reactions:0 -id in-3 { j reaction -body 👍 }
+        }]
+        foreach n {1 2 3} {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-$n {
+                j origin-id -ns urn:xmpp:sid:0 -id in-o-$n
+                j body -body "text $n"
+            }]
+        }
+        lsort [lmap m [msg_store_latest alice@example.com] {
+            list [dict get $m origin_id] [dict getdef [dict getdef $m content {}] body ""] [dict get $m edited] \
+                [dict get $m retracted] [dict keys [dict getdef $m reactions {}]]
+        }]
+    } -result {{in-o-1 {text 1 fixed} 1 0 {}} {in-o-2 {} 0 1 {}} {in-o-3 {text 3} 0 0 👍}}
+
+test message-patch-by-the-id-attribute-keeps-the-author-rule \
+    {our other device naming the peer's message by its id attribute may not retract or correct it} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id in-1 {
+            j origin-id -ns urn:xmpp:sid:0 -id in-o-1
+            j body -body "theirs"
+        }]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from user@test.example.com/other -to alice@example.com -id h2 {
+                        j retract -ns urn:xmpp:message-retract:1 -id in-1
+                    }
+                }
+            }
+        }]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m retracted]
+    } -result {theirs 0}
+
 # A retraction from someone who did not write the message it names is
 # refused, and its body -- the XEP-0428 fallback for clients without
 # XEP-0424 -- is no message of the sender's either: nothing is stored

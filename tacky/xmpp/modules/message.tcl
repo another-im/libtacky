@@ -11117,7 +11117,8 @@ snit::type tacky_message {
         foreach ts [dict get $args -timestamps] {
             set row [$messagestore rowFacts $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue
-            set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
+            set ids [list [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id] \
+                [dict get $row wire_id]]
             # A caption: FoldCaption reads the whole row, as it was stored.
             set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
             if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
@@ -11660,6 +11661,17 @@ snit::type tacky_message {
             ? [dict get $msgNode sender_fp] : ""}]
         set originId [expr {[dict exists $args -origin_id] \
             ? [dict get $args -origin_id] : ""}]
+        # The id attribute of a one-to-one or private message that is not
+        # its origin-id (nor ours, own_id): XEP-0424 5.2 has a one-to-one
+        # retraction name it, and a correction or a reaction may too, so the
+        # row keeps it (wire_id) to be found by (messagestore DirectTargetTs;
+        # slixmpp's ids differ, interop 2026-11-07). A room's messages are
+        # named by the room's stanza-id.
+        set wireId ""
+        if {$ownId eq "" && ![IsRoomChatJid $chatJid]} {
+            set wireId [xsearch $msgNode -get @id]
+            if {$wireId eq $originId} { set wireId "" }
+        }
         # A relayed invite in a room's chat names us, as far as alerting goes.
         # And so does someone else's call invite there.
         set mentionsMe [expr {$invite ne "" && $ownId eq "" && [IsRoomChatJid $chatJid]
@@ -11674,6 +11686,7 @@ snit::type tacky_message {
             server_id  [dict get $args -server_id] \
             own_id     $ownId \
             origin_id  $originId \
+            wire_id    $wireId \
             occupant_id [$self OccupantIdOf $msgNode] \
             reply_id   $replyId \
             reply_to   $replyTo \
