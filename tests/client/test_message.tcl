@@ -6395,6 +6395,22 @@ test message-receipt-beside-a-body-keeps-the-body \
         }
     } -result {piggybacked {read and replied}}
 
+test message-held-thumbnails-are-capped \
+    {the XEP-0231 thumbnails archived rows name while their chat is quiet are held at most MaxHeldThumbs, the newest kept (the review's L-RVL4)} \
+    {*}$msg_common \
+    -body {
+        set [$::_client message info vars InPage] 1
+        set [$::_client message info vars Live] 0
+        set msg [j message -type chat -from alice@example.com/phone -id x]
+        for {set i 0} {$i < 250} {incr i} {
+            $::_client message FetchThumbnails alice@example.com $msg [list -origin_id o$i] \
+                [list [dict create url https://x.example/$i.png thumb_cid cid$i thumb_cid_type image/png]]
+        }
+        set held [set [$::_client message info vars HeldThumbs]]
+        set [$::_client message info vars InPage] 0
+        list [llength $held] [lindex $held 0 2] [lindex $held end 2]
+    } -result {200 cid50 cid249}
+
 test message-autoreceipt-none \
     {a plain message triggers no receipt} \
     {*}$msg_common \

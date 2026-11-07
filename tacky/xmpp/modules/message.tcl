@@ -140,8 +140,11 @@ snit::type tacky_message {
     # {chatJid from cid targetId author idx mime} each, asked once it is
     # not (FlushQuiet): the host draws a walk's rows at its end, and the
     # sender's device may have gone by then, which MayFetchThumbnail asks
-    # again.
+    # again. At most MaxHeldThumbs, the newest kept: a long walk of
+    # thumbnailed rows asks no more than that many IQs at its settle, and
+    # the rows past it keep the share without the small picture.
     variable HeldThumbs {}
+    typevariable MaxHeldThumbs 200
     # 1 while a page of a sync is processed (PageMemo): what its rows set
     # off is an archived row's doing (HoldsForArchived).
     variable InPage 0
@@ -11777,6 +11780,9 @@ snit::type tacky_message {
                     set author [NormalizeAuthorJid $chatJid $rawFrom]
                     if {[$self HoldsForArchived $chatJid]} {
                         lappend HeldThumbs [list $chatJid $rawFrom $cid $targetId $author $idx $mime]
+                        if {[llength $HeldThumbs] > $MaxHeldThumbs} {
+                            set HeldThumbs [lrange $HeldThumbs end-[expr {$MaxHeldThumbs - 1}] end]
+                        }
                     } else {
                         $self FetchThumbnail $chatJid $rawFrom $cid $targetId $author $idx $mime
                     }

@@ -339,6 +339,9 @@ Lows of the Tcl review (2026-11-07)
   marker (a bridge, a client that piggybacks <received/> or <displayed/>)
   is stored as well as taken as the marker: the body was dropped live,
   though the archive's copy of it was kept (B-L1).
+- The XEP-0231 thumbnails archived rows name while their chat is quiet are
+  held at most 200, the newest kept: a long walk of thumbnailed rows asked
+  one BoB fetch per row at once at its settle (L-RVL4).
 
 ## 1.2.0-rc5 — 2026-11-07
 
