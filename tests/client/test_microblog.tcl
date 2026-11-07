@@ -154,7 +154,19 @@ test microblog-publish-makes-the-comments-node-publishes-and-makes-the-attachmen
             [lindex [$::_client pubsub subscribed user@test.example.com [lindex [mb_what $att] 2]] 0] \
             [lindex [$::_client pubsub subscribed pubsub.test.example.com [lindex [mb_what $create] 2]] 0]
         lreplace $out 0 0 [lindex $out 0]
-    } -match glob -result {NONE {pubsub.test.example.com create urn:xmpp:microblog:0:comments/*} {{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#access_model open} {pubsub#publish_model open} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#max_items max}} {pubsub.test.example.com subscribe urn:xmpp:microblog:0:comments/*} {{} publish urn:xmpp:microblog:0} {{FORM_TYPE http://jabber.org/protocol/pubsub#publish-options} {pubsub#access_model presence} {pubsub#persist_items true} {pubsub#max_items max}} Hello {A longer text} user@test.example.com {xmpp tcl} {{alternate 1} {related 0} {enclosure 0} {replies 1}} {xmpp:bob@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=b1} {ok *} 1 create 1 open subscribe attachments comments}
+    } -match glob -result {NONE {pubsub.test.example.com create urn:xmpp:microblog:0:comments/*} {{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#access_model open} {pubsub#publish_model open} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#max_items max}} {pubsub.test.example.com subscribe urn:xmpp:microblog:0:comments/*} {{} publish urn:xmpp:microblog:0} {{FORM_TYPE http://jabber.org/protocol/pubsub#publish-options} {pubsub#access_model presence} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#send_last_published_item never} {pubsub#max_items max}} Hello {A longer text} user@test.example.com {xmpp tcl} {{alternate 1} {related 0} {enclosure 0} {replies 1}} {xmpp:bob@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=b1} {ok *} 1 create 1 open subscribe attachments comments}
+
+test microblog-publish-asks-notify-retract-and-no-last-item \
+    {our microblog is published with pubsub#notify_retract true and pubsub#send_last_published_item never (XEP-0277 4.1, interop C18)} \
+    {*}$common -body {
+        mb_call publish -acc $acc -title One -comments 0
+        set pub [mb_last]
+        set opts [lmap f [xsearch $pub pubsub publish-options x field] {
+            list [xsearch $f -get @var] [xsearch $f value -get body]
+        }]
+        list [expr {{pubsub#notify_retract true} in $opts}] \
+            [expr {{pubsub#send_last_published_item never} in $opts}]
+    } -result {1 1}
 
 test microblog-publish-without-comments-or-with-a-refusing-service-goes-without-a-replies-link \
     {-comments 0 publishes at once with no comments node; a comments service refusing its node (and refusing again without max_items) leaves the post without one} \

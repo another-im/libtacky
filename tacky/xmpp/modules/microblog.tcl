@@ -24,7 +24,8 @@ if 0 {
     kinds `comments` and `attachments`, kept with the post's URI), and the
     comments node of a post we comment on. Retracting a post deletes both.
     Our own microblog is published with publish-options (access model,
-    persist_items, max_items max) through pubsub publishItem's recovery.
+    persist_items, notify_retract, send_last_published_item never,
+    max_items max) through pubsub publishItem's recovery.
     Nothing is stored here: the services hold the posts, and their
     notifications are told as events.
 
@@ -671,8 +672,12 @@ snit::type tacky_microblog {
             categories [dict getdef $opts -categories {}] links $links in_reply_to $replies]
         set pubOptions {}
         if {$service eq $me} {
+            # XEP-0277 4.1: notify_retract true, so a retracted post goes
+            # from the readers' views; send_last_published_item never (a
+            # SHOULD), so a new subscriber is not handed one post alone.
             set pubOptions [list pubsub#access_model [dict getdef $opts -access presence] \
-                pubsub#persist_items true pubsub#max_items max]
+                pubsub#persist_items true pubsub#notify_retract true \
+                pubsub#send_last_published_item never pubsub#max_items max]
         }
         $client pubsub Publish $service $node $id [microblog::entry_node $entry] $pubOptions \
             [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] $command] \
