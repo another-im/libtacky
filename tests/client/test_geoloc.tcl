@@ -485,6 +485,22 @@ test geoloc-fetch-keeps-the-location-and-subscribes {fetch reads a contact's nod
             [dict get $::r active] [dict get $::r lat] $::geo_events
     } -result {{get alice@example.com} http://jabber.org/protocol/geoloc {set alice@example.com} {http://jabber.org/protocol/geoloc user@test.example.com} 1 5.0 {{alice@example.com 1 5.0 6.0}}}
 
+test geoloc-a-refusal-without-onerror-is-a-method-error \
+    {with a -command and no -onerror, a read that failed (the contact's server timed out) is an error <MethodError> naming the method and the account, never silence} \
+    {*}$geo_common -body {
+        set ::r NONE
+        set me [method_errors {
+            c geoloc fetch -jid alice@example.com -command {apply {{r} { set ::r $r }}}
+            set get [geo_last]
+            c.conn feed [j iq -type error -id [xsearch $get -get @id] -from alice@example.com {
+                j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update
+        }]
+        set e [lindex $me 0]
+        list $::r [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -acc]
+    } -result {NONE 1 geoloc fetch user@test.example.com}
+
 test geoloc-fetch-refused-forgets-the-location {a refused read means we may not see a location there: the kept one is forgotten and nothing is subscribed} \
     {*}$geo_common -body {
         c.conn feed [geo_push alice@example.com { j lat -body 1; j lon -body 2 }]
