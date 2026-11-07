@@ -1182,7 +1182,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `forward`: Forward a message to another chat.
 - `goto`: A window of history around a date, local or from the archive.
 - `goto_reply`: A window of history around the message a reply points at.
-- `history`: A page of a chat's history, before or after a stamp.
+- `history`: A page of a chat's history, before or after a stamp. A page drawn while a catch-up covers the chat (between message \<CatchupStarted\> and \<CatchupDone\> for it, or for the account with an empty `jid`) may span stretches the walk has yet to fill: read the open chat again at that \<CatchupDone\>, as after a gateway's fill.
 - `mark_displayed`: Mark a message read: a XEP-0333 displayed marker to a peer that asked and can see our presence (unless send_chat_markers is "0"), and our read point to our other devices (XEP-0490) whatever that setting says.
 - `mark_own_read`: Move our read watermark in a chat, synced to our other devices.
 - `media`: A chat's messages with media of one kind, newest first. A sticker (a Message with sticker 1) is not listed, though its media is image (since 1.1.2).

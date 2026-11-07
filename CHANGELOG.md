@@ -395,6 +395,9 @@ Lows of the Tcl review (2026-11-07)
   spellings) no longer deletes the dropped account's messages that fall at
   the instant of another message of the kept one: they move a microsecond
   on, and only the same message is kept once (E-L3).
+- HANDBOOK: `message history` says a page drawn while a catch-up covers
+  the chat may span stretches the walk has yet to fill, to be read again
+  at <CatchupDone> (L-RVL3).
 
 ## 1.2.0-rc5 — 2026-11-07
 
