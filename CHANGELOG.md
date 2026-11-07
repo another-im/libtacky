@@ -342,6 +342,9 @@ Lows of the Tcl review (2026-11-07)
 - The XEP-0231 thumbnails archived rows name while their chat is quiet are
   held at most 200, the newest kept: a long walk of thumbnailed rows asked
   one BoB fetch per row at once at its settle (L-RVL4).
+- Polls: in a room whose poll row has no occupant id the creator is asked
+  by nick, which someone else may hold by now; that answer is kept and
+  shown but no longer closes the poll for good with its tallies (B-L2).
 
 ## 1.2.0-rc5 — 2026-11-07
 

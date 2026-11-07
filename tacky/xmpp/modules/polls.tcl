@@ -352,7 +352,11 @@ snit::type tacky_polls {
         set tallies [KnownTallies $poll [ParseTallies $node]]
         set closed [expr {[xsearch $node -get @closed] in {true 1}}]
         dict set poll answer [dict create at [clock microseconds] closed $closed tallies $tallies]
-        if {$closed && ![dict getdef $poll closed 0]} {
+        # In a room whose poll row has no occupant id, the creator was found
+        # by nick (CreatorJid), which someone else may hold now: the answer
+        # is kept as theirs to show, but it does not close the poll.
+        set byNick [expr {[string match {*\?join} $chatJid] && [dict get $row occupant_id] eq ""}]
+        if {$closed && !$byNick && ![dict getdef $poll closed 0]} {
             dict set poll closed 1
             dict set poll closed_ts [clock microseconds]
             dict set poll results $tallies
