@@ -497,9 +497,37 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
 # across every session (sm.tcl's base_h).
 proc ::tacky::xmpp::session::stream::Deliver {S node} {
     if {[Get $S mode] eq "client" && [dict get $node tag] in {message presence iq}} {
+        # A stub the core hands back for a stanza it refused over a parser
+        # cap (a <refused xmlns='urn:tacky:refused:0'/> child, the core's
+        # new_stream reader): the stanza's name, its from/id and the cap,
+        # with no tree built. Count it for XEP-0198 so the server stops
+        # resending it, note it once, and drop it. Ending the stream on an
+        # over-cap stanza, as before, looped every device of the account
+        # (the server replays it on resume, and offline storage, MAM and
+        # carbons bring it back at every login): the reader audit of
+        # 2026-11-07, H1.
+        if {[Refused $node] ne ""} {
+            sm::Count $S $node
+            set cap [Refused $node]
+            set from [expr {[dict exists $node attrs] ? [dict getdef [dict get $node attrs] from ""] : ""}]
+            session::Log $S debug "dropped an over-cap <[dict get $node tag]/> from \"$from\" (parser cap: $cap); counted for stream management, not delivered"
+            return
+        }
         sm::Count $S $node
     }
     session::Emit $S [dict create type stanza h [sm::Delivered $S] node $node]
+}
+
+# The cap a stub stanza was refused over (its <refused/> child's `cap`), or
+# "" when NODE is an ordinary stanza. urn:tacky:refused:0 is the core's own
+# (tacky-core stream/xml.rs NS_REFUSED); nothing on the wire carries it.
+proc ::tacky::xmpp::session::stream::Refused {node} {
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] eq "refused" && [dict get $c ns] eq "urn:tacky:refused:0"} {
+            return [expr {[dict exists $c attrs] ? [dict getdef [dict get $c attrs] cap "?"] : "?"}]
+        }
+    }
+    return ""
 }
 
 # A <stream:error/>: fatal, unless it is a forwarding address.

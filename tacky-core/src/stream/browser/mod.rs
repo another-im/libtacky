@@ -668,7 +668,7 @@ impl Stream {
                 self.disarm();
                 let c = self.current.clone().unwrap_or(Candidate { url: String::new(), source: "manual" });
                 let link = link_of(&c);
-                self.reader = Some(Reader::new(Framing::Framed));
+                self.reader = Some(Reader::new_stream(Framing::Framed));
                 self.link = Some(link.clone());
                 self.state = State::Open;
                 self.ready.push_back(Event::Open(link));

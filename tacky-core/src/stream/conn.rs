@@ -490,7 +490,7 @@ impl Stream {
                 }
                 Item::Opened { link, websocket, clear } => {
                     self.framing = if websocket { Framing::Framed } else { Framing::Open };
-                    self.reader = Some(Reader::new(self.framing));
+                    self.reader = Some(Reader::new_stream(self.framing));
                     self.opened = clear;
                     self.link = Some(link.clone());
                     if self.state == State::Connecting {

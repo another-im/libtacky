@@ -100,6 +100,10 @@ USERS=(
   # else's rosters and archives.
   "smwina:smwinapass"
   "smwinb:smwinbpass"
+  # test_stream_caps.tcl: the victim an over-cap stanza is aimed at, and the
+  # attacker that raw-sends it; on no other suite's roster or archive.
+  "xmlcapa:xmlcapapass"
+  "xmlcapb:xmlcapbpass"
   # test_tier_keep.tcl: an account locked and unlocked on a split store,
   # and the peer that watches its presence.
   "tierkeepa:tierkeepapass"

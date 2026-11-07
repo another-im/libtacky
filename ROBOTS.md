@@ -1510,7 +1510,24 @@ test on the component port).
 
 **Stanza bounds (2026-10-08).** Inbound, the stream core's reader holds
 every element to 1 MiB, 100 levels, 65,536 elements and 256 attributes in
-a start tag, and a breach is CLOSED io. Outbound, the writer holds itself
+a start tag. On the live server stream (`Reader::new_stream`, the native
+`conn` and the browser), a top-level stanza that breaches one of these is
+*skipped*, not fatal: the reader counts it to its foot without building its
+tree and hands back a flagged stub -- the stanza's name, namespace and the
+attributes read before the cap, plus a `<refused xmlns='urn:tacky:refused:0'
+cap='depth|attributes|elements|bytes'/>` child -- which the session
+(stream.tcl's `Deliver`/`Refused`) counts for XEP-0198, acks and drops with
+one debug line. Before (reader audit 2026-11-07, H1) a breach was CLOSED io
+with no stream error: the server kept the session, replayed the unacked
+stanza on resume, and the stream died again -- and after the resume window
+offline storage, MAM, carbons and MUC history replayed it at every login,
+so one such stanza from any sender looped every device of the account. A
+stanza past a hard 16 MiB skip ceiling still ends the stream (CLOSED io):
+counting a single entity that large is itself the resource the caps defend.
+`parse_element` (carried XML: SCE envelopes, bookmark blobs) and the
+STARTTLS preamble keep the hard refusal (`Reader::new`), since there is no
+stream to keep up and a breach there is a genuine error. Outbound, the
+writer holds itself
 to the same (`check_written` in tacky-core/src/stream/xml.rs, asked by the
 stream's `send` native and browser and by `tacky_xml_write`), and per
 stream to the server's XEP-0478 `<max-bytes/>` (`check_sent`, the
