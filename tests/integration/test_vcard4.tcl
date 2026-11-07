@@ -97,6 +97,18 @@ Line two} Europe/Rome he/him Verona Italy 1}] -match glob
         list [dict get $own access] [pick $p {fn email tz}]
     } -result {public {{Romeo Public} romeo@verona.example Europe/Rome}}
 
+    test vcard4-int-visibility-basic-shows-the-nick-to-strangers {with set_visibility basic a stranger reads romeo's nick (and his avatar metadata once published), with contacts he is refused; the vCard4 item stays for contacts under basic} {*}$common -body {
+        variable ROMEO
+        variable STRANGER
+        call nick publish -acc $ROMEO -nick "Romeo V"
+        call vcard set_visibility -acc $ROMEO -level basic
+        set ok [catch {call pubsub items -acc $STRANGER -jid $ROMEO -node http://jabber.org/protocol/nick} basic]
+        set v4 [catch {call pubsub items -acc $STRANGER -jid $ROMEO -node urn:xmpp:vcard4} m4]
+        call vcard set_visibility -acc $ROMEO -level contacts
+        set no [catch {call pubsub items -acc $STRANGER -jid $ROMEO -node http://jabber.org/protocol/nick} m]
+        list $ok [string match "*Romeo V*" $basic] $v4 $no [tacky vcard visibility -acc $ROMEO]
+    } -result {0 1 1 1 contacts}
+
     test vcard4-int-own-profile-reads-back {romeo's own get, held and asked afresh, has what he wrote and the access he chose} {*}$common -body {
         variable ROMEO
         call vcard set -acc $ROMEO -access contacts -fn "Romeo Own" -email {} -pronouns they/them
