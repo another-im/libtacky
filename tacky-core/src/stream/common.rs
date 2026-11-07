@@ -71,7 +71,7 @@ pub enum TlsPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum ClosedCode {
-    /// A socket error, or the reader's bounds breached.
+    /// A socket error, or the server's XML refused (not well-formed).
     Io = 1,
     /// The handshake or a record failed, or TLS was required and not to be had.
     Tls = 2,
@@ -85,6 +85,11 @@ pub enum ClosedCode {
     Eof = 6,
     /// Every candidate refused the connection.
     Refused = 7,
+    /// The reader refused a stanza too large to skip: past the skip
+    /// ceiling, or with a token past the token bound (a stanza over one of
+    /// the per-stanza caps short of that is skipped, not fatal). The host
+    /// does not resume such a stream: the server would replay the stanza.
+    Oversize = 8,
 }
 
 /// A LOG event's level; the numbers are `TACKY_STREAM_LOG_*`.

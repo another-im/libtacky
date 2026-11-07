@@ -74,6 +74,22 @@ History
 - Captions are found by their index (chat_message_attached): a chat page
   no longer reads the whole chat once per row to look for them.
 
+- A stanza over a stream-reader cap (nested past depth 100, over 256
+  attributes on a tag, over 65,536 elements or over 1 MiB) no longer ends
+  the connection. The reader now skips such a top-level stanza to its foot
+  without building it and hands back a flagged stub, which the session
+  counts for XEP-0198, acks and drops. Before, the cut connection carried no
+  stream error, so the server kept the session, replayed the unacked stanza
+  on resume, and the stream died again -- and once resumption lapsed,
+  offline storage, MAM, carbons and MUC history brought it back at every
+  login: any sender could loop every device of an account for as long as the
+  stanza stayed in the archive. The catch-up walks past a stub in the
+  archive. A stanza past a hard 16 MiB ceiling, or with a single token over
+  1 MiB, still ends the stream, now as its own CLOSED code (oversize, 8),
+  and the session does not resume after it, so the server does not replay
+  it. A keepalive after a stanza near the byte cap is no longer charged to
+  that stanza.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by

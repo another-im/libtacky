@@ -579,6 +579,10 @@ fn command(
             let deep = format!("<a xmlns='{NS_RELAY}'>") + &"<a>".repeat(199);
             sock.write(deep.as_bytes())?;
         }
+        "deep" => {
+            let (open, close) = ("<a>".repeat(n), "</a>".repeat(n));
+            sock.write(format!("<message xmlns='jabber:client' id='deep'>{open}{close}</message>").as_bytes())?;
+        }
         "garbage" => sock.write(b"<<<&&&not xml")?,
         "wide" => {
             let kids = "<x/>".repeat(n);

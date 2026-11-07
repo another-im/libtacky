@@ -534,9 +534,11 @@ impl Link {
 }
 
 /// B1 of the alpha7 audit in the browser build: a frame whose attribute
-/// is far past rxml's default token bound (8 KiB) is read, one past the
-/// stanza bound ends the stream as the stanza bound does, and the writer
-/// refuses an element longer than that bound with nothing sent.
+/// is far past rxml's default token bound (8 KiB) is read, the writer
+/// refuses an element longer than the stanza bound with nothing sent, a
+/// frame over that bound is skipped (a stub naming the cap, the stream
+/// going on), and a single attribute longer than the token bound, which
+/// the parser cannot read past, ends the stream as CLOSED oversize.
 #[test]
 fn a_frame_with_a_512_kib_attribute_is_read_and_the_bound_is_the_stanzas() {
     let (mut s, _) = connected();
@@ -549,10 +551,20 @@ fn a_frame_with_a_512_kib_attribute_is_read_and_the_bound_is_the_stanzas() {
     let big = Element::builder("message", "jabber:client").attr(nc("data"), "A".repeat(1 << 20)).build();
     assert!(matches!(s.send(&big), Err(StreamError::Arg(m)) if m.contains("bytes written")));
     assert_eq!(sent().len(), before, "nothing went out");
-    msg(&format!("<message xmlns='jabber:client' id='{}'/>", "A".repeat(1 << 20)));
+    msg(&format!("<message xmlns='jabber:client' id='x' a='{}' b='{}'/>", "A".repeat(1 << 19), "A".repeat(1 << 19)));
+    msg("<message xmlns='jabber:client' id='after'/>");
     let evs = quiet(drain(&mut s));
     assert!(
-        matches!(evs.last(), Some(Event::Closed(ClosedCode::Io, r)) if r.contains("stanza exceeds") && !r.contains("long name")),
+        matches!(evs.as_slice(), [Event::Element(stub), Event::Element(next)]
+            if stub.attr("id") == Some("x")
+                && stub.get_child("refused", crate::stream::xml::NS_REFUSED).and_then(|r| r.attr("cap")) == Some("bytes")
+                && next.attr("id") == Some("after")),
+        "{evs:?}"
+    );
+    msg(&format!("<message xmlns='jabber:client' id='{}'/>", "A".repeat((1 << 20) + 1)));
+    let evs = quiet(drain(&mut s));
+    assert!(
+        matches!(evs.last(), Some(Event::Closed(ClosedCode::Oversize, r)) if r.contains("stanza exceeds") && !r.contains("long name")),
         "{evs:?}"
     );
 }

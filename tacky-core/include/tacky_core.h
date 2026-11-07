@@ -310,10 +310,10 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
 #define TACKY_STREAM_TRACE_OUT 1
 
 /* Why the connection ended (`code` of a CLOSED event). */
-#define TACKY_STREAM_CLOSED_IO      1   /* a socket error, the reader's
-                                         * bounds breached, or the TLS cut
-                                         * without close_notify before the
-                                         * server's footer (truncated) */
+#define TACKY_STREAM_CLOSED_IO      1   /* a socket error, input that is
+                                         * not XML, or the TLS cut without
+                                         * close_notify before the server's
+                                         * footer (truncated) */
 #define TACKY_STREAM_CLOSED_TLS     2   /* the handshake or a record failed */
 #define TACKY_STREAM_CLOSED_CERT    3   /* the certificate was refused; a
                                          * CERT event came first */
@@ -329,6 +329,16 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
                                          * different ways ends with the
                                          * last one's code, io in place of
                                          * refused or resolve */
+#define TACKY_STREAM_CLOSED_OVERSIZE 8  /* a stanza too large to skip: past
+                                         * the 16 MiB skip ceiling, or a
+                                         * token (a name, an attribute
+                                         * value) over 1 MiB. One over a
+                                         * per-stanza cap short of that is
+                                         * skipped: an ELEMENT stub with a
+                                         * <refused xmlns='urn:tacky:
+                                         * refused:0'/> child. Not to be
+                                         * resumed: the server would replay
+                                         * it */
 
 /* Channel bindings (tacky_stream_binding's `type`). */
 #define TACKY_STREAM_CB_EXPORTER       1   /* tls-exporter, RFC 9266 (TLS 1.3) */

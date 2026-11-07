@@ -1,6 +1,9 @@
 //! The reader's bounds through the ABI (1 MiB, 100 levels, 65,536
-//! elements): a breach is CLOSED io and never a crash; under them an
-//! element arrives whole; input past the queue's cap waits in TCP, in order.
+//! elements, 256 attributes): a stanza over one of them is skipped and
+//! arrives as a stub naming the cap, the stream going on behind it; a
+//! stanza past the 16 MiB skip ceiling is CLOSED oversize, input that is not
+//! XML CLOSED io, and neither a crash; under them an element arrives whole;
+//! input past the queue's cap waits in TCP, in order.
 
 mod stream_support;
 
@@ -10,31 +13,67 @@ use stream_support::*;
 use tacky_core::stream::INPUT_CAP;
 use tacky_core::view::OwnedNode;
 
-fn breach(c: &Client) -> String {
+fn breach(c: &Client, want: std::ffi::c_int) -> String {
     let (code, reason) = c.expect_closed();
-    assert_eq!(code, CLOSED_IO, "{reason}");
+    assert_eq!(code, want, "{reason}");
     // Nothing behind it, ever.
     assert!(c.poll().is_none());
     assert_eq!(c.send(&message("late", "x")).0, E_CLOSED);
     reason
 }
 
-#[test]
-fn a_bottomless_inbound_element_ends_the_connection_instead_of_the_process() {
-    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
-    c.open_and_read();
-    c.send_ok(&cmd("bottomless"));
-    let reason = breach(&c);
-    assert!(reason.contains("depth"), "{reason}");
+/// The next element is the stub of a skipped stanza: its own name and the
+/// attributes read before the cap, and only a `<refused/>` naming `cap`.
+/// The stream goes on: an element sent behind it arrives.
+fn skipped(c: &Client, id: &str, cap: &str) {
+    let stub = c.expect_element();
+    assert_eq!((stub.tag.as_str(), attr(&stub, "id")), ("message", Some(id)), "{stub:?}");
+    assert_eq!(stub.children.len(), 1, "{stub:?}");
+    let refused = &stub.children[0];
+    assert_eq!((refused.tag.as_str(), refused.ns.as_str()), ("refused", "urn:tacky:refused:0"));
+    assert_eq!(attr(refused, "cap"), Some(cap));
+    c.send_ok(&cmd("big").attr("n", "10"));
+    let next = c.expect_element();
+    assert_eq!(attr(&next, "id"), Some("big"));
+    assert_eq!(next.children[0].body.len(), 10);
 }
 
 #[test]
-fn an_inbound_element_past_a_mebibyte_is_closed_io() {
+fn a_stanza_past_100_levels_is_skipped_and_the_stream_goes_on() {
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("deep").attr("n", "150"));
+    skipped(&c, "deep", "depth");
+}
+
+/// A stanza that never ends is counted, not built: nothing arrives and the
+/// process holds nothing of it but its count.
+#[test]
+fn a_bottomless_inbound_element_is_counted_and_never_delivered() {
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("bottomless"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(c.poll().is_none());
+}
+
+#[test]
+fn an_inbound_element_past_a_mebibyte_is_skipped() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
     c.open_and_read();
     c.send_ok(&cmd("big").attr("n", &(1usize << 20).to_string()));
-    let reason = breach(&c);
-    assert!(reason.contains("limit") || reason.contains("exceeds"), "{reason}");
+    skipped(&c, "big", "bytes");
+}
+
+/// Past the skip ceiling a stanza is not counted on: the end of the
+/// connection, CLOSED oversize (the host does not resume it).
+#[test]
+fn an_inbound_element_past_the_skip_ceiling_is_closed_oversize() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&cmd("big").attr("n", &(17usize << 20).to_string()));
+    let reason = breach(&c, CLOSED_OVERSIZE);
+    assert!(reason.contains("ceiling"), "{reason}");
 }
 
 #[test]
@@ -51,7 +90,7 @@ fn input_that_is_not_xml_is_closed_io() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
     c.open_and_read();
     c.send_ok(&cmd("garbage"));
-    breach(&c);
+    breach(&c, CLOSED_IO);
 }
 
 /// Far more than the queue holds while nobody polls: the I/O thread stops
@@ -133,28 +172,26 @@ fn websocket_input_past_the_queue_cap_waits_and_arrives_in_order() {
     }
 }
 
-/// 65,536 elements in one stanza arrive (the root counts); one more is the
-/// end of the connection.
+/// 65,536 elements in one stanza arrive (the root counts); one more is
+/// skipped.
 #[test]
-fn an_inbound_element_of_65536_elements_arrives_and_one_more_is_closed_io() {
+fn an_inbound_element_of_65536_elements_arrives_and_one_more_is_skipped() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
     c.open_and_read();
     c.send_ok(&cmd("wide").attr("n", "65535"));
     assert_eq!(c.expect_element().children.len(), 65_535);
     c.send_ok(&cmd("wide").attr("n", "65536"));
-    let reason = breach(&c);
-    assert!(reason.contains("elements"), "{reason}");
+    skipped(&c, "wide", "elements");
 }
 
 /// 256 attributes on a start tag arrive (the namespace declaration counts
-/// as one: xmlns, id and 254 more); 257 are the end.
+/// as one: xmlns, id and 254 more); 257 are skipped.
 #[test]
-fn an_inbound_tag_of_256_attributes_arrives_and_one_more_is_closed_io() {
+fn an_inbound_tag_of_256_attributes_arrives_and_one_more_is_skipped() {
     let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
     c.open_and_read();
     c.send_ok(&cmd("attrs").attr("n", "254"));
     assert_eq!(c.expect_element().attrs.len(), 255);
     c.send_ok(&cmd("attrs").attr("n", "255"));
-    let reason = breach(&c);
-    assert!(reason.contains("256 attributes"), "{reason}");
+    skipped(&c, "attrs", "attributes");
 }

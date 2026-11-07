@@ -490,7 +490,7 @@ impl Stream {
                 }
                 Item::Opened { link, websocket, clear } => {
                     self.framing = if websocket { Framing::Framed } else { Framing::Open };
-                    self.reader = Some(Reader::new(self.framing));
+                    self.reader = Some(Reader::new_stream(self.framing));
                     self.opened = clear;
                     self.link = Some(link.clone());
                     if self.state == State::Connecting {
@@ -544,6 +544,9 @@ impl Stream {
                 None
             }
             Err(e) => {
+                // A stanza too large to skip is told apart: the host must not
+                // resume, or the server replays it (ClosedCode::Oversize).
+                let code = if r.refused_oversize() { ClosedCode::Oversize } else { ClosedCode::Io };
                 // The reader's bounds, or input that is not XML: the end of
                 // the connection, never of the process. What was queued
                 // behind it goes with it.
@@ -552,7 +555,7 @@ impl Stream {
                 self.reader = None;
                 self.dirty = false;
                 self.state = State::Done;
-                Some(Event::Closed(ClosedCode::Io, e.to_string()))
+                Some(Event::Closed(code, e.to_string()))
             }
         }
     }

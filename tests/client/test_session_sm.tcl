@@ -1241,3 +1241,51 @@ test sm-serr-over-a-console-element-drops-no-stanza {a stream error over a conso
     set w [rig::wire]
     lappend out [string match *id='m1'* $w] [string match *interop-unknown-element* $w]
 } -result {{} 1 0}
+
+# -- A stanza the core refused over a parser cap (reader audit 2026-11-07) ------
+
+# The stub of a skipped stanza: what tacky-core's new_stream reader hands
+# back for a stanza over a cap (stream/xml.rs NS_REFUSED).
+proc stub {id {cap depth}} {
+    rig::el "<message from='you@example.test/p' id='$id'><refused xmlns='urn:tacky:refused:0' cap='$cap'/></message>"
+}
+
+test sm-skip-a-stub-is-counted-acked-and-not-delivered {a stub the core hands back for an over-cap stanza is no stanza for the host: counted, taken as handled and durable when all before it is, so an <r/> is answered past it; the stanza behind it is delivered with the count that includes it} -body {
+    set S [ready]
+    in m1
+    set h1 [ev_h [rig::events]]
+    tacky::xmpp::session::handled $S 1
+    tacky::xmpp::session::durable $S
+    rig::wire
+    stub p1
+    set evs [rig::notable]
+    rig::el "<r xmlns='urn:xmpp:sm:3'/>"
+    set w [rig::wire]
+    in m2
+    list $h1 [llength $evs] $w [ev_h [rig::events]]
+} -result {1 0 {<a xmlns='urn:xmpp:sm:3' h='2'/>} 3}
+
+test sm-skip-a-stub-behind-unhandled-stanzas-waits-for-them {a stub behind a stanza the host has not stored is not acked ahead of it; the host's handled of the stanza after the stub covers both} -body {
+    set S [ready]
+    in m1
+    stub p1
+    in m2
+    set hs [ev_h [rig::events]]
+    rig::el "<r xmlns='urn:xmpp:sm:3'/>"
+    set w1 [rig::wire]
+    tacky::xmpp::session::handled $S [lindex $hs end]
+    tacky::xmpp::session::durable $S
+    list $hs $w1 [rig::wire]
+} -result {{1 3} {<a xmlns='urn:xmpp:sm:3' h='0'/>} {<a xmlns='urn:xmpp:sm:3' h='3'/>}}
+
+test sm-skip-oversize-is-not-resumed {the core refused a stanza too large to skip (CLOSED oversize: past the 16 MiB ceiling, or a token over 1 MiB): the next connection binds afresh rather than resume, so the server does not replay it} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    mockstream::Deliver [rig::h] closed [dict create reason oversize text "a stanza over the 16777216-byte ceiling, past which it is not skipped"]
+    rig::drain
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    rig::advance 100
+    rig::open
+    rig::login
+    set w [rig::wire]
+    list [llength [lsearch -all -glob $logs "*does not resume*"]] [string match *<resume* $w] [string match *<enable* $w]
+} -result {1 0 1}

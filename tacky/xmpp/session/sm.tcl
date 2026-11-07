@@ -193,6 +193,22 @@ proc ::tacky::xmpp::session::sm::Durable {S} {
     if {$d != 0 && $d < 0x80000000} { P $S durable_h $h }
 }
 
+# A stanza the core refused over a parser cap (a stub, stream.tcl's
+# Refused), which never reaches the host: counted as any inbound stanza,
+# and, when the host has handled and stored everything before it, taken as
+# handled and durable at once, so the next <a/> covers it and the server
+# does not replay it on a resume. Otherwise the host's next `handled`, of a
+# stanza behind it, covers it.
+proc ::tacky::xmpp::session::sm::Skipped {S node} {
+    set prior [expr {([G $S base_h] + [G $S received]) & 0xFFFFFFFF}]
+    Count $S $node
+    if {[G $S handled_h] == $prior && [G $S durable_h] == $prior} {
+        set h [expr {($prior + 1) & 0xFFFFFFFF}]
+        P $S handled_h $h
+        P $S durable_h $h
+    }
+}
+
 # An inbound stanza (message, presence, iq) on this stream. The id of an
 # IQ's answer (result or error) is noted while requests wait in the
 # unacked queue: a fresh session does not replay a request already answered

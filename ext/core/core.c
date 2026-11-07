@@ -235,7 +235,7 @@ static Tcl_Obj *
 stream_event(const tacky_stream_event_t *ev, const char **kind)
 {
     static const char *const levels[] = {"", "error", "warn", "info", "debug"};
-    static const char *const reasons[] = {"", "io", "tls", "cert", "timeout", "resolve", "eof", "refused"};
+    static const char *const reasons[] = {"", "io", "tls", "cert", "timeout", "resolve", "eof", "refused", "oversize"};
     Tcl_Obj *d;
     switch (ev->kind) {
     case TACKY_STREAM_EV_OPEN:
@@ -270,7 +270,7 @@ stream_event(const tacky_stream_event_t *ev, const char **kind)
     case TACKY_STREAM_EV_CLOSED:
         *kind = "closed";
         d = Tcl_NewDictObj();
-        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("reason", 6), ev->code >= 1 && ev->code <= 7
+        Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("reason", 6), ev->code >= 1 && ev->code <= 8
                        ? Tcl_NewStringObj(reasons[ev->code], -1) : Tcl_NewIntObj(ev->code));
         Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("text", 4), view_str(ev->text));
         return d;
