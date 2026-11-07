@@ -491,9 +491,11 @@ test message-delete-late-poll-vote-is-dropped \
 # --- A large delete in a large chat (the review of 2026-11-07, M2) -----------
 # 1,500 of a 30,000-row chat's rows, one in twenty with a file, deleted in
 # one call: measured 0.5 s with preserve_history on and 0.6 s off in the
-# build container on the review's desktop, where it took 6 s and 12 s
+# build container on this desktop, run alone, where it took 4.6 s and 8.8 s
 # before (each row's caption lookup read the whole chat, and each file's
-# "still shown?" the whole account). The bound is 2 s, for a loaded run.
+# "still shown?" the whole account). The whole unit tree at -j nproc runs
+# the suite about three times slower; the bound is 4 s, which the fix
+# keeps under that load and the old code missed even alone.
 
 # $n rows in alice's chat, written straight to the table (the store's own
 # path takes seconds for so many); every $every-th carries a file.
@@ -516,7 +518,7 @@ proc del_bulk_rows {n every} {
 
 foreach {preserve label} {1 on 0 off} {
     test message-delete-many-of-a-large-chat-is-quick-$label \
-        "with preserve_history $label 1,500 rows of a 30,000-row chat, each with a file, go in one call in under 2 s" \
+        "with preserve_history $label 1,500 rows of a 30,000-row chat, each with a file, go in one call in under 4 s" \
         {*}$del_common -body {
             tacky setting set -key preserve_history -value $preserve
             del_bulk_rows 30000 20
@@ -525,9 +527,9 @@ foreach {preserve label} {1 on 0 off} {
             set t0 [clock milliseconds]
             set n [tacky message delete -acc $acc -chat alice@example.com -ids $ids]
             set ms [expr {[clock milliseconds] - $t0}]
-            if {$ms >= 2000} { puts "message-delete-many: $ms ms" }
+            if {$ms >= 4000} { puts "message-delete-many: $ms ms" }
             list [llength $ids] $n [$::_client message messagestore count alice@example.com] \
-                [expr {$ms < 2000}]
+                [expr {$ms < 4000}]
         } -result {1500 1500 28500 1}
 }
 
