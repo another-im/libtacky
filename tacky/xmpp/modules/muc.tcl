@@ -388,6 +388,26 @@ snit::type tacky_muc {
                 lappend actions [list send $room $node]
             }
         }
+        # A join pending here that went out on the old stream and that no
+        # held join covers was acked there (out of the queue FreshReplay
+        # hands back): the room's answer went to the dead session, so its
+        # presence is written again on this one, as the join asked it. One
+        # written while no stream was up is in the session's pending queue
+        # and goes out on this stream by itself.
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) joined] || [dict get $Rooms($roomJid) leaving]
+                    || ![dict getdef $Rooms($roomJid) wroteLive 0]
+                    || ![info exists JoinTimers($roomJid)]} continue
+            set covered 0
+            foreach action $actions {
+                if {[lindex $action 0] eq "resend" && [lindex $action 1] eq $roomJid} {
+                    set covered 1
+                }
+            }
+            if {!$covered} {
+                lappend actions [list rewrite $roomJid [dict get $Rooms($roomJid) serial]]
+            }
+        }
         if {[llength $actions]} {
             set RejoinTimer [after idle [mymethod Rejoin $StreamSerial $actions]]
         }
@@ -450,6 +470,17 @@ snit::type tacky_muc {
                 send {
                     lassign $action - room node
                     $client write $node
+                }
+                rewrite {
+                    lassign $action - room joinSerial
+                    if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
+                            && ![dict get $Rooms($room) leaving]
+                            && [dict get $Rooms($room) serial] == $joinSerial} {
+                        jlog debug "$room: a join acked on the old stream written again"
+                        $self CancelJoinTimer $room
+                        set JoinTimers($room) [after $JoinTimeoutMs [mymethod JoinTimedOut $room]]
+                        $self SendJoinPresence $room
+                    }
                 }
                 join {
                     lassign $action - room nick password
@@ -1361,6 +1392,8 @@ snit::type tacky_muc {
     # password and <history/> the join asked (Rooms enter).
     method SendJoinPresence {roomJid} {
         set nick [dict get $Rooms($roomJid) nick]
+        dict set Rooms($roomJid) wroteLive \
+            [expr {[catch {$client conn connected_since} since] == 0 && $since != 0}]
         lassign [dict get $Rooms($roomJid) enter] password historyAttrs
         # Build <x xmlns='muc'> with optional children
         set mucChildren {}

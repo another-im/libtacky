@@ -305,6 +305,11 @@ Lows of the Tcl review (2026-11-07)
   by another device or set to autojoin off while its room's join is still
   in flight leaves the room: the join used to complete into a room the
   user had left, unbookmarked, until the next fresh stream (C-L2).
+- A room join the old stream had written and the server had acked, still
+  unanswered when a non-resumed reconnect came, is written again on the
+  fresh stream (as its join asked it, password and history kept) instead
+  of timing out after 60 s as "Room server unreachable"; one written while
+  no stream was up goes out once, from the session's queue (C-L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 

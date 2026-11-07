@@ -2458,6 +2458,31 @@ test muc-fresh-stream-rejoins-a-room-rejoined-before \
         list $first [muc_join_presences room@muc.example.com me]
     } -result {1 1}
 
+test muc-fresh-stream-writes-again-a-join-acked-on-the-old-stream \
+    {a join the old stream had written and the server acked (not among the held joins) is written again on a fresh stream, not left to time out} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        set first [muc_join_presences room@muc.example.com me]
+        c.conn clear
+        muc_stream_up 0
+        set again [muc_join_presences room@muc.example.com me]
+        muc_burst room@muc.example.com {a} me
+        list $first $again [c muc is_joined -jid room@muc.example.com]
+    } -result {1 1 1}
+
+test muc-fresh-stream-leaves-a-join-written-offline-to-the-session \
+    {a join written while no stream was up (in the session's pending queue) is not written a second time at the fresh stream} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me -onerror {apply {{m} {}}}
+        c.conn clear
+        muc_stream_up 0
+        muc_join_presences room@muc.example.com me
+    } -result 0
+
+
 # The old session's join, as the session held it back (sm.tcl FreshReplay)
 # and conn hands it over (TakeRejoins): the raw presence an older join
 # wrote, with no <history/>.
