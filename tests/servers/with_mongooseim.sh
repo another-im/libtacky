@@ -110,8 +110,14 @@ _pg_ready() {
     psql -U "${PG_USER}" -d "${PG_DB}" -c "SELECT 1" >/dev/null 2>&1
 }
 
+# Up once it answers below 500: RustFS listens before its store is ready
+# and answers 503 meanwhile, and a bucket made then fails the rig (seen
+# 2026-11-07 with three rigs starting at once).
 _s3_ready() {
-  curl -s -o /dev/null --cacert "$SPOOF_SSL_CERT" "https://127.0.0.1:${UPLOAD_PORT_HOST}/" 2>/dev/null
+  local code
+  code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$SPOOF_SSL_CERT" \
+    "https://127.0.0.1:${UPLOAD_PORT_HOST}/" 2>/dev/null) || true
+  [[ $code =~ ^[1-4][0-9][0-9]$ ]]
 }
 
 # with_bot.sh's register command for the bots is the image's mim-register
@@ -247,7 +253,13 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 # No mod_offline, as on the ejabberd rig: MAM is the store a client catches
 # up from. With it, a backlog comes twice -- flushed live at sign-in and
 # again by the archive walk, which then stores nothing new -- and
-# test_catchup.tcl's count of what the walk brought is 0.
+# test_catchup.tcl's count of what the walk brought is 0. mod_offline_stub
+# in its place: without either, MongooseIM archives a message to an
+# account that is offline and bounces it all the same with
+# service-unavailable (what its own mod_offline_stub.erl calls against RFC
+# 6121 8.5.2.2.1), so the sender's row fails (test_catchup_history.tcl's
+# fills, 2026-11-07).
+[modules.mod_offline_stub]
 [modules.mod_roster]
   versioning = true
   store_current_id = true
@@ -276,7 +288,7 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   # A page as large as ejabberd's (test_catchup.tcl); 50 by default.
   max_result_limit = 250
   # Off: MongooseIM advertises XEP-0431's {urn:xmpp:fulltext:0}fulltext
-  # field but reads the term only from a field named `fulltext`
+  # field but reads the term only from a field named "fulltext"
   # (mod_mam_utils:form_to_text), so a search by the field it advertises is
   # ignored and answers the whole archive. Without the field the client
   # says the archive cannot search (test_message.tcl), as on Prosody.
