@@ -125,6 +125,12 @@ Rooms
   the newest messages ahead of older ones from the same second, and a read
   point set on another device left those older ones unread.
 
+PEP
+- `pubsub set_configuration` sends its values alone when the service
+  refuses the node's own form back (not-acceptable or bad-request; Openfire
+  5.1 over the empty pubsub#collection it offers), as the publish path
+  already did: a node's access model could not be changed on Openfire.
+
 Strangers
 - The archive catch-up judges the written-to rule over a page as a whole
   and keeps what it dropped for the rest of the run: a reply above our
