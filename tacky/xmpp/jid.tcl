@@ -269,6 +269,20 @@ proc ::jid::Problem {local domain resource} {
             && [catch {PrepDomain $domain}]} {
         return "the domain has a label that is not punycode"
     }
+    # The prepared forms too: norm's width mapping turns a fullwidth ／ ＠ ：
+    # (U+FF0F, U+FF20, U+FF1A) into the ASCII separator, so a part that was
+    # clean as written would hold `/`, `@` or `:` once prepared -- and the
+    # prepared JID names stored rows and, in backup.tcl, a file: `..／..／x`
+    # was a path out of the data directory, and `a／b@x` another JID (the
+    # review of 2026-11-07, M10). Servers never send such a JID (nodeprep's
+    # NFKC maps and refuses it), so only typed and imported ones reach here.
+    if {![string is ascii $local] && [regexp {["&'/:<>@[:space:]]} [PrepLocal $local]]} {
+        return "the localpart has a character RFC 7622 3.3.1 forbids once prepared"
+    }
+    if {![string is ascii $domain] && ![catch {PrepDomain $domain 0} prepped]
+            && [regexp {[/@?[:space:]]} $prepped]} {
+        return "the domain has a separator once prepared"
+    }
     return ""
 }
 
@@ -407,7 +421,13 @@ proc jid {cmd args} {
             if {![jid valid $jid]} {
                 return 0
             }
-            jid explode $jid e
+            # Judged prepared (norm), the form account add keys the account
+            # by and backup names its store after: what the user typed may
+            # pass as written and still prepare to something else.
+            if {[catch {jid norm $jid} normed] || ![jid valid $normed]} {
+                return 0
+            }
+            jid explode $normed e
             expr {$e(username) ne "" && $e(resource) eq "" && $e(query) eq ""
                 && ![regexp {[[:space:]"&'<>:]} $e(username)]
                 && [regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $e(domain)]}

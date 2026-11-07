@@ -1574,13 +1574,18 @@ proc ::tacky_backup::SurveyNode {path event {node ""}} {
                 # directory, so it has to be one account add would take and
                 # one file name on this platform: on Windows `:` makes a
                 # drive-relative path and `\` a separator, and either puts
-                # the store outside the data directory.
-                if {![jid valid-account $full] || [llength [file split "$full.aps"]] != 1} {
+                # the store outside the data directory. Judged prepared
+                # (jid norm), the form the file is named after: the width
+                # mapping turns a fullwidth ／ into `/`, so `..／..／x` as
+                # written was one file name and, prepared, a path out of
+                # the data directory (the review of 2026-11-07, M10).
+                if {[catch {jid norm $full} normed] || ![jid valid-account $normed]
+                        || [StoreName $normed] eq ""} {
                     Format "`$full` is not a JID"
                 }
                 # Keyed as account add keys it, whatever spelling the
                 # exporting server or an older build wrote.
-                set st(user) [list [jid norm $full] $node ""]
+                set st(user) [list $normed $node ""]
             }
         }
         node {
@@ -1731,7 +1736,30 @@ proc ::tacky_backup::KeyringPath {db} { return "$db.keys" }
 
 proc ::tacky_backup::Destination {accounts accountDir name} {
     variable AccountsEntry
-    expr {$name eq $AccountsEntry ? $accounts : [file join $accountDir $name]}
+    if {$name eq $AccountsEntry} { return $accounts }
+    if {[file tail $name] ne $name || [llength [file split $name]] != 1} {
+        Format "`$name` is not a file name"
+    }
+    file join $accountDir $name
+}
+
+# The file an account's store is kept in, `<jid>.aps`, when that is one file
+# name on every platform (no `/`, `\` or `:`, which Windows reads as a
+# separator or a drive, nothing a path would read into here), else "". A
+# document made on one system is restored on another, so the rule is not
+# this platform's alone. Asked of the prepared JID, which is what names the
+# file; SurveyNode refuses a user whose name is none.
+proc ::tacky_backup::StoreName {jid} {
+    set name "$jid.aps"
+    if {[regexp {[/\\:]} $name] || [llength [file split $name]] != 1
+            || [file tail $name] ne $name || [file pathtype $name] ne "relative"} { return "" }
+    return $name
+}
+
+proc ::tacky_backup::StoreNameOrFail {jid} {
+    set name [StoreName $jid]
+    if {$name eq ""} { Format "`$jid` is not a file name" }
+    return $name
 }
 
 proc ::tacky_backup::ImportDocument {text slots accounts accountDir} {
@@ -1825,7 +1853,7 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
     }
     set accounts_ {}
     foreach jid $st(jids) {
-        set name "$jid.aps"
+        set name [StoreNameOrFail $jid]
         lappend entries [dict create name $name size [file size [file join $stage $name]] sha256 ""]
         lappend accounts_ $jid
     }
@@ -1890,7 +1918,7 @@ proc ::tacky_backup::ImportNode {path event {node ""}} {
             } elseif {$depth == 3 && $here eq [list $NS_PIE user]} {
                 set jid [jid norm "[Attr $node name]@$st(host)"]
                 set st(me) $jid
-                set st(store) [tacky_store %AUTO% -path [file join $st(stage) "$jid.aps"] -rawkey $st(dek)]
+                set st(store) [tacky_store %AUTO% -path [file join $st(stage) [StoreNameOrFail $jid]] -rawkey $st(dek)]
                 set st(db) [$st(store) db]
                 set st(acc) [$st(store) account_id $jid]
                 $st(db) eval {BEGIN}

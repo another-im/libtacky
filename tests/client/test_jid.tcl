@@ -113,6 +113,13 @@ test jid-account-shape {valid-account wants a localpart, no resource and a domai
 } -result {1 0 0 0 1}
 
 
+test jid-prepared-form-is-judged-too {a JID clean as written whose prepared form holds a separator (a fullwidth ／ ＠ ： maps to the ASCII one under norm) is not valid, and valid-account refuses it; a fullwidth letter is fine} -body {
+    lmap j [list "..\uFF0F..\uFF0Fx@evil.tld" "a\uFF0Fb@x" "ju\uFF20liet@x" "c\uFF1Ajuliet@x" "a@x\uFF0Fy" "\uFF21nne@example.com"] {
+        list [jid valid $j] [jid valid-account $j]
+    }
+} -result {{0 0} {0 0} {0 0} {0 0} {0 0} {1 1}}
+
+
 # -- the memo of the pure answers ------------------------------------------------
 
 test jid-memo-answers-as-the-parse-does {a JID asked again is answered from the memo as the first time, invalid ones and errors included} -body {

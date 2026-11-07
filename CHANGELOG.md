@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Security
+- Backup import judges a user's JID prepared: a fullwidth slash in a user
+  name, one file name as written, became a path out of the data directory
+  once prepared; `jid valid` and `valid-account` judge the prepared form too.
+
 Strangers
 - With `messages_from_strangers` at 0, someone this account has written to
   in a one-to-one chat (a message of ours in that chat, sent here or by
