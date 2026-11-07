@@ -3,7 +3,8 @@
 # it off and destroys it. ejabberd 26.09's mod_muc has the commands
 # (enable_hats, on by default); Prosody 13 puts hats in presence but runs no
 # XEP-0317 commands (its community modules set hats by the host admin's own
-# commands), so the suite is ejabberd's.
+# commands), so the suite is ejabberd's; Openfire 5.1.2 has no XEP-0317
+# either (`notOpenfire`).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -72,7 +73,7 @@ namespace eval ::test::muc_hats_int {
     }
 
     set common {
-        -constraints {withServer notProsody}
+        -constraints {withServer notProsody notOpenfire}
         -setup { ::test::muc_hats_int::setup }
         -cleanup { ::test::muc_hats_int::cleanup }
     }

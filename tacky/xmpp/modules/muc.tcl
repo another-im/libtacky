@@ -4388,9 +4388,14 @@ snit::type tacky_muc {
         if {![jid valid $room] || [jid resource $room] ne ""} {
             error "muc: -jid is a room's bare JID"
         }
+        # Who hears a refusal (HatsRefused): the method's name beside the
+        # caller's two callbacks.
+        set method [dict get {list hats list-assigned assigned_hats create create_hat
+            destroy destroy_hat assign assign_hat unassign unassign_hat} $name]
+        set onerror [list $method $opts(-command) $opts(-onerror)]
         $client adhoc execute -jid $room -node [::tacky::hats::node $name] -action execute \
-            -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $opts(-onerror)] \
-            -onerror [mymethod Refuse $opts(-onerror)]
+            -command [mymethod OnHatsStage $room $name $values 0 $opts(-command) $onerror] \
+            -onerror [mymethod HatsRefused $onerror]
     }
 
     method OnHatsStage {room name values submitted command onerror stage} {
@@ -4414,16 +4419,16 @@ snit::type tacky_muc {
             }
             $client adhoc execute {*}$ex \
                 -command [mymethod OnHatsStage $room $name $values 1 $command $onerror] \
-                -onerror [mymethod Refuse $onerror]
+                -onerror [mymethod HatsRefused $onerror]
             return
         }
         if {$status ne "completed"} {
-            $self Refuse $onerror "The room did not complete the hats command ($status)"
+            $self HatsRefused $onerror "The room did not complete the hats command ($status)"
             return
         }
         foreach n [dict get $stage notes] {
             if {[dict get $n type] eq "error"} {
-                $self Refuse $onerror [dict get $n text]
+                $self HatsRefused $onerror [dict get $n text]
                 return
             }
         }
@@ -4437,5 +4442,21 @@ snit::type tacky_muc {
 
     method Refuse {onerror text} {
         if {$onerror ne ""} { {*}$onerror $text } else { jlog warn "muc: $text" }
+    }
+
+    # A hats command's refusal reaches -onerror; with a -command and no
+    # -onerror it is an error <MethodError>, as a synchronous error of the
+    # call would be, so a caller waiting on -command hears of it (a room
+    # without XEP-0317 left it waiting).
+    method HatsRefused {who text} {
+        lassign $who method command onerror
+        if {$onerror ne ""} {
+            {*}$onerror $text
+        } elseif {$command ne ""} {
+            tacky emit error <MethodError> -module muc -method $method \
+                -message $text -errorinfo $text -acc [jid norm [jid bare [$client cget -jid]]]
+        } else {
+            jlog warn "muc $method: $text"
+        }
     }
 }

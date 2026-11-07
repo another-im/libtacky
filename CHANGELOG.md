@@ -16,7 +16,8 @@ Registration
   without XEP-0401's commands answers item-not-found, as Openfire does)
   called with a `-command` and no `-onerror` is now an `error
   <MethodError>`, as a synchronous error of the call is; it was only
-  logged, and the caller never heard back.
+  logged, and the caller never heard back. The same for a room's refusal
+  of a XEP-0317 hats command (`muc create_hat` and the rest).
 
 ## 1.2.0-rc5 — 2026-11-07
 
