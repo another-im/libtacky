@@ -40,6 +40,10 @@ Native
   1.2.0-rc3, bound to the one leaf the user was shown (tacky_core.h,
   view.rs, transport.rs, tacky/http/README.md, HANDBOOK), not as accepting
   any certificate for its host (Rust review A-L2, B-L5).
+- `ring` (RUSTSEC-2025-0007, unmaintained) stays in tacky-core's
+  Cargo.lock as rustls-webpki's optional dependency, which nothing enables:
+  it is not compiled on any target or feature set; tacky-core/Cargo.toml
+  says why (Rust review L3).
 
 ## 1.2.0-rc5 — 2026-11-07
 
