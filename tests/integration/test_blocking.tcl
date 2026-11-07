@@ -85,6 +85,13 @@ namespace eval ::test::blocking_int {
             {message <CatchupDone> -acc romeo@example.local}
             {message <CatchupDone> -acc juliet@example.local}
         }
+        # Plain chat both ways: what is asserted is the server's silence,
+        # and OMEMO brings rows of its own into it (a session notice is a
+        # <New>; a first message not yet encrypted for romeo's device reads
+        # "[OMEMO] Message not encrypted for this device": 2026-11-07, both
+        # servers).
+        [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+        [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
         waitBlockingReady $ROMEO
         clearBlocklist
     }
@@ -134,10 +141,10 @@ namespace eval ::test::blocking_int {
     # contact waits for OMEMO device lists and bundles before it goes out. A
     # negative one is a bounded silence.
     #
-    # Only a <New> carrying $body counts: on a loaded rig a row of the
-    # control message before can surface again in the silence after the
-    # block (2026-11-05 and 2026-11-07, Prosody), and that is not her new
-    # message arriving. Any other <New> goes to stderr.
+    # Only a <New> carrying $body counts: another row of the chat can come
+    # in the silence after the block (an OMEMO session notice did,
+    # 2026-11-05 and 2026-11-07, Prosody), and that is not her new message
+    # arriving. Any other <New> goes to stderr.
     proc romeoHears {body {ms 10000}} {
         variable ROMEO
         variable JULIET
