@@ -1434,7 +1434,7 @@
       "kind": "object",
       "fields": {
         "events": {"type": "list<string>", "required": true, "doc": "The event nodes, by their last part: presence, messages, affiliations, subscribers, config, subject, system."},
-        "jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID."},
+        "jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID; since 1.2.1 \"\" in a room that names its subscribers by nick alone (a semi-anonymous room, to a non-moderator)."},
         "nick": {"type": "string", "required": true, "doc": "The nick of the subscription."}
       }
     },
@@ -9062,7 +9062,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The room."},
             "nick": {"type": "string", "required": true, "doc": "Their nick, \"\" when the room gave none."},
             "subscribed": {"type": "bool", "required": true, "doc": "True for a subscription, false for its end."},
-            "user_jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID."}
+            "user_jid": {"type": "jid", "required": true, "doc": "The subscriber's bare JID; since 1.2.1 \"\" when the room names them by nick alone (a semi-anonymous room)."}
           }
         },
         "Unsubscribed": {

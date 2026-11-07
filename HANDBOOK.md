@@ -1522,7 +1522,7 @@ ejabberd's MUC/Sub (urn:xmpp:mucsub:0, https://docs.ejabberd.im/developer/xmpp-c
 
 Internal, the modules' own plumbing rather than an API: `nick`, `rooms`.
 
-`MucSubscriber`: One subscriber of a room (MUC/Sub). `events`: The event nodes, by their last part: presence, messages, affiliations, subscribers, config, subject, system. `jid`: The subscriber's bare JID. `nick`: The nick of the subscription.
+`MucSubscriber`: One subscriber of a room (MUC/Sub). `events`: The event nodes, by their last part: presence, messages, affiliations, subscribers, config, subject, system. `jid`: The subscriber's bare JID; since 1.2.1 "" in a room that names its subscribers by nick alone (a semi-anonymous room, to a non-moderator). `nick`: The nick of the subscription.
 
 `MucSubscription`: One of the account's MUC/Sub subscriptions. `events`: The event nodes, by their last part: presence, messages, affiliations, subscribers, config, subject, system. `jid`: The room's bare JID. `nick`: The nick of the subscription.
 
