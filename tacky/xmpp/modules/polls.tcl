@@ -149,7 +149,7 @@ snit::type tacky_polls {
         }
         $client message send -chat $opts(-jid) -body [FallbackBody $poll] \
             -silent $opts(-silent) \
-            -content [dict create nodes [list [PollNode $poll] [content::fallback_node $NS]] \
+            -content [dict create nodes [list [PollNode $poll] [PollFallback]] \
                 columns [dict create poll $poll] \
                 outside [list [j store -ns urn:xmpp:hints]]]
     }
@@ -223,7 +223,7 @@ snit::type tacky_polls {
             dict set closed description [dict get $poll description]
         }
         $client message send -chat $chatJid -body [ClosedBody $closed] \
-            -content [dict create nodes [list [ClosedNode $closed] [content::fallback_node $NS]] \
+            -content [dict create nodes [list [ClosedNode $closed] [PollFallback]] \
                 columns [dict create poll $closed] \
                 outside [list [j store -ns urn:xmpp:hints]]]
         return
@@ -667,9 +667,9 @@ snit::type tacky_polls {
     # (message.tcl ContentNodes).
     proc Nodes {poll} {
         if {[dict exists $poll closes]} {
-            return [list [ClosedNode $poll] [content::fallback_node $NS]]
+            return [list [ClosedNode $poll] [PollFallback]]
         }
-        return [list [PollNode $poll] [content::fallback_node $NS]]
+        return [list [PollNode $poll] [PollFallback]]
     }
 
     # --- the wire ---------------------------------------------------------
@@ -695,6 +695,13 @@ snit::type tacky_polls {
             if {[dict get $row $k] ne ""} { return [dict get $row $k] }
         }
         return ""
+    }
+
+    # The XEP-0428 fallback of a poll or a close: the whole body, said with
+    # an empty <body/> as poll-fluux-0.md §3.1 writes it (interop issue 1,
+    # M25; one without, which XEP-0428 reads the same, is still read).
+    proc PollFallback {} {
+        j fallback -ns urn:xmpp:fallback:0 -for $::tacky_polls::NS { j body }
     }
 
     proc PollNode {poll} {
