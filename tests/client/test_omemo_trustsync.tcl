@@ -322,6 +322,101 @@ test omemo-trustsync-decision-about-this-device-is-carried-not-applied {what ano
             [expr {[ot_stored] eq $before}] $::ot_events
     } -match glob -result {* 1 1 {}}
 
+# -- the start's pull of <NewDevice> -------------------------------------------
+
+# The devices told as <NewDevice> since the last call, romeo's only.
+proc ot_asked {} {
+    set out [lsort -integer [lmap e $::ot_asked { lindex $e 1 }]]
+    set ::ot_asked {}
+    return $out
+}
+
+# Two of romeo's devices known here and waiting (blind trust off), our
+# other device 777 verified; the session then goes, and the node holds
+# 777's list trusting 4242, stamped $ts. The handles of 4242 and 5151.
+proc ot_away {ts} {
+    set other [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $other
+    ::drafts_h::up $::_client $::acc laptop
+    ot_verify_other
+    $::_client omemo set_blind_trust -value 0
+    set h1 [ot_romeo 4242]
+    set h2 [ot_romeo 5151]
+    ot_fetch 4242; ot_fetch 5151
+    ::drafts_h::settle $::acc
+    $::_client bus publish <Disconnect>
+    $::_client conn fire_state waiting
+    ::drafts_srv put $::acc $::NS_OT current [ot_from_other $other $ts \
+        [list [list $::ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+    set ::ot_asked {}
+    tacky listen omemo <NewDevice> -jid $::ROMEO {apply {{ev} {
+        lappend ::ot_asked [list [dict get $ev -jid] [dict get $ev -device]]
+    }}}
+    list $h1 $h2
+}
+
+test omemo-trustsync-start-pull-waits-for-the-trust-list {a pull of <NewDevice> at a start's connected, before the trust list is read, is told once the read is in: a device our other device verified meanwhile is not told, and is trusted here; one still waiting is} \
+    {*}$ot_env -body {
+        ot_away [expr {[clock microseconds] + 1000000}]
+        set held [tacky listen conn <State> -state connected {apply {{ev} {
+            $::_client omemo pull -event <NewDevice>
+        }}}]
+        $::_client conn fire_ready 0
+        tacky unlisten $held
+        set before [ot_asked]
+        ::drafts_h::settle $acc
+        update
+        list $before [ot_asked] [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1]
+    } -result {{} 5151 {trusted 1} {undecided 0}}
+
+test omemo-trustsync-start-pull-held-at-most-the-bound {a pull held for a read of the trust list that never answers is told after PULL_HOLD_MS, everything still waiting} \
+    {*}$ot_env -body {
+        set saved $::xmpp::client::omemo::PULL_HOLD_MS
+        set ::xmpp::client::omemo::PULL_HOLD_MS 50
+        ot_away [expr {[clock microseconds] + 1000000}]
+        $::_client conn fire_ready 0
+        $::_client omemo pull -event <NewDevice> -jid $ROMEO
+        set before [ot_asked]
+        after 200 {set ::ot_tick 1}; vwait ::ot_tick
+        set ::xmpp::client::omemo::PULL_HOLD_MS $saved
+        list $before [ot_asked]
+    } -result {{} {4242 5151}}
+
+test omemo-trustsync-pull-with-no-session-coming-is-told-at-once {a pull while no session is up or coming up, or once this session's read is in, or on a resumed stream, is told at once} \
+    {*}$ot_env -body {
+        ot_away [expr {[clock microseconds] + 1000000}]
+        $::_client omemo pull -event <NewDevice>
+        set down [ot_asked]
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $acc
+        update
+        ot_asked
+        $::_client omemo pull -event <NewDevice>
+        set read [ot_asked]
+        $::_client bus publish <Disconnect>
+        $::_client conn fire_ready 1
+        $::_client omemo pull -event <NewDevice>
+        list $down $read [ot_asked]
+    } -result {{4242 5151} 5151 5151}
+
+test omemo-trustsync-decision-in-before-the-key-is-not-asked {a device whose key lands after our other device's decision about it came in is put in force at once and never told as <NewDevice>} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        $::_client omemo set_blind_trust -value 0
+        set h1 [ot_romeo 4242]
+        set ::ot_asked {}
+        tacky listen omemo <NewDevice> -jid $::ROMEO {apply {{ev} {
+            lappend ::ot_asked [list [dict get $ev -jid] [dict get $ev -device]]
+        }}}
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        list [ot_asked] [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1]
+    } -result {5151 {trusted 1} {undecided 0}}
+
 # -- what the list keeps (2026-11-06: ~220 entries, 47 KB a read) -------------
 
 # The decisions kept here: {jid device state} each, sorted.

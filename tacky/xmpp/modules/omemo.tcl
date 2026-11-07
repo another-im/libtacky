@@ -352,6 +352,9 @@ namespace eval ::xmpp::client::omemo {
     # until a fetch reads it, since it may name our other devices.
     variable NEW_DEVICE_RETRY_MS 5000
     variable NEW_DEVICE_RETRIES 4
+    # A pull of <NewDevice> while the session's read of our trust list is
+    # still out waits for it this long at most (PullNewDevice).
+    variable PULL_HOLD_MS 20000
     # A peer's list whose fetch failed for a passing reason (a timeout, an
     # unreachable server, a wait-type error) stays unknown, so the send waits
     # rather than fail, and is asked for again after this long, doubling,
@@ -1156,6 +1159,10 @@ snit::type tacky_omemo {
     # told as <NewDevice> once one does (PromptListed): SettleProvisional may
     # forget it first.
     variable Unannounced {}
+    # The pulls of <NewDevice> held for the trust list's read (PullNewDevice):
+    # the JIDs asked for, "" for everyone; the bound's timer.
+    variable PullsHeld {}
+    variable PullHoldToken ""
     # jid -> device -> profile: the devices a key exchange under that profile
     # made known before the JID's list under it was (Unwrap), until the list
     # comes (SettleProvisional). Kept across reconnects, as rows are.
@@ -1298,7 +1305,8 @@ snit::type tacky_omemo {
                 -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
                 -stamp [mymethod TrustSyncTs] -snapshot [mymethod DecisionsItem] \
                 -apply [mymethod ApplyDecisionsItem] -merge 1 \
-                -ahead [mymethod DecisionsAhead] -published [mymethod TrustPublished]
+                -ahead [mymethod DecisionsAhead] -published [mymethod TrustPublished] \
+                -settled [mymethod ReleasePulls]
         }
     }
 
@@ -1312,6 +1320,7 @@ snit::type tacky_omemo {
         after cancel $NewDeviceRetry
         after cancel $DecisionRetryToken
         after cancel $DecisionCompactToken
+        after cancel $PullHoldToken
         foreach t $AtmTimers { after cancel $t }
         $self DropRetries ListRetries
         $self CancelOwnGone
@@ -3069,6 +3078,10 @@ snit::type tacky_omemo {
     # again.
     method NewRowMade {jid dev} {
         set k [list $jid $dev]
+        # A decision our other device took about it is put in force before
+        # it is asked about: one asked and then answered by the sync at once
+        # was a question that closed itself.
+        $self TryDecision $jid $dev
         $self RetryDecisions $jid $dev
         $self AtmNewRow $jid $dev
         if {![$self DeviceWaits $jid $dev]} return
@@ -3106,6 +3119,33 @@ snit::type tacky_omemo {
         }]]
         $client emit omemo <NewDevice> -jid $jid -device $dev -fingerprint [$self Fingerprint $jid $dev] \
             -profiles $ps -own [expr {$jid eq $accountJid}]
+    }
+
+    # pull -event <NewDevice>: told at once, or, while this session's read of
+    # our trust list is still out (a start: the decisions our other devices
+    # took while this one was away come with it), once that read is in or
+    # after PULL_HOLD_MS, so a device decided elsewhere is not asked about
+    # and then closed by the sync. A session that is not coming up holds
+    # nothing: there is no read to wait for.
+    method PullNewDevice {only} {
+        if {$Keys eq "" || [catch {$client pte_seal settling omemo-trust} settling] || !$settling} {
+            $self PromptWaiting $only
+            return
+        }
+        if {$only ni $PullsHeld} { lappend PullsHeld $only }
+        if {$PullHoldToken eq ""} {
+            set PullHoldToken [after $::xmpp::client::omemo::PULL_HOLD_MS [mymethod ReleasePulls]]
+        }
+    }
+
+    # The held pulls told, the trust list's read being in (or the bound up).
+    method ReleasePulls {args} {
+        after cancel $PullHoldToken
+        set PullHoldToken ""
+        set held $PullsHeld
+        set PullsHeld {}
+        if {"" in $held} { set held [list ""] }
+        foreach only $held { $self PromptWaiting $only }
     }
 
     # <NewDevice> for every device still waiting (of $only, or of everyone):
@@ -7057,7 +7097,7 @@ snit::type tacky_omemo {
         switch -- $opts(-event) {
             <TrustList>  { $self EmitTrustList $opts(-jid) }
             <BlindTrust> { $client emit omemo <BlindTrust> -value [$self blind_trust] }
-            <NewDevice>  { $self PromptWaiting [expr {[info exists opts(-jid)] ? $opts(-jid) : ""}] }
+            <NewDevice>  { $self PullNewDevice [expr {[info exists opts(-jid)] ? $opts(-jid) : ""}] }
             <Enabled>    {
                 $client emit omemo <Enabled> -jid $opts(-jid) -value [$self IsEnabled $opts(-jid)]
             }

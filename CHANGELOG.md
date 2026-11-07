@@ -11,6 +11,17 @@ Strangers
   (anotherim-js issue 85). Replies older builds dropped are not fetched
   again.
 
+OMEMO
+- A new-device question already answered on another device of ours is no
+  longer asked at a start and then closed by itself (the user,
+  2026-11-07: the phone, started cold after the desktop verified a
+  contact's new device). `omemo pull -event <NewDevice>` at a start
+  answered from the store before the session's read of the account's
+  trust list (urn:tacky:omemo-trust:0) brought that decision; a pull
+  while that read is out now waits for it (20 s at most), and a device
+  whose key comes in after our other device's decision about it is
+  decided at once rather than told and then decided.
+
 ## 1.2.0-rc5 — 2026-11-07
 
 Built on 1.2.0-rc4 (6f79790c), with the same toolchain.
