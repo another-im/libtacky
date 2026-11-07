@@ -481,8 +481,9 @@ snit::type tacky_groupcall {
         set to [jid norm [jid bare $opts(-to)]]
         # A hosted call's room lets in only its members.
         if {[info exists Calls($room)]} { $self Admit $room [list $to] }
-        set id [expr {[info exists Calls($room)] && [dict get $Calls($room) id] ne ""
-                      ? [dict get $Calls($room) id] : [RandomHex 16]}]
+        set id ""
+        if {[info exists Calls($room)]} { set id [dict get $Calls($room) id] }
+        if {$id eq ""} { set id [RandomHex 16] }
         $self SendToChat $to [$self InviteNode $room $id] chat
         return
     }

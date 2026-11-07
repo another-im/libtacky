@@ -10460,6 +10460,17 @@ test message-p2p-share-whose-jinglepub-from-is-no-jid-keeps-the-message {a share
              [ParsedJinglepub $bare]
     } -result {0 {}}
 
+test message-ids-that-read-as-numbers-are-kept-as-sent {a message id or an origin-id a number parser would take (70262E937439, 1E5, 0x10) is stored as it came, not as a number (interop C11)} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -from bob@example.com/phone -id 70262E937439 { j body -body one }]
+        $::_client conn feed [j message -type chat -from bob@example.com/phone -id w2 {
+            j body -body two
+            j origin-id -ns urn:xmpp:sid:0 -id 1E5
+        }]
+        $::_client conn feed [j message -type chat -from bob@example.com/phone -id 0x10 { j body -body three }]
+        lmap m [msg_store_latest bob@example.com] { dict get $m origin_id }
+    } -result {70262E937439 1E5 0x10}
+
 test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
     {*}$msg_common -body {
         set share [dict create url $legacy_note_url path "" type file name note.ogg \

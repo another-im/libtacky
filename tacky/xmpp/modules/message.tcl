@@ -3456,7 +3456,7 @@ snit::type tacky_message {
         set occ [$self OccupantIdOf $stanza]
         if {$occ ne ""} {
             set myOcc [$self MyOccupantIdFor $room]
-            return [expr {$myOcc ne "" && $occ eq $myOcc ? $id : ""}]
+            return [if {$myOcc ne "" && $occ eq $myOcc} {string cat $id} else {string cat ""}]
         }
         set myNick [$self MyNickFor $room]
         if {$myNick ne "" && [jid resource [xsearch $stanza -get @from]] eq $myNick} {
@@ -5465,7 +5465,7 @@ snit::type tacky_message {
         dict set loc accuracy $acc
         set address [string range [string trim [dict getdef $args -address ""]] 0 255]
         set text [string trim [dict getdef $args -text ""]]
-        dict set loc text [expr {$address ne "" ? $address : $text}]
+        dict set loc text [if {$address ne ""} {string cat $address} else {string cat $text}]
         set name [string range [string trim [dict getdef $args -name ""]] 0 255]
         if {$name ne ""} { dict set loc description $name }
         $self send -acc [dict get $args -acc] -chat [dict get $args -jid] \
@@ -8325,7 +8325,8 @@ snit::type tacky_message {
         # The original's ids go on the inner message (since 1.1.5,
         # content-spec.md §6.2): its own id, and in a room the room's
         # stanza-id, so a gateway can forward it natively.
-        set origId [expr {[dict get $row origin_id] ne "" ? [dict get $row origin_id] : [dict get $row own_id]}]
+        set origId [dict get $row origin_id]
+        if {$origId eq ""} { set origId [dict get $row own_id] }
         if {$origId eq ""} { set origId [dict get $row server_id] }
         set origSid ""
         set origBy ""
@@ -8515,7 +8516,7 @@ snit::type tacky_message {
         # The row keeps the forward's own words, as a forward whose url is
         # reused stores them; the url alone stands in only when it has none.
         $messagestore markUploaded $target $oid \
-            [expr {$origBody ne "" ? $origBody : $url}] \
+            [if {$origBody ne ""} {string cat $origBody} else {string cat $url}] \
             [::tacky::core::xml::write [$self BuildMessageStanza readable $target \
                 $wireBody $oid $msgType $toJid "" "" "" 0 "" $url $share $extra]] \
             [ShareAttachments $att $url] ""
@@ -8608,7 +8609,7 @@ snit::type tacky_message {
         if {[dict getdef $header orig_id ""] ne ""} { lappend innerAttrs -id [dict get $header orig_id] }
         set origSid [dict getdef $header orig_sid ""]
         set origBy [dict getdef $header orig_by ""]
-        set nameOnly [expr {$from eq "" ? [dict getdef $header name ""] : ""}]
+        set nameOnly [if {$from eq ""} {string cat [dict getdef $header name ""]} else {string cat ""}]
         return [list \
             [j forwarded -ns urn:xmpp:forward:0 {
                 j delay -ns urn:xmpp:delay -stamp $stamp
@@ -8738,9 +8739,12 @@ snit::type tacky_message {
         if {$row ne "" && [dict get $row own_id] ne ""} {
             foreach cap [$messagestore captionsOf $chatJid $opts(-timestamp)] {
                 if {[dict get $cap retracted] || [dict get $cap own_id] eq ""} continue
-                set capId [expr {[IsRoomChatJid $chatJid] && [dict get $cap server_id] ne ""
-                    ? [dict get $cap server_id]
-                    : [expr {[dict get $cap origin_id] ne "" ? [dict get $cap origin_id] : [dict get $cap own_id]}]}]
+                if {[IsRoomChatJid $chatJid] && [dict get $cap server_id] ne ""} {
+                    set capId [dict get $cap server_id]
+                } else {
+                    set capId [dict get $cap origin_id]
+                    if {$capId eq ""} { set capId [dict get $cap own_id] }
+                }
                 $self SendRetraction $chatJid $capId
             }
             foreach src [dict getdef [dict get $row attach] src_ids {}] {
@@ -10768,7 +10772,7 @@ snit::type tacky_message {
             set senderId $nick
         } else {
             set since [$self LiveNickSender $roomJid $nick $msgNode]
-            set senderId [expr {$since ne "" ? $nick : ""}]
+            set senderId [if {$since ne ""} {string cat $nick} else {string cat ""}]
         }
         set d [dict create sender_id $senderId is_own $isOwn]
         if {$since ne ""} { dict set d here_since $since }
@@ -11792,10 +11796,8 @@ snit::type tacky_message {
         # cannot read, which tacky_omemo replaced by a notice; no lock.)
         set enc [expr {[dict exists $msgNode matrix_decrypted] ? "matrix"
             : [dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
-        set senderFp [expr {[dict exists $msgNode sender_fp] \
-            ? [dict get $msgNode sender_fp] : ""}]
-        set originId [expr {[dict exists $args -origin_id] \
-            ? [dict get $args -origin_id] : ""}]
+        set senderFp [dict getdef $msgNode sender_fp ""]
+        set originId [dict getdef $args -origin_id ""]
         # The id attribute of a one-to-one or private message that is not
         # its origin-id (nor ours, own_id): XEP-0424 5.2 has a one-to-one
         # retraction name it, and a correction or a reaction may too, so the
@@ -13091,7 +13093,7 @@ proc ParseSticker {msgNode body attachments} {
 # $own in a room's groupchat, whose occupants cannot tell whose node the
 # pack is on; "" everywhere else, where the sender is who we are.
 proc StickerJid {chatJid own} {
-    expr {[IsRoomChatJid $chatJid] ? $own : ""}
+    if {[IsRoomChatJid $chatJid]} {string cat $own} else {string cat ""}
 }
 
 # The XEP-0449 import URI of pack $item on node $node of $jid:

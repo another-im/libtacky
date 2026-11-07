@@ -304,6 +304,20 @@ test pubsub-client-publish-to-a-service-sends-the-payload-and-options-as-given \
             [lmap f [xsearch $iq pubsub publish-options x field] { xsearch $f -get @var }] $r
     } -result {pubsub.test.example.com Hi {} {FORM_TYPE pubsub#access_model} {ok gen1}}
 
+test pubsub-client-ids-that-read-as-numbers-come-back-as-given \
+    {an instant node's name and a published item's id that a number parser would take (1E5, 0x10, 70262E937439, 007) are answered as the service gave them, not as numbers} \
+    {*}$common -body {
+        set out {}
+        foreach name {1E5 0x10 70262E937439 007} {
+            pc_call pubsub create -acc $acc -jid pubsub.test.example.com
+            lappend out [pc_answer result [list j pubsub -ns $::PS [list j create -node $name]]]
+            pc_call pubsub publish -acc $acc -jid pubsub.test.example.com -node news \
+                -payload {<entry xmlns='http://www.w3.org/2005/Atom'><title>Hi</title></entry>}
+            lappend out [pc_answer result [list j pubsub -ns $::PS [list j publish -node news [list j item -id $name]]]]
+        }
+        set out
+    } -result {{ok 1E5} {ok 1E5} {ok 0x10} {ok 0x10} {ok 70262E937439} {ok 70262E937439} {ok 007} {ok 007}}
+
 test pubsub-client-publish-refuses-a-payload-that-is-not-one-element \
     {a payload that does not parse, or is over 256 KiB, is refused before anything is written} \
     {*}$common -body {

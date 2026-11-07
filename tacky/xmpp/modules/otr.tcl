@@ -1070,7 +1070,7 @@ snit::type tacky_otr {
         if {$held} { $client message MarkWired $oid }
         set first 1
         foreach b $bodies {
-            $self Wire $jid $b [expr {$first ? $oid : ""}] $silent
+            $self Wire $jid $b [if {$first} {string cat $oid} else {string cat ""}] $silent
             set first 0
         }
         if {$row && !$held} { $client message ConfirmOwnIds [list $oid] }

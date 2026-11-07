@@ -3045,7 +3045,7 @@ snit::type tacky_matrix {
         if {$rec eq ""} {
             # Waiting, by its event id (our own send through a carbon has
             # none: by its XMPP id).
-            set pid [expr {$evid ne "" ? $evid : [xsearch $stanza -get @id]}]
+            set pid [if {$evid ne ""} {string cat $evid} else {string cat [xsearch $stanza -get @id]}]
             if {$pid ne ""} { $self AddPending $room $sid $chat $pid [dict get $b sender_key] }
             if {$ctx eq "live" || $ctx eq "room"} {
                 $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason no_key \

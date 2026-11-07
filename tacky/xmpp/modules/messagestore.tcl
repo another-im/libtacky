@@ -1918,7 +1918,7 @@ snit::type tacky_messagestore {
     proc CanonicalId {db account chatJid id} {
         set orig [One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$id}]
-        expr {$orig eq "" ? $id : $orig}
+        if {$orig eq ""} {string cat $id} else {string cat $orig}
     }
 
     # --- Aliases and pending patches (XEP-0308 / XEP-0424) ---------
@@ -3942,8 +3942,8 @@ snit::type tacky_messagestore {
         # the wire gets the two a view draws.
         if {[dict exists $d forward] && [dict get $d forward] ne ""} {
             set fw [dict get $d forward]
-            set author [expr {[dict exists $fw name] && [dict get $fw name] ne "" \
-                ? [dict get $fw name] : [expr {[dict exists $fw from] ? [dict get $fw from] : ""}]}]
+            set author [dict getdef $fw name ""]
+            if {$author eq ""} { set author [dict getdef $fw from ""] }
             dict set d forward_author $author
             dict set d forward_from [expr {[dict exists $fw from] ? [dict get $fw from] : ""}]
             dict set d forward_date [expr {[dict exists $fw date] ? [dict get $fw date] : 0}]
@@ -4274,8 +4274,12 @@ proc poll_view {row sets} {
     set emojis [::tacky_polls::OptionEmojis $p]
     set multiple [string is true -strict [dict getdef $p multiple 0]]
     set room [IsRoomChatJid [dict get $row chat_jid]]
-    set id [expr {$room ? [dict get $row server_id]
-        : [expr {[dict get $row origin_id] ne "" ? [dict get $row origin_id] : [dict get $row own_id]}]}]
+    if {$room} {
+        set id [dict get $row server_id]
+    } else {
+        set id [dict get $row origin_id]
+        if {$id eq ""} { set id [dict get $row own_id] }
+    }
     set counts [lrepeat $n 0]
     set voters [lrepeat $n {}]
     set votes [dict create]

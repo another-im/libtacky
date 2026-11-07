@@ -4491,7 +4491,7 @@ snit::type tacky_omemo {
         set body [dict get $r body]
         set dev [dict get $r dev]
         if {$kind ne "plaintext"} {
-            set reason [expr {$body ne "" ? $body : $kind}]
+            set reason [if {$body ne ""} {string cat $body} else {string cat $kind}]
             return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp] \
                 cause [dict getdef $r status ""]]
         }

@@ -471,7 +471,7 @@ snit::type tacky_schedule {
 
     method Fail {chatJid oid reason {text ""}} {
         set db [$self Db]; set acc [$self Acc]; set now [clock microseconds]
-        set error [expr {$text ne "" ? $text : $reason}]
+        set error [if {$text ne ""} {string cat $text} else {string cat $reason}]
         $db eval {UPDATE scheduled_message SET state = 'failed', error = $error,
                   changed = $now
                   WHERE account_id = $acc AND chat_jid = $chatJid AND origin_id = $oid

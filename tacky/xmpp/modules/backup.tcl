@@ -458,7 +458,8 @@ proc ::tacky_backup::MessageElement {row me} {
     }
     if {![HasAttr $el from] && $from ne ""} { dict set el attrs from $from }
     if {![HasAttr $el to] && $to ne ""} { dict set el attrs to $to }
-    set id [expr {[dict get $row own_id] ne "" ? [dict get $row own_id] : [dict get $row origin_id]}]
+    set id [dict get $row own_id]
+    if {$id eq ""} { set id [dict get $row origin_id] }
     if {![HasAttr $el id] && $id ne ""} { dict set el attrs id $id }
     if {[dict get $row origin_id] ne "" && [Child $el $NS_SID origin-id] eq ""} {
         dict lappend el children [Node origin-id $NS_SID [dict create id [dict get $row origin_id]]]
@@ -2344,7 +2345,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     set messageId [Attr $message id]
     set ownId ""
     if {$own && !$groupchat} {
-        set ownId [expr {$originId eq "" ? $messageId : $originId}]
+        set ownId [if {$originId eq ""} {string cat $messageId} else {string cat $originId}]
     }
     if {$delayUs eq "" || $delayUs == 0} {
         Format "archived message `$resultId` has no <delay/> stamp"
@@ -2356,7 +2357,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     dict set row from_resource $fromResource
     dict set row server_id $serverId
     dict set row own_id $ownId
-    dict set row origin_id [expr {$originId eq "" && $own ? $messageId : $originId}]
+    dict set row origin_id [if {$originId eq "" && $own} {string cat $messageId} else {string cat $originId}]
     dict set row occupant_id [expr {$occupant eq "" ? "" : [Attr $occupant id]}]
     dict set row thread $stanzaThread
     dict set row thread_parent $stanzaParent
