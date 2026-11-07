@@ -168,6 +168,8 @@ snit::type tacky_muc {
     typevariable PingRetryMs 60000
     typevariable PingTickMs 60000
     variable PingTimer ""
+    # The self-pings of a resume, waiting for the replay behind <resumed/>.
+    variable ResumePings ""
     # The leave of the rooms a fresh stream found us in (OnFreshStream).
     variable StaleTimer ""
     # The old session's room joins a fresh stream held back, as judged
@@ -286,6 +288,7 @@ snit::type tacky_muc {
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
         foreach r [array names PeopleDue] { after cancel $PeopleDue($r) }
         if {$PingTimer ne ""} { after cancel $PingTimer }
+        after cancel $ResumePings
         after cancel $StaleTimer
         after cancel $RejoinTimer
         dict for {- t} $HeldSendTimers { after cancel $t }
@@ -548,9 +551,22 @@ snit::type tacky_muc {
     #       not joined: an involuntary <Left>, on which bookmarks rejoins
     #       an autojoin room
 
+    #
+    # The pings wait until what the server replays behind <resumed/> is read
+    # (the stanzas of that read are dispatched before the loop is idle): a
+    # room that put us out while we were away says so there (Prosody
+    # replays the 307 at once), and a room we are out of is not pinged
+    # (interop issue 1, M10).
     method OnResumed {args} {
+        after cancel $ResumePings
+        set ResumePings [after idle [mymethod PingAfterResume]]
+    }
+
+    method PingAfterResume {} {
+        set ResumePings ""
         foreach roomJid [array names Rooms] {
-            if {[dict get $Rooms($roomJid) joined]} {
+            if {[dict get $Rooms($roomJid) joined]
+                    && ![dict get $Rooms($roomJid) leaving]} {
                 $self SelfPing $roomJid
             }
         }
