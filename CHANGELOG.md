@@ -109,6 +109,14 @@ Catch-up
   otherwise the join asks for the time since its newest stored message.
 
 Rooms
+- In a room that vouches for no XEP-0421 occupant ids (MongooseIM), a live
+  correction, author's retraction or reaction from an occupant is taken by
+  its nick, as XEP-0308 §5, XEP-0424 and XEP-0444 have it there: a
+  correction or retraction only for a message that came while the same
+  occupant was present (a nick that left and came back, or another one,
+  may not); history and the archive still cannot say who held a nick, and
+  stay dropped. Until now all three were dropped there, and the other
+  occupants never saw an edit, a retraction or a reaction.
 - A room that said it archives (urn:xmpp:mam:2 in its disco#info, as kept
   from an earlier connection) is joined with no history to replay even
   before anything of it is stored here: the catch-up's first archive page
