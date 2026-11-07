@@ -4566,7 +4566,7 @@ snit::type tacky_message {
         set nobody [expr {[string is true -strict [dict getdef $more nobody 0]] && !$omemo}]
         set outside [dict getdef $more outside {}]
         if {$thread ne ""} {
-            if {$threadParent ne ""} {
+            if {$threadParent ne "" && $threadParent ne $thread} {
                 set threadNode [j thread -parent $threadParent -body $thread]
             } else {
                 set threadNode [j thread -body $thread]
@@ -5080,6 +5080,7 @@ snit::type tacky_message {
         set args [$self RowArgs $args 0 -reply_to_id -reply_to_ts]
         array set opts {-mentions {} -silent 0 -at "" -link_preview 1}
         array set opts $args
+        CheckThreadParent opts
         # XEP-0511 (linkmeta.tcl): 0 sends no preview of a link in the body.
         set linkPreview [expr {![string is boolean -strict $opts(-link_preview)]
             || $opts(-link_preview)}]
@@ -5398,6 +5399,18 @@ snit::type tacky_message {
             [dict getdef $row encryption ""]]
     }
 
+    # A thread's parent is another thread: RFC 6121 5.2.5 says the two
+    # MUST differ, so a call naming the thread as its own parent is refused
+    # before anything is stored.
+    proc CheckThreadParent {optsVar} {
+        upvar 1 $optsVar o
+        set t [expr {[info exists o(-thread)] ? $o(-thread) : ""}]
+        set p [expr {[info exists o(-thread_parent)] ? $o(-thread_parent) : ""}]
+        if {$p ne "" && $p eq $t} {
+            error "thread_parent is the thread itself"
+        }
+    }
+
     # {thread thread_parent} of a stored row, or two empties for none: what a
     # rebuild of the row's stanza (a retry, an upload that finished, an edit)
     # hands BuildMessageStanza so the message stays in its thread.
@@ -5493,6 +5506,7 @@ snit::type tacky_message {
             -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
             -thread "" -thread_parent "" -silent 0 -at "" -mentions {}}
         array set opts $args
+        CheckThreadParent opts
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         set caption [string trim [XmlText $opts(-caption)]]
@@ -5633,6 +5647,7 @@ snit::type tacky_message {
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
             -silent 0 -at "" -reply_to_ts "" -mentions {}}
         array set opts $args
+        CheckThreadParent opts
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         set at $opts(-at)

@@ -10112,6 +10112,16 @@ test message-thread-send-unknown-root {a thread whose root is not stored carries
              [dict get $row thread_parent]
     } -result {3d0f2b5e-uuid PARENT-X 0 hello PARENT-X}
 
+test message-thread-parent-is-not-the-thread {M3: send, send_file and send_album refuse a thread_parent equal to the thread (RFC 6121 5.2.5); nothing is written or stored} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn clear
+        set e1 [catch {tacky message send -acc $acc -chat alice@example.com -body hello -thread T1 -thread_parent T1} m1]
+        set e2 [catch {tacky message send_file -acc $acc -chat alice@example.com -url https://x.example/a.png -name a.png -size 1 -mime image/png -thread T1 -thread_parent T1} m2]
+        set e3 [catch {tacky message send_album -acc $acc -chat alice@example.com -files {{url https://x.example/a.png} {url https://x.example/b.png}} -thread T1 -thread_parent T1} m3]
+        list $e1 $m1 $e2 $m2 $e3 $m3 [llength [$::_client conn get_written]] [msg_row {thread T1}]
+    } -result {1 {thread_parent is the thread itself} 1 {thread_parent is the thread itself} 1 {thread_parent is the thread itself} 0 {}}
+
 test message-thread-history-scopes {history -thread "" pages the timeline, -thread T one thread, none pages every row} \
     {*}$msg_common -body {
         msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1] \
